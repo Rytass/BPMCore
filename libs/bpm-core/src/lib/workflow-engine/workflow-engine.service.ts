@@ -5537,6 +5537,90 @@ export class WorkflowEngineService {
   }
 
   /**
+   * Who may look up ad-hoc target candidates for a task (a read, so it takes no
+   * advisory lock and opens no transaction). The caller must hold an open turn
+   * on a PENDING or IN_PROGRESS task: the assignee, or a PENDING/CLAIMED
+   * candidate, the same rule the ad-hoc mutations apply through
+   * `readTaskActorContext`, whose 409 is turned into a 403 here because a read
+   * that is not allowed is a refusal, not a conflict. A BPM administrator skips
+   * that one check only. The case must still be RUNNING and the node must be a
+   * user task that allows added signers, so a lookup that could never end in an
+   * ad-hoc request is refused too. An unknown task is a 404; every other
+   * refusal is a 403.
+   */
+  async assertAdhocTargetLookupAllowed({
+    actingMemberId,
+    isAdmin,
+    taskId,
+  }: {
+    readonly actingMemberId: string;
+    readonly isAdmin: boolean;
+    readonly taskId: string;
+  }): Promise<void> {
+    const task = await this.taskRepository.findOne({ where: { id: taskId } });
+
+    if (!task) {
+      throw new NotFoundException(`Task ${taskId} was not found`);
+    }
+
+    if (
+      task.status !== TaskStatusEnum.PENDING &&
+      task.status !== TaskStatusEnum.IN_PROGRESS
+    ) {
+      throw new ForbiddenException(`Task ${task.id} is not pending`);
+    }
+
+    if (!isAdmin) {
+      try {
+        await this.readTaskActorContext(
+          this.taskRepository.manager,
+          task,
+          actingMemberId,
+        );
+      } catch (error: unknown) {
+        if (error instanceof ConflictException) {
+          throw new ForbiddenException(error.message);
+        }
+
+        throw error;
+      }
+    }
+
+    const instance = await this.approvalInstanceRepository.findOne({
+      where: { id: task.instanceId },
+    });
+
+    if (!instance) {
+      throw new NotFoundException(
+        `Approval instance ${task.instanceId} was not found`,
+      );
+    }
+
+    if (instance.state !== ApprovalInstanceStateEnum.RUNNING) {
+      throw new ForbiddenException(
+        `Approval instance ${instance.id} is not running`,
+      );
+    }
+
+    const node = instance.workflowSnapshot.nodes.find(
+      (candidate): candidate is UserTaskNode =>
+        candidate.type === 'userTask' && candidate.id === task.nodeId,
+    );
+
+    if (!node) {
+      throw new ForbiddenException(
+        `Task ${task.id} is not bound to a user task node`,
+      );
+    }
+
+    if (!node.data.allowAddSigner) {
+      throw new ForbiddenException(
+        `簽核節點「${node.data.label}」does not allow ad-hoc signers`,
+      );
+    }
+  }
+
+  /**
    * ADR 25 §6: a value written to a filterable field must fit its type, on
    * every path that writes form data. The fields checked are the ones the
    * template's *current* version marks filterable, not the instance's own

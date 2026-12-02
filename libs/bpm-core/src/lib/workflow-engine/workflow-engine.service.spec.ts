@@ -22873,6 +22873,41 @@ describe('WorkflowEngineService', () => {
       expect(fixture.savedDecision).toBeNull();
     });
 
+    // `readTaskActorContext` is shared with the ad-hoc target lookup, which
+    // turns its 409 into a 403. The decision path must keep the 409 and both
+    // sentences, so pin them here.
+    it('keeps the 409 for a member who is not on the task', async (): Promise<void> => {
+      const fixture = createSequentialDecisionFixture();
+
+      const attempt = fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        comment: '路人同意',
+        decidedByMemberId: 'member-stranger',
+        taskId: 'task-seq',
+      });
+
+      await expect(attempt).rejects.toBeInstanceOf(ConflictException);
+      await expect(attempt).rejects.toThrow('is assigned to another member');
+      expect(fixture.savedDecision).toBeNull();
+    });
+
+    it('keeps the 409 for a candidate who already decided', async (): Promise<void> => {
+      const fixture = createSequentialDecisionFixture({ activeIndex: 1 });
+
+      const attempt = fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        comment: '重複同意',
+        decidedByMemberId: 'member-a',
+        taskId: 'task-seq',
+      });
+
+      await expect(attempt).rejects.toBeInstanceOf(ConflictException);
+      await expect(attempt).rejects.toThrow(
+        'was already decided by this member',
+      );
+      expect(fixture.savedDecision).toBeNull();
+    });
+
     it('closes the waiting candidates when the active one rejects', async (): Promise<void> => {
       const fixture = createSequentialDecisionFixture();
 
@@ -34812,6 +34847,222 @@ describe('instance event recording (ADR 27 P4)', (): void => {
         fixture.service.listApproverFillUnits('instance-1', 'member-finance'),
       ).resolves.toEqual([]);
       expect(fixture.rootTaskFind).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('assertAdhocTargetLookupAllowed', (): void => {
+    const createLookupFixture = ({
+      allowAddSigner = true,
+      candidates = [],
+      instanceState = ApprovalInstanceStateEnum.RUNNING,
+      task = {},
+    }: {
+      readonly allowAddSigner?: boolean;
+      readonly candidates?: readonly TaskCandidateEntity[];
+      readonly instanceState?: ApprovalInstanceStateEnum;
+      readonly task?: Partial<TaskEntity>;
+    } = {}): ReturnType<typeof createServiceFixture> =>
+      createServiceFixture({
+        currentVersionId: 'template-version-1',
+        decisionTask: createTask({
+          assigneeMemberId: 'member-finance',
+          id: 'task-1',
+          instanceId: 'instance-1',
+          nodeId: 'task_finance',
+          status: TaskStatusEnum.PENDING,
+          ...task,
+        }),
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        instanceState,
+        processTaskCandidates: candidates,
+        processWorkflowSnapshot: createLinearUserTaskWorkflow({
+          allowAddSigner,
+        }),
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+    const lookup = (
+      fixture: ReturnType<typeof createServiceFixture>,
+      actingMemberId: string,
+      isAdmin = false,
+      taskId = 'task-1',
+    ): Promise<void> =>
+      fixture.service.assertAdhocTargetLookupAllowed({
+        actingMemberId,
+        isAdmin,
+        taskId,
+      });
+    const candidateOf = (
+      status: TaskCandidateStatusEnum,
+    ): readonly TaskCandidateEntity[] => [
+      createTaskCandidate({
+        memberId: 'member-candidate',
+        status,
+        taskId: 'task-1',
+      }),
+    ];
+
+    it('lets the direct assignee of an open task look up', async (): Promise<void> => {
+      await expect(
+        lookup(createLookupFixture(), 'member-finance'),
+      ).resolves.toBeUndefined();
+    });
+
+    it('lets a PENDING candidate look up', async (): Promise<void> => {
+      const fixture = createLookupFixture({
+        candidates: candidateOf(TaskCandidateStatusEnum.PENDING),
+        task: { assigneeMemberId: null },
+      });
+
+      await expect(
+        lookup(fixture, 'member-candidate'),
+      ).resolves.toBeUndefined();
+    });
+
+    it('lets an IN_PROGRESS task through as well', async (): Promise<void> => {
+      const fixture = createLookupFixture({
+        task: { status: TaskStatusEnum.IN_PROGRESS },
+      });
+
+      await expect(lookup(fixture, 'member-finance')).resolves.toBeUndefined();
+    });
+
+    it('refuses a member who is neither the assignee nor a candidate with a 403', async (): Promise<void> => {
+      const attempt = lookup(createLookupFixture(), 'member-stranger');
+
+      await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(attempt).rejects.not.toBeInstanceOf(ConflictException);
+      await expect(attempt).rejects.toThrow('is assigned to another member');
+    });
+
+    it('refuses a WAITING candidate: the turn has not come', async (): Promise<void> => {
+      const fixture = createLookupFixture({
+        candidates: candidateOf(TaskCandidateStatusEnum.WAITING),
+        task: { assigneeMemberId: null },
+      });
+      const attempt = lookup(fixture, 'member-candidate');
+
+      await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(attempt).rejects.toThrow("not this member's turn yet");
+    });
+
+    it('refuses a candidate who already decided', async (): Promise<void> => {
+      const fixture = createLookupFixture({
+        candidates: candidateOf(TaskCandidateStatusEnum.COMPLETED),
+        task: { assigneeMemberId: null },
+      });
+      const attempt = lookup(fixture, 'member-candidate');
+
+      await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(attempt).rejects.toThrow(
+        'was already decided by this member',
+      );
+    });
+
+    it('refuses once the task is no longer open, even for its assignee', async (): Promise<void> => {
+      for (const status of [
+        TaskStatusEnum.COMPLETED,
+        TaskStatusEnum.CANCELLED,
+      ]) {
+        const fixture = createLookupFixture({ task: { status } });
+        const attempt = lookup(fixture, 'member-finance');
+
+        await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+        await expect(attempt).rejects.toThrow('is not pending');
+      }
+    });
+
+    it('refuses when the node does not allow added signers', async (): Promise<void> => {
+      const attempt = lookup(
+        createLookupFixture({ allowAddSigner: false }),
+        'member-finance',
+      );
+
+      await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(attempt).rejects.toThrow('does not allow ad-hoc signers');
+    });
+
+    it('refuses when the task is not on a user task node', async (): Promise<void> => {
+      const attempt = lookup(
+        createLookupFixture({ task: { nodeId: 'start' } }),
+        'member-finance',
+      );
+
+      await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(attempt).rejects.toThrow('is not bound to a user task node');
+    });
+
+    it('refuses when the case is not RUNNING', async (): Promise<void> => {
+      const attempt = lookup(
+        createLookupFixture({
+          instanceState: ApprovalInstanceStateEnum.RETURNED,
+        }),
+        'member-finance',
+      );
+
+      await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(attempt).rejects.toThrow('is not running');
+    });
+
+    it('answers 404 for a task that does not exist', async (): Promise<void> => {
+      const attempt = lookup(
+        createLookupFixture(),
+        'member-finance',
+        false,
+        'task-missing',
+      );
+
+      await expect(attempt).rejects.toBeInstanceOf(NotFoundException);
+      await expect(attempt).rejects.toThrow('Task task-missing was not found');
+    });
+
+    it('lets a BPM administrator who holds no turn look up', async (): Promise<void> => {
+      await expect(
+        lookup(createLookupFixture(), 'member-admin', true),
+      ).resolves.toBeUndefined();
+    });
+
+    it('still refuses a BPM administrator on a node that does not allow added signers', async (): Promise<void> => {
+      const attempt = lookup(
+        createLookupFixture({ allowAddSigner: false }),
+        'member-admin',
+        true,
+      );
+
+      await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(attempt).rejects.toThrow('does not allow ad-hoc signers');
+    });
+
+    it('still refuses a BPM administrator on a task that is no longer open or a case that is not RUNNING', async (): Promise<void> => {
+      await expect(
+        lookup(
+          createLookupFixture({ task: { status: TaskStatusEnum.COMPLETED } }),
+          'member-admin',
+          true,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        lookup(
+          createLookupFixture({
+            instanceState: ApprovalInstanceStateEnum.APPROVED,
+          }),
+          'member-admin',
+          true,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('reads without the advisory lock and without opening a transaction', async (): Promise<void> => {
+      const fixture = createLookupFixture();
+
+      await lookup(fixture, 'member-finance');
+      await lookup(fixture, 'member-admin', true);
+
+      expect(fixture.transaction).not.toHaveBeenCalled();
+      expect(
+        fixture.managerQuery.mock.calls.filter(([sql]) =>
+          String(sql).includes('pg_advisory_xact_lock'),
+        ),
+      ).toEqual([]);
     });
   });
 });
