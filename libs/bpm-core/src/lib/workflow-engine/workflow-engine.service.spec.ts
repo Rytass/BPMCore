@@ -31030,6 +31030,19 @@ function createServiceFixture({
           return taskCandidateRepository;
         }
 
+        // `listAdhocTargetMembers` reads the org data the same way.
+        if (target === MembershipEntity) {
+          return transactionalMembershipRepository;
+        }
+
+        if (target === OrgUnitEntity) {
+          return transactionalOrgUnitRepository;
+        }
+
+        if (target === PositionEntity) {
+          return transactionalPositionRepository;
+        }
+
         throw new Error('Unexpected repository in task manager fixture');
       },
     },
@@ -35063,6 +35076,309 @@ describe('instance event recording (ADR 27 P4)', (): void => {
           String(sql).includes('pg_advisory_xact_lock'),
         ),
       ).toEqual([]);
+    });
+  });
+
+  describe('listAdhocTargetMembers', (): void => {
+    const FINANCE_ID = '00000000-0000-4000-8000-0000000000f1';
+    const FINANCE_AP_ID = '00000000-0000-4000-8000-0000000000f2';
+    const SALES_ID = '00000000-0000-4000-8000-0000000000a1';
+    const RETIRED_ID = '00000000-0000-4000-8000-0000000000d1';
+    const MANAGER_POSITION_ID = '00000000-0000-4000-8000-0000000000b1';
+    const CLERK_POSITION_ID = '00000000-0000-4000-8000-0000000000b2';
+    const orgUnits = [
+      createOrgUnit({ id: FINANCE_ID, name: '財務部', path: 'org.finance' }),
+      createOrgUnit({
+        id: FINANCE_AP_ID,
+        name: '應付組',
+        parentId: FINANCE_ID,
+        path: 'org.finance.ap',
+      }),
+      createOrgUnit({ id: SALES_ID, name: '業務部', path: 'org.sales' }),
+      createOrgUnit({
+        deletedAt: new Date('2026-06-01T00:00:00.000Z'),
+        id: RETIRED_ID,
+        name: '舊部門',
+        path: 'org.old',
+      }),
+    ];
+    const positions = [
+      createPosition({ id: MANAGER_POSITION_ID, level: 5, name: '經理' }),
+      createPosition({ id: CLERK_POSITION_ID, level: 1, name: '專員' }),
+    ];
+    const membership = (
+      value: Partial<MembershipEntity> & { readonly memberId: string },
+    ): MembershipEntity =>
+      createMembership({
+        id: `membership-${value.memberId}-${value.orgUnitId ?? FINANCE_ID}`,
+        orgUnitId: FINANCE_ID,
+        ...value,
+      });
+    const createListFixture = (
+      memberships: readonly MembershipEntity[],
+    ): ReturnType<typeof createServiceFixture> =>
+      createServiceFixture({
+        currentVersionId: 'template-version-1',
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        processMemberships: memberships,
+        processOrgUnits: orgUnits,
+        processPositions: positions,
+        processWorkflowSnapshot: createLinearUserTaskWorkflow({
+          allowAddSigner: true,
+        }),
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+    const readMemberIds = (
+      rows: readonly { readonly memberId: string }[],
+    ): readonly string[] => rows.map((row) => row.memberId);
+
+    it('lists the members of one unit and nobody who sits elsewhere or nowhere', async (): Promise<void> => {
+      const fixture = createListFixture([
+        membership({ memberId: 'member-fin' }),
+        membership({ memberId: 'member-sales', orgUnitId: SALES_ID }),
+      ]);
+
+      const rows = await fixture.service.listAdhocTargetMembers({
+        orgUnitId: FINANCE_ID,
+      });
+
+      expect(rows).toEqual([
+        { memberId: 'member-fin', orgUnitName: '財務部', positionName: null },
+      ]);
+    });
+
+    it('leaves out a membership that has not started or has already ended', async (): Promise<void> => {
+      const fixture = createListFixture([
+        membership({ memberId: 'member-current' }),
+        membership({ effectiveFrom: '2999-01-01', memberId: 'member-future' }),
+        membership({
+          effectiveFrom: '2020-01-01',
+          effectiveTo: '2020-12-31',
+          memberId: 'member-past',
+        }),
+      ]);
+
+      await expect(
+        fixture.service
+          .listAdhocTargetMembers({ orgUnitId: FINANCE_ID })
+          .then(readMemberIds),
+      ).resolves.toEqual(['member-current']);
+    });
+
+    it('lists a member who sits in two units once, under the membership that comes first', async (): Promise<void> => {
+      // The primary membership comes first, whatever the order they are stored.
+      const fixture = createListFixture([
+        membership({
+          isPrimary: false,
+          memberId: 'member-dual',
+          orgUnitId: SALES_ID,
+        }),
+        membership({
+          isPrimary: true,
+          memberId: 'member-dual',
+          orgUnitId: FINANCE_ID,
+          positionId: MANAGER_POSITION_ID,
+        }),
+        membership({ memberId: 'member-other' }),
+      ]);
+      const spy = jest.spyOn(
+        fixture.service as unknown as {
+          readOrgUnitScope: (...args: readonly unknown[]) => Promise<unknown>;
+        },
+        'readOrgUnitScope',
+      );
+
+      // Stands in for a scope that covers two units (the fixture does not run
+      // the descendant SQL); what is under test is the one-row-per-member rule.
+      spy.mockResolvedValue({
+        name: '財務部',
+        orgUnitIds: [FINANCE_ID, SALES_ID],
+      });
+
+      const rows = await fixture.service.listAdhocTargetMembers({
+        includeDescendants: true,
+        orgUnitId: FINANCE_ID,
+      });
+
+      expect(readMemberIds(rows)).toEqual(['member-dual', 'member-other']);
+      expect(rows[0]).toEqual({
+        memberId: 'member-dual',
+        orgUnitName: '財務部',
+        positionName: '經理',
+      });
+    });
+
+    // The fixture's unit query is a JS mock: it does not run `path <@` or
+    // `deleted_at IS NULL`, so this proves only that the flag reaches the scope
+    // lookup, not what that SQL returns.
+    it('hands includeDescendants to the unit scope lookup (the descendant SQL itself is not covered here)', async (): Promise<void> => {
+      const fixture = createListFixture([]);
+      const spy = jest.spyOn(
+        fixture.service as unknown as {
+          readOrgUnitScope: (...args: readonly unknown[]) => Promise<unknown>;
+        },
+        'readOrgUnitScope',
+      );
+
+      await fixture.service.listAdhocTargetMembers({ orgUnitId: FINANCE_ID });
+      await fixture.service.listAdhocTargetMembers({
+        includeDescendants: true,
+        orgUnitId: FINANCE_ID,
+      });
+
+      expect(spy).toHaveBeenNthCalledWith(
+        1,
+        expect.anything(),
+        FINANCE_ID,
+        false,
+      );
+      expect(spy).toHaveBeenNthCalledWith(
+        2,
+        expect.anything(),
+        FINANCE_ID,
+        true,
+      );
+    });
+
+    it('answers empty for a unit that is retired or does not exist', async (): Promise<void> => {
+      const fixture = createListFixture([
+        membership({ memberId: 'member-old', orgUnitId: RETIRED_ID }),
+      ]);
+
+      await expect(
+        fixture.service.listAdhocTargetMembers({ orgUnitId: RETIRED_ID }),
+      ).resolves.toEqual([]);
+      await expect(
+        fixture.service.listAdhocTargetMembers({
+          orgUnitId: '00000000-0000-4000-8000-00000000ffff',
+        }),
+      ).resolves.toEqual([]);
+    });
+
+    it('lists the holders of a position with the unit and position of each membership', async (): Promise<void> => {
+      const fixture = createListFixture([
+        membership({
+          isPrimary: true,
+          memberId: 'member-fin-manager',
+          positionId: MANAGER_POSITION_ID,
+        }),
+        membership({
+          memberId: 'member-sales-manager',
+          orgUnitId: SALES_ID,
+          positionId: MANAGER_POSITION_ID,
+        }),
+        membership({
+          memberId: 'member-clerk',
+          positionId: CLERK_POSITION_ID,
+        }),
+        membership({
+          effectiveTo: '2020-12-31',
+          memberId: 'member-former-manager',
+          positionId: MANAGER_POSITION_ID,
+        }),
+      ]);
+
+      await expect(
+        fixture.service.listAdhocTargetMembers({
+          positionId: MANAGER_POSITION_ID,
+        }),
+      ).resolves.toEqual([
+        {
+          memberId: 'member-fin-manager',
+          orgUnitName: '財務部',
+          positionName: '經理',
+        },
+        {
+          memberId: 'member-sales-manager',
+          orgUnitName: '業務部',
+          positionName: '經理',
+        },
+      ]);
+    });
+
+    it('answers empty for a position nobody holds or that does not exist', async (): Promise<void> => {
+      const fixture = createListFixture([membership({ memberId: 'member-a' })]);
+
+      await expect(
+        fixture.service.listAdhocTargetMembers({
+          positionId: MANAGER_POSITION_ID,
+        }),
+      ).resolves.toEqual([]);
+      await expect(
+        fixture.service.listAdhocTargetMembers({
+          positionId: '00000000-0000-4000-8000-00000000eeee',
+        }),
+      ).resolves.toEqual([]);
+    });
+
+    it('reads without the advisory lock and without opening a transaction', async (): Promise<void> => {
+      const fixture = createListFixture([membership({ memberId: 'member-a' })]);
+
+      await fixture.service.listAdhocTargetMembers({ orgUnitId: FINANCE_ID });
+
+      expect(fixture.transaction).not.toHaveBeenCalled();
+      expect(fixture.managerQuery).not.toHaveBeenCalled();
+    });
+
+    describe('argument checks', (): void => {
+      const attempt = (
+        args: Parameters<
+          ReturnType<typeof createServiceFixture>['service']['listAdhocTargetMembers']
+        >[0],
+      ): Promise<unknown> => {
+        const fixture = createListFixture([
+          membership({ memberId: 'member-a' }),
+        ]);
+
+        return fixture.service.listAdhocTargetMembers(args);
+      };
+
+      it('answers 400 when neither orgUnitId nor positionId is given', async (): Promise<void> => {
+        await expect(attempt({})).rejects.toBeInstanceOf(BadRequestException);
+        await expect(
+          attempt({ orgUnitId: null, positionId: null }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      });
+
+      it('answers 400 when both are given', async (): Promise<void> => {
+        await expect(
+          attempt({ orgUnitId: FINANCE_ID, positionId: MANAGER_POSITION_ID }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      });
+
+      it('answers 400 for an id that is not a uuid', async (): Promise<void> => {
+        await expect(
+          attempt({ orgUnitId: 'org-finance' }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        await expect(
+          attempt({ positionId: 'position-1' }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        await expect(attempt({ orgUnitId: '' })).rejects.toBeInstanceOf(
+          BadRequestException,
+        );
+      });
+
+      it('answers 400 for includeDescendants with a position, but accepts false', async (): Promise<void> => {
+        await expect(
+          attempt({ includeDescendants: true, positionId: MANAGER_POSITION_ID }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        await expect(
+          attempt({
+            includeDescendants: false,
+            positionId: MANAGER_POSITION_ID,
+          }),
+        ).resolves.toEqual([]);
+      });
+
+      it('checks before it reads anything', async (): Promise<void> => {
+        const fixture = createListFixture([]);
+
+        await expect(
+          fixture.service.listAdhocTargetMembers({ orgUnitId: 'nope' }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(fixture.orgUnitFindOne).not.toHaveBeenCalled();
+        expect(fixture.membershipFind).not.toHaveBeenCalled();
+      });
     });
   });
 });

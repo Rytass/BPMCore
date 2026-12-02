@@ -122,6 +122,19 @@ export interface BPMMemberResolver {
   resolveInactive?(
     memberIds: readonly string[],
   ): Promise<readonly MemberMetadata[]>;
+
+  /**
+   * Optional: of `memberIds`, the ones the member picker may offer. The
+   * semantics is the exclusion rule the host applies inside `search` and
+   * `searchPaged` (for example "leave out accounts without an employee
+   * number"), which a lookup by id such as `resolveMany` does not apply.
+   * BPM calls it when it lists members it found by organisation (the
+   * add-signer lookup by org unit or position), so those members cannot slip
+   * past a rule that the picker search enforces. Return only the ids that may
+   * be listed; omit the rest, and omit ids it does not know. When omitted,
+   * BPM does not filter. Not cached.
+   */
+  resolveSelectable?(memberIds: readonly string[]): Promise<readonly string[]>;
 }
 
 /**

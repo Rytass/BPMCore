@@ -178,6 +178,66 @@ describe('member-base adapter resolveInactive', () => {
   });
 });
 
+describe('member-base adapter resolveSelectable', () => {
+  it('leaves resolveSelectable undefined when the directory does not implement resolveSelectableMembers', (): void => {
+    const resolver = new BPMMemberBaseResolverAdapter<TestMemberBaseMember>({
+      resolveMember: (): Promise<TestMemberBaseMember | null> =>
+        Promise.resolve(null),
+    });
+
+    expect(resolver.resolveSelectable).toBeUndefined();
+  });
+
+  it('delegates resolveSelectable to the directory and answers member ids', async (): Promise<void> => {
+    const resolveSelectableMembers = jest.fn(
+      (
+        memberIds: readonly string[],
+      ): Promise<readonly TestMemberBaseMember[]> =>
+        Promise.resolve(memberIds.slice(1).map(createMember)),
+    );
+    const resolver = new BPMMemberBaseResolverAdapter<TestMemberBaseMember>({
+      resolveMember: (): Promise<TestMemberBaseMember | null> =>
+        Promise.resolve(null),
+      resolveSelectableMembers,
+    });
+
+    await expect(
+      resolver.resolveSelectable?.(['member-001', 'member-002']),
+    ).resolves.toEqual(['member-002']);
+    expect(resolveSelectableMembers).toHaveBeenCalledWith([
+      'member-001',
+      'member-002',
+    ]);
+  });
+
+  it('calls resolveSelectableMembers on a class-based directory with its this', async (): Promise<void> => {
+    class Directory {
+      private readonly offered: readonly string[] = ['member-offered'];
+
+      resolveMember(): Promise<TestMemberBaseMember | null> {
+        return Promise.resolve(null);
+      }
+
+      resolveSelectableMembers(
+        memberIds: readonly string[],
+      ): Promise<readonly TestMemberBaseMember[]> {
+        return Promise.resolve(
+          memberIds
+            .filter((memberId): boolean => this.offered.includes(memberId))
+            .map(createMember),
+        );
+      }
+    }
+    const resolver = new BPMMemberBaseResolverAdapter<TestMemberBaseMember>(
+      new Directory(),
+    );
+
+    await expect(
+      resolver.resolveSelectable?.(['member-offered', 'member-hidden']),
+    ).resolves.toEqual(['member-offered']);
+  });
+});
+
 function createMember(id: string): TestMemberBaseMember {
   return {
     email: `${id}@example.com`,

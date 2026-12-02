@@ -79,6 +79,11 @@ describe('BPM resolver metadata', () => {
     expect(find('WorkflowEngineQueries', 'recallableTaskId')?.access).toBe(
       'authenticated',
     );
+    // Looking up add-signer candidates is a signer's act on one task (the
+    // service judges who holds a turn), so it must not read as admin-only.
+    expect(find('WorkflowEngineQueries', 'adhocTargetCandidates')?.access).toBe(
+      'authenticated',
+    );
 
     // A filter that stopped matching would leave this near zero, and a host
     // would silently get a permission map covering nothing.
