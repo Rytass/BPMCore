@@ -130,6 +130,7 @@ import {
   readApplicantSubmission,
   readFillColumnModeFieldKeys,
   readFillDisplaySchema,
+  readFillFieldCount,
   readFillLabelMarkers,
   readFillChanges,
   readFillOpenColumns,
@@ -138,6 +139,7 @@ import {
   readFillServerErrors,
   readFillSummary,
   readFillValidationSchema,
+  type FillFieldCount,
 } from '../approver-filled-form';
 import {
   readRevealedNodeIds,
@@ -493,6 +495,10 @@ export function InstanceDetailView({
         ? currentTaskNode
         : null,
     [currentTask, currentTaskNode],
+  );
+  const fillFieldCount = useMemo(
+    (): FillFieldCount | null => (fillNode ? readFillFieldCount(fillNode) : null),
+    [fillNode],
   );
   const fillTaskId = fillNode ? (currentTask?.id ?? null) : null;
   // Only the resubmit form uploads (an approver cannot fill in a
@@ -1231,11 +1237,12 @@ export function InstanceDetailView({
               fieldAccess={viewerFieldAccess}
               fieldLabelMarkers={fillLabelMarkers}
               fill={
-                fillSchema && fillValues && fillNode
+                fillSchema && fillValues && fillFieldCount
                   ? {
                       errors: fillErrors,
-                      fieldCount: readNodeFillGrantFieldKeys(fillNode).size,
+                      fieldCount: fillFieldCount.fillable,
                       onChange: handleFillChange,
+                      requiredFieldCount: fillFieldCount.required,
                       schema: fillSchema,
                       tableAccess: fillTableAccess,
                       value: fillValues,

@@ -25,6 +25,7 @@ import {
   readDecisionTime,
 } from '../../../../lib/task-decision';
 import { readSubmittedOnBehalfLabel } from '../submitted-by';
+import type { FillFieldCountLabel } from '../../approver-filled-form';
 
 // ---------------------------------------------------------------------------
 // Row types
@@ -34,8 +35,8 @@ export type TaskRow = Readonly<
   Record<string, unknown> &
     TaskRecord & {
       assigneeLabel: string;
-      /** Fields still to fill on this open task (0 when none or ad hoc). */
-      fillFieldCount: number;
+      /** 需補填／選填 badge of this open task (`null` when none or ad hoc). */
+      fillLabel: FillFieldCountLabel | null;
       key: string;
       nodeLabel: string;
       statusLabel: string;

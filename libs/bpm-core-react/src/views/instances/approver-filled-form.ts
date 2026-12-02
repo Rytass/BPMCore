@@ -150,6 +150,58 @@ export function readApplicantSubmission(
   ) as WorkflowFormData;
 }
 
+/** How many top-level fields a node asks its approver to fill in. */
+export interface FillFieldCount {
+  /**
+   * Fields the approver must fill before approving: granted whole at
+   * `REQUIRED`, or a table with at least one `REQUIRED` column.
+   */
+  readonly required: number;
+  /** Every field the node lets its approver fill, optional ones included. */
+  readonly fillable: number;
+}
+
+/**
+ * The fill counts every "需補填 N 欄" label reads, so the tasks table and the
+ * form section never count differently. Optional fields and tables that are
+ * only open to edits are fillable but not required.
+ */
+export function readFillFieldCount(node: UserTaskNode): FillFieldCount {
+  const units = readNodeFillUnits(node);
+
+  return {
+    fillable: new Set(units.map((unit) => unit.fieldKey)).size,
+    required: new Set(
+      units
+        .filter((unit) => unit.fill === 'REQUIRED')
+        .map((unit) => unit.fieldKey),
+    ).size,
+  };
+}
+
+/** The fill badge of a task row; `optional` when no field is required. */
+export interface FillFieldCountLabel {
+  readonly optional: boolean;
+  readonly text: string;
+}
+
+/**
+ * The fill badge for a task row: 需補填 with the required count, or — when
+ * every field is optional — 選填 with the fillable count. `null` when nothing
+ * fills.
+ */
+export function readFillFieldCountLabel(
+  count: FillFieldCount,
+): FillFieldCountLabel | null {
+  if (count.required > 0) {
+    return { optional: false, text: `需補填 ${count.required} 欄` };
+  }
+
+  return count.fillable > 0
+    ? { optional: true, text: `選填 ${count.fillable} 欄` }
+    : null;
+}
+
 /**
  * Top-level fields this node lets its approver fill only per column (ADR 27
  * §4(a)). A field the node also grants whole is not in this set.

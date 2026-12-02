@@ -333,6 +333,49 @@ describe('InstanceFormSection fill mode', () => {
     );
   });
 
+  it('counts only required fields in the notice', async (): Promise<void> => {
+    await render({
+      fieldAccess: {
+        financeNote: { editable: true, visible: true },
+        reason: { editable: false, visible: true },
+      },
+      fill: {
+        errors: {},
+        fieldCount: 6,
+        onChange: jest.fn(),
+        requiredFieldCount: 3,
+        schema: schema ?? { fields: [], schemaVersion: 1 },
+        value: { reason: '出差' },
+      },
+    });
+
+    expect(
+      container.querySelector('[data-mock-inline-message="info"]')?.textContent,
+    ).toBe('本關需要你補填 3 個欄位，按「同意」時會一起送出並納入簽章。');
+  });
+
+  it('notes all-optional fill fields quietly, without a notice', async (): Promise<void> => {
+    await render({
+      fieldAccess: {
+        financeNote: { editable: true, visible: true },
+        reason: { editable: false, visible: true },
+      },
+      fill: {
+        errors: {},
+        fieldCount: 2,
+        onChange: jest.fn(),
+        requiredFieldCount: 0,
+        schema: schema ?? { fields: [], schemaVersion: 1 },
+        value: { reason: '出差' },
+      },
+    });
+
+    expect(container.querySelector('[data-mock-inline-message]')).toBeNull();
+    expect(container.textContent).toContain(
+      '本關有 2 個選填欄位，可視需要填寫，按「同意」時會一併送出。',
+    );
+  });
+
   it('hides a field the viewer may not see yet', async (): Promise<void> => {
     await render({
       fieldAccess: {
