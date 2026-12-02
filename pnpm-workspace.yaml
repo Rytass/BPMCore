@@ -70,6 +70,7 @@ overrides:
   'brace-expansion@2': '^2.1.4'
   'brace-expansion@5': '^5.0.9'
   'browserslist': '^4.28.7'
+  'cross-spawn@7': '^7.1.0'
   'fast-uri': '^3.1.6'
   # One copy: `bpm-core`'s peer is `express: >=4.0.0`, so `autoInstallPeers`
   # resolved it to the newest 5.x beside the one @nestjs/platform-express
@@ -77,7 +78,7 @@ overrides:
   'express@5': '^5.3.0'
   'follow-redirects': '^1.16.0'
   'form-data': '^4.0.6'
-  'http-proxy-middleware': '^3.0.6'
+  'http-proxy-middleware': '^3.0.11'
   # One copy: `bpm-core`'s peer is `graphql: >=16.0.0`, which `autoInstallPeers`
   # resolved to 17 while every @nestjs/graphql plugin here still expects 16.
   'graphql': '^16.14.2'
@@ -137,9 +138,12 @@ overrides:
   # the test runner) and the mocker copy itself is patched above.
   'vitest': '^4.1.11'
   'webpack-dev-server': '^5.2.6'
-  'websocket-driver': '^0.7.5'
+  # sockjs asks for `^0.7.4`, but the fixes (GHSA-7487-9gcw-9w8w and others)
+  # only shipped in 0.8. webpack-dev-server reaches sockjs only when
+  # `webSocketServer: 'sockjs'` is set, which nothing here does; it uses ws.
+  'websocket-driver': '^0.8.1'
   'ws@7': '^7.5.11'
-  'ws@8': '^8.21.0'
+  'ws@8': '^8.23.0'
   'yaml@>=2.0.0 <2.8.3': '^2.8.3'
 onlyBuiltDependencies:
   - '@apollo/protobufjs'
