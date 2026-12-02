@@ -60,13 +60,16 @@ import {
   ADHOC_TARGET_LOOKUP_LABELS,
   AdhocBulkAddNotice,
   AdhocLookupMode,
+  AdhocTargetLookupKind,
   MemberOption,
   TaskRow,
   mergeAdhocMemberOptions,
   readActingTask,
   readAdhocBulkAddNotice,
   readAdhocCandidateMemberOption,
+  readAdhocGroupOptionLabel,
   readAdhocLookupResultOutcome,
+  readAdhocTargetCandidatesArgs,
   readErrorMessage,
   readMemberDisplayText,
   readMemberOption,
@@ -898,6 +901,11 @@ export const InstanceTasksSection = forwardRef<
     }
   }
 
+  // One entry per lookup kind: a new kind is a compile error until it has one.
+  const adhocLookupGroups: Readonly<
+    Record<AdhocTargetLookupKind, AdhocGroupOption | null>
+  > = { ORG_UNIT: adhocOrgUnit, POSITION: adhocPosition };
+
   function handleAdhocLookupModeChange(nextMode: AdhocLookupMode): void {
     if (nextMode === adhocLookupMode) {
       return;
@@ -922,7 +930,7 @@ export const InstanceTasksSection = forwardRef<
           records.map(
             (record): AdhocGroupOption => ({
               id: record.id,
-              name: record.name,
+              name: readAdhocGroupOptionLabel(record),
             }),
           ),
         );
@@ -962,7 +970,7 @@ export const InstanceTasksSection = forwardRef<
           records.map(
             (record): AdhocGroupOption => ({
               id: record.id,
-              name: record.name,
+              name: readAdhocGroupOptionLabel(record),
             }),
           ),
         );
@@ -985,20 +993,14 @@ export const InstanceTasksSection = forwardRef<
 
   /** Adds everyone the picked org unit or position holds, in the current lookup mode. */
   async function handleAddAdhocMembersFromLookup(): Promise<void> {
-    const lookupKind = adhocLookupMode;
-    const group =
-      lookupKind === 'ORG_UNIT'
-        ? adhocOrgUnit
-        : lookupKind === 'POSITION'
-          ? adhocPosition
-          : null;
+    if (!currentTask || adhocLookupMode === 'NAME' || adhocLookupLoading) {
+      return;
+    }
 
-    if (
-      !currentTask ||
-      lookupKind === 'NAME' ||
-      !group ||
-      adhocLookupLoading
-    ) {
+    const lookupKind: AdhocTargetLookupKind = adhocLookupMode;
+    const group = adhocLookupGroups[lookupKind];
+
+    if (!group) {
       return;
     }
 
@@ -1009,16 +1011,13 @@ export const InstanceTasksSection = forwardRef<
     setAdhocLookupNotice(null);
 
     try {
-      // A position is never sent with includeDescendants: the server refuses
-      // that combination.
       const result = await listAdhocTargetCandidates(
-        lookupKind === 'ORG_UNIT'
-          ? {
-              includeDescendants: adhocIncludeDescendants,
-              orgUnitId: group.id,
-              taskId: currentTask.id,
-            }
-          : { positionId: group.id, taskId: currentTask.id },
+        readAdhocTargetCandidatesArgs({
+          groupId: group.id,
+          includeDescendants: adhocIncludeDescendants,
+          lookupKind,
+          taskId: currentTask.id,
+        }),
       );
 
       if (adhocLookupRequestRef.current !== requestId) {
@@ -1181,11 +1180,12 @@ export const InstanceTasksSection = forwardRef<
     showAdhocLookupModes && adhocLookupMode === 'POSITION';
   const adhocLookupKind =
     adhocLookupMode === 'NAME' ? null : adhocLookupMode;
-  const adhocLookupGroup =
-    adhocLookupMode === 'ORG_UNIT' ? adhocOrgUnit : adhocPosition;
+  const adhocLookupGroup = adhocLookupKind
+    ? adhocLookupGroups[adhocLookupKind]
+    : null;
   const addAdhocMembersButton: ReactElement | null = adhocLookupKind ? (
     <Button
-      disabled={!adhocLookupGroup || adhocLookupLoading}
+      disabled={!adhocLookupGroup || adhocLookupLoading || adhocSubmitting}
       loading={adhocLookupLoading}
       onClick={(): void => void handleAddAdhocMembersFromLookup()}
       variant="base-secondary"

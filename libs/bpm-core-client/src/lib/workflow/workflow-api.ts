@@ -1777,12 +1777,12 @@ interface AdhocTargetCandidatesQueryData {
 }
 
 /**
- * Expands an org unit (optionally with its sub-units) into the people an
- * approver could add as ad-hoc signers on the given task. Give exactly one of
- * `orgUnitId` and `positionId`; `includeDescendants` only applies to
- * `orgUnitId`. The server drops the caller, inactive members and members the
- * host does not offer in pickers, and refuses (HTTP 403) callers who may not
- * add signers on `taskId`.
+ * Expands an org unit (optionally with its sub-units) or a position into the
+ * people an approver could add as ad-hoc signers on the given task. Give
+ * exactly one of `orgUnitId` and `positionId`; `includeDescendants` only
+ * applies to `orgUnitId`. The server drops the caller, inactive members and
+ * members the host does not offer in pickers, and refuses (HTTP 403) callers
+ * who may not add signers on `taskId`.
  *
  * A host without a member directory answers `member directory is not
  * available`. The GraphQL transport does not expose HTTP status codes, so

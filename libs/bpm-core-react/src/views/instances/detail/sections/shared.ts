@@ -480,8 +480,11 @@ export function readAdhocTargetDraft({
 /**
  * How the add-signer dialog finds the people to add. `NAME` is the original
  * name-or-email search. A lookup that expands a group into members (an org
- * unit or a position) is any other value: add the id here, a label to
- * {@link ADHOC_TARGET_LOOKUP_LABELS}, and the compiler points at the rest.
+ * unit or a position) is any other value. A new one is a compile error until
+ * it has a label in {@link ADHOC_TARGET_LOOKUP_LABELS}, a request in
+ * {@link readAdhocTargetCandidatesArgs} and its picked group in the dialog's
+ * `adhocLookupGroups`. Its mode-select entry and its picker block in the
+ * dialog's JSX are written by hand, and nothing checks them.
  */
 export type AdhocLookupMode = 'NAME' | 'ORG_UNIT' | 'POSITION';
 
@@ -494,6 +497,52 @@ export const ADHOC_TARGET_LOOKUP_LABELS: Readonly<
   ORG_UNIT: '部門',
   POSITION: '職位',
 };
+
+/** An org unit or position as the dialog's group picker shows it: `名稱（代碼）`. */
+export function readAdhocGroupOptionLabel({
+  code,
+  name,
+}: {
+  readonly code?: string | null;
+  readonly name: string;
+}): string {
+  const trimmedCode = code?.trim();
+
+  return trimmedCode ? `${name}（${trimmedCode}）` : name;
+}
+
+/**
+ * The arguments of `listAdhocTargetCandidates` for the picked group. Exhaustive
+ * over {@link AdhocTargetLookupKind}, so a new kind cannot fall into another
+ * kind's request. A position is never sent with `includeDescendants`: the
+ * server refuses that combination.
+ */
+export function readAdhocTargetCandidatesArgs({
+  groupId,
+  includeDescendants,
+  lookupKind,
+  taskId,
+}: {
+  readonly groupId: string;
+  readonly includeDescendants: boolean;
+  readonly lookupKind: AdhocTargetLookupKind;
+  readonly taskId: string;
+}): Readonly<
+  | { includeDescendants: boolean; orgUnitId: string; taskId: string }
+  | { positionId: string; taskId: string }
+> {
+  switch (lookupKind) {
+    case 'ORG_UNIT':
+      return { includeDescendants, orgUnitId: groupId, taskId };
+    case 'POSITION':
+      return { positionId: groupId, taskId };
+    default: {
+      const unhandled: never = lookupKind;
+
+      throw new Error(`Unhandled ad-hoc lookup kind: ${String(unhandled)}`);
+    }
+  }
+}
 
 /** The server's message when the host has no member directory (HTTP 503). */
 export const ADHOC_MEMBER_DIRECTORY_UNAVAILABLE_MESSAGE =

@@ -24,6 +24,8 @@ import {
   mergeAdhocMemberOptions,
   readAdhocBulkAddNotice,
   readAdhocCandidateMemberOption,
+  readAdhocGroupOptionLabel,
+  readAdhocTargetCandidatesArgs,
   readAdhocLookupResultOutcome,
   readAdhocTargetDraft,
   readMemberDisplayText,
@@ -242,6 +244,70 @@ describe('readAdhocCandidateMemberOption', () => {
       ).toBe('王小明（業務部）');
     },
   );
+});
+
+describe('readAdhocGroupOptionLabel', () => {
+  it('shows the name with its code', (): void => {
+    expect(readAdhocGroupOptionLabel({ code: 'FIN', name: '財務部' })).toBe(
+      '財務部（FIN）',
+    );
+  });
+
+  it.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['empty', ''],
+    ['spaces', '   '],
+  ] as const)('shows only the name when the code is %s', (_label, code): void => {
+    expect(readAdhocGroupOptionLabel({ code, name: '經理' })).toBe('經理');
+  });
+
+  it('trims the code but keeps the name as it is', (): void => {
+    expect(readAdhocGroupOptionLabel({ code: ' MGR ', name: '經理' })).toBe(
+      '經理（MGR）',
+    );
+  });
+});
+
+describe('readAdhocTargetCandidatesArgs', () => {
+  it('asks for an org unit with the sub-unit flag', (): void => {
+    expect(
+      readAdhocTargetCandidatesArgs({
+        groupId: 'org-1',
+        includeDescendants: true,
+        lookupKind: 'ORG_UNIT',
+        taskId: 'task-1',
+      }),
+    ).toEqual({
+      includeDescendants: true,
+      orgUnitId: 'org-1',
+      taskId: 'task-1',
+    });
+  });
+
+  it('asks for a position without any sub-unit flag, even when it is ticked', (): void => {
+    const args = readAdhocTargetCandidatesArgs({
+      groupId: 'pos-1',
+      includeDescendants: true,
+      lookupKind: 'POSITION',
+      taskId: 'task-1',
+    });
+
+    expect(args).toEqual({ positionId: 'pos-1', taskId: 'task-1' });
+    expect(args).not.toHaveProperty('includeDescendants');
+    expect(args).not.toHaveProperty('orgUnitId');
+  });
+
+  it('throws for a kind it does not know, instead of sending it as another kind', (): void => {
+    expect(() =>
+      readAdhocTargetCandidatesArgs({
+        groupId: 'x-1',
+        includeDescendants: false,
+        lookupKind: 'TEAM' as never,
+        taskId: 'task-1',
+      }),
+    ).toThrow('TEAM');
+  });
 });
 
 describe('mergeAdhocMemberOptions', () => {

@@ -58,6 +58,7 @@ import {
 import { OrgUnitTreeCommitResultObject } from './org-unit-tree-commit-result.object';
 import { CreatePositionInput, UpdatePositionInput } from './dto/position.input';
 import { parseMetadataJson } from './json-metadata';
+import { escapeLikePattern } from './like-pattern';
 import { OrganizationSummaryObject } from './organization-summary.object';
 import {
   formatDateOnlyInTimeZone,
@@ -541,7 +542,10 @@ export class OrganizationService {
     const units = await this.orgUnitRepository.find({
       order: { path: 'ASC' },
       take: normalizeOrgUnitOptionLimit(limit),
-      where: createOrgUnitWhere({ searchText: escapeLikePattern(searchText) }),
+      where: createOrgUnitWhere({
+        searchText:
+          searchText == null ? undefined : escapeLikePattern(searchText),
+      }),
     });
 
     return units.map(toOrgUnitOption);
@@ -1415,22 +1419,6 @@ function normalizeOrgUnitOptionLimit(limit?: number | null): number {
   }
 
   return Math.min(MAX_ORG_UNIT_OPTION_LIMIT, Math.max(1, Math.floor(limit)));
-}
-
-/**
- * Makes `%`, `_` and `\` in a user's search text match themselves under
- * `ILIKE`, whose default escape character is a backslash. Exported so the
- * other searches that build an `ILIKE` pattern from user text (the add-signer
- * position options) share this one rule instead of writing their own.
- */
-export function escapeLikePattern(searchText: string): string;
-export function escapeLikePattern(
-  searchText?: string | null,
-): string | null | undefined;
-export function escapeLikePattern(
-  searchText?: string | null,
-): string | null | undefined {
-  return searchText?.replace(/[\\%_]/g, (character) => `\\${character}`);
 }
 
 function createOrgUnitWhere({

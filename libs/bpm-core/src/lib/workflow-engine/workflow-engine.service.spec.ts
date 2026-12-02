@@ -31751,11 +31751,18 @@ function createServiceFixture({
     ),
     find: jest.fn(
       (
-        options?: Readonly<{ where?: Readonly<Record<string, unknown>> }>,
+        options?: Readonly<{
+          where?: Readonly<Record<string, unknown>>;
+          withDeleted?: boolean;
+        }>,
       ): Promise<readonly OrgUnitEntity[]> =>
         Promise.resolve(
-          processOrgUnits.filter((orgUnit) =>
-            matchesFindWhere(orgUnit, options?.where),
+          processOrgUnits.filter(
+            (orgUnit) =>
+              // Like TypeORM, a retired (soft-deleted) unit only comes back
+              // when the caller asks for it with `withDeleted`.
+              (options?.withDeleted === true || orgUnit.deletedAt == null) &&
+              matchesFindWhere(orgUnit, options?.where),
           ),
         ),
     ),
@@ -35363,6 +35370,39 @@ describe('instance event recording (ADR 27 P4)', (): void => {
         {
           memberId: 'member-sales-manager',
           orgUnitName: '業務部',
+          positionName: '經理',
+        },
+      ]);
+    });
+
+    it('still lists a position holder whose unit was retired, under the old unit name', async (): Promise<void> => {
+      // The fixture's unit lookup hides a retired unit unless `withDeleted` is
+      // asked for, like TypeORM does, so this fails if the lookup stops asking.
+      const fixture = createListFixture([
+        membership({
+          memberId: 'member-retired-unit',
+          orgUnitId: RETIRED_ID,
+          positionId: MANAGER_POSITION_ID,
+        }),
+        membership({
+          memberId: 'member-live-unit',
+          positionId: MANAGER_POSITION_ID,
+        }),
+      ]);
+
+      await expect(
+        fixture.service.listAdhocTargetMembers({
+          positionId: MANAGER_POSITION_ID,
+        }),
+      ).resolves.toEqual([
+        {
+          memberId: 'member-retired-unit',
+          orgUnitName: '舊部門',
+          positionName: '經理',
+        },
+        {
+          memberId: 'member-live-unit',
+          orgUnitName: '財務部',
           positionName: '經理',
         },
       ]);

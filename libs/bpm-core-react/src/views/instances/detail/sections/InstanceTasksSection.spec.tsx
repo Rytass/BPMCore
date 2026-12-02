@@ -92,6 +92,11 @@ jest.mock('@mezzanine-ui/react', () => {
           onClick={props.onConfirm as () => void}
           type="button"
         />
+        <button
+          data-modal-close={String(props.title)}
+          onClick={props.onClose as () => void}
+          type="button"
+        />
       </div>
     ) : null;
   // A real textarea, so a test can type into the dialogs.
@@ -1132,6 +1137,88 @@ describe('InstanceTasksSection add-signer dialog lookup', () => {
     expect(pick<HTMLButtonElement>(addByOrgUnitButton)?.disabled).toBe(false);
     expect(pick<HTMLButtonElement>(confirmButton)?.disabled).toBe(false);
     expect(signerIds()).toEqual(['m-a', 'm-c']);
+  });
+
+  it('keeps the add button off while the signers are being sent', async (): Promise<void> => {
+    const sending = deferred<Awaited<ReturnType<typeof requestAdhocCountersign>>>();
+
+    jest.mocked(requestAdhocCountersign).mockReturnValue(sending.promise);
+    await openDialog();
+    await addByName('m-a');
+    await switchLookupMode('ORG_UNIT');
+    await chooseOrgUnit();
+
+    // Control: with an org unit chosen and nothing sending, the button is on.
+    expect(pick<HTMLButtonElement>(addByOrgUnitButton)?.disabled).toBe(false);
+
+    await click(confirmButton);
+
+    expect(requestAdhocCountersign).toHaveBeenCalledTimes(1);
+    expect(pick<HTMLButtonElement>(addByOrgUnitButton)?.disabled).toBe(true);
+
+    await click(addByOrgUnitButton);
+
+    expect(listAdhocTargetCandidates).not.toHaveBeenCalled();
+
+    await act(async (): Promise<void> => {
+      sending.resolve({} as Awaited<ReturnType<typeof requestAdhocCountersign>>);
+    });
+  });
+
+  it('drops a lookup that finishes after the dialog was closed and opened again', async (): Promise<void> => {
+    const lookup = deferred<AdhocTargetCandidateListRecord>();
+
+    jest.mocked(listAdhocTargetCandidates).mockReturnValue(lookup.promise);
+    await openDialog();
+    await addByName('m-a');
+    await lookUpByOrgUnit();
+    await click('[data-modal-close="臨時會簽"]');
+    await openDialog();
+    await act(async (): Promise<void> => {
+      lookup.resolve(found('m-c', 'm-d'));
+    });
+
+    expect(signerIds()).toEqual([]);
+
+    await switchLookupMode('ORG_UNIT');
+
+    expect(notice()).toBeNull();
+    expect(pick(addByOrgUnitButton)?.dataset['loading']).toBe('false');
+    expect(pick<HTMLButtonElement>(addByOrgUnitButton)?.disabled).toBe(true);
+    expect(pick<HTMLButtonElement>(confirmButton)?.disabled).toBe(true);
+    expect(listAdhocTargetCandidates).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the org unit and position options as name and code, and the name alone without a code', async (): Promise<void> => {
+    jest.mocked(searchOrgUnitOptions).mockResolvedValue([
+      { code: 'S', deleted: false, id: 'org-1', name: '業務部' },
+      { code: '', deleted: false, id: 'org-2', name: '財務部' },
+    ]);
+    jest.mocked(searchAdhocTargetPositionOptions).mockResolvedValue([
+      { code: 'MGR', id: 'pos-1', name: '經理' },
+      { code: ' ', id: 'pos-2', name: '專員' },
+    ]);
+    const optionText = (picker: string, id: string): string | undefined =>
+      pick(`${picker} [data-option="${id}"]`)?.textContent ?? undefined;
+
+    await openDialog();
+    await switchLookupMode('ORG_UNIT');
+    await click(`${orgUnitPicker} [data-open]`);
+
+    expect(optionText(orgUnitPicker, 'org-1')).toBe('業務部（S）');
+    expect(optionText(orgUnitPicker, 'org-2')).toBe('財務部');
+
+    await chooseOrgUnit('org-1');
+
+    expect(pick(`${orgUnitPicker} [data-chip="org-1"]`)?.textContent).toBe(
+      '業務部（S）',
+    );
+
+    await switchLookupMode('POSITION');
+    await click(`${positionPicker} [data-open]`);
+
+    expect(optionText(positionPicker, 'pos-1')).toBe('經理（MGR）');
+    expect(optionText(positionPicker, 'pos-2')).toBe('專員');
   });
 
   it('drops a lookup that comes back after the lookup mode was switched', async (): Promise<void> => {

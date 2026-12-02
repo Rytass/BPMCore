@@ -136,7 +136,7 @@ import { MembershipEntity } from '../organization/membership.entity';
 import { OrgUnitEntity } from '../organization/org-unit.entity';
 import { PositionEntity } from '../organization/position.entity';
 import { ManagerResolutionScopeTypeEnum } from '../organization/organization.enums';
-import { escapeLikePattern as escapeOrganizationLikePattern } from '../organization/organization.service';
+import { escapeLikePattern as escapeOrganizationLikePattern } from '../organization/like-pattern';
 import {
   formatDateOnlyInTimeZone,
   resolveBPMOrganizationTimeZone,
