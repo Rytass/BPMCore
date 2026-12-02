@@ -172,11 +172,13 @@ function printUsageError(message: string): void {
 function printNotRunningError(staleSocket: boolean): void {
   if (staleSocket) {
     console.error(
-      'dev server 未啟動，請使用者執行 pnpm dev；不要自行啟動（殘留的 control socket 檔案已無人監聽，屬過期殘留）。',
+      'dev server 未啟動（殘留的 control socket 檔案已無人監聽，屬過期殘留）。需要驗證時以背景方式執行 pnpm dev，用完送 SIGTERM 關掉。',
     );
     return;
   }
-  console.error('dev server 未啟動，請使用者執行 pnpm dev；不要自行啟動。');
+  console.error(
+    'dev server 未啟動。需要驗證時以背景方式執行 pnpm dev，用完送 SIGTERM 關掉。',
+  );
 }
 
 interface ConnectSuccess {
