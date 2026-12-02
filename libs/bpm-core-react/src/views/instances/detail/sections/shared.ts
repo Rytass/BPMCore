@@ -479,11 +479,11 @@ export function readAdhocTargetDraft({
 
 /**
  * How the add-signer dialog finds the people to add. `NAME` is the original
- * name-or-email search. A lookup that expands a group into members (org unit
- * today, position next) is any other value: add the id here, a label to
+ * name-or-email search. A lookup that expands a group into members (an org
+ * unit or a position) is any other value: add the id here, a label to
  * {@link ADHOC_TARGET_LOOKUP_LABELS}, and the compiler points at the rest.
  */
-export type AdhocLookupMode = 'NAME' | 'ORG_UNIT';
+export type AdhocLookupMode = 'NAME' | 'ORG_UNIT' | 'POSITION';
 
 export type AdhocTargetLookupKind = Exclude<AdhocLookupMode, 'NAME'>;
 
@@ -492,6 +492,7 @@ export const ADHOC_TARGET_LOOKUP_LABELS: Readonly<
   Record<AdhocTargetLookupKind, string>
 > = {
   ORG_UNIT: '部門',
+  POSITION: '職位',
 };
 
 /** The server's message when the host has no member directory (HTTP 503). */

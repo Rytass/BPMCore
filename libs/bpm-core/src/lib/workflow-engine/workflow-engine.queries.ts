@@ -24,6 +24,7 @@ import { StuckApprovalInstanceObject } from './stuck-approval-instance.object';
 import {
   AdhocTargetCandidateListObject,
   AdhocTargetCandidateObject,
+  AdhocTargetPositionOptionObject,
 } from './adhoc-target-candidate.object';
 import {
   ADHOC_TARGET_CANDIDATE_LIMIT,
@@ -605,6 +606,43 @@ export class WorkflowEngineQueries {
       );
 
     return { limit: ADHOC_TARGET_CANDIDATE_LIMIT, members, truncated: false };
+  }
+
+  @Query(() => [AdhocTargetPositionOptionObject], {
+    description:
+      'The positions somebody holds today, for the add-signer dialog to offer ' +
+      'for a task. searchText matches the code or name; limit defaults to 20 ' +
+      'and is at most 50. Only a signer who holds an open turn on the task ' +
+      '(or a BPM administrator) may call it, and only while the task still ' +
+      'allows added signers. A listed position can still add nobody once the ' +
+      'caller and deactivated members are left out.',
+  })
+  async adhocTargetPositionOptions(
+    @Args('taskId', { type: () => ID }) taskId: string,
+    @Args('searchText', { nullable: true, type: () => String })
+    searchText: string | null,
+    @Args('limit', { nullable: true, type: () => Int })
+    limit: number | null,
+    @BPMCurrentMemberId() currentMemberId: string,
+    @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
+  ): Promise<readonly AdhocTargetPositionOptionObject[]> {
+    // A malformed id is refused before anything is read, the permission check
+    // included: handed to Postgres it would be a 500.
+    if (!isUUID(taskId)) {
+      throw new BadRequestException('taskId must be a UUID');
+    }
+
+    // The caller comes from the session only, never from an argument.
+    await this.workflowEngineService.assertAdhocTargetLookupAllowed({
+      actingMemberId: currentMemberId,
+      isAdmin: isBPMAdmin(currentAuthContext),
+      taskId,
+    });
+
+    return this.workflowEngineService.listAdhocTargetPositionOptions({
+      limit,
+      searchText,
+    });
   }
 
   @Query(() => ID, {

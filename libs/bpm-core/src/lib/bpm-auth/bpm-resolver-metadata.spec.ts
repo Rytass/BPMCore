@@ -84,6 +84,9 @@ describe('BPM resolver metadata', () => {
     expect(find('WorkflowEngineQueries', 'adhocTargetCandidates')?.access).toBe(
       'authenticated',
     );
+    expect(
+      find('WorkflowEngineQueries', 'adhocTargetPositionOptions')?.access,
+    ).toBe('authenticated');
 
     // A filter that stopped matching would leave this near zero, and a host
     // would silently get a permission map covering nothing.

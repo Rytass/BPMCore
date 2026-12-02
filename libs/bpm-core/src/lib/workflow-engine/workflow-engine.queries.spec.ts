@@ -6,7 +6,10 @@ import { BPMAuthContext } from '../bpm-auth';
 import { Repository } from 'typeorm';
 import { IdentityService } from '../identity/identity.service';
 import { MemberMetadataCacheEntity } from '../identity/member-metadata-cache.entity';
-import { AdhocTargetCandidateListObject } from './adhoc-target-candidate.object';
+import {
+  AdhocTargetCandidateListObject,
+  AdhocTargetPositionOptionObject,
+} from './adhoc-target-candidate.object';
 import { WorkflowEngineQueries } from './workflow-engine.queries';
 import { StuckApprovalInstanceKindEnum } from './workflow-engine.enums';
 import {
@@ -699,5 +702,115 @@ describe('WorkflowEngineQueries.adhocTargetCandidates', () => {
       'truncated',
     ]);
     expect(result.limit).toBe(ADHOC_TARGET_CANDIDATE_LIMIT);
+  });
+});
+
+describe('WorkflowEngineQueries.adhocTargetPositionOptions', () => {
+  const TASK_ID = '11111111-1111-4111-8111-111111111111';
+  const OPTIONS: readonly AdhocTargetPositionOptionObject[] = [
+    { code: 'MGR', id: '33333333-3333-4333-8333-333333333333', name: '經理' },
+  ];
+  const memberOf = (admin: boolean): BPMAuthContext => ({
+    memberId: 'member-caller',
+    metadata: {},
+    permissions: [],
+    roles: admin ? ['BPM_ADMIN'] : [],
+  });
+  const createFixture = (
+    allowed: () => Promise<void> = (): Promise<void> => Promise.resolve(),
+  ): {
+    readonly assertAllowed: jest.Mock;
+    readonly listOptions: jest.Mock;
+    readonly queries: WorkflowEngineQueries;
+  } => {
+    const assertAllowed = jest.fn(allowed);
+    const listOptions = jest.fn(
+      (): Promise<readonly AdhocTargetPositionOptionObject[]> =>
+        Promise.resolve(OPTIONS),
+    );
+    const queries = new WorkflowEngineQueries(
+      {
+        assertAdhocTargetLookupAllowed: assertAllowed,
+        listAdhocTargetPositionOptions: listOptions,
+      } as unknown as WorkflowEngineService,
+      {} as unknown as ModuleRef,
+    );
+
+    return { assertAllowed, listOptions, queries };
+  };
+
+  it('asks the engine with the signed-in member and answers what it lists', async (): Promise<void> => {
+    const fixture = createFixture();
+
+    await expect(
+      fixture.queries.adhocTargetPositionOptions(
+        TASK_ID,
+        '經',
+        7,
+        'member-caller',
+        memberOf(false),
+      ),
+    ).resolves.toBe(OPTIONS);
+    expect(fixture.assertAllowed).toHaveBeenCalledWith({
+      actingMemberId: 'member-caller',
+      isAdmin: false,
+      taskId: TASK_ID,
+    });
+    expect(fixture.listOptions).toHaveBeenCalledWith({
+      limit: 7,
+      searchText: '經',
+    });
+  });
+
+  it('tells the engine a BPM administrator is one', async (): Promise<void> => {
+    const fixture = createFixture();
+
+    await fixture.queries.adhocTargetPositionOptions(
+      TASK_ID,
+      null,
+      null,
+      'member-caller',
+      memberOf(true),
+    );
+
+    expect(fixture.assertAllowed).toHaveBeenCalledWith({
+      actingMemberId: 'member-caller',
+      isAdmin: true,
+      taskId: TASK_ID,
+    });
+  });
+
+  it('lists no position when the engine refuses the caller', async (): Promise<void> => {
+    const fixture = createFixture(
+      (): Promise<void> =>
+        Promise.reject(new ForbiddenException('not your turn')),
+    );
+
+    await expect(
+      fixture.queries.adhocTargetPositionOptions(
+        TASK_ID,
+        null,
+        null,
+        'member-caller',
+        memberOf(false),
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(fixture.listOptions).not.toHaveBeenCalled();
+  });
+
+  it('answers 400 before any permission check or read when the task id is not a uuid', async (): Promise<void> => {
+    const fixture = createFixture();
+
+    await expect(
+      fixture.queries.adhocTargetPositionOptions(
+        'task-1',
+        null,
+        null,
+        'member-caller',
+        memberOf(false),
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(fixture.assertAllowed).not.toHaveBeenCalled();
+    expect(fixture.listOptions).not.toHaveBeenCalled();
   });
 });

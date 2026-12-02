@@ -352,6 +352,16 @@ export interface AdhocTargetCandidateListRecord {
   readonly truncated: boolean;
 }
 
+/**
+ * One position the add-signer dialog offers in its position lookup. Only
+ * positions somebody holds today are listed.
+ */
+export interface AdhocTargetPositionOptionRecord {
+  readonly code: string;
+  readonly id: string;
+  readonly name: string;
+}
+
 export interface MemberDirectoryPage {
   readonly members: readonly MemberProfileRecord[];
   readonly totalCount: number;
@@ -1811,6 +1821,43 @@ export async function listAdhocTargetCandidates({
   );
 
   return data.adhocTargetCandidates;
+}
+
+interface AdhocTargetPositionOptionsQueryData {
+  readonly adhocTargetPositionOptions: readonly AdhocTargetPositionOptionRecord[];
+}
+
+/**
+ * Searches the positions somebody holds today, for the add-signer dialog's
+ * position lookup on the given task. `searchText` matches the position code or
+ * name; a blank one lists the first positions (highest level first). The
+ * server returns 20 by default (`limit` raises that to at most 50) and refuses
+ * (HTTP 403) callers who may not add signers on `taskId`. Pair the chosen
+ * position's `id` with {@link listAdhocTargetCandidates} to expand it into
+ * people. A listed position can still expand to nobody (its only holder may be
+ * the caller or deactivated).
+ */
+export async function searchAdhocTargetPositionOptions({
+  limit,
+  searchText,
+  taskId,
+}: {
+  readonly limit?: number;
+  readonly searchText: string;
+  readonly taskId: string;
+}): Promise<readonly AdhocTargetPositionOptionRecord[]> {
+  const data = await requestGraphQl<AdhocTargetPositionOptionsQueryData>(
+    `query AdhocTargetPositionOptions($taskId: ID!, $searchText: String, $limit: Int) {
+      adhocTargetPositionOptions(taskId: $taskId, searchText: $searchText, limit: $limit) {
+        code
+        id
+        name
+      }
+    }`,
+    { limit: limit ?? null, searchText, taskId },
+  );
+
+  return data.adhocTargetPositionOptions;
 }
 
 export async function listMemberDirectoryPage({

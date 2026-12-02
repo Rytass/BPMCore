@@ -25,6 +25,7 @@ import {
   recallTaskApproval,
   requestAdhocPreApproval,
   resubmitApprovalInstance,
+  searchAdhocTargetPositionOptions,
   readFormDataCaseTitle,
   retryWorkflowWebhookDelivery,
   listWorkflowWebhookDeliveries,
@@ -942,6 +943,77 @@ describe('@rytass/bpm-core-client/workflow', () => {
         expect(readRequestErrorCode(error)).toBeNull();
       } finally {
         (global as { fetch: typeof fetch }).fetch = originalFetch;
+      }
+    });
+  });
+
+  describe('searchAdhocTargetPositionOptions', () => {
+    const options = [
+      { code: 'MGR', id: 'position-1', name: '經理' },
+      { code: 'CLERK', id: 'position-2', name: '專員' },
+    ];
+
+    it('sends the task and the text and returns the options as is', async (): Promise<void> => {
+      const harness = installFetchMock({
+        adhocTargetPositionOptions: options,
+      });
+      try {
+        const result = await searchAdhocTargetPositionOptions({
+          searchText: '經',
+          taskId: 'task-1',
+        });
+        const request = harness.capture();
+
+        expect(request.query).toContain('query AdhocTargetPositionOptions');
+        expect(request.query).toContain('$taskId: ID!');
+        expect(request.query).toContain(
+          'adhocTargetPositionOptions(taskId: $taskId',
+        );
+        expect(request.variables).toEqual({
+          limit: null,
+          searchText: '經',
+          taskId: 'task-1',
+        });
+        expect(result).toEqual(options);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('sends the limit when it is given', async (): Promise<void> => {
+      const harness = installFetchMock({ adhocTargetPositionOptions: [] });
+      try {
+        await searchAdhocTargetPositionOptions({
+          limit: 50,
+          searchText: '',
+          taskId: 'task-1',
+        });
+
+        expect(harness.capture().variables).toEqual({
+          limit: 50,
+          searchText: '',
+          taskId: 'task-1',
+        });
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('selects the three fields of an option and nothing else', async (): Promise<void> => {
+      const harness = installFetchMock({ adhocTargetPositionOptions: [] });
+      try {
+        await searchAdhocTargetPositionOptions({
+          searchText: '',
+          taskId: 'task-1',
+        });
+        const request = harness.capture();
+        const selection = request.query
+          .slice(request.query.indexOf('adhocTargetPositionOptions(', 20))
+          .replace(/\s+/g, ' ');
+
+        expect(selection).toContain('{ code id name }');
+      } finally {
+        harness.restore();
       }
     });
   });

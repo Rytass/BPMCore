@@ -80,6 +80,7 @@ import {
   DeepPartial,
   EntityManager,
   FindOptionsWhere,
+  ILike,
   In,
   IsNull,
   ObjectLiteral,
@@ -135,6 +136,7 @@ import { MembershipEntity } from '../organization/membership.entity';
 import { OrgUnitEntity } from '../organization/org-unit.entity';
 import { PositionEntity } from '../organization/position.entity';
 import { ManagerResolutionScopeTypeEnum } from '../organization/organization.enums';
+import { escapeLikePattern as escapeOrganizationLikePattern } from '../organization/organization.service';
 import {
   formatDateOnlyInTimeZone,
   resolveBPMOrganizationTimeZone,
@@ -705,6 +707,18 @@ export interface AdhocTargetMemberRecord {
   /** Unit name of the membership that matched, not of the member's primary unit. */
   readonly orgUnitName: string;
   readonly positionName: string | null;
+}
+
+/** The most position options one lookup lists when the caller asks for more. */
+const ADHOC_TARGET_POSITION_OPTION_MAX_LIMIT = 50;
+/** How many position options a lookup lists when the caller gives no limit. */
+const ADHOC_TARGET_POSITION_OPTION_DEFAULT_LIMIT = 20;
+
+/** One position offered by {@link WorkflowEngineService.listAdhocTargetPositionOptions}. */
+export interface AdhocTargetPositionOptionRecord {
+  readonly code: string;
+  readonly id: string;
+  readonly name: string;
 }
 
 /** A deactivated member who still holds open tasks, for the reassignment screen. */
@@ -5761,6 +5775,63 @@ export class WorkflowEngineService {
         ? (positionNameById.get(membership.positionId) ?? null)
         : null,
     }));
+  }
+
+  /**
+   * The positions the add-signer dialog offers for "add everyone who holds
+   * this position": only those somebody holds today, judged by the same
+   * membership rules as {@link listAdhocTargetMembers} (in force today in the
+   * organisation time zone), so a position nobody sits in is not offered just
+   * to answer "no one" once picked. `searchText` matches the code or name,
+   * case-insensitively, with `%`, `_` and `\` taken literally. Ordered like
+   * `OrganizationService.listPositions` (level high to low, then code) and cut
+   * at `limit` (default 20, at most 50). A holder can still turn out to be the
+   * caller or a deactivated member, so a listed position can add nobody. Reads
+   * only: no lock, no transaction, and no permission check (the caller does
+   * {@link assertAdhocTargetLookupAllowed} first).
+   */
+  async listAdhocTargetPositionOptions({
+    limit,
+    searchText,
+  }: {
+    readonly limit?: number | null;
+    readonly searchText?: string | null;
+  } = {}): Promise<readonly AdhocTargetPositionOptionRecord[]> {
+    const manager = this.taskRepository.manager;
+    const trimmedSearchText = searchText?.trim();
+    const pattern = trimmedSearchText
+      ? `%${escapeOrganizationLikePattern(trimmedSearchText)}%`
+      : null;
+    // Positions are few, so every match is read and the holder check runs on
+    // them before the cut: a limit applied first would hide held positions
+    // behind vacant ones.
+    const positions = await manager.getRepository(PositionEntity).find({
+      order: { level: 'DESC', code: 'ASC' },
+      where: pattern ? [{ code: ILike(pattern) }, { name: ILike(pattern) }] : {},
+    });
+
+    if (positions.length === 0) {
+      return [];
+    }
+
+    const heldPositionIds = new Set(
+      (
+        await this.readActiveMemberships(manager, {
+          positionId: In(positions.map((position) => position.id)),
+        })
+      ).flatMap((membership): readonly string[] =>
+        membership.positionId ? [membership.positionId] : [],
+      ),
+    );
+
+    return positions
+      .filter((position) => heldPositionIds.has(position.id))
+      .slice(0, normalizeAdhocTargetPositionOptionLimit(limit))
+      .map((position): AdhocTargetPositionOptionRecord => ({
+        code: position.code,
+        id: position.id,
+        name: position.name,
+      }));
   }
 
   private async readAdhocTargetMemberships(
@@ -14608,6 +14679,19 @@ function readManagerMemberIdFromInitiatorSnapshot(
   }
 
   return initiatorMetadataSnapshot.managerMemberId;
+}
+
+function normalizeAdhocTargetPositionOptionLimit(
+  limit?: number | null,
+): number {
+  if (typeof limit !== 'number' || !Number.isFinite(limit)) {
+    return ADHOC_TARGET_POSITION_OPTION_DEFAULT_LIMIT;
+  }
+
+  return Math.min(
+    ADHOC_TARGET_POSITION_OPTION_MAX_LIMIT,
+    Math.max(1, Math.floor(limit)),
+  );
 }
 
 function isDateRangeActive(

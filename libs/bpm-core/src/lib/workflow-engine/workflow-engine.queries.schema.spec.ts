@@ -39,6 +39,28 @@ describe('WorkflowEngineQueries schema', () => {
     expect(String(field?.type)).toBe('AdhocTargetCandidateList!');
   });
 
+  it('declares adhocTargetPositionOptions with its arguments and answer type', (): void => {
+    const field =
+      schema.getQueryType()?.getFields()['adhocTargetPositionOptions'];
+
+    expect(
+      field?.args.map((arg) => `${arg.name}: ${String(arg.type)}`),
+    ).toEqual(['taskId: ID!', 'searchText: String', 'limit: Int']);
+    expect(String(field?.type)).toBe('[AdhocTargetPositionOption!]!');
+  });
+
+  it('gives a position option exactly id, code and name', (): void => {
+    const option = schema.getType('AdhocTargetPositionOption');
+
+    expect(option).toBeInstanceOf(GraphQLObjectType);
+    // No level and no metadata: the dialog only needs these three.
+    expect(
+      Object.values((option as GraphQLObjectType).getFields()).map(
+        (field) => `${field.name}: ${String(field.type)}`,
+      ),
+    ).toEqual(['id: ID!', 'code: String!', 'name: String!']);
+  });
+
   it('gives the list and each candidate exactly their documented fields', (): void => {
     const list = schema.getType('AdhocTargetCandidateList');
     const candidate = schema.getType('AdhocTargetCandidate');

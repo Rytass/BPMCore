@@ -49,3 +49,19 @@ export class AdhocTargetCandidateListObject {
   })
   limit!: number;
 }
+
+/**
+ * One position the add-signer dialog can offer. Only what the dialog needs to
+ * show and send back: no level, no metadata.
+ */
+@ObjectType('AdhocTargetPositionOption')
+export class AdhocTargetPositionOptionObject {
+  @Field(() => ID)
+  id!: string;
+
+  @Field()
+  code!: string;
+
+  @Field()
+  name!: string;
+}

@@ -47,6 +47,7 @@ import type { BPMWorkflowWebhookEndpoint } from '../workflow-webhook/workflow-we
 import {
   EntityManager,
   FindOperator,
+  ILike,
   In,
   ObjectLiteral,
   Repository,
@@ -30569,6 +30570,7 @@ interface ServiceFixture {
   >;
   readonly orgUnitFindOne: import('typeorm').Repository<OrgUnitEntity>['findOne'];
   readonly positionFindOne: import('typeorm').Repository<PositionEntity>['findOne'];
+  readonly positionFind: import('typeorm').Repository<PositionEntity>['find'];
   readonly delegationService: {
     readonly resolveAssignee: jest.Mock<
       Promise<DelegationResolution>,
@@ -31769,13 +31771,23 @@ function createServiceFixture({
           ) ?? null,
         ),
     ),
+    // Honours what the add-signer position options send: an OR of `ILike`
+    // conditions and `order`. The SQL itself still does not run here.
     find: jest.fn(
       (
-        options?: Readonly<{ where?: Readonly<Record<string, unknown>> }>,
+        options?: Readonly<{
+          order?: Readonly<Record<string, 'ASC' | 'DESC'>>;
+          where?:
+            | Readonly<Record<string, unknown>>
+            | readonly Readonly<Record<string, unknown>>[];
+        }>,
       ): Promise<readonly PositionEntity[]> =>
         Promise.resolve(
-          processPositions.filter((position) =>
-            matchesFindWhere(position, options?.where),
+          sortByFindOrder(
+            processPositions.filter((position) =>
+              matchesAnyFindWhere(position, options?.where),
+            ),
+            options?.order,
           ),
         ),
     ),
@@ -31969,6 +31981,7 @@ function createServiceFixture({
     notificationFind,
     orgUnitFindOne: transactionalOrgUnitRepository.findOne,
     positionFindOne: transactionalPositionRepository.findOne,
+    positionFind: transactionalPositionRepository.find,
     rootInstanceCount,
     rootInstanceFind,
     rootInstanceFindOne,
@@ -32226,6 +32239,65 @@ function matchesFindWhere<TEntity extends ObjectLiteral>(
     }
 
     return row[key] === value;
+  });
+}
+
+/** `matchesFindWhere` that also reads an OR list of conditions and `ILike`. */
+function matchesAnyFindWhere<TEntity extends ObjectLiteral>(
+  row: TEntity,
+  where?:
+    | Readonly<Record<string, unknown>>
+    | readonly Readonly<Record<string, unknown>>[],
+): boolean {
+  if (Array.isArray(where)) {
+    return where.some((condition) => matchesAnyFindWhere(row, condition));
+  }
+
+  return Object.entries(where ?? {}).every(([key, value]) => {
+    if (value instanceof FindOperator && value.type === 'ilike') {
+      return matchesIlikePattern(String(row[key]), String(value.value));
+    }
+
+    return matchesFindWhere(row, { [key]: value });
+  });
+}
+
+/** Postgres `ILIKE` with the default backslash escape, as a case-insensitive match. */
+function matchesIlikePattern(text: string, pattern: string): boolean {
+  const source = [...pattern.matchAll(/\\(.)|(%)|(_)|(.)/gsu)]
+    .map(([, escaped, percent, underscore, plain]): string => {
+      if (percent) {
+        return '.*';
+      }
+
+      if (underscore) {
+        return '.';
+      }
+
+      return (escaped ?? plain ?? '').replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    })
+    .join('');
+
+  return new RegExp(`^${source}$`, 'isu').test(text);
+}
+
+function sortByFindOrder<TEntity extends ObjectLiteral>(
+  rows: readonly TEntity[],
+  order?: Readonly<Record<string, 'ASC' | 'DESC'>>,
+): readonly TEntity[] {
+  const keys = Object.entries(order ?? {});
+
+  return [...rows].sort((first, second) => {
+    for (const [key, direction] of keys) {
+      const left = first[key] as number | string;
+      const right = second[key] as number | string;
+
+      if (left !== right) {
+        return (left < right ? -1 : 1) * (direction === 'DESC' ? -1 : 1);
+      }
+    }
+
+    return 0;
   });
 }
 
@@ -35379,6 +35451,254 @@ describe('instance event recording (ADR 27 P4)', (): void => {
         expect(fixture.orgUnitFindOne).not.toHaveBeenCalled();
         expect(fixture.membershipFind).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe('listAdhocTargetPositionOptions', (): void => {
+    const positionId = (index: number): string =>
+      `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+    const holder = (
+      index: number,
+      value: Partial<MembershipEntity> = {},
+    ): MembershipEntity =>
+      createMembership({
+        id: `membership-holder-${index}-${value.memberId ?? ''}`,
+        memberId: `member-${index}`,
+        orgUnitId: 'org-finance',
+        positionId: positionId(index),
+        ...value,
+      });
+    const createOptionsFixture = (
+      positions: readonly PositionEntity[],
+      memberships: readonly MembershipEntity[],
+    ): ReturnType<typeof createServiceFixture> =>
+      createServiceFixture({
+        currentVersionId: 'template-version-1',
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        processMemberships: memberships,
+        processPositions: positions,
+        processWorkflowSnapshot: createLinearUserTaskWorkflow({
+          allowAddSigner: true,
+        }),
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+    const position = (
+      index: number,
+      value: Partial<PositionEntity> = {},
+    ): PositionEntity =>
+      createPosition({
+        code: `P${String(index).padStart(3, '0')}`,
+        id: positionId(index),
+        level: 1,
+        name: `職位 ${index}`,
+        ...value,
+      });
+    const readCodes = (
+      rows: readonly { readonly code: string }[],
+    ): readonly string[] => rows.map((row) => row.code);
+
+    it('lists only the positions somebody holds today, as id, code and name', async (): Promise<void> => {
+      const fixture = createOptionsFixture(
+        [
+          position(1, { code: 'MGR', name: '經理' }),
+          position(2, { code: 'VACANT', name: '沒人坐' }),
+        ],
+        [holder(1)],
+      );
+
+      await expect(
+        fixture.service.listAdhocTargetPositionOptions({}),
+      ).resolves.toEqual([{ code: 'MGR', id: positionId(1), name: '經理' }]);
+    });
+
+    it('leaves out a position whose only holders have not started or have already left', async (): Promise<void> => {
+      const fixture = createOptionsFixture(
+        [
+          position(1, { code: 'CURRENT' }),
+          position(2, { code: 'FUTURE' }),
+          position(3, { code: 'PAST' }),
+          position(4, { code: 'MIXED' }),
+        ],
+        [
+          holder(1),
+          holder(2, { effectiveFrom: '2999-01-01' }),
+          holder(3, { effectiveFrom: '2020-01-01', effectiveTo: '2020-12-31' }),
+          // One expired and two current holders: still held, and listed once.
+          holder(4, { effectiveFrom: '2020-01-01', effectiveTo: '2020-12-31' }),
+          holder(4, { memberId: 'member-4b' }),
+          holder(4, { memberId: 'member-4c' }),
+        ],
+      );
+
+      await expect(
+        fixture.service
+          .listAdhocTargetPositionOptions({})
+          .then(readCodes),
+      ).resolves.toEqual(['CURRENT', 'MIXED']);
+    });
+
+    it('orders by level high to low, then by code', async (): Promise<void> => {
+      const fixture = createOptionsFixture(
+        [
+          position(1, { code: 'b', level: 1 }),
+          position(2, { code: 'z', level: 5 }),
+          position(3, { code: 'a', level: 5 }),
+          position(4, { code: 'a', level: 1 }),
+        ],
+        [1, 2, 3, 4].map((index) => holder(index)),
+      );
+
+      await expect(
+        fixture.service
+          .listAdhocTargetPositionOptions({})
+          .then((rows) => rows.map((row) => row.id)),
+      ).resolves.toEqual([positionId(3), positionId(2), positionId(4), positionId(1)]);
+    });
+
+    describe('limit', (): void => {
+      const indexes = Array.from({ length: 60 }, (_, index) => index + 1);
+      const createManyFixture = (): ReturnType<typeof createServiceFixture> =>
+        createOptionsFixture(
+          indexes.map((index) => position(index)),
+          indexes.map((index) => holder(index)),
+        );
+
+      it('lists 20 when no limit is given', async (): Promise<void> => {
+        const fixture = createManyFixture();
+
+        await expect(
+          fixture.service.listAdhocTargetPositionOptions({}),
+        ).resolves.toHaveLength(20);
+        await expect(
+          fixture.service.listAdhocTargetPositionOptions({ limit: null }),
+        ).resolves.toHaveLength(20);
+      });
+
+      it('lists at most 50 however many are asked for', async (): Promise<void> => {
+        const fixture = createManyFixture();
+
+        await expect(
+          fixture.service.listAdhocTargetPositionOptions({ limit: 50 }),
+        ).resolves.toHaveLength(50);
+        await expect(
+          fixture.service.listAdhocTargetPositionOptions({ limit: 51 }),
+        ).resolves.toHaveLength(50);
+        await expect(
+          fixture.service.listAdhocTargetPositionOptions({ limit: 100000 }),
+        ).resolves.toHaveLength(50);
+      });
+
+      it('honours a smaller limit and never lists fewer than one', async (): Promise<void> => {
+        const fixture = createManyFixture();
+
+        await expect(
+          fixture.service.listAdhocTargetPositionOptions({ limit: 3 }),
+        ).resolves.toHaveLength(3);
+        await expect(
+          fixture.service.listAdhocTargetPositionOptions({ limit: 0 }),
+        ).resolves.toHaveLength(1);
+        await expect(
+          fixture.service.listAdhocTargetPositionOptions({ limit: -4 }),
+        ).resolves.toHaveLength(1);
+      });
+
+      it('counts the limit over held positions, not over vacant ones that sort first', async (): Promise<void> => {
+        const fixture = createOptionsFixture(
+          [
+            position(1, { code: 'A-VACANT', level: 9 }),
+            position(2, { code: 'B-VACANT', level: 9 }),
+            position(3, { code: 'HELD', level: 1 }),
+          ],
+          [holder(3)],
+        );
+
+        await expect(
+          fixture.service
+            .listAdhocTargetPositionOptions({ limit: 1 })
+            .then(readCodes),
+        ).resolves.toEqual(['HELD']);
+      });
+    });
+
+    describe('searchText', (): void => {
+      const searchFixture = (): ReturnType<typeof createServiceFixture> =>
+        createOptionsFixture(
+          [
+            position(1, { code: 'FIN-MGR', name: '財務經理' }),
+            position(2, { code: 'SALES', name: 'Sales Manager' }),
+            position(3, { code: 'ACH', name: '達成率 100%' }),
+            position(4, { code: 'ACH2', name: '達成率 1000' }),
+            position(5, { code: 'A_B', name: '底線' }),
+            position(6, { code: 'AxB', name: '不是底線' }),
+            position(7, { code: 'BS', name: '反斜線 a\\b' }),
+            position(8, { code: 'BS2', name: '反斜線 axb' }),
+          ],
+          [1, 2, 3, 4, 5, 6, 7, 8].map((index) => holder(index)),
+        );
+      const search = (searchText: string): Promise<readonly string[]> =>
+        searchFixture()
+          .service.listAdhocTargetPositionOptions({ searchText })
+          .then(readCodes);
+
+      it('matches the code or the name, ignoring case', async (): Promise<void> => {
+        await expect(search('fin-')).resolves.toEqual(['FIN-MGR']);
+        await expect(search('sales manager')).resolves.toEqual(['SALES']);
+        await expect(search('財務')).resolves.toEqual(['FIN-MGR']);
+      });
+
+      it('takes a percent sign as itself, not as a wildcard', async (): Promise<void> => {
+        // Unescaped, '100%' would also match "1000".
+        await expect(search('100%')).resolves.toEqual(['ACH']);
+        await expect(search('%')).resolves.toEqual(['ACH']);
+      });
+
+      it('takes an underscore as itself, not as a single-character wildcard', async (): Promise<void> => {
+        // Unescaped, 'A_B' would also match "AxB".
+        await expect(search('A_B')).resolves.toEqual(['A_B']);
+      });
+
+      it('takes a backslash as itself', async (): Promise<void> => {
+        await expect(search('a\\b')).resolves.toEqual(['BS']);
+      });
+
+      it('hands the database an escaped pattern for both columns', async (): Promise<void> => {
+        const fixture = searchFixture();
+
+        await fixture.service.listAdhocTargetPositionOptions({
+          searchText: ' 50%_off\\ ',
+        });
+
+        expect(fixture.positionFind).toHaveBeenCalledWith({
+          order: { code: 'ASC', level: 'DESC' },
+          where: [
+            { code: ILike('%50\\%\\_off\\\\%') },
+            { name: ILike('%50\\%\\_off\\\\%') },
+          ],
+        });
+      });
+
+      it('lists everything held when the search text is empty or blank', async (): Promise<void> => {
+        await expect(search('')).resolves.toHaveLength(8);
+        await expect(search('   ')).resolves.toHaveLength(8);
+      });
+    });
+
+    it('reads without the advisory lock and without opening a transaction', async (): Promise<void> => {
+      const fixture = createOptionsFixture([position(1)], [holder(1)]);
+
+      await fixture.service.listAdhocTargetPositionOptions({});
+
+      expect(fixture.transaction).not.toHaveBeenCalled();
+      expect(fixture.managerQuery).not.toHaveBeenCalled();
+    });
+
+    it('does not read memberships when there is no position to ask about', async (): Promise<void> => {
+      const fixture = createOptionsFixture([], [holder(1)]);
+
+      await expect(
+        fixture.service.listAdhocTargetPositionOptions({}),
+      ).resolves.toEqual([]);
+      expect(fixture.membershipFind).not.toHaveBeenCalled();
     });
   });
 });

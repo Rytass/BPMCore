@@ -331,6 +331,20 @@ describe('readAdhocBulkAddNotice', () => {
     });
   });
 
+  it('names the position, not the org unit, in a position lookup', () => {
+    const positionNotice = (
+      outcome: Parameters<typeof readAdhocBulkAddNotice>[0]['outcome'],
+    ): ReturnType<typeof readAdhocBulkAddNotice> =>
+      readAdhocBulkAddNotice({ lookupKind: 'POSITION', outcome });
+
+    expect(positionNotice({ type: 'EMPTY' }).text).toBe(
+      '這個職位目前沒有可加簽的人',
+    );
+    expect(positionNotice({ limit: 200, type: 'TRUNCATED' }).text).toBe(
+      '符合的人超過 200 位，請改選範圍較小的職位',
+    );
+  });
+
   it('shows a fixed text when the host has no member directory', () => {
     expect(
       notice({

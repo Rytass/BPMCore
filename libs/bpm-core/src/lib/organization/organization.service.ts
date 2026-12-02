@@ -1419,9 +1419,15 @@ function normalizeOrgUnitOptionLimit(limit?: number | null): number {
 
 /**
  * Makes `%`, `_` and `\` in a user's search text match themselves under
- * `ILIKE`, whose default escape character is a backslash.
+ * `ILIKE`, whose default escape character is a backslash. Exported so the
+ * other searches that build an `ILIKE` pattern from user text (the add-signer
+ * position options) share this one rule instead of writing their own.
  */
-function escapeLikePattern(
+export function escapeLikePattern(searchText: string): string;
+export function escapeLikePattern(
+  searchText?: string | null,
+): string | null | undefined;
+export function escapeLikePattern(
   searchText?: string | null,
 ): string | null | undefined {
   return searchText?.replace(/[\\%_]/g, (character) => `\\${character}`);

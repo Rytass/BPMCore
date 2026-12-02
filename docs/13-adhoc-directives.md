@@ -341,6 +341,7 @@ AdminOnly guard** — 授權完全由 §2 的前置驗證（assignee/candidate +
 | ----------------- | --------------------- | ------------------- | ----------------------------------------- |
 | `adhocDirectives` | `instanceId: String!` | `[AdhocDirective]`  | 依 `createdAt ASC`；需通過案件 read-scope |
 | `adhocTargetCandidates` | `taskId: ID!`, `orgUnitId: ID`, `positionId: ID`, `includeDescendants: Boolean` | `AdhocTargetCandidateList!` | 依部門或職位列出可加簽的人；見下方 |
+| `adhocTargetPositionOptions` | `taskId: ID!`, `searchText: String`, `limit: Int` | `[AdhocTargetPositionOption!]!` | 「依職位」的職位選項；權限與 `adhocTargetCandidates` 相同；見下方 |
 
 #### `adhocTargetCandidates`：依部門／職位列出加簽候選人
 
@@ -366,6 +367,12 @@ AdminOnly guard** — 授權完全由 §2 的前置驗證（assignee/candidate +
 - 引擎沒掛 identity 模組時回 503（`member directory is not available`），不回空名單。
 - 多人加簽的規則照舊：多人是 `PARALLEL_ALL`，全部的人都要核准。
 - 只查得到有綁組織的人；宿主沒把人綁進部門或職位，只能用姓名搜尋。
+
+加簽框的「依職位」：職位選項來自 `adhocTargetPositionOptions`（只列今天至少有一位有效
+持有人的職位，`searchText` 比對代碼與名稱，每頁預設 20、最多 50），選好職位後按
+「加入這個職位的人」呼叫 `adhocTargetCandidates({ taskId, positionId })`，其餘行為與依部門
+相同。列出的職位仍可能帶入 0 人（唯一的持有人可能是本人或已停用）；宿主很少把人綁到
+職位時，這個查法找得到的人就少。
 
 ### 9.3 Input 型別
 
