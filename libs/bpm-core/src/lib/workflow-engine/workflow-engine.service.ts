@@ -136,7 +136,6 @@ import { MembershipEntity } from '../organization/membership.entity';
 import { OrgUnitEntity } from '../organization/org-unit.entity';
 import { PositionEntity } from '../organization/position.entity';
 import { ManagerResolutionScopeTypeEnum } from '../organization/organization.enums';
-import { escapeLikePattern as escapeOrganizationLikePattern } from '../organization/like-pattern';
 import {
   formatDateOnlyInTimeZone,
   resolveBPMOrganizationTimeZone,
@@ -5800,7 +5799,7 @@ export class WorkflowEngineService {
     const manager = this.taskRepository.manager;
     const trimmedSearchText = searchText?.trim();
     const pattern = trimmedSearchText
-      ? `%${escapeOrganizationLikePattern(trimmedSearchText)}%`
+      ? `%${escapeLikePattern(trimmedSearchText)}%`
       : null;
     // Positions are few, so every match is read and the holder check runs on
     // them before the cut: a limit applied first would hide held positions
