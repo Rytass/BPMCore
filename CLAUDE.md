@@ -409,10 +409,12 @@ an override if a patched version exists; otherwise lower the gate to
 
 ## Dev Supervisor 控制通道（`pnpm dev:ctl`）
 
-在使用者已自行啟動 `pnpm dev` 的前提下，agent 改完程式碼後**應主動**用
+`pnpm dev` 已在跑時，agent 改完程式碼後**應主動**用
 `pnpm dev:ctl restart <api|client>` 重啟受影響的 service，依 exit code 判斷
-結果；exit `3` 代表 dev server 沒在跑——請使用者執行 `pnpm dev`，agent
-**不得**自行啟動。指令一覽、exit code 契約、失敗 `reason` 判讀（webpack
+結果。exit `3` 代表 dev server 沒在跑：需要在本地驗證時，agent 可自行以背景
+方式啟動 `pnpm dev`，**驗證完一定要關掉**（對 supervisor 送 `SIGTERM`，再以
+`pnpm dev:ctl status` 回 exit `3` 確認已停）。只關自己啟動的那一份，使用者
+自己開的 `pnpm dev` 不動。指令一覽、exit code 契約、失敗 `reason` 判讀（webpack
 橫幅與 Next.js `⨯` 符號等 crash pattern）、`readinessConfidence` 與 client
 lazy-compile 侷限，見 `operating-dev-supervisor` skill。
 
