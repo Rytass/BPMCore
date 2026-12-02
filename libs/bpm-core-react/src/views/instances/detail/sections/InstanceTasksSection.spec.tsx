@@ -330,7 +330,7 @@ describe('InstanceTasksSection approver fill', () => {
       task({ id: 'task-3', status: 'COMPLETED' }),
     ]);
 
-    expect(fillCell('task-1')).toBe('需補填 2 欄');
+    expect(fillCell('task-1')).toBe('需補填 1 欄');
     expect(fillCell('task-2')).toBe('');
     expect(fillCell('task-3')).toBe('');
   });

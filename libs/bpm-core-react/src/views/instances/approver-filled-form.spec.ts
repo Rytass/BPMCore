@@ -11,6 +11,8 @@ import {
   readApplicantFormSchema,
   readApplicantSubmission,
   readFillDisplaySchema,
+  readFillFieldCount,
+  readFillFieldCountLabel,
   readFillLabelMarkers,
   readFillChanges,
   readFillOrgUnitIds,
@@ -1089,5 +1091,76 @@ describe('readFillOrgUnitIds', () => {
   it('skips blank and non-string values', () => {
     expect(readFillOrgUnitIds(schema, { a: '', b: undefined })).toEqual([]);
     expect(readFillOrgUnitIds(schema, {})).toEqual([]);
+  });
+});
+
+describe('readFillFieldCount', () => {
+  const nodeWith = (
+    fieldAccess: UserTaskNode['data']['fieldAccess'],
+  ): UserTaskNode => {
+    const node = buildDefinition([]).nodes[0] as UserTaskNode;
+
+    return { ...node, data: { ...node.data, fieldAccess } };
+  };
+
+  it('counts only required fields, not optional ones or an edit-only table', () => {
+    const count = readFillFieldCount(
+      nodeWith([
+        { display: 'SHOW', fieldKey: 'paymentDate', fill: 'REQUIRED' },
+        { display: 'SHOW', fieldKey: 'postingDate', fill: 'REQUIRED' },
+        { display: 'SHOW', fieldKey: 'station', fill: 'REQUIRED' },
+        { display: 'SHOW', fieldKey: 'changeReason', fill: 'OPTIONAL' },
+        { display: 'SHOW', fieldKey: 'receiptBack', fill: 'OPTIONAL' },
+        {
+          columns: [{ columnKey: 'amount', fill: 'OPTIONAL' }],
+          display: 'SHOW',
+          fieldKey: 'lines',
+          fill: 'NONE',
+        },
+      ]),
+    );
+
+    expect(count).toEqual({ fillable: 6, required: 3 });
+    expect(readFillFieldCountLabel(count)).toEqual({
+      optional: false,
+      text: '需補填 3 欄',
+    });
+  });
+
+  it('counts a table with a required column once', () => {
+    const count = readFillFieldCount(
+      nodeWith([
+        {
+          columns: [
+            { columnKey: 'amount', fill: 'REQUIRED' },
+            { columnKey: 'memo', fill: 'REQUIRED' },
+          ],
+          display: 'SHOW',
+          fieldKey: 'lines',
+          fill: 'NONE',
+        },
+      ]),
+    );
+
+    expect(count).toEqual({ fillable: 1, required: 1 });
+  });
+
+  it('labels an all-optional node as 選填', () => {
+    const count = readFillFieldCount(
+      nodeWith([
+        { display: 'SHOW', fieldKey: 'changeReason', fill: 'OPTIONAL' },
+        { display: 'SHOW', fieldKey: 'receiptBack', fill: 'OPTIONAL' },
+      ]),
+    );
+
+    expect(count).toEqual({ fillable: 2, required: 0 });
+    expect(readFillFieldCountLabel(count)).toEqual({
+      optional: true,
+      text: '選填 2 欄',
+    });
+  });
+
+  it('has no label when nothing fills', () => {
+    expect(readFillFieldCountLabel({ fillable: 0, required: 0 })).toBeNull();
   });
 });

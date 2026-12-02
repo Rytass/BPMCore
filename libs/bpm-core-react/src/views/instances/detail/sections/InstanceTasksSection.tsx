@@ -24,7 +24,6 @@ import {
   Typography,
 } from '@mezzanine-ui/react';
 import type { TableColumn } from '@mezzanine-ui/core/table';
-import { readNodeFillGrantFieldKeys } from '@rytass/bpm-core-shared';
 import {
   AdhocDirectiveRecord,
   AdhocPreApprovalRejectBehavior,
@@ -44,7 +43,12 @@ import type { FormDataIssue } from '@rytass/bpm-core-shared/form';
 import { formatDateTime } from '../../../../lib/format-date-time';
 import { readTaskNodeText } from '../../../../lib/task-node-label';
 import { BPMFormField } from '../../../../components/bpm-form-field';
-import type { FillSummaryItem } from '../../approver-filled-form';
+import {
+  readFillFieldCount,
+  readFillFieldCountLabel,
+  type FillFieldCountLabel,
+  type FillSummaryItem,
+} from '../../approver-filled-form';
 import {
   MemberOption,
   TaskRow,
@@ -371,7 +375,7 @@ export const InstanceTasksSection = forwardRef<
       tasks.map((task) => ({
         ...task,
         assigneeLabel: readTaskAssigneeLabel(task, memberProfilesById),
-        fillFieldCount: readOpenTaskFillFieldCount(
+        fillLabel: readOpenTaskFillLabel(
           task,
           instance?.workflowSnapshot ?? null,
         ),
@@ -412,11 +416,13 @@ export const InstanceTasksSection = forwardRef<
       {
         key: 'fill',
         render: (record: TaskRow): ReactElement | null =>
-          record.fillFieldCount > 0 ? (
+          record.fillLabel !== null ? (
             <Badge
               size="sub"
-              text={`需補填 ${record.fillFieldCount} 欄`}
-              variant="dot-warning"
+              text={record.fillLabel.text}
+              variant={
+                record.fillLabel.optional ? 'dot-inactive' : 'dot-warning'
+              }
             />
           ) : null,
         title: '補填',
@@ -1387,23 +1393,25 @@ function readAdhocDirectiveTargetLabel(
 }
 
 /**
- * How many fields an open, non-ad-hoc task still has its approver fill in:
- * the node's fillable fields while the task waits, 0 otherwise.
+ * The fill label of an open, non-ad-hoc task while it waits (需補填 counts only
+ * required fields), `null` otherwise.
  */
-function readOpenTaskFillFieldCount(
+function readOpenTaskFillLabel(
   task: TaskRecord,
   workflowSnapshot: ApprovalInstanceRecord['workflowSnapshot'] | null,
-): number {
+): FillFieldCountLabel | null {
   if (
     task.isAdhoc ||
     (task.status !== 'PENDING' && task.status !== 'IN_PROGRESS')
   ) {
-    return 0;
+    return null;
   }
 
   const node = workflowSnapshot?.nodes.find(
     (candidate) => candidate.id === task.nodeId,
   );
 
-  return node?.type === 'userTask' ? readNodeFillGrantFieldKeys(node).size : 0;
+  return node?.type === 'userTask'
+    ? readFillFieldCountLabel(readFillFieldCount(node))
+    : null;
 }

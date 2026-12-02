@@ -53,6 +53,11 @@ const COMMENT_TEXTAREA_STYLE: CSSProperties = {
   width: '100%',
 };
 
+/** Fill fields the notice counts: the required ones, when the host says so. */
+function readFillNoticeCount(fill: InstanceFormSectionFill): number {
+  return fill.requiredFieldCount ?? fill.fieldCount;
+}
+
 function applyFullWidthTextareaHost(element: HTMLDivElement | null): void {
   if (!element) {
     return;
@@ -65,8 +70,14 @@ function applyFullWidthTextareaHost(element: HTMLDivElement | null): void {
 export interface InstanceFormSectionFill {
   /** Field errors from the page's check or the server's, keyed by path. */
   readonly errors: Readonly<Record<string, string>>;
-  /** How many fields this node lets the viewer fill in. */
+  /** How many fields this node lets the viewer fill in, optional ones included. */
   readonly fieldCount: number;
+  /**
+   * How many of those fields the viewer must fill before approving. When
+   * given, the banner counts these (or says every field is optional at 0);
+   * when omitted it counts `fieldCount` as before.
+   */
+  readonly requiredFieldCount?: number;
   /** Called with the whole form value whenever a fill field changes. */
   readonly onChange: (values: WorkflowFormData) => void;
   /** The form as this approver sees it (fill fields required per node). */
@@ -230,10 +241,16 @@ export function InstanceFormSection({
         </div>
       ) : null}
       {filling && fill.fieldCount > 0 ? (
-        <InlineMessage
-          content={`本關需要你補填 ${fill.fieldCount} 個欄位，按「同意」時會一起送出並納入簽章。`}
-          severity="info"
-        />
+        readFillNoticeCount(fill) > 0 ? (
+          <InlineMessage
+            content={`本關需要你補填 ${readFillNoticeCount(fill)} 個欄位，按「同意」時會一起送出並納入簽章。`}
+            severity="info"
+          />
+        ) : (
+          <Typography color="text-neutral" variant="caption">
+            {`本關有 ${fill.fieldCount} 個選填欄位，可視需要填寫，按「同意」時會一併送出。`}
+          </Typography>
+        )
       ) : null}
       {displayedSchema && instance?.formDefinitionSnapshot.uiSchema ? (
         <>
