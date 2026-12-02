@@ -14,18 +14,24 @@ import type {
 import { readLatestTaskDecisionsByTaskId } from '../../../../lib/task-decision';
 import {
   canMemberActOnTask,
+  isAdhocMemberDirectoryUnavailable,
   isActivityError,
   isUserMeaningfulActivity,
   readActivityDetailParts,
   readActivityEventLabel,
   readActingTask,
   readActivityStepRecords,
+  mergeAdhocMemberOptions,
+  readAdhocBulkAddNotice,
+  readAdhocCandidateMemberOption,
+  readAdhocLookupResultOutcome,
   readAdhocTargetDraft,
   readMemberDisplayText,
   readNodeRuntimeState,
   readReturnTargetOptions,
   readTaskAssigneeLabel,
   readSequentialActivityPayloadMemberIds,
+  type MemberOption,
 } from './shared';
 
 function createDecisionActivityLog(): ActivityLogRecord {
@@ -204,6 +210,200 @@ describe('readAdhocTargetDraft', () => {
       target: { kind: 'WEBHOOK', webhookUrl: 'https://example.com/hook' },
       valid: true,
     });
+  });
+});
+
+describe('readAdhocCandidateMemberOption', () => {
+  it('shows name, org unit and position', () => {
+    expect(
+      readAdhocCandidateMemberOption({
+        memberId: 'member-a',
+        name: '王小明 (0042)',
+        orgUnitName: '業務部',
+        positionName: '經理',
+      }),
+    ).toEqual({
+      email: null,
+      id: 'member-a',
+      name: '王小明 (0042)（業務部・經理）',
+    });
+  });
+
+  it.each([null, '', '  '])(
+    'leaves the position out when it is %j',
+    (positionName) => {
+      expect(
+        readAdhocCandidateMemberOption({
+          memberId: 'member-a',
+          name: '王小明',
+          orgUnitName: '業務部',
+          positionName,
+        }).name,
+      ).toBe('王小明（業務部）');
+    },
+  );
+});
+
+describe('mergeAdhocMemberOptions', () => {
+  const option = (id: string, name = id): MemberOption => ({
+    email: null,
+    id,
+    name,
+  });
+
+  it('appends new people and counts them', () => {
+    expect(
+      mergeAdhocMemberOptions([option('a')], [option('b'), option('c')]),
+    ).toEqual({
+      addedCount: 2,
+      existingCount: 0,
+      members: [option('a'), option('b'), option('c')],
+    });
+  });
+
+  it('keeps the entry someone already has and counts them as existing', () => {
+    const merged = mergeAdhocMemberOptions(
+      [option('a', '手動搜尋的 A')],
+      [option('a', '帶入的 A'), option('b')],
+    );
+
+    expect(merged.members).toEqual([option('a', '手動搜尋的 A'), option('b')]);
+    expect(merged.addedCount).toBe(1);
+    expect(merged.existingCount).toBe(1);
+  });
+
+  it('adds a person who appears twice in the incoming list once', () => {
+    const merged = mergeAdhocMemberOptions([], [option('a'), option('a')]);
+
+    expect(merged.members).toEqual([option('a')]);
+    expect(merged.addedCount).toBe(1);
+    expect(merged.existingCount).toBe(0);
+  });
+
+  it('adds nobody when everyone is on the list already', () => {
+    expect(
+      mergeAdhocMemberOptions([option('a'), option('b')], [option('b')]),
+    ).toEqual({
+      addedCount: 0,
+      existingCount: 1,
+      members: [option('a'), option('b')],
+    });
+  });
+
+  it('does not change the lists it is given', () => {
+    const previous = [option('a')];
+
+    mergeAdhocMemberOptions(previous, [option('b')]);
+
+    expect(previous).toEqual([option('a')]);
+  });
+});
+
+describe('readAdhocBulkAddNotice', () => {
+  const notice = (
+    outcome: Parameters<typeof readAdhocBulkAddNotice>[0]['outcome'],
+  ): ReturnType<typeof readAdhocBulkAddNotice> =>
+    readAdhocBulkAddNotice({ lookupKind: 'ORG_UNIT', outcome });
+
+  it('says how many people were added', () => {
+    expect(notice({ addedCount: 5, existingCount: 0, type: 'ADDED' })).toEqual(
+      { severity: 'info', text: '已加入 5 人' },
+    );
+  });
+
+  it('adds how many were on the list already', () => {
+    expect(notice({ addedCount: 3, existingCount: 2, type: 'ADDED' })).toEqual(
+      { severity: 'info', text: '已加入 3 人（2 人原本就在名單中）' },
+    );
+  });
+
+  it('says nobody was found', () => {
+    expect(notice({ type: 'EMPTY' })).toEqual({
+      severity: 'warning',
+      text: '這個部門目前沒有可加簽的人',
+    });
+  });
+
+  it('asks for a smaller org unit when the lookup was too big', () => {
+    expect(notice({ limit: 200, type: 'TRUNCATED' })).toEqual({
+      severity: 'warning',
+      text: '符合的人超過 200 位，請改選範圍較小的部門',
+    });
+  });
+
+  it('shows a fixed text when the host has no member directory', () => {
+    expect(
+      notice({
+        error: new Error('member directory is not available'),
+        type: 'FAILED',
+      }),
+    ).toEqual({ severity: 'error', text: '無法取得人員資料' });
+  });
+
+  it('still recognises the 503 text when other errors are joined to it', () => {
+    expect(
+      notice({
+        error: new Error('Boom; member directory is not available'),
+        type: 'FAILED',
+      }).text,
+    ).toBe('無法取得人員資料');
+  });
+
+  it('shows the server message for any other failure', () => {
+    expect(
+      notice({ error: new Error('Task task-1 is not pending'), type: 'FAILED' }),
+    ).toEqual({ severity: 'error', text: 'Task task-1 is not pending' });
+  });
+});
+
+describe('isAdhocMemberDirectoryUnavailable', () => {
+  it('only matches an Error that carries the 503 message', () => {
+    expect(
+      isAdhocMemberDirectoryUnavailable(
+        new Error('member directory is not available'),
+      ),
+    ).toBe(true);
+    expect(isAdhocMemberDirectoryUnavailable(new Error('other'))).toBe(false);
+    expect(
+      isAdhocMemberDirectoryUnavailable('member directory is not available'),
+    ).toBe(false);
+  });
+});
+
+describe('readAdhocLookupResultOutcome', () => {
+  const merge = { addedCount: 2, existingCount: 1, members: [] };
+
+  it('is TRUNCATED, with the limit, when the server found too many', () => {
+    expect(
+      readAdhocLookupResultOutcome(
+        { limit: 200, members: [], truncated: true },
+        merge,
+      ),
+    ).toEqual({ limit: 200, type: 'TRUNCATED' });
+  });
+
+  it('is EMPTY when the server found nobody', () => {
+    expect(
+      readAdhocLookupResultOutcome(
+        { limit: 200, members: [], truncated: false },
+        merge,
+      ),
+    ).toEqual({ type: 'EMPTY' });
+  });
+
+  it('carries the merge counts when people were found', () => {
+    expect(
+      readAdhocLookupResultOutcome(
+        {
+          limit: 200,
+          members: [
+            { memberId: 'a', name: 'A', orgUnitName: '部', positionName: null },
+          ],
+          truncated: false,
+        },
+        merge,
+      ),
+    ).toEqual({ addedCount: 2, existingCount: 1, type: 'ADDED' });
   });
 });
 

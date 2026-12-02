@@ -3,13 +3,14 @@ import {
   FormFieldDefinition,
 } from '@rytass/bpm-core-shared/form';
 import { SIGNER_RECALL_ERROR_CODES } from '@rytass/bpm-core-shared/status';
-import { readRequestErrorCode } from '../graphql-client';
+import { BPMGraphQLRequestError, readRequestErrorCode } from '../graphql-client';
 import {
   adminCancelApprovalInstance,
   decideTask,
   listApprovalHistoryTasks,
   listApprovalHistoryTasksPage,
   listApprovalInstances,
+  listAdhocTargetCandidates,
   listApprovalInstancesPage,
   listFilterableFieldIssues,
   listInboxTasks,
@@ -838,6 +839,109 @@ describe('@rytass/bpm-core-client/workflow', () => {
         expect(first?.nodeLabel).toBe('部門主管簽核');
       } finally {
         harness.restore();
+      }
+    });
+  });
+
+  describe('listAdhocTargetCandidates', () => {
+    const list = {
+      adhocTargetCandidates: {
+        limit: 200,
+        members: [
+          {
+            memberId: 'member-002',
+            name: '王小明 (0042)',
+            orgUnitName: '業務部',
+            positionName: null,
+          },
+        ],
+        truncated: false,
+      },
+    };
+
+    it('sends the org unit lookup and returns the list as is', async (): Promise<void> => {
+      const harness = installFetchMock(list);
+      try {
+        const result = await listAdhocTargetCandidates({
+          includeDescendants: true,
+          orgUnitId: 'org-1',
+          taskId: 'task-1',
+        });
+        const request = harness.capture();
+
+        expect(request.query).toContain('query AdhocTargetCandidates');
+        expect(request.query).toContain('adhocTargetCandidates(taskId: $taskId');
+        expect(request.query).toContain('truncated');
+        expect(request.variables).toEqual({
+          includeDescendants: true,
+          orgUnitId: 'org-1',
+          positionId: null,
+          taskId: 'task-1',
+        });
+        expect(result).toEqual(list.adhocTargetCandidates);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('sends null for the arguments it was not given', async (): Promise<void> => {
+      const harness = installFetchMock(list);
+      try {
+        await listAdhocTargetCandidates({
+          positionId: 'position-1',
+          taskId: 'task-1',
+        });
+
+        expect(harness.capture().variables).toEqual({
+          includeDescendants: null,
+          orgUnitId: null,
+          positionId: 'position-1',
+          taskId: 'task-1',
+        });
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('surfaces the host refusal as a message with no code (the transport carries no HTTP status)', async (): Promise<void> => {
+      const originalFetch = global.fetch;
+      (global as { fetch: typeof fetch }).fetch = jest.fn(
+        async (): Promise<Response> =>
+          new Response(
+            JSON.stringify({
+              data: null,
+              errors: [
+                {
+                  extensions: {
+                    originalError: {
+                      error: 'Service Unavailable',
+                      message: 'member directory is not available',
+                      statusCode: 503,
+                    },
+                  },
+                  message: 'member directory is not available',
+                },
+              ],
+            }),
+            {
+              headers: { 'Content-Type': 'application/json' },
+              status: 200,
+            },
+          ),
+      ) as unknown as typeof fetch;
+      try {
+        const error: unknown = await listAdhocTargetCandidates({
+          orgUnitId: 'org-1',
+          taskId: 'task-1',
+        }).catch((caught: unknown): unknown => caught);
+
+        expect(error).toBeInstanceOf(BPMGraphQLRequestError);
+        expect((error as Error).message).toBe(
+          'member directory is not available',
+        );
+        expect(readRequestErrorCode(error)).toBeNull();
+      } finally {
+        (global as { fetch: typeof fetch }).fetch = originalFetch;
       }
     });
   });

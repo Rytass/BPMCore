@@ -6,6 +6,8 @@
 import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import {
   ActivityLogRecord,
+  AdhocTargetCandidateListRecord,
+  AdhocTargetCandidateRecord,
   ApprovalInstanceRecord,
   AttachmentRecord,
   MemberProfileRecord,
@@ -24,6 +26,7 @@ import {
   groupTaskDecisionsByTaskId,
   readDecisionTime,
 } from '../../../../lib/task-decision';
+import { readErrorMessage } from '../../instance-error-message';
 import { readSubmittedOnBehalfLabel } from '../submitted-by';
 import type { FillFieldCountLabel } from '../../approver-filled-form';
 
@@ -472,6 +475,167 @@ export function readAdhocTargetDraft({
   return memberIds.length > 0
     ? { target: { kind: 'MEMBER', memberIds }, valid: true }
     : { error: '請選擇對象成員', valid: false };
+}
+
+/**
+ * How the add-signer dialog finds the people to add. `NAME` is the original
+ * name-or-email search. A lookup that expands a group into members (org unit
+ * today, position next) is any other value: add the id here, a label to
+ * {@link ADHOC_TARGET_LOOKUP_LABELS}, and the compiler points at the rest.
+ */
+export type AdhocLookupMode = 'NAME' | 'ORG_UNIT';
+
+export type AdhocTargetLookupKind = Exclude<AdhocLookupMode, 'NAME'>;
+
+/** What the lookup is called in the notices (「這個部門」 / 「範圍較小的部門」). */
+export const ADHOC_TARGET_LOOKUP_LABELS: Readonly<
+  Record<AdhocTargetLookupKind, string>
+> = {
+  ORG_UNIT: '部門',
+};
+
+/** The server's message when the host has no member directory (HTTP 503). */
+export const ADHOC_MEMBER_DIRECTORY_UNAVAILABLE_MESSAGE =
+  'member directory is not available';
+
+export const ADHOC_MEMBER_DIRECTORY_UNAVAILABLE_TEXT = '無法取得人員資料';
+
+export const ADHOC_MULTIPLE_SIGNERS_HINT = '多人加簽時，所有人都要核准。';
+
+/**
+ * The lookup failed because the host has no member directory. The GraphQL
+ * transport hands over only the message (no HTTP status, and the error code
+ * is not set for a Nest `HttpException`), so the message is what tells this
+ * apart from any other failure.
+ */
+export function isAdhocMemberDirectoryUnavailable(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message.includes(ADHOC_MEMBER_DIRECTORY_UNAVAILABLE_MESSAGE)
+  );
+}
+
+/** One member from a lookup, shown as `姓名（部門・職位）` or `姓名（部門）`. */
+export function readAdhocCandidateMemberOption(
+  candidate: AdhocTargetCandidateRecord,
+): MemberOption {
+  const positionName = candidate.positionName?.trim();
+
+  return {
+    email: null,
+    id: candidate.memberId,
+    name: positionName
+      ? `${candidate.name}（${candidate.orgUnitName}・${positionName}）`
+      : `${candidate.name}（${candidate.orgUnitName}）`,
+  };
+}
+
+export type AdhocMemberMerge = Readonly<{
+  /** People who were not on the list before. */
+  addedCount: number;
+  /** People who were on the list already (kept as they were). */
+  existingCount: number;
+  members: readonly MemberOption[];
+}>;
+
+/**
+ * `incoming` appended to `previous`, de-duplicated by id. Someone already on
+ * the list keeps the entry they had, so a name searched by hand is not
+ * replaced by the lookup's label.
+ */
+export function mergeAdhocMemberOptions(
+  previous: readonly MemberOption[],
+  incoming: readonly MemberOption[],
+): AdhocMemberMerge {
+  const previousIds = new Set(previous.map((member) => member.id));
+  const added = incoming.reduce<readonly MemberOption[]>(
+    (accumulated, member) =>
+      previousIds.has(member.id) ||
+      accumulated.some((candidate) => candidate.id === member.id)
+        ? accumulated
+        : [...accumulated, member],
+    [],
+  );
+  const existingCount = new Set(
+    incoming
+      .filter((member) => previousIds.has(member.id))
+      .map((member) => member.id),
+  ).size;
+
+  return {
+    addedCount: added.length,
+    existingCount,
+    members: [...previous, ...added],
+  };
+}
+
+export type AdhocBulkAddOutcome =
+  | Readonly<{ addedCount: number; existingCount: number; type: 'ADDED' }>
+  | Readonly<{ error: unknown; type: 'FAILED' }>
+  | Readonly<{ limit: number; type: 'TRUNCATED' }>
+  | Readonly<{ type: 'EMPTY' }>;
+
+/** What the dialog's result line says; `severity` picks its Mezzanine style. */
+export type AdhocBulkAddNotice = Readonly<{
+  severity: 'error' | 'info' | 'warning';
+  text: string;
+}>;
+
+/**
+ * The line the add-signer dialog shows after a lookup. Every outcome is shown
+ * in the dialog, because the page-level error line is hidden behind it.
+ */
+export function readAdhocBulkAddNotice({
+  lookupKind,
+  outcome,
+}: {
+  readonly lookupKind: AdhocTargetLookupKind;
+  readonly outcome: AdhocBulkAddOutcome;
+}): AdhocBulkAddNotice {
+  const label = ADHOC_TARGET_LOOKUP_LABELS[lookupKind];
+
+  switch (outcome.type) {
+    case 'ADDED':
+      return {
+        severity: 'info',
+        text:
+          outcome.existingCount > 0
+            ? `已加入 ${outcome.addedCount} 人（${outcome.existingCount} 人原本就在名單中）`
+            : `已加入 ${outcome.addedCount} 人`,
+      };
+    case 'EMPTY':
+      return { severity: 'warning', text: `這個${label}目前沒有可加簽的人` };
+    case 'TRUNCATED':
+      return {
+        severity: 'warning',
+        text: `符合的人超過 ${outcome.limit} 位，請改選範圍較小的${label}`,
+      };
+    case 'FAILED':
+      return {
+        severity: 'error',
+        text: isAdhocMemberDirectoryUnavailable(outcome.error)
+          ? ADHOC_MEMBER_DIRECTORY_UNAVAILABLE_TEXT
+          : readErrorMessage(outcome.error),
+      };
+  }
+}
+
+/** The outcome of a lookup that came back, before it is merged into the list. */
+export function readAdhocLookupResultOutcome(
+  result: AdhocTargetCandidateListRecord,
+  merge: AdhocMemberMerge,
+): AdhocBulkAddOutcome {
+  if (result.truncated) {
+    return { limit: result.limit, type: 'TRUNCATED' };
+  }
+
+  return result.members.length === 0
+    ? { type: 'EMPTY' }
+    : {
+        addedCount: merge.addedCount,
+        existingCount: merge.existingCount,
+        type: 'ADDED',
+      };
 }
 
 export function isPresentMemberOption(

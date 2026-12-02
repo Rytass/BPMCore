@@ -8,14 +8,17 @@ import {
   useEffect,
   useImperativeHandle,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
   AutoComplete,
   Badge,
   Button,
+  Checkbox,
   Description,
   DescriptionContent,
+  InlineMessage,
   Input,
   Modal,
   Select,
@@ -34,11 +37,13 @@ import {
   configureAdhocCompletionNotification,
   configureAdhocStageNotification,
   decideTask,
+  listAdhocTargetCandidates,
   requestAdhocCountersign,
   requestAdhocPreApproval,
   searchMembers,
 } from '@rytass/bpm-core-client/workflow';
 import { readFormDataIssues, readRequestErrorCode } from '@rytass/bpm-core-client';
+import { searchOrgUnitOptions } from '@rytass/bpm-core-client/organization';
 import type { FormDataIssue } from '@rytass/bpm-core-shared/form';
 import { formatDateTime } from '../../../../lib/format-date-time';
 import { readTaskNodeText } from '../../../../lib/task-node-label';
@@ -50,9 +55,17 @@ import {
   type FillSummaryItem,
 } from '../../approver-filled-form';
 import {
+  ADHOC_MULTIPLE_SIGNERS_HINT,
+  ADHOC_TARGET_LOOKUP_LABELS,
+  AdhocBulkAddNotice,
+  AdhocLookupMode,
   MemberOption,
   TaskRow,
+  mergeAdhocMemberOptions,
   readActingTask,
+  readAdhocBulkAddNotice,
+  readAdhocCandidateMemberOption,
+  readAdhocLookupResultOutcome,
   readErrorMessage,
   readMemberDisplayText,
   readMemberOption,
@@ -215,6 +228,26 @@ const ADHOC_NOTIFY_TARGET_OPTIONS: readonly {
   { id: 'WEBHOOK', name: 'Webhook' },
 ];
 
+const ADHOC_LOOKUP_MODE_OPTIONS: readonly {
+  readonly id: AdhocLookupMode;
+  readonly name: string;
+}[] = [
+  { id: 'NAME', name: '姓名或信箱' },
+  { id: 'ORG_UNIT', name: '依部門' },
+];
+
+const ADHOC_LOOKUP_MENU_MAX_HEIGHT = 320;
+
+const ADHOC_LOOKUP_ACTIONS_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: 12,
+};
+
+/** One org unit in the add-signer dialog's picker (`id` + `name` for AutoComplete). */
+type AdhocOrgUnitOption = Readonly<{ id: string; name: string }>;
+
 type AdhocDirectiveRow = Readonly<
   Record<string, unknown> &
     AdhocDirectiveRecord & {
@@ -298,6 +331,34 @@ export const InstanceTasksSection = forwardRef<
     'MEMBER',
   );
   const [adhocWebhookUrl, setAdhocWebhookUrl] = useState('');
+  // Lookup mode of the add-signer dialog: how people are found, and the state
+  // of the lookup that adds a whole group at once.
+  const [adhocLookupMode, setAdhocLookupMode] =
+    useState<AdhocLookupMode>('NAME');
+  const [adhocLookupLoading, setAdhocLookupLoading] = useState(false);
+  const [adhocLookupNotice, setAdhocLookupNotice] =
+    useState<AdhocBulkAddNotice | null>(null);
+  const [adhocOrgUnit, setAdhocOrgUnit] = useState<AdhocOrgUnitOption | null>(
+    null,
+  );
+  const [adhocOrgUnitOptions, setAdhocOrgUnitOptions] = useState<
+    readonly AdhocOrgUnitOption[]
+  >([]);
+  const [adhocOrgUnitLoading, setAdhocOrgUnitLoading] = useState(false);
+  const [adhocIncludeDescendants, setAdhocIncludeDescendants] = useState(false);
+  // Counts requests: a result is used only while its number is still the
+  // latest, and closing the dialog, switching lookup mode or a newer request
+  // all move it on.
+  const adhocLookupRequestRef = useRef(0);
+  const adhocOrgUnitSearchRef = useRef(0);
+  // The signer list as last rendered, read when a lookup comes back to count
+  // who was added; the list itself is merged with the updater form so it
+  // never starts from a stale copy.
+  const adhocMembersRef = useRef<readonly MemberOption[]>([]);
+
+  useEffect((): void => {
+    adhocMembersRef.current = adhocMembers;
+  }, [adhocMembers]);
 
   const trimmedRejectReason = rejectReason.trim();
   const trimmedApproveComment = approveComment.trim();
@@ -772,8 +833,21 @@ export const InstanceTasksSection = forwardRef<
     });
   }
 
+  function resetAdhocLookupState(): void {
+    adhocLookupRequestRef.current += 1;
+    adhocOrgUnitSearchRef.current += 1;
+    setAdhocIncludeDescendants(false);
+    setAdhocLookupLoading(false);
+    setAdhocLookupNotice(null);
+    setAdhocOrgUnit(null);
+    setAdhocOrgUnitLoading(false);
+    setAdhocOrgUnitOptions([]);
+  }
+
   function resetAdhocModalState(): void {
+    resetAdhocLookupState();
     setAdhocComment('');
+    setAdhocLookupMode('NAME');
     setAdhocMembers([]);
     setAdhocOnReject('REJECT_INSTANCE');
     setAdhocTargetKind('MEMBER');
@@ -810,8 +884,113 @@ export const InstanceTasksSection = forwardRef<
     }
   }
 
+  function handleAdhocLookupModeChange(nextMode: AdhocLookupMode): void {
+    if (nextMode === adhocLookupMode) {
+      return;
+    }
+
+    // Only the lookup is cleared: people already added stay on the list.
+    resetAdhocLookupState();
+    setAdhocLookupMode(nextMode);
+  }
+
+  async function handleSearchAdhocOrgUnits(searchText: string): Promise<void> {
+    const requestId = adhocOrgUnitSearchRef.current + 1;
+
+    adhocOrgUnitSearchRef.current = requestId;
+    setAdhocOrgUnitLoading(true);
+
+    try {
+      const records = await searchOrgUnitOptions(searchText);
+
+      if (adhocOrgUnitSearchRef.current === requestId) {
+        setAdhocOrgUnitOptions(
+          records.map(
+            (record): AdhocOrgUnitOption => ({
+              id: record.id,
+              name: record.name,
+            }),
+          ),
+        );
+      }
+    } catch (requestError: unknown) {
+      if (adhocOrgUnitSearchRef.current === requestId) {
+        setAdhocLookupNotice({
+          severity: 'error',
+          text: readErrorMessage(requestError),
+        });
+      }
+    } finally {
+      if (adhocOrgUnitSearchRef.current === requestId) {
+        setAdhocOrgUnitLoading(false);
+      }
+    }
+  }
+
+  async function handleAddAdhocMembersByOrgUnit(): Promise<void> {
+    if (!currentTask || !adhocOrgUnit || adhocLookupLoading) {
+      return;
+    }
+
+    const requestId = adhocLookupRequestRef.current + 1;
+    const lookupKind = 'ORG_UNIT';
+
+    adhocLookupRequestRef.current = requestId;
+    setAdhocLookupLoading(true);
+    setAdhocLookupNotice(null);
+
+    try {
+      const result = await listAdhocTargetCandidates({
+        includeDescendants: adhocIncludeDescendants,
+        orgUnitId: adhocOrgUnit.id,
+        taskId: currentTask.id,
+      });
+
+      if (adhocLookupRequestRef.current !== requestId) {
+        return;
+      }
+
+      const incoming = result.truncated
+        ? []
+        : result.members.map(readAdhocCandidateMemberOption);
+
+      // The list may have changed while the lookup ran (someone removed with
+      // the ✕), so it is merged into the latest one, never into the copy
+      // taken when the button was pressed.
+      if (incoming.length > 0) {
+        setAdhocMembers(
+          (previous): readonly MemberOption[] =>
+            mergeAdhocMemberOptions(previous, incoming).members,
+        );
+      }
+
+      setAdhocLookupNotice(
+        readAdhocBulkAddNotice({
+          lookupKind,
+          outcome: readAdhocLookupResultOutcome(
+            result,
+            mergeAdhocMemberOptions(adhocMembersRef.current, incoming),
+          ),
+        }),
+      );
+    } catch (requestError: unknown) {
+      if (adhocLookupRequestRef.current === requestId) {
+        setAdhocLookupNotice(
+          readAdhocBulkAddNotice({
+            lookupKind,
+            outcome: { error: requestError, type: 'FAILED' },
+          }),
+        );
+      }
+    } finally {
+      if (adhocLookupRequestRef.current === requestId) {
+        setAdhocLookupLoading(false);
+      }
+    }
+  }
+
   async function handleAdhocConfirm(): Promise<void> {
-    if (!currentTask) {
+    if (!currentTask || adhocLookupLoading) {
       return;
     }
 
@@ -919,7 +1098,13 @@ export const InstanceTasksSection = forwardRef<
   const adhocConfirmDisabled =
     isAdhocNotifyMode && adhocTargetKind === 'WEBHOOK'
       ? !adhocWebhookUrl.trim()
-      : adhocMembers.length === 0;
+      : adhocMembers.length === 0 || adhocLookupLoading;
+  const showAdhocLookupModes = !isAdhocNotifyMode;
+  const showAdhocOrgUnitLookup =
+    showAdhocLookupModes && adhocLookupMode === 'ORG_UNIT';
+  const selectedAdhocLookupModeOption =
+    ADHOC_LOOKUP_MODE_OPTIONS.find((option) => option.id === adhocLookupMode) ??
+    ADHOC_LOOKUP_MODE_OPTIONS[0];
   const selectedAdhocOnRejectOption =
     ADHOC_ON_REJECT_OPTIONS.find((option) => option.id === adhocOnReject) ??
     ADHOC_ON_REJECT_OPTIONS[0];
@@ -1264,6 +1449,80 @@ export const InstanceTasksSection = forwardRef<
               />
             </BPMFormField>
           ) : null}
+          {showAdhocLookupModes ? (
+            <BPMFormField label="查詢方式" name="adhocLookupMode">
+              <Select
+                clearable={false}
+                fullWidth
+                onChange={(option): void =>
+                  handleAdhocLookupModeChange(
+                    option?.id === 'ORG_UNIT' ? 'ORG_UNIT' : 'NAME',
+                  )
+                }
+                options={[...ADHOC_LOOKUP_MODE_OPTIONS]}
+                value={selectedAdhocLookupModeOption}
+              />
+            </BPMFormField>
+          ) : null}
+          {showAdhocOrgUnitLookup ? (
+            <>
+              <BPMFormField label="部門" name="adhocOrgUnitId" required>
+                <AutoComplete
+                  asyncData
+                  disabledOptionsFilter
+                  emptyText="沒有符合的部門"
+                  inputProps={{
+                    autoCapitalize: 'none',
+                    autoCorrect: 'off',
+                    name: 'adhoc-org-unit-search',
+                    spellCheck: false,
+                  }}
+                  loading={adhocOrgUnitLoading}
+                  loadingText="搜尋部門中..."
+                  menuMaxHeight={ADHOC_LOOKUP_MENU_MAX_HEIGHT}
+                  mode="single"
+                  onChange={(option): void =>
+                    setAdhocOrgUnit(readAdhocOrgUnitOptionFromValue(option))
+                  }
+                  onSearch={handleSearchAdhocOrgUnits}
+                  onVisibilityChange={(open): void => {
+                    if (open) {
+                      void handleSearchAdhocOrgUnits('');
+                    }
+                  }}
+                  options={[...adhocOrgUnitOptions]}
+                  placeholder="搜尋部門名稱"
+                  searchDebounceTime={300}
+                  value={adhocOrgUnit}
+                />
+              </BPMFormField>
+              <div style={ADHOC_LOOKUP_ACTIONS_STYLE}>
+                <Checkbox
+                  checked={adhocIncludeDescendants}
+                  label="含下層部門"
+                  onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                    setAdhocIncludeDescendants(event.target.checked)
+                  }
+                />
+                <Button
+                  disabled={!adhocOrgUnit || adhocLookupLoading}
+                  loading={adhocLookupLoading}
+                  onClick={(): void =>
+                    void handleAddAdhocMembersByOrgUnit()
+                  }
+                  variant="base-secondary"
+                >
+                  {`加入這個${ADHOC_TARGET_LOOKUP_LABELS.ORG_UNIT}的人`}
+                </Button>
+              </div>
+              {adhocLookupNotice ? (
+                <InlineMessage
+                  content={adhocLookupNotice.text}
+                  severity={adhocLookupNotice.severity}
+                />
+              ) : null}
+            </>
+          ) : null}
           {isAdhocNotifyMode && adhocTargetKind === 'WEBHOOK' ? (
             <BPMFormField label="Webhook URL" name="adhocWebhookUrl" required>
               <Input
@@ -1277,6 +1536,11 @@ export const InstanceTasksSection = forwardRef<
             </BPMFormField>
           ) : (
             <BPMFormField
+              hintText={
+                showAdhocLookupModes && adhocMembers.length >= 2
+                  ? ADHOC_MULTIPLE_SIGNERS_HINT
+                  : undefined
+              }
               label={isAdhocNotifyMode ? '通知對象' : '簽核對象'}
               name="adhocMemberId"
               required
@@ -1353,6 +1617,18 @@ export const InstanceTasksSection = forwardRef<
     </>
   );
 });
+
+function readAdhocOrgUnitOptionFromValue(
+  value: unknown,
+): AdhocOrgUnitOption | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+
+  const { id, name } = value as Readonly<Record<string, unknown>>;
+
+  return typeof id === 'string' && typeof name === 'string' ? { id, name } : null;
+}
 
 function readAdhocDirectiveTargetLabel(
   directive: AdhocDirectiveRecord,

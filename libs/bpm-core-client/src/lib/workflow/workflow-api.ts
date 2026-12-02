@@ -330,6 +330,28 @@ export interface MemberProfileRecord {
   readonly name: string;
 }
 
+/**
+ * One member the ad-hoc target lookup (`adhocTargetCandidates`) found.
+ * `orgUnitName` / `positionName` come from the membership that matched the
+ * lookup, which is not necessarily the member's primary one.
+ */
+export interface AdhocTargetCandidateRecord {
+  readonly memberId: string;
+  readonly name: string;
+  readonly orgUnitName: string;
+  readonly positionName: string | null;
+}
+
+/**
+ * Result of the ad-hoc target lookup. When `truncated` is true the server
+ * found more than `limit` people and `members` is always empty.
+ */
+export interface AdhocTargetCandidateListRecord {
+  readonly limit: number;
+  readonly members: readonly AdhocTargetCandidateRecord[];
+  readonly truncated: boolean;
+}
+
 export interface MemberDirectoryPage {
   readonly members: readonly MemberProfileRecord[];
   readonly totalCount: number;
@@ -1738,6 +1760,57 @@ export async function searchMembers(
   );
 
   return data.searchMembers;
+}
+
+interface AdhocTargetCandidatesQueryData {
+  readonly adhocTargetCandidates: AdhocTargetCandidateListRecord;
+}
+
+/**
+ * Expands an org unit (optionally with its sub-units) into the people an
+ * approver could add as ad-hoc signers on the given task. Give exactly one of
+ * `orgUnitId` and `positionId`; `includeDescendants` only applies to
+ * `orgUnitId`. The server drops the caller, inactive members and members the
+ * host does not offer in pickers, and refuses (HTTP 403) callers who may not
+ * add signers on `taskId`.
+ *
+ * A host without a member directory answers `member directory is not
+ * available`. The GraphQL transport does not expose HTTP status codes, so
+ * callers that need to tell that case apart read the error message.
+ */
+export async function listAdhocTargetCandidates({
+  includeDescendants,
+  orgUnitId,
+  positionId,
+  taskId,
+}: {
+  readonly includeDescendants?: boolean;
+  readonly orgUnitId?: string;
+  readonly positionId?: string;
+  readonly taskId: string;
+}): Promise<AdhocTargetCandidateListRecord> {
+  const data = await requestGraphQl<AdhocTargetCandidatesQueryData>(
+    `query AdhocTargetCandidates($taskId: ID!, $orgUnitId: ID, $positionId: ID, $includeDescendants: Boolean) {
+      adhocTargetCandidates(taskId: $taskId, orgUnitId: $orgUnitId, positionId: $positionId, includeDescendants: $includeDescendants) {
+        limit
+        members {
+          memberId
+          name
+          orgUnitName
+          positionName
+        }
+        truncated
+      }
+    }`,
+    {
+      includeDescendants: includeDescendants ?? null,
+      orgUnitId: orgUnitId ?? null,
+      positionId: positionId ?? null,
+      taskId,
+    },
+  );
+
+  return data.adhocTargetCandidates;
 }
 
 export async function listMemberDirectoryPage({
