@@ -1,3 +1,14 @@
+## 0.25.5 (2026-12-02)
+
+### 🩹 Fixes
+
+- **deps:** raise dev-server transitive deps past new high advisories ([d82e9d2e](https://github.com/Rytass/BPMCore/commit/d82e9d2e))
+- **instance:** count only required fields in the fill badge and notice ([#177](https://github.com/Rytass/BPMCore/issues/177))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+
 ## 0.25.4 (2026-11-24)
 
 ### 🩹 Fixes
