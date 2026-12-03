@@ -1014,6 +1014,17 @@ async function approveCandidateTask(
   const page = await createAuthenticatedPage(browser, memberId);
 
   await page.goto('/inbox');
+  // The inbox lists the oldest due date first and pages by 20, so tasks left
+  // by earlier runs can push this one onto a later page.
+  const nextPage = page.getByRole('button', { name: 'Go to next page' });
+  await expect(page.getByText(/共 [1-9]\d* 筆/u)).toBeVisible();
+  while (
+    (await page.getByRole('row').filter({ hasText: title }).count()) === 0 &&
+    (await nextPage.isEnabled())
+  ) {
+    await nextPage.click();
+    await page.waitForLoadState('networkidle');
+  }
   await expect(page.getByRole('row').filter({ hasText: title })).toBeVisible();
   await Promise.all([
     page.waitForURL(`**/instances/${instanceId}`),
@@ -1025,7 +1036,16 @@ async function approveCandidateTask(
   ]);
   await page.getByRole('button', { name: '同意' }).click();
   await expect(page.getByRole('heading', { name: '簽核意見' })).toBeVisible();
+  // The page text is already there before the approval lands; wait for the
+  // decision to be answered or the context closes with it still in flight.
+  const decided = page.waitForResponse(
+    (response): boolean =>
+      response.url().includes('graphql') &&
+      (response.request().postData() ?? '').includes('mutation') &&
+      response.ok(),
+  );
   await page.getByRole('button', { name: '送出同意' }).click();
+  await decided;
   await expect(page.getByText(title)).toBeVisible();
   await page.context().close();
 }
