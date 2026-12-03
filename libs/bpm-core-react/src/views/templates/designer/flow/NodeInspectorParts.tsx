@@ -10,7 +10,6 @@ import {
   Checkbox,
   Dropdown,
   Icon,
-  InlineMessage,
   Input,
   Radio,
   RadioGroup,
@@ -45,6 +44,15 @@ import {
   readSimpleConditionFields,
 } from './entry-condition-simple';
 
+
+// InlineMessage is a single nowrap line; the node summary is a sentence that
+// must wrap inside the 400px inspector.
+const SUMMARY_STYLE: CSSProperties = {
+  background: 'var(--mzn-color-background-neutral-faint)',
+  borderRadius: 'var(--mzn-radius-base)',
+  padding:
+    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-comfort)',
+};
 const STACK_STYLE: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
@@ -148,7 +156,11 @@ export function NodeInspectorHeader({
         value={name}
         variant="base"
       />
-      <InlineMessage content={summary} severity="info" />
+      <div style={SUMMARY_STYLE}>
+        <Typography color="text-neutral-solid" variant="body">
+          {summary}
+        </Typography>
+      </div>
       {accessLink ? (
         <div style={ROW_STYLE}>
           <Typography color="text-neutral" variant="body">
