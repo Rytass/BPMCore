@@ -263,6 +263,7 @@ export class TemplateService {
         isActive: true,
         key: normalizeTemplateKey(input.key),
         name: input.name,
+        updatedByMemberId: input.createdByMemberId ?? null,
       }),
     );
 
@@ -391,6 +392,7 @@ export class TemplateService {
               workflowDefinitionJson: input.workflowDefinitionJson,
             },
             manager,
+            currentMemberId,
           );
           let previousVersionId: string | null = null;
 
@@ -578,6 +580,7 @@ export class TemplateService {
 
   async updateApprovalTemplate(
     input: UpdateApprovalTemplateInput,
+    updatedByMemberId?: string | null,
   ): Promise<ApprovalTemplateEntity> {
     const category =
       input.categoryId === undefined
@@ -606,6 +609,7 @@ export class TemplateService {
             hostManaged: input.hostManaged ?? existing.hostManaged,
             key: key !== undefined ? key : existing.key,
             name: input.name ?? existing.name,
+            updatedByMemberId: updatedByMemberId ?? existing.updatedByMemberId,
           });
 
           // Assigned outside `merge` because the relation, not the `categoryId`
@@ -837,6 +841,7 @@ export class TemplateService {
   async updateApprovalTemplateDraft(
     input: UpdateApprovalTemplateDraftInput,
     manager?: EntityManager,
+    updatedByMemberId?: string | null,
   ): Promise<ApprovalTemplateVersionEntity> {
     return this.runInTemplateTransaction(
       manager,
@@ -884,7 +889,17 @@ export class TemplateService {
           workflowDefinition,
         });
 
-        return versionRepository.save(next);
+        const saved = await versionRepository.save(next);
+
+        // Saving a draft is an edit of the template: record who made it (this
+        // also moves the template's `updated_at`, which orders the list).
+        if (updatedByMemberId) {
+          await txManager
+            .getRepository(ApprovalTemplateEntity)
+            .update({ id: existing.templateId }, { updatedByMemberId });
+        }
+
+        return saved;
       },
     );
   }
@@ -1141,6 +1156,7 @@ export class TemplateService {
     const savedTemplate = await templateRepository.save(
       templateRepository.merge(template, {
         currentVersionId: saved.id,
+        updatedByMemberId: publishedByMemberId ?? template.updatedByMemberId,
       }),
     );
 

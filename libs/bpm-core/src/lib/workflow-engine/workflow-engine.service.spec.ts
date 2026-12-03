@@ -32406,6 +32406,8 @@ function createTemplate(
     createdAt: new Date('2026-05-04T09:00:00.000Z'),
     createdByMemberId: null,
     currentVersionId,
+    currentVersionNumber: null,
+    currentVersionPublishedAt: null,
     deletedAt: null,
     description: null,
     hasDraftVersion: false,
@@ -32415,6 +32417,7 @@ function createTemplate(
     key: null,
     name: '費用申請',
     updatedAt: new Date('2026-05-04T09:00:00.000Z'),
+    updatedByMemberId: null,
   };
 }
 

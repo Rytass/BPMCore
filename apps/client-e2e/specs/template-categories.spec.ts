@@ -58,12 +58,14 @@ test.describe('approval template categories', () => {
     await expect(page.getByRole('heading', { name: '簽核模板' })).toBeVisible();
     await page.getByRole('combobox', { name: '全部分類' }).click();
     await page.locator('[role="option"]').filter({ hasText: '財務' }).click();
+    await page.getByRole('button', { exact: true, name: '查詢' }).click();
     await expect(page.getByText('財務簽核')).toBeVisible();
 
     await page.getByRole('button', { name: '建立模板' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByPlaceholder('例如：加班申請').fill('人資簽核流程');
-    await page.getByRole('combobox', { name: '未分類' }).click();
+    // The category defaults to the first one (財務), so switch to 人資.
+    await page.getByRole('combobox', { name: '財務' }).click();
     await page.locator('[role="option"]').filter({ hasText: '人資' }).click();
 
     const composeRequest = page.waitForRequest((request): boolean => {

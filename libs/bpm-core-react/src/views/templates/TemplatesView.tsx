@@ -21,10 +21,9 @@ import {
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon } from '@mezzanine-ui/icons';
+import type { DropdownOption } from '@mezzanine-ui/core/dropdown/dropdown';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
-import styles from './templates.module.scss';
-import { formatDateTime } from '../../lib/format-date-time';
 import {
   defaultBrowserSearchParams,
   useRouterAdapter,
@@ -39,9 +38,14 @@ import {
   deactivateApprovalTemplate,
   listApprovalTemplateCategoriesPage,
   listApprovalTemplatesPage,
+  resolveMemberOptions,
 } from '@rytass/bpm-core-client/template';
 import { listLaunchableTemplates } from '@rytass/bpm-core-client/workflow';
 import { CreateTemplateModal } from './CreateTemplateModal';
+import {
+  formatLastEdited,
+  formatLatestPublished,
+} from './template-list-format';
 
 /** Query flag that opens the create modal; the removed `/templates/compose` route redirects here. */
 export const CREATE_TEMPLATE_QUERY_PARAM = 'create';
@@ -55,6 +59,7 @@ const TEMPLATE_STATUS_TABS: readonly {
   { key: 'PUBLISHED', label: '已發布' },
   { key: 'UNPUBLISHED_CHANGES', label: '有未發布變更' },
   { key: 'DRAFT', label: '草稿' },
+  { key: 'INACTIVE', label: '已停用' },
 ];
 
 const TEMPLATE_CATEGORY_PAGE_SIZE = 100;
@@ -65,14 +70,21 @@ export interface TemplateCategoryOption {
   readonly name: string;
 }
 
-type TemplateStatusTabKey = 'ALL' | ApprovalTemplateListStatus;
+/** `INACTIVE` filters on the activation flag; the others on the publication status. */
+type TemplateStatusTabKey = 'ALL' | 'INACTIVE' | ApprovalTemplateListStatus;
+
+type TemplateDisplayStatus = 'INACTIVE' | ApprovalTemplateListStatus;
+
+type TemplateActionId = 'copy' | 'launch' | 'toggle' | 'versions';
 
 type TemplateRow = Readonly<
   Record<string, unknown> &
     ApprovalTemplateRecord & {
       categoryLabel: string;
       key: string;
-      status: ApprovalTemplateListStatus;
+      lastEdited: string;
+      latestPublished: string;
+      status: TemplateDisplayStatus;
     }
 >;
 
@@ -96,6 +108,16 @@ export function TemplatesView(): ReactElement {
   const [templatePage, setTemplatePage] = useState(1);
   const [templatePageSize, setTemplatePageSize] = useState(10);
   const [templateSearchText, setTemplateSearchText] = useState('');
+  const [searchTextDraft, setSearchTextDraft] = useState('');
+  const [categoryDraft, setCategoryDraft] = useState<TemplateCategoryOption>(
+    UNCATEGORIZED_TEMPLATE_FILTER_OPTION,
+  );
+  const [memberNames, setMemberNames] = useState<ReadonlyMap<string, string>>(
+    new Map(),
+  );
+  const [copySource, setCopySource] = useState<TemplateSourceOption | null>(
+    null,
+  );
   const [templateStatus, setTemplateStatus] =
     useState<TemplateStatusTabKey>('ALL');
   const [templateTotalCount, setTemplateTotalCount] = useState(0);
@@ -145,7 +167,11 @@ export function TemplatesView(): ReactElement {
           page: templatePage,
           pageSize: templatePageSize,
           searchText: templateSearchText,
-          status: templateStatus === 'ALL' ? null : templateStatus,
+          activationStatus: templateStatus === 'INACTIVE' ? 'INACTIVE' : null,
+          status:
+            templateStatus === 'ALL' || templateStatus === 'INACTIVE'
+              ? null
+              : templateStatus,
         }),
         listApprovalTemplateCategoriesPage({
           page: 1,
@@ -164,6 +190,24 @@ export function TemplatesView(): ReactElement {
       ]);
       setTemplates(templatePageResult.templates);
       setTemplateTotalCount(templatePageResult.totalCount);
+
+      const editorIds = [
+        ...new Set(
+          templatePageResult.templates.flatMap((template) =>
+            template.updatedByMemberId ? [template.updatedByMemberId] : [],
+          ),
+        ),
+      ];
+
+      void resolveMemberOptions(editorIds)
+        .then((members): void => {
+          if (requestId === refreshRequestIdRef.current) {
+            setMemberNames(
+              new Map(members.map((member) => [member.memberId, member.name])),
+            );
+          }
+        })
+        .catch((): void => undefined);
     } catch (requestError: unknown) {
       if (requestId === refreshRequestIdRef.current) {
         setError(readErrorMessage(requestError));
@@ -210,29 +254,47 @@ export function TemplatesView(): ReactElement {
         ...template,
         categoryLabel: readTemplateCategoryLabel(template),
         key: template.id,
-        status: readTemplateListStatus(template),
-        updatedAt: formatDateTime(template.updatedAt),
+        lastEdited: formatLastEdited(
+          template.updatedByMemberId
+            ? memberNames.get(template.updatedByMemberId)
+            : null,
+          template.updatedAt,
+        ),
+        latestPublished: formatLatestPublished(
+          template.currentVersionNumber,
+          template.currentVersionPublishedAt,
+        ),
+        status: template.isActive
+          ? readTemplateListStatus(template)
+          : 'INACTIVE',
       })),
-    [templates],
+    [memberNames, templates],
   );
   const columns = useMemo(
     (): TableColumn<TemplateRow>[] => [
-      { dataIndex: 'name', key: 'name', title: '模板名稱', width: 220 },
+      {
+        key: 'name',
+        render: (record: TemplateRow): ReactElement => (
+          <Button
+            onClick={(): void =>
+              router.push(routes.templateDesigner(record.id))
+            }
+            size="sub"
+            variant="base-text-link"
+          >
+            {record.name}
+          </Button>
+        ),
+        title: '模板名稱',
+        width: 240,
+      },
       {
         key: 'status',
         render: (record: TemplateRow): ReactElement => (
           <TemplateStatusBadge status={record.status} />
         ),
         title: '狀態',
-        width: 120,
-      },
-      {
-        key: 'isActive',
-        render: (record: TemplateRow): ReactElement => (
-          <TemplateActivationBadge isActive={record.isActive} />
-        ),
-        title: '服務狀態',
-        width: 120,
+        width: 140,
       },
       {
         key: 'category',
@@ -240,52 +302,67 @@ export function TemplatesView(): ReactElement {
           <TemplateCategoryLabel record={record} />
         ),
         title: '分類',
+        width: 140,
+      },
+      {
+        dataIndex: 'latestPublished',
+        key: 'latestPublished',
+        title: '最近發布',
         width: 160,
       },
       {
-        dataIndex: 'updatedAt',
-        key: 'updatedAt',
-        title: '更新時間',
-        width: 220,
+        dataIndex: 'lastEdited',
+        key: 'lastEdited',
+        title: '最近編輯',
+        width: 200,
       },
     ],
-    [],
+    [router, routes],
   );
   const tableActions = useMemo(
     (): TableActions<TemplateRow> => ({
       render: (record): ReturnType<TableActions<TemplateRow>['render']> => [
         {
-          disabled: (template): boolean =>
-            !launchableTemplateIds.has(template.id),
-          name: '發起',
-          onClick: (): void => router.push(routes.caseNew(record.id)),
-          variant: 'base-primary',
-        },
-        {
-          name: '設計',
+          name: '編輯',
           onClick: (): void => router.push(routes.templateDesigner(record.id)),
-        },
-        {
-          name: '版本',
-          onClick: (): void => router.push(routes.templateVersions(record.id)),
+          variant: 'base-text-link',
         },
         {
           disabled: (template): boolean =>
             activationPendingTemplateId === template.id,
-          name: record.isActive ? '停用' : '啟用',
-          onClick: (template): void => {
-            void toggleTemplateActivation(template);
+          onSelect: (option): void => {
+            switch (option.id as TemplateActionId) {
+              case 'launch':
+                router.push(routes.caseNew(record.id));
+                break;
+              case 'versions':
+                router.push(routes.templateVersions(record.id));
+                break;
+              case 'copy':
+                setCopySource({ id: record.id, name: record.name });
+                setCreateOpen(true);
+                break;
+              case 'toggle':
+                void toggleTemplateActivation(record);
+                break;
+            }
           },
-          variant: record.isActive ? 'destructive-secondary' : 'base-secondary',
+          options: readTemplateActionOptions(
+            record,
+            launchableTemplateIds.has(record.id),
+          ),
+          type: 'dropdown',
+          variant: 'base-text-link',
         },
       ],
-      variant: 'base-secondary',
-      width: 264,
+      variant: 'base-text-link',
+      width: 120,
     }),
     [
       activationPendingTemplateId,
       launchableTemplateIds,
       router,
+      routes,
       toggleTemplateActivation,
     ],
   );
@@ -294,14 +371,20 @@ export function TemplatesView(): ReactElement {
     <>
       <>
         <PageHeader>
-          <ContentHeader
-            description="建立流程模板、維護草稿與發布版本。"
-            title="簽核模板"
-          >
+          <ContentHeader title="簽核模板">
+            <Button
+              onClick={(): void => router.push(routes.templateCategories())}
+              variant="base-secondary"
+            >
+              管理分類
+            </Button>
             <Button
               icon={PlusIcon}
               iconType="leading"
-              onClick={(): void => setCreateOpen(true)}
+              onClick={(): void => {
+                setCopySource(null);
+                setCreateOpen(true);
+              }}
               variant="base-primary"
             >
               建立模板
@@ -312,7 +395,23 @@ export function TemplatesView(): ReactElement {
         <SectionGroup>
           <Section
             filterArea={
-              <FilterArea className={styles.templateFilterArea} size="sub">
+              <FilterArea
+                onReset={(): void => {
+                  setSearchTextDraft('');
+                  setCategoryDraft(UNCATEGORIZED_TEMPLATE_FILTER_OPTION);
+                  setTemplateSearchText('');
+                  setCategoryFilter(UNCATEGORIZED_TEMPLATE_FILTER_OPTION);
+                  setTemplatePage(1);
+                }}
+                onSubmit={(): void => {
+                  setTemplateSearchText(searchTextDraft);
+                  setCategoryFilter(categoryDraft);
+                  setTemplatePage(1);
+                }}
+                resetText="重設"
+                size="sub"
+                submitText="查詢"
+              >
                 <FilterLine>
                   <Filter span={3}>
                     <FormField
@@ -325,12 +424,11 @@ export function TemplatesView(): ReactElement {
                         onChange={(
                           event: ChangeEvent<HTMLInputElement>,
                         ): void => {
-                          setTemplateSearchText(event.target.value);
-                          setTemplatePage(1);
+                          setSearchTextDraft(event.target.value);
                         }}
                         placeholder="關鍵字：搜尋模板名稱、分類或描述"
                         size="sub"
-                        value={templateSearchText}
+                        value={searchTextDraft}
                         variant="base"
                       />
                     </FormField>
@@ -345,10 +443,9 @@ export function TemplatesView(): ReactElement {
                         clearable={false}
                         fullWidth
                         onChange={(option): void => {
-                          setCategoryFilter(
+                          setCategoryDraft(
                             readCategoryFilterOption(option, categoryOptions),
                           );
-                          setTemplatePage(1);
                         }}
                         options={[
                           UNCATEGORIZED_TEMPLATE_FILTER_OPTION,
@@ -359,7 +456,7 @@ export function TemplatesView(): ReactElement {
                           `分類：${readTemplateCategoryFilterLabel(value)}`
                         }
                         size="sub"
-                        value={categoryFilter}
+                        value={categoryDraft}
                       />
                     </FormField>
                   </Filter>
@@ -404,7 +501,7 @@ export function TemplatesView(): ReactElement {
                 pageSizeLabel: '每頁筆數',
                 pageSizeOptions: TEMPLATE_PAGE_SIZE_OPTIONS,
                 renderResultSummary: (from, to, total): string =>
-                  `顯示 ${from}-${to} 筆，共 ${total} 筆`,
+                  `共 ${total} 筆`,
                 showPageSizeOptions: true,
                 total: templateTotalCount,
               }}
@@ -414,6 +511,7 @@ export function TemplatesView(): ReactElement {
       </>
       <CreateTemplateModal
         categoryOptions={categoryOptions}
+        initialSource={copySource}
         onClose={(): void => setCreateOpen(false)}
         onCreated={(templateId): void => {
           setCreateOpen(false);
@@ -423,6 +521,35 @@ export function TemplatesView(): ReactElement {
       />
     </>
   );
+}
+
+interface TemplateSourceOption {
+  readonly id: string;
+  readonly name: string;
+}
+
+function readTemplateActionOptions(
+  template: ApprovalTemplateRecord,
+  launchable: boolean,
+): DropdownOption[] {
+  const options: readonly DropdownOption[] = [
+    ...(launchable
+      ? [{ id: 'launch' satisfies TemplateActionId, name: '發起測試申請' }]
+      : []),
+    { id: 'versions' satisfies TemplateActionId, name: '版本紀錄' },
+    {
+      id: 'copy' satisfies TemplateActionId,
+      name: '複製為新模板',
+      showUnderline: true,
+    },
+    {
+      id: 'toggle' satisfies TemplateActionId,
+      name: template.isActive ? '停用' : '重新啟用',
+      validate: 'danger',
+    },
+  ];
+
+  return [...options];
 }
 
 function readTemplateListStatus(
@@ -441,6 +568,7 @@ function readErrorMessage(error: unknown): string {
 
 function readTemplateStatusTabKey(activeKey: Key): TemplateStatusTabKey {
   if (
+    activeKey === 'INACTIVE' ||
     activeKey === 'PUBLISHED' ||
     activeKey === 'UNPUBLISHED_CHANGES' ||
     activeKey === 'DRAFT'
@@ -454,8 +582,12 @@ function readTemplateStatusTabKey(activeKey: Key): TemplateStatusTabKey {
 function TemplateStatusBadge({
   status,
 }: {
-  readonly status: ApprovalTemplateListStatus;
+  readonly status: TemplateDisplayStatus;
 }): ReactElement {
+  if (status === 'INACTIVE') {
+    return <Badge size="sub" text="已停用" variant="dot-inactive" />;
+  }
+
   if (status === 'PUBLISHED') {
     return <Badge size="sub" text="已發布" variant="dot-success" />;
   }
@@ -464,19 +596,7 @@ function TemplateStatusBadge({
     return <Badge size="sub" text="有未發布變更" variant="dot-warning" />;
   }
 
-  return <Badge size="sub" text="草稿" variant="dot-inactive" />;
-}
-
-function TemplateActivationBadge({
-  isActive,
-}: {
-  readonly isActive: boolean;
-}): ReactElement {
-  if (isActive) {
-    return <Badge size="sub" text="啟用中" variant="dot-success" />;
-  }
-
-  return <Badge size="sub" text="已停用" variant="dot-inactive" />;
+  return <Badge size="sub" text="草稿" variant="dot-info" />;
 }
 
 function TemplateCategoryLabel({

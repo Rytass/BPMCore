@@ -34,6 +34,7 @@ import { ApprovalInstanceFormDataGin0000000031000 } from './0000000031000-approv
 import { HostIntegrationRound0000000032000 } from './0000000032000-host-integration-round';
 import { ActivityLogAdvanceFailedIndex0000000033000 } from './0000000033000-activity-log-advance-failed-index';
 import { AiConversations0000000034000 } from './0000000034000-ai-conversations';
+import { TemplateUpdatedBy0000000035000 } from './0000000035000-template-updated-by';
 import { TemplateVersionReleaseNote0000000036000 } from './0000000036000-template-version-release-note';
 
 export const BPM_CORE_MIGRATIONS: readonly (new () => MigrationInterface)[] = [
@@ -72,6 +73,7 @@ export const BPM_CORE_MIGRATIONS: readonly (new () => MigrationInterface)[] = [
   HostIntegrationRound0000000032000,
   ActivityLogAdvanceFailedIndex0000000033000,
   AiConversations0000000034000,
+  TemplateUpdatedBy0000000035000,
   TemplateVersionReleaseNote0000000036000,
 ];
 
@@ -110,4 +112,5 @@ export * from './0000000031000-approval-instance-form-data-gin';
 export * from './0000000032000-host-integration-round';
 export * from './0000000033000-activity-log-advance-failed-index';
 export * from './0000000034000-ai-conversations';
+export * from './0000000035000-template-updated-by';
 export * from './0000000036000-template-version-release-note';

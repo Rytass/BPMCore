@@ -31,8 +31,9 @@ export class TemplateMutations {
   @Mutation(() => ApprovalTemplateEntity)
   async updateApprovalTemplate(
     @Args('input') input: UpdateApprovalTemplateInput,
+    @BPMCurrentMemberId() currentMemberId?: string,
   ): Promise<ApprovalTemplateEntity> {
-    return this.templateService.updateApprovalTemplate(input);
+    return this.templateService.updateApprovalTemplate(input, currentMemberId);
   }
 
   @Mutation(() => ApprovalTemplateEntity)
@@ -87,8 +88,13 @@ export class TemplateMutations {
   @Mutation(() => ApprovalTemplateVersionEntity)
   async updateApprovalTemplateDraft(
     @Args('input') input: UpdateApprovalTemplateDraftInput,
+    @BPMCurrentMemberId() currentMemberId?: string,
   ): Promise<ApprovalTemplateVersionEntity> {
-    return this.templateService.updateApprovalTemplateDraft(input);
+    return this.templateService.updateApprovalTemplateDraft(
+      input,
+      undefined,
+      currentMemberId,
+    );
   }
 
   @Mutation(() => ApprovalTemplateVersionEntity)

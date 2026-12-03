@@ -133,8 +133,14 @@ export interface TemplateDesignerRecord {
 
 /** A row of the paginated template list. */
 export interface ApprovalTemplateListRecord extends ApprovalTemplateRecord {
+  /** Publish time of the current version; null when never published. */
+  readonly currentVersionPublishedAt: string | null;
+  /** Version number of the current published version; null when never published. */
+  readonly currentVersionNumber: number | null;
   /** Whether an unpublished draft version exists. */
   readonly hasDraftVersion: boolean;
+  /** Member who last created, edited, saved a draft of or published the template. */
+  readonly updatedByMemberId: string | null;
 }
 
 export interface ApprovalTemplatesPage {
@@ -344,6 +350,8 @@ export async function listApprovalTemplatesPage({
           name
         }
         currentVersionId
+        currentVersionNumber
+        currentVersionPublishedAt
         description
         hasDraftVersion
         hostManaged
@@ -352,6 +360,7 @@ export async function listApprovalTemplatesPage({
         key
         name
         updatedAt
+        updatedByMemberId
       }
       approvalTemplateCount(
         activationStatus: $activationStatus
