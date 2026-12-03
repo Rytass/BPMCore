@@ -66,7 +66,13 @@ import {
   type WorkspaceToolExecutor,
   type WorkspaceToolOutcome,
 } from './use-workspace-chat';
-import { type WorkspaceTabKey } from './workspace-issues';
+import { WORKSPACE_TABS, type WorkspaceTabKey } from './workspace-issues';
+import {
+  buildTurnProgress,
+  readProgressTitle,
+  type ProgressRow,
+  type TurnProgress,
+} from './assistant-progress';
 import { readWorkspaceToolLabel } from './workspace-ai-toolset';
 import { AssistantMarkdown } from './assistant-markdown';
 import {
@@ -596,6 +602,37 @@ function readTurnReplyText(
   }
 
   return texts.join('\n\n').trim();
+}
+
+/**
+ * The plan a turn executes: the previous reply's plan card, when the user
+ * started this turn with 開始建立. Null when the turn had no plan.
+ */
+function readTurnPlanSteps(
+  messages: readonly UIMessage[],
+  userIndexes: readonly number[],
+  turnIndex: number,
+): readonly string[] | null {
+  const userIndex = userIndexes[turnIndex];
+
+  if (
+    turnIndex <= 0 ||
+    userIndex === undefined ||
+    readMessageText(messages[userIndex]).trim() !== FOLLOW_UP_TEXT
+  ) {
+    return null;
+  }
+
+  return (
+    parsePlanReply(readTurnReplyText(messages, userIndexes[turnIndex - 1]))
+      ?.steps ?? null
+  );
+}
+
+function readTabLabel(tab: WorkspaceTabKey | null): string | null {
+  return (
+    WORKSPACE_TABS.find((candidate) => candidate.key === tab)?.label ?? null
+  );
 }
 
 /**
@@ -1629,6 +1666,86 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     'var(--mzn-spacing-padding-horizontal-open)',
   );
 
+  /** `n/total` of the running tool within its plan, when the turn has one. */
+  function readRunningProgress(): { current: number; total: number } | null {
+    const progress = readTurnProgressFor(turns.length - 1, '');
+
+    return progress.total === null
+      ? null
+      : { current: progress.done + 1, total: progress.total };
+  }
+
+  function renderProgressList(
+    progress: TurnProgress,
+    state: 'failed' | 'running',
+  ): ReactElement {
+    const renderMark = (row: ProgressRow): ReactElement =>
+      row.mark === 'done' ? (
+        <Icon color="success" icon={CheckedFilledIcon} size={14} />
+      ) : row.mark === 'fail' ? (
+        <Icon color="error" icon={ErrorFilledIcon} size={14} />
+      ) : row.mark === 'run' ? (
+        <Icon color="brand" icon={SpinnerIcon} size={14} spin />
+      ) : (
+        <Typography color="text-neutral" component="span" variant="caption">
+          ○
+        </Typography>
+      );
+
+    return (
+      <div style={STEP_LIST_STYLE}>
+        <Typography variant="label-primary-highlight">
+          {readProgressTitle(progress, state)}
+        </Typography>
+        {progress.rows.map((row, index): ReactElement => (
+          <div key={`${index}:${row.label}`} style={STEP_ROW_STYLE}>
+            {renderMark(row)}
+            <Typography
+              color={
+                row.mark === 'wait'
+                  ? 'text-neutral'
+                  : row.mark === 'fail'
+                    ? 'text-error'
+                    : undefined
+              }
+              ellipsis
+              title={row.label}
+              variant="body"
+            >
+              {row.label}
+            </Typography>
+            {row.mark === 'fail' ? (
+              <Badge size="sub" text="失敗" variant="dot-error" />
+            ) : row.tabLabel ? (
+              <Typography color="text-neutral" variant="caption">
+                {row.tabLabel}
+              </Typography>
+            ) : (
+              <span />
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  function readTurnProgressFor(
+    turnIndex: number,
+    runningLabel: string | null,
+  ): TurnProgress {
+    return buildTurnProgress({
+      plan: readTurnPlanSteps(messages, userIndexes, turnIndex),
+      runningLabel,
+      steps: (turns[turnIndex]?.steps ?? []).map((step) => ({
+        changed: step.changed,
+        kind: step.kind,
+        label: step.label,
+        ok: step.ok,
+        tabLabel: readTabLabel(step.tab),
+      })),
+    });
+  }
+
   function renderTurnSummary(turnIndex: number): ReactElement | null {
     const turn = turns[turnIndex];
     const isLast = turnIndex === turns.length - 1;
@@ -1658,34 +1775,15 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
 
     return (
       <div style={TURN_SUMMARY_STYLE}>
-        {runningNow && turn.steps.length > 0 ? (
-          <div style={STEP_LIST_STYLE}>
-            <Typography variant="label-primary-highlight">執行中</Typography>
-            {turn.steps.map((step): ReactElement => (
-              <div key={step.id} style={STEP_ROW_STYLE}>
-                <Icon
-                  color={step.ok ? 'success' : 'error'}
-                  icon={step.ok ? CheckedFilledIcon : ErrorFilledIcon}
-                  size={14}
-                />
-                <Typography ellipsis title={step.label} variant="body">
-                  {step.label}
-                </Typography>
-                {step.tab ? (
-                  <Button
-                    onClick={(): void => onShowTab(step.tab as WorkspaceTabKey)}
-                    size="minor"
-                    variant="base-text-link"
-                  >
-                    查看
-                  </Button>
-                ) : (
-                  <span />
-                )}
-              </div>
-            ))}
-          </div>
-        ) : null}
+        {runningNow
+          ? renderProgressList(
+              readTurnProgressFor(turnIndex, readRunningToolLabel(messages)),
+              'running',
+            )
+          : null}
+        {!runningNow && !turn.undone && (failed.length > 0 || failedTurn)
+          ? renderProgressList(readTurnProgressFor(turnIndex, null), 'failed')
+          : null}
         {runningNow ? null : turn.undone ? (
           <BaseCard
             description={
@@ -2234,7 +2332,12 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           <div style={STEP_ROW_STYLE}>
             <Icon color="brand" icon={SpinnerIcon} size={14} spin />
             <Typography color="text-neutral" variant="body">
-              {readRunningStatus(readRunningToolLabel(messages), elapsed)}
+              {readRunningStatus(
+                readRunningToolLabel(messages),
+                elapsed,
+                undefined,
+                readRunningProgress(),
+              )}
             </Typography>
             <span />
           </div>

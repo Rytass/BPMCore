@@ -81,6 +81,12 @@ describe('running status', (): void => {
     expect(readRunningStatus('讀取流程', 2)).toBe('正在讀取流程…');
   });
 
+  it('adds the plan position when the turn has a plan', (): void => {
+    expect(
+      readRunningStatus('新增欄位「金額」', 2, 8, { current: 3, total: 12 }),
+    ).toBe('正在新增欄位「金額」（3/12）…');
+  });
+
   it('says 思考中 without a tool', (): void => {
     expect(readRunningStatus(null, 0)).toBe('思考中…');
   });

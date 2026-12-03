@@ -115,12 +115,20 @@ export function readRunningStatus(
   toolLabel: string | null,
   elapsedSeconds: number,
   slowAfterSeconds = 8,
+  /** Where the turn stands in its plan, when it has one. */
+  progress: { readonly current: number; readonly total: number } | null = null,
 ): string {
   if (elapsedSeconds >= slowAfterSeconds) {
     return `已經 ${elapsedSeconds} 秒，內容比較多…可以先去看別的分頁`;
   }
 
-  return toolLabel ? `正在${toolLabel}…` : '思考中…';
+  if (!toolLabel) {
+    return '思考中…';
+  }
+
+  return progress
+    ? `正在${toolLabel}（${progress.current}/${progress.total}）…`
+    : `正在${toolLabel}…`;
 }
 
 /** `分頁 · 選取` labels → the caption inserted when the context changed. */

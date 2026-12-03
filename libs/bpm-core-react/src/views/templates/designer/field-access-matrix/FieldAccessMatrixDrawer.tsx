@@ -41,6 +41,7 @@ import type {
 } from '@rytass/bpm-core-shared/workflow';
 import { readWorkflowLintMessage } from '@rytass/bpm-core-client/template';
 import type { BPMLanguage } from '../../../../lib/language-provider';
+import { AI_CHANGED_STYLE, AiChangedTag } from '../../../ai-changed-mark';
 import {
   FIELD_ACCESS_CHOICE_LABELS,
   FIELD_ACCESS_COLUMN_FILL_LABELS,
@@ -85,6 +86,11 @@ export interface FieldAccessMatrixDrawerProps {
    * Select shows `choice` and a 預覽 badge marks the cell. Nothing is written.
    */
   readonly previewCells?: readonly FieldAccessPreviewCell[];
+  /**
+   * Cells the assistant's latest turn changed, as `nodeId\u0000fieldKey`:
+   * outlined with an AI tag, like the flow canvas does for nodes.
+   */
+  readonly aiChangedCells?: ReadonlySet<string>;
 }
 
 export interface FieldAccessPreviewCell {
@@ -578,6 +584,7 @@ function readApplicantText(
  * with the publish lint's own rules, so a conflict shows before applying.
  */
 export function FieldAccessMatrixDrawer({
+  aiChangedCells,
   definition,
   expressionReferences,
   formSchema,
@@ -909,8 +916,18 @@ export function FieldAccessMatrixDrawer({
           const shownChoice = previewChoice ?? cell.choice;
           const options = readCellOptions(cell, shownChoice);
 
+          const aiChanged =
+            aiChangedCells?.has(`${cell.nodeId}\u0000${row.fieldKey}`) ?? false;
+
           return (
-            <div style={STACK_STYLE}>
+            <div
+              style={
+                aiChanged
+                  ? { ...STACK_STYLE, ...AI_CHANGED_STYLE }
+                  : STACK_STYLE
+              }
+            >
+              {aiChanged ? <AiChangedTag /> : null}
               <Select
                 clearable={false}
                 inputProps={{
