@@ -132,6 +132,7 @@ import {
 // or every ReactFlow surface renders unpositioned. See org-unit-tree-draft-editor.
 import '@xyflow/react/dist/style.css';
 import * as dagre from 'dagre';
+import { hasOverlappingFlowNodes } from './flow/flow-node-overlap';
 import {
   Accordion,
   AutoComplete,
@@ -1824,9 +1825,16 @@ export function TemplateDesignerView({
       setFormVersionOptions(
         readFormVersionSelectOptions(nextRecord.formVersions),
       );
-      const nextWorkflowDefinition = normalizeDesignerWorkflowDefinition(
+      const normalizedWorkflowDefinition = normalizeDesignerWorkflowDefinition(
         sourceVersion?.workflowDefinition ?? readFallbackWorkflowDefinition(),
       );
+      // Positions saved for the older, smaller cards make the new ones cover
+      // each other; lay those drafts out again rather than show a pile.
+      const nextWorkflowDefinition = hasOverlappingFlowNodes(
+        normalizedWorkflowDefinition,
+      )
+        ? layoutWorkflowDefinition(normalizedWorkflowDefinition)
+        : normalizedWorkflowDefinition;
       const nextFormDefinitionVersionId =
         sourceVersion?.formDefinitionVersionId ??
         nextRecord.formVersions[0]?.id ??
