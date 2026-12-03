@@ -7,10 +7,11 @@ import {
 import {
   Badge,
   Button,
+  Checkbox,
+  Dropdown,
   InlineMessage,
   Select,
   Table,
-  Toggle,
   Typography,
 } from '@mezzanine-ui/react';
 import Drawer from '@mezzanine-ui/react/Drawer';
@@ -46,6 +47,9 @@ import {
   FIELD_ACCESS_EFFECTIVE_LABELS,
   FIELD_ACCESS_FILL_BLOCKER_LABELS,
   FIELD_ACCESS_HIDE_NOTE,
+  FIELD_ACCESS_INLINE_FOOTNOTE,
+  FIELD_ACCESS_INLINE_WARNING,
+  readFieldAccessFieldTypeLabel,
   readFieldAccessStageLabel,
 } from './field-access-copy';
 
@@ -70,11 +74,53 @@ export interface FieldAccessMatrixDrawerProps {
   readonly open: boolean;
   /**
    * `drawer` (default): a wide Drawer with 套用／取消. `inline`: the same
-   * matrix rendered in place (the workspace's 欄位權限 tab) with 套用／還原,
-   * always open; `open` and `onClose` are then ignored.
+   * matrix rendered in place (the workspace's 欄位權限 tab), always open;
+   * `open` and `onClose` are then ignored. Inline has no 套用／還原 and no
+   * 檢查 column: every change is sent through `onApply` at once, and the
+   * checks are shown elsewhere (see `readFieldAccessMatrix`).
    */
   readonly presentation?: 'drawer' | 'inline';
+  /**
+   * Cells to show as a not-yet-applied preview (an assistant proposal): the
+   * Select shows `choice` and a 預覽 badge marks the cell. Nothing is written.
+   */
+  readonly previewCells?: readonly FieldAccessPreviewCell[];
 }
+
+export interface FieldAccessPreviewCell {
+  readonly choice: FieldAccessChoice;
+  readonly fieldKey: string;
+  readonly nodeId: string;
+}
+
+/** The choices a whole stage column can be set to in one go. */
+const COLUMN_BULK_CHOICES: readonly FieldAccessChoice[] = [
+  'DEFAULT',
+  'HIDE',
+  'FILL_OPTIONAL',
+  'FILL_REQUIRED',
+];
+
+const COLUMN_BULK_LABELS: Readonly<Partial<Record<FieldAccessChoice, string>>> =
+  { DEFAULT: '可見' };
+
+const INLINE_HEADING_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: 'var(--mzn-spacing-gap-comfort)',
+  justifyContent: 'space-between',
+};
+
+const HEADER_CELL_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  gap: 'var(--mzn-spacing-gap-tight)',
+};
+
+const TYPE_SUFFIX_STYLE: CSSProperties = {
+  marginLeft: 'var(--mzn-spacing-gap-base)',
+};
 
 // A type literal, not the row interface: Table wants an index signature.
 type MatrixTableRow = {
@@ -114,13 +160,6 @@ const INLINE_STYLE: CSSProperties = {
   display: 'grid',
   gap: 12,
   gridTemplateColumns: 'minmax(0, 1fr)',
-};
-
-const INLINE_FOOTER_STYLE: CSSProperties = {
-  display: 'flex',
-  gap: 'var(--mzn-spacing-gap-base)',
-  justifyContent: 'flex-end',
-  padding: '0 var(--mzn-spacing-padding-horizontal-spacious)',
 };
 
 const STACK_STYLE: CSSProperties = {
@@ -213,6 +252,28 @@ export function updateFieldAccessColumnDraft(
     ...next,
     nodeId,
   });
+}
+
+/**
+ * Sets every row of one node to `choice`, skipping the rows whose cell cannot
+ * take it (a file upload cannot be filled in, and so on).
+ */
+export function updateFieldAccessColumnChoice(
+  entries: readonly FieldAccessMatrixEntry[],
+  rows: readonly FieldAccessMatrixRow[],
+  nodeId: string,
+  choice: FieldAccessChoice,
+): readonly FieldAccessMatrixEntry[] {
+  return rows.reduce(
+    (current, row) =>
+      row.cells.some(
+        (cell) =>
+          cell.nodeId === nodeId && !cell.disabledChoices.includes(choice),
+      )
+        ? updateFieldAccessDraft(current, nodeId, row.fieldKey, choice)
+        : current,
+    entries,
+  );
 }
 
 /** Sub-rows are shown only under a field whose cell is in column mode. */
@@ -479,16 +540,17 @@ function isRowRelevant(row: FieldAccessMatrixRow): boolean {
  */
 function readCellOptions(
   cell: FieldAccessMatrixCell,
+  selected: FieldAccessChoice = cell.choice,
 ): readonly { readonly id: FieldAccessChoice; readonly name: string }[] {
   return FIELD_ACCESS_CHOICES.filter(
     (choice) =>
-      choice === cell.choice || !cell.disabledChoices.includes(choice),
+      choice === selected ||
+      choice === cell.choice ||
+      // An explicit 可見 is the same as the default, so it is not offered.
+      (choice !== 'SHOW' && !cell.disabledChoices.includes(choice)),
   ).map((choice) => ({
     id: choice,
-    name:
-      choice === 'DEFAULT' && cell.choice === 'DEFAULT'
-        ? `預設：${FIELD_ACCESS_EFFECTIVE_LABELS[cell.effective]}`
-        : FIELD_ACCESS_CHOICE_LABELS[choice],
+    name: FIELD_ACCESS_CHOICE_LABELS[choice],
   }));
 }
 
@@ -524,6 +586,7 @@ export function FieldAccessMatrixDrawer({
   onClose,
   open: openProp,
   presentation = 'drawer',
+  previewCells,
 }: FieldAccessMatrixDrawerProps): ReactElement {
   const inline = presentation === 'inline';
   const open = inline || openProp;
@@ -581,9 +644,20 @@ export function FieldAccessMatrixDrawer({
   // applied flow does not have yet, and only the draft can translate them.
   const translate = (message: string): string =>
     readWorkflowLintMessage(message, draftDefinition, language);
+  const previewByCell = new Map(
+    (previewCells ?? []).map(
+      (cell) => [`${cell.nodeId}\u0000${cell.fieldKey}`, cell.choice] as const,
+    ),
+  );
+  const previewFieldKeys = new Set(
+    (previewCells ?? []).map((cell) => cell.fieldKey),
+  );
   const visibleRows = matrix.rows.filter(
     (row) =>
-      !onlyRelevant || pinnedFieldKeys.has(row.fieldKey) || isRowRelevant(row),
+      !onlyRelevant ||
+      pinnedFieldKeys.has(row.fieldKey) ||
+      previewFieldKeys.has(row.fieldKey) ||
+      isRowRelevant(row),
   );
   const collapsedCount = matrix.rows.length - visibleRows.length;
   const rowFieldKeys = new Set(matrix.rows.map((row) => row.fieldKey));
@@ -592,25 +666,88 @@ export function FieldAccessMatrixDrawer({
     (issue) => !issue.fieldKeys.some((fieldKey) => rowFieldKeys.has(fieldKey)),
   );
 
+  /**
+   * Stores the next draft. Inline there is no 套用: the edited cells go to
+   * `onApply` at once, and the session then starts from them, so a cell set
+   * back to 預設 stays in view. A draft that cannot be written yet (column
+   * mode with no column) waits in the session until it can.
+   */
+  function commitDraft(
+    next: MatrixSession,
+    touchedFieldKeys: readonly string[],
+  ): void {
+    const pinned = {
+      ...next,
+      pinnedFieldKeys: new Set([...next.pinnedFieldKeys, ...touchedFieldKeys]),
+    };
+
+    setApplyError(null);
+
+    if (!inline) {
+      setSession(pinned);
+
+      return;
+    }
+
+    const nextEntries = rebaseFieldAccessDraft(
+      readDefinitionEntries(definition),
+      pinned.initial,
+      pinned.draft,
+      readUserTaskIds(definition),
+    );
+
+    if (readHasEmptyColumnEntry(nextEntries)) {
+      setSession(pinned);
+
+      return;
+    }
+
+    const error = readApplyError(nextEntries);
+
+    if (error !== null) {
+      setApplyError(error);
+      setSession(pinned);
+
+      return;
+    }
+
+    setSession({ ...pinned, initial: pinned.draft });
+  }
+
   function changeCell(
     nodeId: string,
     fieldKey: string,
     choice: FieldAccessChoice,
   ): void {
-    setApplyError(null);
-    setSession((current) =>
-      current === null
-        ? null
-        : {
-            ...current,
-            draft: updateFieldAccessDraft(
-              current.draft,
-              nodeId,
-              fieldKey,
-              choice,
-            ),
-            pinnedFieldKeys: new Set([...current.pinnedFieldKeys, fieldKey]),
-          },
+    if (session === null) {
+      return;
+    }
+
+    commitDraft(
+      {
+        ...session,
+        draft: updateFieldAccessDraft(session.draft, nodeId, fieldKey, choice),
+      },
+      [fieldKey],
+    );
+  }
+
+  function changeColumn(nodeId: string, choice: FieldAccessChoice): void {
+    if (session === null) {
+      return;
+    }
+
+    commitDraft(
+      {
+        ...session,
+        draft: updateFieldAccessColumnChoice(
+          session.draft,
+          matrix.rows,
+          nodeId,
+          choice,
+        ),
+      },
+      matrix.rows.map((row) => row.fieldKey),
     );
   }
 
@@ -620,36 +757,41 @@ export function FieldAccessMatrixDrawer({
     columnKey: string,
     fill: FieldAccessFill,
   ): void {
-    setApplyError(null);
-    setSession((current) =>
-      current === null
-        ? null
-        : {
-            ...current,
-            draft: updateFieldAccessColumnDraft(
-              current.draft,
-              nodeId,
-              fieldKey,
-              columnKey,
-              fill,
-            ),
-            pinnedFieldKeys: new Set([...current.pinnedFieldKeys, fieldKey]),
-          },
+    if (session === null) {
+      return;
+    }
+
+    commitDraft(
+      {
+        ...session,
+        draft: updateFieldAccessColumnDraft(
+          session.draft,
+          nodeId,
+          fieldKey,
+          columnKey,
+          fill,
+        ),
+      },
+      [fieldKey],
     );
+  }
+
+  /** Why `entries` cannot be written, or `null` once `onApply` took them. */
+  function readApplyError(
+    next: readonly FieldAccessMatrixEntry[],
+  ): string | null {
+    return readHasEmptyColumnEntry(next)
+      ? EMPTY_COLUMN_MESSAGE
+      : isSameEntries(next, readDefinitionEntries(definition)) &&
+          isStoredAsRead(definition)
+        ? null
+        : onApply(next);
   }
 
   function apply(): void {
     // A column-mode entry with no column would be stored as an empty list,
     // which the publish lint rejects, so it is refused here instead.
-    const error =
-      entries === null
-        ? null
-        : readHasEmptyColumnEntry(entries)
-          ? EMPTY_COLUMN_MESSAGE
-          : isSameEntries(entries, readDefinitionEntries(definition)) &&
-              isStoredAsRead(definition)
-            ? null
-            : onApply(entries);
+    const error = entries === null ? null : readApplyError(entries);
 
     if (error !== null) {
       // The drawer stays open on its draft, so nothing edited is lost.
@@ -658,19 +800,7 @@ export function FieldAccessMatrixDrawer({
       return;
     }
 
-    if (inline) {
-      // Starts again from what was just applied.
-      setSession(null);
-
-      return;
-    }
-
     onClose();
-  }
-
-  function revert(): void {
-    setApplyError(null);
-    setSession(null);
   }
 
   const columns: TableColumn<MatrixTableRow>[] = [
@@ -692,10 +822,19 @@ export function FieldAccessMatrixDrawer({
 
         return (
           <div style={FIELD_CELL_STYLE}>
-            <Typography variant="label-primary">{row.field.label}</Typography>
-            <Typography color="text-neutral" variant="caption">
-              {row.fieldKey}
-            </Typography>
+            <div>
+              <Typography variant="label-primary">{row.field.label}</Typography>
+              <span style={TYPE_SUFFIX_STYLE}>
+                <Typography color="text-neutral" variant="caption">
+                  {readFieldAccessFieldTypeLabel(row.field.type)}
+                </Typography>
+              </span>
+            </div>
+            {inline ? null : (
+              <Typography color="text-neutral" variant="caption">
+                {row.fieldKey}
+              </Typography>
+            )}
             {expressionReferences?.get(row.fieldKey)?.length ? (
               <Badge
                 text={`運算式引用 ${expressionReferences.get(row.fieldKey)?.length ?? 0}`}
@@ -712,9 +851,11 @@ export function FieldAccessMatrixDrawer({
       ellipsis: false,
       key: 'applicant',
       render: ({ row, tableColumn }): string | null =>
-        tableColumn === undefined
-          ? readApplicantText(row, matrix.columns)
-          : null,
+        tableColumn !== undefined
+          ? null
+          : inline
+            ? FIELD_ACCESS_EFFECTIVE_LABELS.FILL
+            : readApplicantText(row, matrix.columns),
       title: '申請人',
       width: 160,
     },
@@ -762,50 +903,90 @@ export function FieldAccessMatrixDrawer({
             );
           }
 
-          const options = readCellOptions(cell);
+          const previewChoice = previewByCell.get(
+            `${cell.nodeId}\u0000${row.fieldKey}`,
+          );
+          const shownChoice = previewChoice ?? cell.choice;
+          const options = readCellOptions(cell, shownChoice);
 
           return (
-            <Select
-              clearable={false}
-              inputProps={{
-                'aria-label': `${row.field.label} 在${readFieldAccessStageLabel(column)}的設定`,
-              }}
-              onChange={(option): void =>
-                changeCell(
-                  column.nodeId,
-                  row.fieldKey,
-                  options.find((candidate) => candidate.id === option?.id)
-                    ?.id ?? 'DEFAULT',
-                )
-              }
-              options={[...options]}
-              size="sub"
-              value={
-                options.find((option) => option.id === cell.choice) ?? null
-              }
-            />
+            <div style={STACK_STYLE}>
+              <Select
+                clearable={false}
+                inputProps={{
+                  'aria-label': `${row.field.label} 在${readFieldAccessStageLabel(column)}的設定`,
+                }}
+                onChange={(option): void =>
+                  changeCell(
+                    column.nodeId,
+                    row.fieldKey,
+                    options.find((candidate) => candidate.id === option?.id)
+                      ?.id ?? 'DEFAULT',
+                  )
+                }
+                options={[...options]}
+                size="sub"
+                value={
+                  options.find((option) => option.id === shownChoice) ?? null
+                }
+              />
+              {previewChoice === undefined ? null : (
+                <Badge text="預覽" variant="dot-info" />
+              )}
+            </div>
           );
         },
         title: (
-          <div style={STACK_STYLE}>
-            <Typography color="text-neutral" variant="caption">
-              {readFieldAccessStageLabel(column)}
-              {column.branchLabel ? ` · 分支：${column.branchLabel}` : ''}
-            </Typography>
-            <Typography variant="label-primary">{column.label}</Typography>
+          <div style={HEADER_CELL_STYLE}>
+            {inline ? (
+              <Typography variant="label-primary">{column.label}</Typography>
+            ) : (
+              <div style={STACK_STYLE}>
+                <Typography color="text-neutral" variant="caption">
+                  {readFieldAccessStageLabel(column)}
+                  {column.branchLabel ? ` · 分支：${column.branchLabel}` : ''}
+                </Typography>
+                <Typography variant="label-primary">{column.label}</Typography>
+              </div>
+            )}
+            <Dropdown
+              onSelect={(option): void =>
+                changeColumn(column.nodeId, option.id as FieldAccessChoice)
+              }
+              options={COLUMN_BULK_CHOICES.map((choice) => ({
+                id: choice,
+                name: `整欄設為${COLUMN_BULK_LABELS[choice] ?? FIELD_ACCESS_CHOICE_LABELS[choice]}`,
+              }))}
+              placement="bottom-start"
+            >
+              <Button
+                aria-label={`${column.label}整欄設定`}
+                size="sub"
+                variant="base-ghost"
+              >
+                ▾
+              </Button>
+            </Dropdown>
           </div>
         ),
         width: 224,
       }),
     ),
-    {
-      ellipsis: false,
-      key: 'check',
-      render: ({ row, tableColumn }): ReactElement | null =>
-        tableColumn === undefined ? renderCheck(row) : null,
-      title: '檢查',
-      width: 280,
-    },
+    ...(inline
+      ? []
+      : [
+          {
+            ellipsis: false,
+            key: 'check',
+            render: ({
+              row,
+              tableColumn,
+            }: MatrixTableRow): ReactElement | null =>
+              tableColumn === undefined ? renderCheck(row) : null,
+            title: '檢查',
+            width: 280,
+          } satisfies TableColumn<MatrixTableRow>,
+        ]),
   ];
 
   function renderCheck(row: FieldAccessMatrixRow): ReactElement {
@@ -875,38 +1056,61 @@ export function FieldAccessMatrixDrawer({
           <Badge text={applyError} variant="dot-error" />
         </div>
       )}
-      <div style={STACK_STYLE}>
-        {matrix.issues.length > 0 ? (
+      {inline ? (
+        <>
+          <div style={INLINE_HEADING_STYLE}>
+            <Typography component="h3" variant="h3">
+              每一關的欄位顯示與補填
+            </Typography>
+            <Checkbox
+              checked={onlyRelevant}
+              inputProps={{ 'aria-label': '只看有設定的欄位' }}
+              label="只看有設定的欄位"
+              onChange={(event): void => setOnlyRelevant(event.target.checked)}
+              size="sub"
+            />
+          </div>
           <InlineMessage
-            content={`有 ${matrix.issues.length} 個欄位設定問題，處理完才能發布。`}
+            content={FIELD_ACCESS_INLINE_WARNING}
             severity="warning"
           />
-        ) : (
-          <InlineMessage
-            content="補填由該關的簽核人在核准時填寫。"
-            severity="info"
+        </>
+      ) : (
+        <>
+          <div style={STACK_STYLE}>
+            {matrix.issues.length > 0 ? (
+              <InlineMessage
+                content={`有 ${matrix.issues.length} 個欄位設定問題，處理完才能發布。`}
+                severity="warning"
+              />
+            ) : (
+              <InlineMessage
+                content="補填由該關的簽核人在核准時填寫。"
+                severity="info"
+              />
+            )}
+            <Typography color="text-neutral" variant="caption">
+              {matrix.issues.length > 0
+                ? '問題標示在各欄位的「檢查」欄。'
+                : `申請人送出時看不到補填欄位。${FIELD_ACCESS_HIDE_NOTE}發布時還會檢查條件是否在補填前就讀取這些欄位。`}
+            </Typography>
+            {unplacedIssues.map((issue) => (
+              <Badge
+                key={issue.message}
+                text={translate(issue.message)}
+                variant="dot-warning"
+              />
+            ))}
+          </div>
+          <Checkbox
+            checked={onlyRelevant}
+            inputProps={{ 'aria-label': '只看有設定或有問題的欄位' }}
+            label="只看有設定或有問題的欄位"
+            onChange={(event): void => setOnlyRelevant(event.target.checked)}
+            size="sub"
           />
-        )}
-        <Typography color="text-neutral" variant="caption">
-          {matrix.issues.length > 0
-            ? '問題標示在各欄位的「檢查」欄。'
-            : `申請人送出時看不到補填欄位。${FIELD_ACCESS_HIDE_NOTE}發布時還會檢查條件是否在補填前就讀取這些欄位。`}
-        </Typography>
-        {unplacedIssues.map((issue) => (
-          <Badge
-            key={issue.message}
-            text={translate(issue.message)}
-            variant="dot-warning"
-          />
-        ))}
-      </div>
-      <Toggle
-        checked={onlyRelevant}
-        inputProps={{ 'aria-label': '只看有設定或有問題的欄位' }}
-        label="只看有設定或有問題的欄位"
-        onChange={(event): void => setOnlyRelevant(event.target.checked)}
-        size="sub"
-      />
+        </>
+      )}
       {collapsedCount > 0 ? (
         <Typography color="text-neutral" variant="caption">
           已收起 {collapsedCount} 個沒有設定也沒有問題的欄位。
@@ -923,23 +1127,16 @@ export function FieldAccessMatrixDrawer({
           fullWidth
         />
       )}
+      {inline ? (
+        <Typography color="text-neutral" variant="caption">
+          {FIELD_ACCESS_INLINE_FOOTNOTE}
+        </Typography>
+      ) : null}
     </div>
   );
 
   if (inline) {
-    return (
-      <div style={INLINE_STYLE}>
-        {body}
-        <div style={INLINE_FOOTER_STYLE}>
-          <Button onClick={apply} variant="base-primary">
-            套用
-          </Button>
-          <Button onClick={revert} variant="base-secondary">
-            還原
-          </Button>
-        </div>
-      </div>
-    );
+    return <div style={INLINE_STYLE}>{body}</div>;
   }
 
   return (

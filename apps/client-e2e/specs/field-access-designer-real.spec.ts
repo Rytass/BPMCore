@@ -137,13 +137,13 @@ test.describe('field access overview in the designer (real backend)', () => {
       ).not.toBeChecked();
       await expect(admin.getByText(/已收起/u)).toHaveCount(0);
 
-      await chooseCell(admin, '發票號碼 在關卡 2的設定', '補填（必填）');
+      await chooseCell(admin, '發票號碼 在關卡 2的設定', '補填・必填');
       await chooseCell(admin, '內部備註 在關卡 3的設定', '隱藏');
       await expect(admin.getByLabel('發票號碼 在關卡 3的設定')).toHaveValue(
-        '預設：唯讀',
+        '可見（預設）',
       );
       await expect(admin.getByLabel('發票號碼 在關卡 1的設定')).toHaveValue(
-        '預設：不顯示',
+        '可見（預設）',
       );
 
       // Nothing reaches the canvas before 套用.
@@ -184,7 +184,7 @@ test.describe('field access overview in the designer (real backend)', () => {
       // Two chained nodes filling one field: flagged in the overview before
       // applying, and publishing stays blocked while saving does not.
       await admin.getByRole('button', { name: '欄位總覽' }).click();
-      await chooseCell(admin, '發票號碼 在關卡 1的設定', '補填（選填）');
+      await chooseCell(admin, '發票號碼 在關卡 1的設定', '補填・選填');
       await expect(
         admin.getByText(
           /欄位「invoiceNo」在「主管審核」與「財務審核」都設為補填/,
