@@ -1511,8 +1511,8 @@ function readRuntimeFlowNodes(
       },
       id: node.id,
       position: node.position,
-      sourcePosition: Position.Right,
-      targetPosition: Position.Left,
+      sourcePosition: Position.Bottom,
+      targetPosition: Position.Top,
       type: 'workflowRuntime',
     };
   });
@@ -1525,8 +1525,8 @@ function layoutRuntimeWorkflowDefinition(
   graph.setDefaultEdgeLabel(() => ({}));
   graph.setGraph({
     nodesep: 56,
-    rankdir: 'LR',
-    ranksep: 120,
+    rankdir: 'TB',
+    ranksep: 72,
   });
   workflow.nodes.forEach((node): void => {
     graph.setNode(node.id, {
@@ -1654,7 +1654,7 @@ function WorkflowRuntimeNodeCard({
     <div style={readNodeStyle(data.tone)}>
       <Handle
         isConnectable={false}
-        position={Position.Left}
+        position={Position.Top}
         style={NODE_HANDLE_STYLE}
         type="target"
       />
@@ -1672,7 +1672,7 @@ function WorkflowRuntimeNodeCard({
       </span>
       <Handle
         isConnectable={false}
-        position={Position.Right}
+        position={Position.Bottom}
         style={NODE_HANDLE_STYLE}
         type="source"
       />

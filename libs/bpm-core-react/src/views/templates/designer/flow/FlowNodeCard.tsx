@@ -176,7 +176,7 @@ function renderHandles(
           <Handle
             id={WORKFLOW_INPUT_HANDLE_ID}
             key="target"
-            position={Position.Left}
+            position={Position.Top}
             type="target"
           />,
         ]
@@ -186,7 +186,7 @@ function renderHandles(
           <Handle
             id={WORKFLOW_OUTPUT_HANDLE_ID}
             key="source"
-            position={Position.Right}
+            position={Position.Bottom}
             type="source"
           />,
         ]
