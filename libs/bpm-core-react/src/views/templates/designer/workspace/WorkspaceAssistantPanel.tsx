@@ -750,9 +750,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     readHiddenStarterIds(readSessionStarterStorage()),
   );
   const archivedStatesRef = useRef<
-    Readonly<
-      Record<string, readonly (ArchivedState<TCheckpoint> | null)[]>
-    >
+    Readonly<Record<string, readonly (ArchivedState<TCheckpoint> | null)[]>>
   >({});
   const [editing, setEditing] = useState<string | null>(null);
   const [userHovered, setUserHovered] = useState(false);
@@ -890,11 +888,12 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
               {
                 ...current[current.length - 1],
                 after:
-                  current[current.length - 1].after ??
-                  current[current.length - 1].checkpoint
+                  (current[current.length - 1].after ??
+                  current[current.length - 1].checkpoint)
                     ? overlayCheckpoint(
                         (current[current.length - 1].after ??
-                          current[current.length - 1].checkpoint) as TCheckpoint,
+                          current[current.length - 1]
+                            .checkpoint) as TCheckpoint,
                         postChange,
                         keys,
                       )
@@ -973,8 +972,8 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   }
 
   const guardedExecute: WorkspaceToolExecutor = (name, input) => {
-    const run = toolQueueRef.current.then(
-      (): Promise<WorkspaceToolOutcome> => runGuardedTool(name, input),
+    const run = toolQueueRef.current.then((): Promise<WorkspaceToolOutcome> =>
+      runGuardedTool(name, input),
     );
 
     toolQueueRef.current = run.catch((): void => undefined);
@@ -1471,7 +1470,13 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       .map((message) => message.role)
       .lastIndexOf('user');
 
-    if (!turn || turn.checkpoint === null || !old || !oldState || userIndex < 0) {
+    if (
+      !turn ||
+      turn.checkpoint === null ||
+      !old ||
+      !oldState ||
+      userIndex < 0
+    ) {
       return;
     }
 
@@ -2434,7 +2439,9 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           {contextCaption}
           <div style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-base)' }}>
             {isNewTemplate ? (
-              <div style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-tight)' }}>
+              <div
+                style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-tight)' }}
+              >
                 <Typography variant="h3">要建什麼樣的流程？</Typography>
                 <Typography color="text-neutral" variant="body">
                   描述誰申請、填什麼、誰簽，我幫你把表單和流程建好。
