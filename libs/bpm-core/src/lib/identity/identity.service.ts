@@ -171,6 +171,22 @@ export class IdentityService {
     return this.memberResolver.resolveInactive(uniqueMemberIds);
   }
 
+  /**
+   * Of `memberIds`, the ones the host's member picker may offer; every id when
+   * the host resolver does not implement `resolveSelectable`. An empty list
+   * never reaches the host. Not cached: the host's exclusion rule can change
+   * at any time.
+   */
+  async resolveSelectableMemberIds(
+    memberIds: readonly string[],
+  ): Promise<readonly string[]> {
+    if (!this.memberResolver.resolveSelectable || memberIds.length === 0) {
+      return memberIds;
+    }
+
+    return this.memberResolver.resolveSelectable(memberIds);
+  }
+
   async listCachedMembers(): Promise<readonly MemberMetadataCacheEntity[]> {
     return this.cacheRepository.find({ order: { memberId: 'ASC' } });
   }

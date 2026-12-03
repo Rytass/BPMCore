@@ -1,8 +1,14 @@
 import { act, createRef, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { BPMGraphQLRequestError } from '@rytass/bpm-core-client';
+import { searchOrgUnitOptions } from '@rytass/bpm-core-client/organization';
 import {
   decideTask,
+  listAdhocTargetCandidates,
+  requestAdhocCountersign,
+  searchAdhocTargetPositionOptions,
+  searchMembers,
+  type AdhocTargetCandidateListRecord,
   type ApprovalInstanceRecord,
   type TaskRecord,
 } from '@rytass/bpm-core-client/workflow';
@@ -86,6 +92,11 @@ jest.mock('@mezzanine-ui/react', () => {
           onClick={props.onConfirm as () => void}
           type="button"
         />
+        <button
+          data-modal-close={String(props.title)}
+          onClick={props.onClose as () => void}
+          type="button"
+        />
       </div>
     ) : null;
   // A real textarea, so a test can type into the dialogs.
@@ -97,10 +108,132 @@ jest.mock('@mezzanine-ui/react', () => {
       value={props.value as string}
     />
   );
+  // The controls of the add-signer dialog, reduced to what a test drives: a
+  // button per option, a chip with a remove button per selected value, and a
+  // button standing in for opening the dropdown (which is what loads options).
+  type PickerOption = Readonly<{ id: string; name: string }>;
+  const AutoComplete = (
+    props: Readonly<Record<string, unknown>>,
+  ): ReactElement => {
+    const name = (props.inputProps as Readonly<{ name: string }>).name;
+    const multiple = props.mode === 'multiple';
+    const selected = multiple
+      ? (props.value as readonly PickerOption[])
+      : props.value
+        ? [props.value as PickerOption]
+        : [];
+    const onChange = props.onChange as (value: unknown) => void;
+
+    return (
+      <div data-autocomplete={name}>
+        <button
+          data-open={name}
+          onClick={(): void =>
+            (props.onVisibilityChange as (open: boolean) => void)(true)
+          }
+          type="button"
+        />
+        {selected.map((option): ReactElement => (
+          <span data-chip={option.id} key={option.id}>
+            {option.name}
+            <button
+              data-remove={option.id}
+              onClick={(): void =>
+                onChange(
+                  multiple
+                    ? selected.filter((item) => item.id !== option.id)
+                    : null,
+                )
+              }
+              type="button"
+            />
+          </span>
+        ))}
+        {(props.options as readonly PickerOption[]).map(
+          (option): ReactElement => (
+            <button
+              data-option={option.id}
+              key={option.id}
+              onClick={(): void =>
+                onChange(multiple ? [...selected, option] : option)
+              }
+              type="button"
+            >
+              {option.name}
+            </button>
+          ),
+        )}
+      </div>
+    );
+  };
+  const Select = (props: Readonly<Record<string, unknown>>): ReactElement => {
+    const options = props.options as readonly PickerOption[];
+
+    return (
+      <div data-select={options.map((option) => option.id).join(',')}>
+        <span data-select-value="">
+          {(props.value as PickerOption | null)?.name}
+        </span>
+        {options.map((option): ReactElement => (
+          <button
+            data-select-option={option.id}
+            key={option.id}
+            onClick={(): void =>
+              (props.onChange as (value: unknown) => void)(option)
+            }
+            type="button"
+          />
+        ))}
+      </div>
+    );
+  };
+  const Button = (props: Readonly<Record<string, unknown>>): ReactElement => (
+    <button
+      data-button={typeof props.children === 'string' ? props.children : ''}
+      data-loading={String(props.loading === true)}
+      disabled={props.disabled === true}
+      onClick={props.onClick as () => void}
+      type="button"
+    >
+      {props.children as ReactNode}
+    </button>
+  );
+  const Checkbox = (
+    props: Readonly<Record<string, unknown>>,
+  ): ReactElement => (
+    <input
+      checked={props.checked === true}
+      data-checkbox={String(props.label)}
+      onChange={props.onChange as () => void}
+      type="checkbox"
+    />
+  );
+  const InlineMessage = (
+    props: Readonly<Record<string, unknown>>,
+  ): ReactElement => (
+    <div data-inline-message={String(props.severity)}>
+      {String(props.content)}
+    </div>
+  );
+  // Shows the hint text, which the pass-through container would drop.
+  const FormField = (
+    props: Readonly<Record<string, unknown>>,
+  ): ReactElement => (
+    <div data-field={String(props.name)}>
+      {props.hintText as ReactNode}
+      {props.children as ReactNode}
+    </div>
+  );
   const mocks: Readonly<Record<string, unknown>> = {
+    AutoComplete,
     Badge,
+    Button,
+    Checkbox,
     Description,
+    FormField,
+    InlineMessage,
     Modal,
+    Select,
     Table,
     Textarea,
   };
@@ -115,13 +248,19 @@ jest.mock('@mezzanine-ui/react', () => {
   });
 });
 
+jest.mock('@rytass/bpm-core-client/organization', () => ({
+  searchOrgUnitOptions: jest.fn(),
+}));
+
 jest.mock('@rytass/bpm-core-client/workflow', () => ({
   cancelAdhocDirective: jest.fn(),
   configureAdhocCompletionNotification: jest.fn(),
   configureAdhocStageNotification: jest.fn(),
   decideTask: jest.fn(),
+  listAdhocTargetCandidates: jest.fn(),
   requestAdhocCountersign: jest.fn(),
   requestAdhocPreApproval: jest.fn(),
+  searchAdhocTargetPositionOptions: jest.fn(),
   searchMembers: jest.fn(),
 }));
 
@@ -645,4 +784,682 @@ describe('InstanceTasksSection approval comment', () => {
       );
     },
   );
+});
+
+describe('InstanceTasksSection add-signer dialog lookup', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let ref: React.RefObject<InstanceTasksSectionHandle | null>;
+
+  const signerInstance = {
+    id: 'instance-1',
+    workflowSnapshot: {
+      edges: [],
+      meta: { schemaVersion: 1 },
+      nodes: [
+        {
+          data: {
+            allowAddSigner: true,
+            allowReject: true,
+            label: '財務',
+            returnBehavior: { allowReturn: false, allowedTargets: 'PREVIOUS' },
+          },
+          id: 'band-0',
+          position: { x: 0, y: 0 },
+          type: 'userTask',
+        },
+      ],
+    },
+  } as unknown as ApprovalInstanceRecord;
+  const profile = (
+    memberId: string,
+  ): Readonly<{ email: string; memberId: string; name: string }> => ({
+    email: `${memberId}@example.com`,
+    memberId,
+    name: `姓名${memberId}`,
+  });
+  const candidate = (
+    memberId: string,
+    positionName: string | null = null,
+  ): AdhocTargetCandidateListRecord['members'][number] => ({
+    memberId,
+    name: `姓名${memberId}`,
+    orgUnitName: '業務部',
+    positionName,
+  });
+  const found = (
+    ...memberIds: readonly string[]
+  ): AdhocTargetCandidateListRecord => ({
+    limit: 200,
+    members: memberIds.map((memberId) => candidate(memberId)),
+    truncated: false,
+  });
+
+  function deferred<T>(): {
+    readonly promise: Promise<T>;
+    readonly reject: (reason: unknown) => void;
+    readonly resolve: (value: T) => void;
+  } {
+    const handlers = {
+      reject: (_reason: unknown): void => undefined,
+      resolve: (_value: T): void => undefined,
+    };
+    const promise = new Promise<T>((resolve, reject): void => {
+      Object.assign(handlers, { reject, resolve });
+    });
+
+    return { promise, reject: handlers.reject, resolve: handlers.resolve };
+  }
+
+  beforeEach((): void => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    ref = createRef<InstanceTasksSectionHandle>();
+    jest.mocked(searchMembers).mockReset();
+    jest.mocked(searchMembers).mockResolvedValue(
+      ['m-a', 'm-b', 'm-c', 'm-d'].map(profile),
+    );
+    jest.mocked(searchOrgUnitOptions).mockReset();
+    jest.mocked(searchOrgUnitOptions).mockResolvedValue([
+      { code: 'S', deleted: false, id: 'org-1', name: '業務部' },
+      { code: 'F', deleted: false, id: 'org-2', name: '財務部' },
+    ]);
+    jest.mocked(searchAdhocTargetPositionOptions).mockReset();
+    jest.mocked(searchAdhocTargetPositionOptions).mockResolvedValue([
+      { code: 'MGR', id: 'pos-1', name: '經理' },
+      { code: 'CLERK', id: 'pos-2', name: '專員' },
+    ]);
+    jest.mocked(listAdhocTargetCandidates).mockReset();
+    jest.mocked(requestAdhocCountersign).mockReset();
+    jest
+      .mocked(requestAdhocCountersign)
+      .mockResolvedValue({} as Awaited<ReturnType<typeof requestAdhocCountersign>>);
+  });
+
+  afterEach((): void => {
+    act((): void => root.unmount());
+    container.remove();
+  });
+
+  async function openDialog(
+    mode: 'COMPLETION_NOTIFY' | 'COUNTERSIGN' | 'PRE_APPROVAL' | 'STAGE_NOTIFY' = 'COUNTERSIGN',
+  ): Promise<void> {
+    await act(async (): Promise<void> => {
+      root.render(
+        <InstanceTasksSection
+          adhocDirectives={[]}
+          currentMemberId="member-001"
+          instance={signerInstance}
+          memberProfilesById={new Map()}
+          onChanged={jest.fn()}
+          ref={ref}
+          tasks={[task({ id: 'task-1' })]}
+        />,
+      );
+    });
+    await act(async (): Promise<void> => {
+      ref.current?.openAdhocModal(mode);
+    });
+  }
+
+  const pick = <T extends HTMLElement = HTMLElement>(
+    selector: string,
+  ): T | null => container.querySelector<T>(selector);
+
+  async function click(selector: string): Promise<void> {
+    const element = pick(selector);
+
+    expect(element).not.toBeNull();
+    await act(async (): Promise<void> => {
+      element?.click();
+    });
+  }
+
+  const memberPicker = '[data-autocomplete="adhoc-member-search"]';
+  const orgUnitPicker = '[data-autocomplete="adhoc-org-unit-search"]';
+  const addByOrgUnitButton = '[data-button="加入這個部門的人"]';
+  const positionPicker = '[data-autocomplete="adhoc-position-search"]';
+  const addByPositionButton = '[data-button="加入這個職位的人"]';
+  const lookupModeSelect = '[data-select="NAME,ORG_UNIT,POSITION"]';
+  const confirmButton = '[data-modal-confirm="臨時會簽"]';
+
+  async function addByName(...memberIds: readonly string[]): Promise<void> {
+    for (const memberId of memberIds) {
+      await click(`${memberPicker} [data-option="${memberId}"]`);
+    }
+  }
+
+  async function switchLookupMode(
+    mode: 'NAME' | 'ORG_UNIT' | 'POSITION',
+  ): Promise<void> {
+    await click(`${lookupModeSelect} [data-select-option="${mode}"]`);
+  }
+
+  async function chooseOrgUnit(orgUnitId = 'org-1'): Promise<void> {
+    await click(`${orgUnitPicker} [data-open]`);
+    await click(`${orgUnitPicker} [data-option="${orgUnitId}"]`);
+  }
+
+  async function choosePosition(positionId = 'pos-1'): Promise<void> {
+    await click(`${positionPicker} [data-open]`);
+    await click(`${positionPicker} [data-option="${positionId}"]`);
+  }
+
+  async function lookUpByPosition(): Promise<void> {
+    await switchLookupMode('POSITION');
+    await choosePosition();
+    await click(addByPositionButton);
+  }
+
+  async function lookUpByOrgUnit(): Promise<void> {
+    await switchLookupMode('ORG_UNIT');
+    await chooseOrgUnit();
+    await click(addByOrgUnitButton);
+  }
+
+  const signerIds = (): readonly string[] =>
+    Array.from(
+      container.querySelectorAll<HTMLElement>(`${memberPicker} [data-chip]`),
+    ).map((chip) => chip.dataset['chip'] ?? '');
+  const notice = (): HTMLElement | null =>
+    pick('[data-modal="臨時會簽"] [data-inline-message]');
+
+  it('sends the hand-picked and looked-up signers together, minus the one removed', async (): Promise<void> => {
+    jest
+      .mocked(listAdhocTargetCandidates)
+      .mockResolvedValue(found('m-b', 'm-c', 'm-d'));
+    await openDialog();
+    await addByName('m-a', 'm-b');
+    await lookUpByOrgUnit();
+
+    expect(signerIds()).toEqual(['m-a', 'm-b', 'm-c', 'm-d']);
+    expect(notice()?.textContent).toBe('已加入 2 人（1 人原本就在名單中）');
+
+    await click(`${memberPicker} [data-remove="m-c"]`);
+    await click(confirmButton);
+
+    expect(requestAdhocCountersign).toHaveBeenCalledTimes(1);
+    expect(requestAdhocCountersign).toHaveBeenCalledWith({
+      comment: null,
+      target: { kind: 'MEMBER', memberIds: ['m-a', 'm-b', 'm-d'] },
+      taskId: 'task-1',
+    });
+  });
+
+  it('keeps the entry of someone already on the list and labels the new ones with org unit and position', async (): Promise<void> => {
+    jest
+      .mocked(listAdhocTargetCandidates)
+      .mockResolvedValue({
+        limit: 200,
+        members: [candidate('m-a', '經理'), candidate('m-c', '經理'), candidate('m-d')],
+        truncated: false,
+      });
+    await openDialog();
+    await addByName('m-a');
+    await lookUpByOrgUnit();
+
+    const chipText = (memberId: string): string | undefined =>
+      pick(`${memberPicker} [data-chip="${memberId}"]`)?.textContent ?? undefined;
+
+    expect(chipText('m-a')).toBe('姓名m-a · m-a@example.com');
+    expect(chipText('m-c')).toBe('姓名m-c（業務部・經理）');
+    expect(chipText('m-d')).toBe('姓名m-d（業務部）');
+  });
+
+  it.each([
+    ['without the sub-units by default', false],
+    ['with the sub-units once ticked', true],
+  ])(
+    'asks for the org unit of this task %s',
+    async (_name, includeDescendants): Promise<void> => {
+      jest
+        .mocked(listAdhocTargetCandidates)
+        .mockResolvedValue(found('m-c'));
+      await openDialog();
+      await switchLookupMode('ORG_UNIT');
+      await chooseOrgUnit('org-2');
+
+      if (includeDescendants) {
+        await click('[data-checkbox="含下層部門"]');
+      }
+
+      await click(addByOrgUnitButton);
+
+      expect(listAdhocTargetCandidates).toHaveBeenCalledTimes(1);
+      expect(listAdhocTargetCandidates).toHaveBeenCalledWith({
+        includeDescendants,
+        orgUnitId: 'org-2',
+        taskId: 'task-1',
+      });
+    },
+  );
+
+  it('keeps the button off until an org unit is chosen', async (): Promise<void> => {
+    await openDialog();
+    await switchLookupMode('ORG_UNIT');
+
+    expect(
+      pick<HTMLButtonElement>(addByOrgUnitButton)?.disabled,
+    ).toBe(true);
+
+    await chooseOrgUnit();
+
+    expect(
+      pick<HTMLButtonElement>(addByOrgUnitButton)?.disabled,
+    ).toBe(false);
+  });
+
+  it('adds nobody and says so in the dialog when the org unit is too big', async (): Promise<void> => {
+    jest
+      .mocked(listAdhocTargetCandidates)
+      .mockResolvedValue({ limit: 200, members: [], truncated: true });
+    await openDialog();
+    await addByName('m-a');
+    await lookUpByOrgUnit();
+
+    expect(signerIds()).toEqual(['m-a']);
+    expect(notice()?.textContent).toBe(
+      '符合的人超過 200 位，請改選範圍較小的部門',
+    );
+  });
+
+  it('says so in the dialog when the org unit has nobody to add', async (): Promise<void> => {
+    jest.mocked(listAdhocTargetCandidates).mockResolvedValue(found());
+    await openDialog();
+    await lookUpByOrgUnit();
+
+    expect(signerIds()).toEqual([]);
+    expect(notice()?.textContent).toBe('這個部門目前沒有可加簽的人');
+  });
+
+  it('shows a failed lookup in the dialog, once, not in the page error line', async (): Promise<void> => {
+    jest
+      .mocked(listAdhocTargetCandidates)
+      .mockRejectedValue(new Error('Task task-1 is not pending'));
+    await openDialog();
+    await addByName('m-a');
+    await lookUpByOrgUnit();
+
+    expect(notice()?.textContent).toBe('Task task-1 is not pending');
+    expect(notice()?.dataset['inlineMessage']).toBe('error');
+    expect(container.textContent?.split('Task task-1 is not pending')).toHaveLength(2);
+    expect(signerIds()).toEqual(['m-a']);
+  });
+
+  it('shows a fixed text when the host has no member directory', async (): Promise<void> => {
+    jest
+      .mocked(listAdhocTargetCandidates)
+      .mockRejectedValue(
+        new BPMGraphQLRequestError('member directory is not available', []),
+      );
+    await openDialog();
+    await lookUpByOrgUnit();
+
+    expect(notice()?.textContent).toBe('無法取得人員資料');
+  });
+
+  it('shows a failed org unit search in the dialog', async (): Promise<void> => {
+    jest
+      .mocked(searchOrgUnitOptions)
+      .mockRejectedValue(new Error('search is down'));
+    await openDialog();
+    await switchLookupMode('ORG_UNIT');
+    await click(`${orgUnitPicker} [data-open]`);
+
+    expect(notice()?.textContent).toBe('search is down');
+  });
+
+  it('locks the button and the submit while the lookup runs, and ignores a second press', async (): Promise<void> => {
+    const lookup = deferred<AdhocTargetCandidateListRecord>();
+
+    jest.mocked(listAdhocTargetCandidates).mockReturnValue(lookup.promise);
+    await openDialog();
+    await addByName('m-a');
+    await lookUpByOrgUnit();
+
+    const button = pick<HTMLButtonElement>(addByOrgUnitButton);
+
+    expect(button?.dataset['loading']).toBe('true');
+    expect(button?.disabled).toBe(true);
+    expect(pick<HTMLButtonElement>(confirmButton)?.disabled).toBe(true);
+
+    await click(addByOrgUnitButton);
+    await click('[data-modal-confirm-forced="臨時會簽"]');
+
+    expect(listAdhocTargetCandidates).toHaveBeenCalledTimes(1);
+    expect(requestAdhocCountersign).not.toHaveBeenCalled();
+
+    await act(async (): Promise<void> => {
+      lookup.resolve(found('m-c'));
+    });
+
+    expect(pick<HTMLButtonElement>(addByOrgUnitButton)?.disabled).toBe(false);
+    expect(pick<HTMLButtonElement>(confirmButton)?.disabled).toBe(false);
+    expect(signerIds()).toEqual(['m-a', 'm-c']);
+  });
+
+  it('keeps the add button off while the signers are being sent', async (): Promise<void> => {
+    const sending = deferred<Awaited<ReturnType<typeof requestAdhocCountersign>>>();
+
+    jest.mocked(requestAdhocCountersign).mockReturnValue(sending.promise);
+    await openDialog();
+    await addByName('m-a');
+    await switchLookupMode('ORG_UNIT');
+    await chooseOrgUnit();
+
+    // Control: with an org unit chosen and nothing sending, the button is on.
+    expect(pick<HTMLButtonElement>(addByOrgUnitButton)?.disabled).toBe(false);
+
+    await click(confirmButton);
+
+    expect(requestAdhocCountersign).toHaveBeenCalledTimes(1);
+    expect(pick<HTMLButtonElement>(addByOrgUnitButton)?.disabled).toBe(true);
+
+    await click(addByOrgUnitButton);
+
+    expect(listAdhocTargetCandidates).not.toHaveBeenCalled();
+
+    await act(async (): Promise<void> => {
+      sending.resolve({} as Awaited<ReturnType<typeof requestAdhocCountersign>>);
+    });
+  });
+
+  it('drops a lookup that finishes after the dialog was closed and opened again', async (): Promise<void> => {
+    const lookup = deferred<AdhocTargetCandidateListRecord>();
+
+    jest.mocked(listAdhocTargetCandidates).mockReturnValue(lookup.promise);
+    await openDialog();
+    await addByName('m-a');
+    await lookUpByOrgUnit();
+    await click('[data-modal-close="臨時會簽"]');
+    await openDialog();
+    await act(async (): Promise<void> => {
+      lookup.resolve(found('m-c', 'm-d'));
+    });
+
+    expect(signerIds()).toEqual([]);
+
+    await switchLookupMode('ORG_UNIT');
+
+    expect(notice()).toBeNull();
+    expect(pick(addByOrgUnitButton)?.dataset['loading']).toBe('false');
+    expect(pick<HTMLButtonElement>(addByOrgUnitButton)?.disabled).toBe(true);
+    expect(pick<HTMLButtonElement>(confirmButton)?.disabled).toBe(true);
+    expect(listAdhocTargetCandidates).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the org unit and position options as name and code, and the name alone without a code', async (): Promise<void> => {
+    jest.mocked(searchOrgUnitOptions).mockResolvedValue([
+      { code: 'S', deleted: false, id: 'org-1', name: '業務部' },
+      { code: '', deleted: false, id: 'org-2', name: '財務部' },
+    ]);
+    jest.mocked(searchAdhocTargetPositionOptions).mockResolvedValue([
+      { code: 'MGR', id: 'pos-1', name: '經理' },
+      { code: ' ', id: 'pos-2', name: '專員' },
+    ]);
+    const optionText = (picker: string, id: string): string | undefined =>
+      pick(`${picker} [data-option="${id}"]`)?.textContent ?? undefined;
+
+    await openDialog();
+    await switchLookupMode('ORG_UNIT');
+    await click(`${orgUnitPicker} [data-open]`);
+
+    expect(optionText(orgUnitPicker, 'org-1')).toBe('業務部（S）');
+    expect(optionText(orgUnitPicker, 'org-2')).toBe('財務部');
+
+    await chooseOrgUnit('org-1');
+
+    expect(pick(`${orgUnitPicker} [data-chip="org-1"]`)?.textContent).toBe(
+      '業務部（S）',
+    );
+
+    await switchLookupMode('POSITION');
+    await click(`${positionPicker} [data-open]`);
+
+    expect(optionText(positionPicker, 'pos-1')).toBe('經理（MGR）');
+    expect(optionText(positionPicker, 'pos-2')).toBe('專員');
+  });
+
+  it('drops a lookup that comes back after the lookup mode was switched', async (): Promise<void> => {
+    const lookup = deferred<AdhocTargetCandidateListRecord>();
+
+    jest.mocked(listAdhocTargetCandidates).mockReturnValue(lookup.promise);
+    await openDialog();
+    await addByName('m-a');
+    await lookUpByOrgUnit();
+    await switchLookupMode('NAME');
+
+    // Switching keeps who is already on the list and frees the submit.
+    expect(signerIds()).toEqual(['m-a']);
+    expect(pick<HTMLButtonElement>(confirmButton)?.disabled).toBe(false);
+
+    await act(async (): Promise<void> => {
+      lookup.resolve(found('m-c', 'm-d'));
+    });
+    await switchLookupMode('ORG_UNIT');
+
+    expect(signerIds()).toEqual(['m-a']);
+    expect(notice()).toBeNull();
+    expect(pick<HTMLButtonElement>(addByOrgUnitButton)?.disabled).toBe(true);
+  });
+
+  it('does not bring back someone removed while the lookup ran', async (): Promise<void> => {
+    const lookup = deferred<AdhocTargetCandidateListRecord>();
+
+    jest.mocked(listAdhocTargetCandidates).mockReturnValue(lookup.promise);
+    await openDialog();
+    await addByName('m-a', 'm-b');
+    await lookUpByOrgUnit();
+    await click(`${memberPicker} [data-remove="m-b"]`);
+    await act(async (): Promise<void> => {
+      lookup.resolve(found('m-c'));
+    });
+
+    expect(signerIds()).toEqual(['m-a', 'm-c']);
+    expect(notice()?.textContent).toBe('已加入 1 人');
+  });
+
+  it('lets an old lookup finish without ending the loading of the newer one', async (): Promise<void> => {
+    const older = deferred<AdhocTargetCandidateListRecord>();
+    const newer = deferred<AdhocTargetCandidateListRecord>();
+
+    jest
+      .mocked(listAdhocTargetCandidates)
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise);
+    await openDialog();
+    await addByName('m-a');
+    await lookUpByOrgUnit();
+    await switchLookupMode('NAME');
+    await lookUpByOrgUnit();
+
+    expect(listAdhocTargetCandidates).toHaveBeenCalledTimes(2);
+
+    await act(async (): Promise<void> => {
+      older.resolve(found('m-b'));
+    });
+
+    expect(pick(addByOrgUnitButton)?.dataset['loading']).toBe('true');
+    expect(pick<HTMLButtonElement>(confirmButton)?.disabled).toBe(true);
+    expect(signerIds()).toEqual(['m-a']);
+
+    await act(async (): Promise<void> => {
+      newer.resolve(found('m-c'));
+    });
+
+    expect(pick(addByOrgUnitButton)?.dataset['loading']).toBe('false');
+    expect(signerIds()).toEqual(['m-a', 'm-c']);
+  });
+
+  it.each(['COUNTERSIGN', 'PRE_APPROVAL'] as const)(
+    'offers the lookup mode in %s, searching by name as before',
+    async (mode): Promise<void> => {
+      await openDialog(mode);
+
+      expect(pick(`${lookupModeSelect} [data-select-value]`)?.textContent).toBe(
+        '姓名或信箱',
+      );
+      expect(pick(orgUnitPicker)).toBeNull();
+      expect(pick(addByOrgUnitButton)).toBeNull();
+      expect(pick(memberPicker)).not.toBeNull();
+    },
+  );
+
+  it.each(['STAGE_NOTIFY', 'COMPLETION_NOTIFY'] as const)(
+    'has no lookup mode in %s',
+    async (mode): Promise<void> => {
+      await openDialog(mode);
+
+      expect(pick('[data-select="NAME,ORG_UNIT,POSITION"]')).toBeNull();
+      expect(pick(orgUnitPicker)).toBeNull();
+      expect(pick(memberPicker)).not.toBeNull();
+    },
+  );
+
+  it('warns that everyone must approve once two or more signers are on the list', async (): Promise<void> => {
+    const hint = '多人加簽時，所有人都要核准。';
+
+    await openDialog();
+    await addByName('m-a');
+
+    expect(container.textContent).not.toContain(hint);
+
+    await addByName('m-b');
+
+    expect(container.textContent).toContain(hint);
+  });
+
+  it('starts every opening with the name search and an empty lookup', async (): Promise<void> => {
+    jest.mocked(listAdhocTargetCandidates).mockResolvedValue(found('m-c'));
+    await openDialog();
+    await lookUpByOrgUnit();
+    await openDialog();
+
+    expect(pick(`${lookupModeSelect} [data-select-value]`)?.textContent).toBe(
+      '姓名或信箱',
+    );
+    expect(signerIds()).toEqual([]);
+    expect(notice()).toBeNull();
+  });
+
+  describe('by position', (): void => {
+    it('searches the positions of this task and offers them', async (): Promise<void> => {
+      await openDialog();
+      await switchLookupMode('POSITION');
+      await click(`${positionPicker} [data-open]`);
+
+      expect(searchAdhocTargetPositionOptions).toHaveBeenCalledWith({
+        searchText: '',
+        taskId: 'task-1',
+      });
+      expect(
+        Array.from(
+          container.querySelectorAll<HTMLElement>(
+            `${positionPicker} [data-option]`,
+          ),
+        ).map((option) => option.dataset['option']),
+      ).toEqual(['pos-1', 'pos-2']);
+      // No sub-unit tick for a position: the server refuses that pair.
+      expect(pick('[data-checkbox="含下層部門"]')).toBeNull();
+      expect(pick(orgUnitPicker)).toBeNull();
+    });
+
+    it('keeps the button off until a position is chosen', async (): Promise<void> => {
+      await openDialog();
+      await switchLookupMode('POSITION');
+
+      expect(pick<HTMLButtonElement>(addByPositionButton)?.disabled).toBe(true);
+
+      await choosePosition();
+
+      expect(pick<HTMLButtonElement>(addByPositionButton)?.disabled).toBe(false);
+    });
+
+    it('asks for the position of this task and sends no includeDescendants', async (): Promise<void> => {
+      jest.mocked(listAdhocTargetCandidates).mockResolvedValue(found('m-c'));
+      await openDialog();
+      await switchLookupMode('POSITION');
+      await choosePosition('pos-2');
+      await click(addByPositionButton);
+
+      expect(listAdhocTargetCandidates).toHaveBeenCalledTimes(1);
+      expect(listAdhocTargetCandidates).toHaveBeenCalledWith({
+        positionId: 'pos-2',
+        taskId: 'task-1',
+      });
+      expect(
+        jest.mocked(listAdhocTargetCandidates).mock.calls[0]?.[0],
+      ).not.toHaveProperty('includeDescendants');
+    });
+
+    it('merges the holders into the hand-picked list and sends them together', async (): Promise<void> => {
+      jest
+        .mocked(listAdhocTargetCandidates)
+        .mockResolvedValue(found('m-b', 'm-c'));
+      await openDialog();
+      await addByName('m-a', 'm-b');
+      await lookUpByPosition();
+
+      expect(signerIds()).toEqual(['m-a', 'm-b', 'm-c']);
+      expect(notice()?.textContent).toBe('已加入 1 人（1 人原本就在名單中）');
+
+      await click(confirmButton);
+
+      expect(requestAdhocCountersign).toHaveBeenCalledWith({
+        comment: null,
+        target: { kind: 'MEMBER', memberIds: ['m-a', 'm-b', 'm-c'] },
+        taskId: 'task-1',
+      });
+    });
+
+    it('says so in the dialog, with the word position, when nobody holds it', async (): Promise<void> => {
+      jest.mocked(listAdhocTargetCandidates).mockResolvedValue(found());
+      await openDialog();
+      await lookUpByPosition();
+
+      expect(signerIds()).toEqual([]);
+      expect(notice()?.textContent).toBe('這個職位目前沒有可加簽的人');
+    });
+
+    it('adds nobody and asks for a smaller position when the lookup was too big', async (): Promise<void> => {
+      jest
+        .mocked(listAdhocTargetCandidates)
+        .mockResolvedValue({ limit: 200, members: [], truncated: true });
+      await openDialog();
+      await addByName('m-a');
+      await lookUpByPosition();
+
+      expect(signerIds()).toEqual(['m-a']);
+      expect(notice()?.textContent).toBe(
+        '符合的人超過 200 位，請改選範圍較小的職位',
+      );
+    });
+
+    it('shows a failed position search in the dialog', async (): Promise<void> => {
+      jest
+        .mocked(searchAdhocTargetPositionOptions)
+        .mockRejectedValue(new Error('Task task-1 is not pending'));
+      await openDialog();
+      await switchLookupMode('POSITION');
+      await click(`${positionPicker} [data-open]`);
+
+      expect(notice()?.textContent).toBe('Task task-1 is not pending');
+      expect(notice()?.dataset['inlineMessage']).toBe('error');
+    });
+
+    it('drops the chosen position and the notice when the lookup mode changes, keeping the signers', async (): Promise<void> => {
+      jest.mocked(listAdhocTargetCandidates).mockResolvedValue(found('m-c'));
+      await openDialog();
+      await lookUpByPosition();
+      await switchLookupMode('ORG_UNIT');
+
+      expect(signerIds()).toEqual(['m-c']);
+      expect(notice()).toBeNull();
+
+      await switchLookupMode('POSITION');
+
+      expect(pick<HTMLButtonElement>(addByPositionButton)?.disabled).toBe(true);
+    });
+  });
 });

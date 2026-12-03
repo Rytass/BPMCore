@@ -709,6 +709,11 @@ export interface BPMMemberResolver {
   // agent; on a member-base directory, implement resolveInactiveMembers
   // instead. Once implemented, dispatch depends on it: see Delegation Rules.
   resolveInactive?(memberIds: readonly string[]): Promise<readonly MemberMetadata[]>;
+  // Of memberIds, the ones the member picker may offer: the exclusion rule you
+  // apply inside search. The add-signer lookup by org unit or position calls
+  // it so those members cannot slip past that rule; without it nobody is
+  // filtered. On a member-base directory, implement resolveSelectableMembers.
+  resolveSelectable?(memberIds: readonly string[]): Promise<readonly string[]>;
 }
 ```
 
@@ -1993,9 +1998,20 @@ GraphQL surface: mutations `requestAdhocCountersign(taskId, target, comment?)`,
 `requestAdhocPreApproval(taskId, target, onReject, comment?)`,
 `configureAdhocStageNotification(taskId, input)`,
 `configureAdhocCompletionNotification(taskId, input)`,
-`cancelAdhocDirective(directiveId)`; query `adhocDirectives(instanceId)`.
+`cancelAdhocDirective(directiveId)`; queries `adhocDirectives(instanceId)`,
+`adhocTargetCandidates(taskId, orgUnitId, positionId, includeDescendants)` and
+`adhocTargetPositionOptions(taskId, searchText, limit)`.
 Every mutation acts as the current auth-context member, who must be the
-task's assignee or candidate.
+task's assignee or candidate. `adhocTargetCandidates` expands one org unit
+(optionally with its sub-units) or one position into the members it holds
+today, for the add-signer dialog; the same member (or a BPM administrator) may
+call it while the node allows added signers. It leaves out the caller, members
+the host resolver reports as deactivated (`resolveInactive`) and members its
+optional `resolveSelectable` does not offer, and answers an empty list with
+`truncated: true` above 200 members. `adhocTargetPositionOptions` feeds the
+dialog's position picker with the positions somebody holds today (id, code,
+name; matched by code or name, at most 50) behind the same permission check.
+See `docs/13-adhoc-directives.md` §9.2.
 
 Behavioral contract:
 

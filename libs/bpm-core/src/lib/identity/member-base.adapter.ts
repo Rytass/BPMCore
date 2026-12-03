@@ -44,6 +44,15 @@ export interface BPMMemberBaseDirectory<TMember> {
   readonly resolveInactiveMembers?: (
     memberIds: readonly string[],
   ) => Promise<readonly TMember[]>;
+  /**
+   * Optional: of `memberIds`, the members the member picker may offer, the
+   * same exclusion rule the host applies in `searchMembers`. Backs
+   * {@link BPMMemberResolver.resolveSelectable}; when omitted the adapter
+   * leaves it `undefined` and BPM does not filter.
+   */
+  readonly resolveSelectableMembers?: (
+    memberIds: readonly string[],
+  ) => Promise<readonly TMember[]>;
 }
 
 /**
@@ -105,11 +114,16 @@ export class BPMMemberBaseResolverAdapter<TMember>
     memberIds: readonly string[],
   ) => Promise<readonly MemberMetadata[]>;
 
+  /** Present only when the wrapped directory implements `resolveSelectableMembers`. */
+  readonly resolveSelectable?: (
+    memberIds: readonly string[],
+  ) => Promise<readonly string[]>;
+
   constructor(
     private readonly directory: BPMMemberBaseDirectory<TMember>,
     private readonly options: BPMMemberBaseAdapterOptions<TMember> = {},
   ) {
-    // Both optional methods stay bound to the directory: a class-based
+    // The optional methods stay bound to the directory: a class-based
     // directory may read `this` inside them.
     if (directory.searchMembersPaged) {
       const searchMembersPaged = directory.searchMembersPaged.bind(directory);
@@ -139,6 +153,20 @@ export class BPMMemberBaseResolverAdapter<TMember>
         (await resolveInactiveMembers(memberIds)).map(
           (member): MemberMetadata =>
             readMemberMetadataFromMemberBaseMember(member, this.options),
+        );
+    }
+
+    if (directory.resolveSelectableMembers) {
+      const resolveSelectableMembers =
+        directory.resolveSelectableMembers.bind(directory);
+
+      this.resolveSelectable = async (
+        memberIds: readonly string[],
+      ): Promise<readonly string[]> =>
+        (await resolveSelectableMembers(memberIds)).map(
+          (member): string =>
+            readMemberMetadataFromMemberBaseMember(member, this.options)
+              .memberId,
         );
     }
   }

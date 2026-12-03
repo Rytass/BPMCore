@@ -79,6 +79,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   DeepPartial,
   EntityManager,
+  FindOptionsWhere,
+  ILike,
   In,
   IsNull,
   ObjectLiteral,
@@ -693,6 +695,29 @@ export interface ApprovalHistoryTaskListOptions
   extends TaskListPageOptions, TaskTemplateFilter {
   /** Only tasks of instances in this state. */
   readonly instanceState?: ApprovalInstanceStateEnum;
+}
+
+/** The most one ad-hoc target lookup lists; above it the lookup answers empty and truncated. */
+export const ADHOC_TARGET_CANDIDATE_LIMIT = 200;
+
+/** One member found by {@link WorkflowEngineService.listAdhocTargetMembers}. */
+export interface AdhocTargetMemberRecord {
+  readonly memberId: string;
+  /** Unit name of the membership that matched, not of the member's primary unit. */
+  readonly orgUnitName: string;
+  readonly positionName: string | null;
+}
+
+/** The most position options one lookup lists when the caller asks for more. */
+const ADHOC_TARGET_POSITION_OPTION_MAX_LIMIT = 50;
+/** How many position options a lookup lists when the caller gives no limit. */
+const ADHOC_TARGET_POSITION_OPTION_DEFAULT_LIMIT = 20;
+
+/** One position offered by {@link WorkflowEngineService.listAdhocTargetPositionOptions}. */
+export interface AdhocTargetPositionOptionRecord {
+  readonly code: string;
+  readonly id: string;
+  readonly name: string;
 }
 
 /** A deactivated member who still holds open tasks, for the reassignment screen. */
@@ -5534,6 +5559,309 @@ export class WorkflowEngineService {
     );
 
     return unitsPerTask.flat();
+  }
+
+  /**
+   * Who may look up ad-hoc target candidates for a task (a read, so it takes no
+   * advisory lock and opens no transaction). The caller must hold an open turn
+   * on a PENDING or IN_PROGRESS task: the assignee, or a PENDING/CLAIMED
+   * candidate, the same rule the ad-hoc mutations apply through
+   * `readTaskActorContext`, whose 409 is turned into a 403 here because a read
+   * that is not allowed is a refusal, not a conflict. A BPM administrator skips
+   * that one check only. The case must still be RUNNING and the node must be a
+   * user task that allows added signers, so a lookup that could never end in an
+   * ad-hoc request is refused too. An unknown task is a 404; every other
+   * refusal is a 403.
+   */
+  async assertAdhocTargetLookupAllowed({
+    actingMemberId,
+    isAdmin,
+    taskId,
+  }: {
+    readonly actingMemberId: string;
+    readonly isAdmin: boolean;
+    readonly taskId: string;
+  }): Promise<void> {
+    const task = await this.taskRepository.findOne({ where: { id: taskId } });
+
+    if (!task) {
+      throw new NotFoundException(`Task ${taskId} was not found`);
+    }
+
+    if (
+      task.status !== TaskStatusEnum.PENDING &&
+      task.status !== TaskStatusEnum.IN_PROGRESS
+    ) {
+      throw new ForbiddenException(`Task ${task.id} is not pending`);
+    }
+
+    if (!isAdmin) {
+      try {
+        await this.readTaskActorContext(
+          this.taskRepository.manager,
+          task,
+          actingMemberId,
+        );
+      } catch (error: unknown) {
+        if (error instanceof ConflictException) {
+          throw new ForbiddenException(error.message);
+        }
+
+        throw error;
+      }
+    }
+
+    const instance = await this.approvalInstanceRepository.findOne({
+      where: { id: task.instanceId },
+    });
+
+    if (!instance) {
+      throw new NotFoundException(
+        `Approval instance ${task.instanceId} was not found`,
+      );
+    }
+
+    if (instance.state !== ApprovalInstanceStateEnum.RUNNING) {
+      throw new ForbiddenException(
+        `Approval instance ${instance.id} is not running`,
+      );
+    }
+
+    const node = instance.workflowSnapshot.nodes.find(
+      (candidate): candidate is UserTaskNode =>
+        candidate.type === 'userTask' && candidate.id === task.nodeId,
+    );
+
+    if (!node) {
+      throw new ForbiddenException(
+        `Task ${task.id} is not bound to a user task node`,
+      );
+    }
+
+    if (!node.data.allowAddSigner) {
+      throw new ForbiddenException(
+        `簽核節點「${node.data.label}」does not allow ad-hoc signers`,
+      );
+    }
+  }
+
+  /**
+   * Argument rules of the ad-hoc target lookup, checked before anything is
+   * read (and, in the resolver, before the permission check): exactly one of
+   * `orgUnitId` and `positionId`, each a uuid, and `includeDescendants` only
+   * with `orgUnitId`. A value that is not a uuid would otherwise reach
+   * Postgres as a 22P02 and surface as a 500.
+   */
+  assertAdhocTargetLookupArguments({
+    includeDescendants,
+    orgUnitId,
+    positionId,
+  }: {
+    readonly includeDescendants?: boolean | null;
+    readonly orgUnitId?: string | null;
+    readonly positionId?: string | null;
+  }): void {
+    const hasOrgUnit = orgUnitId !== undefined && orgUnitId !== null;
+    const hasPosition = positionId !== undefined && positionId !== null;
+
+    if (hasOrgUnit === hasPosition) {
+      throw new BadRequestException(
+        'Give exactly one of orgUnitId and positionId',
+      );
+    }
+
+    if (hasOrgUnit && !isUUID(orgUnitId)) {
+      throw new BadRequestException('orgUnitId must be a UUID');
+    }
+
+    if (hasPosition && !isUUID(positionId)) {
+      throw new BadRequestException('positionId must be a UUID');
+    }
+
+    if (hasPosition && includeDescendants === true) {
+      throw new BadRequestException(
+        'includeDescendants only applies to orgUnitId',
+      );
+    }
+  }
+
+  /**
+   * The members who sit in an org unit (with its sub-units when
+   * `includeDescendants`) or hold a position today, judged by the same
+   * membership rules the engine uses to resolve an org-unit approver: in force
+   * today in the organisation time zone, primary first, then most recently
+   * started. One row per member; a member who matches through several
+   * memberships keeps the first one in that order, and the row carries the
+   * unit and position name of *that* membership. Empty when the unit is gone
+   * or retired, or the position does not exist. Reads only: no lock, no
+   * transaction, and no permission check (the caller does
+   * {@link assertAdhocTargetLookupAllowed} first).
+   */
+  async listAdhocTargetMembers({
+    includeDescendants,
+    orgUnitId,
+    positionId,
+  }: {
+    readonly includeDescendants?: boolean | null;
+    readonly orgUnitId?: string | null;
+    readonly positionId?: string | null;
+  }): Promise<readonly AdhocTargetMemberRecord[]> {
+    this.assertAdhocTargetLookupArguments({
+      includeDescendants,
+      orgUnitId,
+      positionId,
+    });
+
+    const manager = this.taskRepository.manager;
+    const memberships = await this.readAdhocTargetMemberships(manager, {
+      includeDescendants: includeDescendants === true,
+      orgUnitId,
+      positionId,
+    });
+    // A Map keeps the last entry per key, so feed it back to front: the first
+    // membership in order is the one that stays.
+    const firstMembershipByMember = new Map(
+      [...memberships]
+        .reverse()
+        .map((membership): readonly [string, MembershipEntity] => [
+          membership.memberId,
+          membership,
+        ]),
+    );
+    const matched = memberships.filter(
+      (membership) =>
+        firstMembershipByMember.get(membership.memberId) === membership,
+    );
+
+    if (matched.length === 0) {
+      return [];
+    }
+
+    const [orgUnits, positions] = await Promise.all([
+      manager.getRepository(OrgUnitEntity).find({
+        // A position holder can still sit in a unit that was retired since;
+        // the engine's position resolver keeps them, and so does this list.
+        where: { id: In(uniqueTexts(matched.map((m) => m.orgUnitId))) },
+        withDeleted: true,
+      }),
+      manager.getRepository(PositionEntity).find({
+        where: {
+          id: In(
+            uniqueTexts(
+              matched.flatMap((m): readonly string[] =>
+                m.positionId ? [m.positionId] : [],
+              ),
+            ),
+          ),
+        },
+      }),
+    ]);
+    const orgUnitNameById = new Map(
+      orgUnits.map((unit): readonly [string, string] => [unit.id, unit.name]),
+    );
+    const positionNameById = new Map(
+      positions.map((position): readonly [string, string] => [
+        position.id,
+        position.name,
+      ]),
+    );
+
+    return matched.map((membership): AdhocTargetMemberRecord => ({
+      memberId: membership.memberId,
+      orgUnitName:
+        orgUnitNameById.get(membership.orgUnitId) ?? membership.orgUnitId,
+      positionName: membership.positionId
+        ? (positionNameById.get(membership.positionId) ?? null)
+        : null,
+    }));
+  }
+
+  /**
+   * The positions the add-signer dialog offers for "add everyone who holds
+   * this position": only those somebody holds today, judged by the same
+   * membership rules as {@link listAdhocTargetMembers} (in force today in the
+   * organisation time zone), so a position nobody sits in is not offered just
+   * to answer "no one" once picked. `searchText` matches the code or name,
+   * case-insensitively, with `%`, `_` and `\` taken literally. Ordered like
+   * `OrganizationService.listPositions` (level high to low, then code) and cut
+   * at `limit` (default 20, at most 50). A holder can still turn out to be the
+   * caller or a deactivated member, so a listed position can add nobody. Reads
+   * only: no lock, no transaction, and no permission check (the caller does
+   * {@link assertAdhocTargetLookupAllowed} first).
+   */
+  async listAdhocTargetPositionOptions({
+    limit,
+    searchText,
+  }: {
+    readonly limit?: number | null;
+    readonly searchText?: string | null;
+  } = {}): Promise<readonly AdhocTargetPositionOptionRecord[]> {
+    const manager = this.taskRepository.manager;
+    const trimmedSearchText = searchText?.trim();
+    const pattern = trimmedSearchText
+      ? `%${escapeLikePattern(trimmedSearchText)}%`
+      : null;
+    // Positions are few, so every match is read and the holder check runs on
+    // them before the cut: a limit applied first would hide held positions
+    // behind vacant ones.
+    const positions = await manager.getRepository(PositionEntity).find({
+      order: { level: 'DESC', code: 'ASC' },
+      where: pattern ? [{ code: ILike(pattern) }, { name: ILike(pattern) }] : {},
+    });
+
+    if (positions.length === 0) {
+      return [];
+    }
+
+    const heldPositionIds = new Set(
+      (
+        await this.readActiveMemberships(manager, {
+          positionId: In(positions.map((position) => position.id)),
+        })
+      ).flatMap((membership): readonly string[] =>
+        membership.positionId ? [membership.positionId] : [],
+      ),
+    );
+
+    return positions
+      .filter((position) => heldPositionIds.has(position.id))
+      .slice(0, normalizeAdhocTargetPositionOptionLimit(limit))
+      .map((position): AdhocTargetPositionOptionRecord => ({
+        code: position.code,
+        id: position.id,
+        name: position.name,
+      }));
+  }
+
+  private async readAdhocTargetMemberships(
+    manager: EntityManager,
+    {
+      includeDescendants,
+      orgUnitId,
+      positionId,
+    }: {
+      readonly includeDescendants: boolean;
+      readonly orgUnitId?: string | null;
+      readonly positionId?: string | null;
+    },
+  ): Promise<readonly MembershipEntity[]> {
+    if (orgUnitId) {
+      const scope = await this.readOrgUnitScope(
+        manager,
+        orgUnitId,
+        includeDescendants,
+      );
+
+      return scope
+        ? this.readActiveMemberships(manager, {
+            orgUnitId: In([...scope.orgUnitIds]),
+          })
+        : [];
+    }
+
+    return positionId
+      ? this.readActiveMemberships(manager, { positionId })
+      : [];
   }
 
   /**
@@ -11369,14 +11697,11 @@ export class WorkflowEngineService {
       );
     }
 
-    const today = this.readOrganizationToday();
-    const memberships = await manager.getRepository(MembershipEntity).find({
-      where: { orgUnitId: In([...scope.orgUnitIds]) },
-    });
-    const memberIds = memberships
-      .filter((membership) => isDateRangeActive(membership, today))
-      .sort(compareMembership)
-      .map((membership) => membership.memberId);
+    const memberIds = (
+      await this.readActiveMemberships(manager, {
+        orgUnitId: In([...scope.orgUnitIds]),
+      })
+    ).map((membership) => membership.memberId);
 
     if (memberIds.length === 0) {
       throw new ConflictException(
@@ -11385,6 +11710,26 @@ export class WorkflowEngineService {
     }
 
     return uniqueTexts(memberIds);
+  }
+
+  /**
+   * The memberships matching `where` that are in force today (organisation
+   * time zone), primary first and then the most recently started. Shared by
+   * the org-unit approver resolver and the ad-hoc target lookup, so both judge
+   * "who is in this unit or position" the same way.
+   */
+  private async readActiveMemberships(
+    manager: EntityManager,
+    where: FindOptionsWhere<MembershipEntity>,
+  ): Promise<readonly MembershipEntity[]> {
+    const today = this.readOrganizationToday();
+    const memberships = await manager
+      .getRepository(MembershipEntity)
+      .find({ where });
+
+    return memberships
+      .filter((membership) => isDateRangeActive(membership, today))
+      .sort(compareMembership);
   }
 
   private async resolveOrgUnitPositionCandidates(
@@ -14333,6 +14678,19 @@ function readManagerMemberIdFromInitiatorSnapshot(
   }
 
   return initiatorMetadataSnapshot.managerMemberId;
+}
+
+function normalizeAdhocTargetPositionOptionLimit(
+  limit?: number | null,
+): number {
+  if (typeof limit !== 'number' || !Number.isFinite(limit)) {
+    return ADHOC_TARGET_POSITION_OPTION_DEFAULT_LIMIT;
+  }
+
+  return Math.min(
+    ADHOC_TARGET_POSITION_OPTION_MAX_LIMIT,
+    Math.max(1, Math.floor(limit)),
+  );
 }
 
 function isDateRangeActive(

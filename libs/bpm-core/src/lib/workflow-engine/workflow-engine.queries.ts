@@ -1,13 +1,19 @@
+import {
+  BadRequestException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { UnknownElementException } from '@nestjs/core/errors/exceptions/unknown-element.exception.js';
 import { MemberMetadata } from '@rytass/bpm-core-shared';
 import { Args, ID, Int, Query, Resolver } from '@nestjs/graphql';
+import { isUUID } from 'class-validator';
 import {
   BPMAdminOnly,
   BPMAuthenticated,
   BPMCurrentAuthContext,
   BPMCurrentMemberId,
   BPMAuthContext,
+  isBPMAdmin,
 } from '../bpm-auth';
 import { IdentityService } from '../identity/identity.service';
 import {
@@ -16,6 +22,12 @@ import {
 } from './task-reassignment.object';
 import { StuckApprovalInstanceObject } from './stuck-approval-instance.object';
 import {
+  AdhocTargetCandidateListObject,
+  AdhocTargetCandidateObject,
+  AdhocTargetPositionOptionObject,
+} from './adhoc-target-candidate.object';
+import {
+  ADHOC_TARGET_CANDIDATE_LIMIT,
   InactiveMemberOpenTasksRecord,
   MemberOpenTaskRecord,
   StuckApprovalInstanceRecord,
@@ -482,6 +494,155 @@ export class WorkflowEngineQueries {
       instanceId,
       currentAuthContext,
     );
+  }
+
+  @Query(() => AdhocTargetCandidateListObject, {
+    description:
+      'The members of an org unit (with its sub-units when includeDescendants) ' +
+      'or of a position, as the add-signer dialog lists them for a task. Give ' +
+      'exactly one of orgUnitId and positionId. Only a signer who holds an ' +
+      'open turn on the task (or a BPM administrator) may call it, and only ' +
+      'while the task still allows added signers. Leaves out the caller, ' +
+      'deactivated members and members the host does not offer. Above ' +
+      'limit members it answers an empty list with truncated set.',
+  })
+  async adhocTargetCandidates(
+    @Args('taskId', { type: () => ID }) taskId: string,
+    @Args('orgUnitId', { nullable: true, type: () => ID })
+    orgUnitId: string | null,
+    @Args('positionId', { nullable: true, type: () => ID })
+    positionId: string | null,
+    @Args('includeDescendants', { nullable: true, type: () => Boolean })
+    includeDescendants: boolean | null,
+    @BPMCurrentMemberId() currentMemberId: string,
+    @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
+  ): Promise<AdhocTargetCandidateListObject> {
+    // A malformed id is refused before anything is read, the permission check
+    // included: handed to Postgres it would be a 500.
+    if (!isUUID(taskId)) {
+      throw new BadRequestException('taskId must be a UUID');
+    }
+
+    this.workflowEngineService.assertAdhocTargetLookupArguments({
+      includeDescendants,
+      orgUnitId,
+      positionId,
+    });
+
+    // The caller comes from the session only, never from an argument.
+    await this.workflowEngineService.assertAdhocTargetLookupAllowed({
+      actingMemberId: currentMemberId,
+      isAdmin: isBPMAdmin(currentAuthContext),
+      taskId,
+    });
+
+    // An empty answer here would read as "nobody sits in this unit".
+    const identityService = this.readIdentityService();
+
+    if (!identityService) {
+      throw new ServiceUnavailableException(
+        'member directory is not available',
+      );
+    }
+
+    const found = (
+      await this.workflowEngineService.listAdhocTargetMembers({
+        includeDescendants,
+        orgUnitId,
+        positionId,
+      })
+    ).filter((member) => member.memberId !== currentMemberId);
+
+    // Counted before the host is asked for names or deactivations, so an
+    // oversized range costs one query and writes nothing to the member cache.
+    if (found.length > ADHOC_TARGET_CANDIDATE_LIMIT) {
+      return {
+        limit: ADHOC_TARGET_CANDIDATE_LIMIT,
+        members: [],
+        truncated: true,
+      };
+    }
+
+    const metadataByMemberId = new Map(
+      (
+        await identityService.resolveMembers(
+          found.map((member) => member.memberId),
+        )
+      ).map((metadata): readonly [string, MemberMetadata] => [
+        metadata.memberId,
+        metadata,
+      ]),
+    );
+    const known = found.filter((member) =>
+      metadataByMemberId.has(member.memberId),
+    );
+    const inactiveMemberIds = new Set(
+      (
+        await identityService.resolveInactiveMembers(
+          known.map((member) => member.memberId),
+        )
+      ).map((metadata) => metadata.memberId),
+    );
+    const active = known.filter(
+      (member) => !inactiveMemberIds.has(member.memberId),
+    );
+    const selectableMemberIds = new Set(
+      await identityService.resolveSelectableMemberIds(
+        active.map((member) => member.memberId),
+      ),
+    );
+    const members = active
+      .filter((member) => selectableMemberIds.has(member.memberId))
+      .map((member): AdhocTargetCandidateObject => ({
+        memberId: member.memberId,
+        name: metadataByMemberId.get(member.memberId)?.name ?? member.memberId,
+        orgUnitName: member.orgUnitName,
+        positionName: member.positionName,
+      }))
+      .sort(
+        (left, right) =>
+          left.orgUnitName.localeCompare(right.orgUnitName) ||
+          left.name.localeCompare(right.name),
+      );
+
+    return { limit: ADHOC_TARGET_CANDIDATE_LIMIT, members, truncated: false };
+  }
+
+  @Query(() => [AdhocTargetPositionOptionObject], {
+    description:
+      'The positions somebody holds today, for the add-signer dialog to offer ' +
+      'for a task. searchText matches the code or name; limit defaults to 20 ' +
+      'and is at most 50. Only a signer who holds an open turn on the task ' +
+      '(or a BPM administrator) may call it, and only while the task still ' +
+      'allows added signers. A listed position can still add nobody once the ' +
+      'caller and deactivated members are left out.',
+  })
+  async adhocTargetPositionOptions(
+    @Args('taskId', { type: () => ID }) taskId: string,
+    @Args('searchText', { nullable: true, type: () => String })
+    searchText: string | null,
+    @Args('limit', { nullable: true, type: () => Int })
+    limit: number | null,
+    @BPMCurrentMemberId() currentMemberId: string,
+    @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
+  ): Promise<readonly AdhocTargetPositionOptionObject[]> {
+    // A malformed id is refused before anything is read, the permission check
+    // included: handed to Postgres it would be a 500.
+    if (!isUUID(taskId)) {
+      throw new BadRequestException('taskId must be a UUID');
+    }
+
+    // The caller comes from the session only, never from an argument.
+    await this.workflowEngineService.assertAdhocTargetLookupAllowed({
+      actingMemberId: currentMemberId,
+      isAdmin: isBPMAdmin(currentAuthContext),
+      taskId,
+    });
+
+    return this.workflowEngineService.listAdhocTargetPositionOptions({
+      limit,
+      searchText,
+    });
   }
 
   @Query(() => ID, {

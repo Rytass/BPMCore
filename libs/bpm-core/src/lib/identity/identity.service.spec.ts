@@ -382,3 +382,52 @@ describe('IdentityService.resolveInactiveMembers', () => {
     expect(resolveInactive).not.toHaveBeenCalled();
   });
 });
+
+describe('IdentityService.resolveSelectableMemberIds', () => {
+  it('hands the ids back untouched when the host resolver has no resolveSelectable', async (): Promise<void> => {
+    const resolver: MemberResolver = {
+      resolve: jest.fn(),
+      resolveMany: jest.fn(),
+    };
+    const service = new IdentityService(createCacheRepository(), resolver);
+
+    await expect(
+      service.resolveSelectableMemberIds(['member-1', 'member-2']),
+    ).resolves.toEqual(['member-1', 'member-2']);
+    expect(resolver.resolveMany).not.toHaveBeenCalled();
+  });
+
+  it('answers what the host offers, skipping the cache', async (): Promise<void> => {
+    const cacheRepository = createCacheRepository();
+    const resolveSelectable = jest.fn(
+      (memberIds: readonly string[]): Promise<readonly string[]> =>
+        Promise.resolve(memberIds.slice(0, 1)),
+    );
+    const service = new IdentityService(cacheRepository, {
+      resolve: jest.fn(),
+      resolveMany: jest.fn(),
+      resolveSelectable,
+    });
+
+    await expect(
+      service.resolveSelectableMemberIds(['member-1', 'member-2']),
+    ).resolves.toEqual(['member-1']);
+    expect(resolveSelectable).toHaveBeenCalledWith(['member-1', 'member-2']);
+    expect(cacheRepository.find).not.toHaveBeenCalled();
+    expect(cacheRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('does not ask the host for an empty list', async (): Promise<void> => {
+    const resolveSelectable = jest.fn(
+      (): Promise<readonly string[]> => Promise.resolve([]),
+    );
+    const service = new IdentityService(createCacheRepository(), {
+      resolve: jest.fn(),
+      resolveMany: jest.fn(),
+      resolveSelectable,
+    });
+
+    await expect(service.resolveSelectableMemberIds([])).resolves.toEqual([]);
+    expect(resolveSelectable).not.toHaveBeenCalled();
+  });
+});

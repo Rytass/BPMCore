@@ -340,6 +340,39 @@ AdminOnly guard** — 授權完全由 §2 的前置驗證（assignee/candidate +
 | Query             | 參數                  | 回傳                | 備註                                      |
 | ----------------- | --------------------- | ------------------- | ----------------------------------------- |
 | `adhocDirectives` | `instanceId: String!` | `[AdhocDirective]`  | 依 `createdAt ASC`；需通過案件 read-scope |
+| `adhocTargetCandidates` | `taskId: ID!`, `orgUnitId: ID`, `positionId: ID`, `includeDescendants: Boolean` | `AdhocTargetCandidateList!` | 依部門或職位列出可加簽的人；見下方 |
+| `adhocTargetPositionOptions` | `taskId: ID!`, `searchText: String`, `limit: Int` | `[AdhocTargetPositionOption!]!` | 「依職位」的職位選項；權限與 `adhocTargetCandidates` 相同；見下方 |
+
+#### `adhocTargetCandidates`：依部門／職位列出加簽候選人
+
+加簽時除了用姓名搜尋，也可以把一個部門（可含下層部門）或一個職位**今天有效**的
+成員展開成名單，一次加入再逐一取消。送出加簽的形狀不變（仍是 `MEMBER` 加
+`memberIds`），這支查詢只負責把部門／職位展開成人。
+
+- `orgUnitId` 與 `positionId` 恰好給一個，都要是 uuid；`includeDescendants` 預設
+  `false`，只能搭配 `orgUnitId`。違反一律回 400，且發生在權限檢查之前。
+- 權限：呼叫者必須是該任務目前輪到的簽核人（直接指派人，或狀態為 PENDING／CLAIMED
+  的候選人），任務要是 PENDING／IN_PROGRESS、案件 RUNNING、節點開了 `allowAddSigner`；
+  BPM 管理員只免去「輪到的簽核人」這一項。任務不存在回 404，其餘不通過回 403。這是
+  讀取，不上鎖。身分只取自登入狀態，不收 client 傳來的身分參數。
+- 成員判定與引擎解析「組織單位」簽核人同一套：`effectiveFrom`／`effectiveTo`
+  在組織時區的今天有效，主要職務優先、再依生效日新到舊。同一人多筆命中只列一次，
+  顯示排序最前那一筆的部門與職位。
+- 不列呼叫者本人、宿主查不到的人、`resolveInactive` 回報已停用的人，以及宿主選用方法
+  `resolveSelectable` 沒回的人（宿主套在 `search` 的選人排除規則，例如「排除沒有工號
+  的帳號」）。宿主沒實作 `resolveInactive`／`resolveSelectable` 時，該層不過濾。
+- 符合條件的人（扣掉本人、尚未過濾停用與不給選之前）超過 200 人時，回
+  `members: []`、`truncated: true`，也不向宿主查姓名。200 是每次查詢的上限，不是加簽名單
+  的總數上限。
+- 引擎沒掛 identity 模組時回 503（`member directory is not available`），不回空名單。
+- 多人加簽的規則照舊：多人是 `PARALLEL_ALL`，全部的人都要核准。
+- 只查得到有綁組織的人；宿主沒把人綁進部門或職位，只能用姓名搜尋。
+
+加簽框的「依職位」：職位選項來自 `adhocTargetPositionOptions`（只列今天至少有一位有效
+持有人的職位，`searchText` 比對代碼與名稱，每頁預設 20、最多 50），選好職位後按
+「加入這個職位的人」呼叫 `adhocTargetCandidates({ taskId, positionId })`，其餘行為與依部門
+相同。列出的職位仍可能帶入 0 人（唯一的持有人可能是本人或已停用）；宿主很少把人綁到
+職位時，這個查法找得到的人就少。
 
 ### 9.3 Input 型別
 

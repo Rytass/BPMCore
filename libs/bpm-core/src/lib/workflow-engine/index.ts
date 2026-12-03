@@ -1,5 +1,6 @@
 export * from './activity-log.entity';
 export * from './adhoc-directive.entity';
+export * from './adhoc-target-candidate.object';
 export * from './adhoc.enums';
 export * from './approval-instance-page-info.object';
 export * from './approval-instance.entity';
