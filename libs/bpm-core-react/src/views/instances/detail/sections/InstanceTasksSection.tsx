@@ -364,14 +364,15 @@ export const InstanceTasksSection = forwardRef<
   const adhocLookupRequestRef = useRef(0);
   const adhocOrgUnitSearchRef = useRef(0);
   const adhocPositionSearchRef = useRef(0);
-  // The signer list as last rendered, read when a lookup comes back to count
-  // who was added; the list itself is merged with the updater form so it
-  // never starts from a stale copy.
+  // The signer list as last written. Every change goes through
+  // `replaceAdhocMembers`, so a lookup that comes back reads the same list it
+  // merges into, and its added / already-listed counts match what is written.
   const adhocMembersRef = useRef<readonly MemberOption[]>([]);
 
-  useEffect((): void => {
-    adhocMembersRef.current = adhocMembers;
-  }, [adhocMembers]);
+  function replaceAdhocMembers(next: readonly MemberOption[]): void {
+    adhocMembersRef.current = next;
+    setAdhocMembers(next);
+  }
 
   const trimmedRejectReason = rejectReason.trim();
   const trimmedApproveComment = approveComment.trim();
@@ -865,7 +866,7 @@ export const InstanceTasksSection = forwardRef<
     resetAdhocLookupState();
     setAdhocComment('');
     setAdhocLookupMode('NAME');
-    setAdhocMembers([]);
+    replaceAdhocMembers([]);
     setAdhocOnReject('REJECT_INSTANCE');
     setAdhocTargetKind('MEMBER');
     setAdhocWebhookUrl('');
@@ -1030,21 +1031,17 @@ export const InstanceTasksSection = forwardRef<
 
       // The list may have changed while the lookup ran (someone removed with
       // the ✕), so it is merged into the latest one, never into the copy
-      // taken when the button was pressed.
-      if (incoming.length > 0) {
-        setAdhocMembers(
-          (previous): readonly MemberOption[] =>
-            mergeAdhocMemberOptions(previous, incoming).members,
-        );
+      // taken when the button was pressed; the counts come from that merge.
+      const merge = mergeAdhocMemberOptions(adhocMembersRef.current, incoming);
+
+      if (merge.addedCount > 0) {
+        replaceAdhocMembers(merge.members);
       }
 
       setAdhocLookupNotice(
         readAdhocBulkAddNotice({
           lookupKind,
-          outcome: readAdhocLookupResultOutcome(
-            result,
-            mergeAdhocMemberOptions(adhocMembersRef.current, incoming),
-          ),
+          outcome: readAdhocLookupResultOutcome(result, merge),
         }),
       );
     } catch (requestError: unknown) {
@@ -1677,7 +1674,7 @@ export const InstanceTasksSection = forwardRef<
                 menuMaxHeight={320}
                 mode="multiple"
                 onChange={(options): void =>
-                  setAdhocMembers(
+                  replaceAdhocMembers(
                     options
                       .map(readMemberOptionFromValue)
                       .filter(isPresentMemberOption),
