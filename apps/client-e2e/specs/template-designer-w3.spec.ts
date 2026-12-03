@@ -106,8 +106,10 @@ test.describe('M1 W3 template designer', () => {
     ]);
 
     // A new template opens on 基本設定, its initiator policy already 所有人.
-    await expect(page.getByRole('heading', { name: '模板資訊' })).toBeVisible();
-    await expect(page.getByRole('combobox', { name: '所有人' })).toBeVisible();
+    await expect(page.getByText('模板資訊', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('radio', { checked: true, name: /所有人/u }),
+    ).toBeVisible();
     await page.getByRole('button', { name: /^申請表單/u }).click();
     await page.getByRole('button', { name: /^文字$/u }).click();
     await expect(
@@ -119,7 +121,6 @@ test.describe('M1 W3 template designer', () => {
     await expect(
       page.getByRole('heading', { name: 'E2E 簽核模板' }),
     ).toBeVisible();
-    await expect(page.getByRole('combobox', { name: '所有人' })).toBeVisible();
 
     await addStage(page, '簽核關卡');
     // A new node starts on the initiator's direct manager, a resolver that
@@ -136,6 +137,7 @@ test.describe('M1 W3 template designer', () => {
       ),
     ).toHaveCount(0);
     await expect(page.locator('.react-flow__edge')).toHaveCount(2);
+    await openInspectorTab(page, '退回與權限');
     await expect(page.getByText('重送策略')).toBeVisible();
     await expect(
       page.getByRole('combobox', { name: '重新送出後從開始重跑' }),
@@ -636,6 +638,12 @@ test.describe('M1 W3 template designer', () => {
     // rendered 單人簽核 (a read-side-only fallback) but the saved JSON kept
     // no `decisionPolicy` key at all, so the publish validator's
     // `decisionPolicy is required` check failed with no visible cause.
+    // The load-time normalisation is not itself an edit, so an unrelated
+    // edit (the launch mode) is what makes the autosave run.
+    await page.getByRole('button', { name: /^基本設定/u }).click();
+    await page.getByRole('radio', { name: /僅限系統送件/u }).check({
+      force: true,
+    });
     await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
 
@@ -754,6 +762,7 @@ test.describe('M1 W3 template designer', () => {
       .locator('.react-flow__node')
       .filter({ hasText: '簽核節點' })
       .click();
+    await openInspectorTab(page, '通過方式');
 
     // Wait for the reloaded panel to settle on the just-saved value (1)
     // before typing the next edit.
@@ -1263,7 +1272,9 @@ test.describe('M1 W3 template designer', () => {
     await pickApproverSource(page, '指定組織主管');
     await page.getByRole('combobox', { exact: true, name: '選擇組織' }).click();
     await clickDropdownOption(page, '財務部 · FIN-TW');
-    await expect(page.getByText('組織主管：財務部 · FIN-TW')).toBeVisible();
+    await expect(
+      page.locator('.react-flow__node').getByText('組織主管：財務部 · FIN-TW'),
+    ).toBeVisible();
     await saveDraftNow(page);
     await expect
       .poll((): number => savedResolvers.length)
@@ -1282,7 +1293,9 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '部門主管 · DEPARTMENT_HEAD' })
       .click({ force: true });
     await expect(
-      page.getByText('職位：部門主管 · DEPARTMENT_HEAD'),
+      page
+        .locator('.react-flow__node')
+        .getByText('職位：部門主管 · DEPARTMENT_HEAD'),
     ).toBeVisible();
     await saveDraftNow(page);
 
@@ -1307,7 +1320,9 @@ test.describe('M1 W3 template designer', () => {
     await page.getByRole('combobox', { name: '選擇職位' }).click();
     await clickDropdownOption(page, '部門主管 · DEPARTMENT_HEAD');
     await expect(
-      page.getByText('組織職位：財務部 · FIN-TW / 部門主管 · DEPARTMENT_HEAD'),
+      page
+        .locator('.react-flow__node')
+        .getByText('組織職位：財務部 · FIN-TW / 部門主管 · DEPARTMENT_HEAD'),
     ).toBeVisible();
     await saveDraftNow(page);
 
@@ -1329,12 +1344,8 @@ test.describe('M1 W3 template designer', () => {
       },
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('combobox', { name: '所有人' }).click();
-    await page
-      .locator('[role="option"]')
-      .filter({ hasText: '指定組織職位' })
-      .click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=basics`);
+    await page.getByRole('radio', { name: /指定職位/u }).check({ force: true });
     await page.getByRole('combobox', { exact: true, name: '選擇組織' }).click();
     await clickDropdownOption(page, '財務部 · FIN-TW');
     await expect(
@@ -1343,8 +1354,9 @@ test.describe('M1 W3 template designer', () => {
     await page.getByRole('combobox', { exact: true, name: '選擇職位' }).click();
     await clickDropdownOption(page, '部門主管 · DEPARTMENT_HEAD');
     await expect(
-      page.getByText('組織職位：財務部 · FIN-TW / 部門主管 · DEPARTMENT_HEAD'),
+      page.getByRole('combobox', { name: '部門主管 · DEPARTMENT_HEAD' }),
     ).toBeVisible();
+    await page.getByRole('button', { name: /^簽核流程/u }).click();
     await addStage(page, '簽核關卡');
     await saveDraftNow(page);
     await expect

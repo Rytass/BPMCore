@@ -55,14 +55,16 @@ test.describe('M1 W2 form builder', () => {
 
     await page.getByRole('button', { name: /^申請表單/u }).click();
     await page.getByRole('button', { name: /^文字$/u }).click();
-    await page.getByText('預覽（桌機）', { exact: true }).click();
+    await page
+      .getByRole('radio', { name: '預覽（桌機）' })
+      .check({ force: true });
 
     const textInput = page.getByPlaceholder('請輸入文字');
     await expect(textInput).toBeVisible();
     await textInput.fill('W2 e2e 渲染填寫');
     await expect(textInput).toHaveValue('W2 e2e 渲染填寫');
 
-    await page.getByText('設計', { exact: true }).click();
+    await page.getByRole('radio', { name: '設計' }).check({ force: true });
     await expect(
       page.locator('[data-form-builder-field-key]').getByText('文字 1'),
     ).toBeVisible();
@@ -116,7 +118,7 @@ async function openNewTemplateWorkspace(
     page.getByRole('button', { exact: true, name: '建立並進入工作區' }).click(),
   ]);
   // A new template opens on 基本設定.
-  await expect(page.getByRole('heading', { name: '模板資訊' })).toBeVisible();
+  await expect(page.getByText('模板資訊', { exact: true })).toBeVisible();
 }
 
 async function mockTemplateComposeGraphQl(page: Page): Promise<void> {
@@ -139,7 +141,10 @@ async function mockTemplateComposeGraphQl(page: Page): Promise<void> {
       return;
     }
 
-    if (payload.query.includes('query AdminOrganizationDashboard')) {
+    if (
+      payload.query.includes('query AdminOrganizationDashboard') ||
+      payload.query.includes('query OrganizationDirectory')
+    ) {
       await fulfillGraphQl(route, {
         memberships: [],
         organizationSummary: {
