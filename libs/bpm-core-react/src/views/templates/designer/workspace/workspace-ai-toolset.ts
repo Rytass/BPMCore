@@ -80,6 +80,165 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
+      '打開工作區的面板：versions=版本紀錄抽屜、dry_run=試跑流程視窗、none=關閉目前開著的面板。只動畫面。',
+    inputSchema: {
+      properties: { panel: { enum: ['versions', 'dry_run', 'none'], type: 'string' } },
+      required: ['panel'],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'open_panel',
+  },
+  {
+    description:
+      '設定「誰可以發起」。mode：ALL=全公司員工、NONE=不開放發起、ORG_UNIT=指定組織（orgUnitIds 可多個，includeDescendants 預設 true 含下層）、ORG_UNIT_POSITION=指定組織的指定職位（orgUnitIds 只能一個，另帶 positionId）。組織與職位 id 先用 list_org_units、list_positions 查。',
+    inputSchema: {
+      properties: {
+        includeDescendants: { type: 'boolean' },
+        mode: {
+          enum: ['ALL', 'NONE', 'ORG_UNIT', 'ORG_UNIT_POSITION'],
+          type: 'string',
+        },
+        orgUnitIds: { items: { type: 'string' }, type: 'array' },
+        positionId: { type: 'string' },
+      },
+      required: ['mode'],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'set_launch_policy',
+  },
+  {
+    description:
+      '設定發起方式：OPEN=一般發起（使用者可從畫面送出）、HOST_ONLY=僅限系統送件（不出現在發起清單）。',
+    inputSchema: {
+      properties: { mode: { enum: ['OPEN', 'HOST_ONLY'], type: 'string' } },
+      required: ['mode'],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'set_launch_mode',
+  },
+  {
+    description:
+      '要把流程條件語法升級到新版時使用：只會在畫面打開升級確認視窗，不會自動升級，按下確認的是使用者。',
+    inputSchema: { properties: {}, required: [], type: 'object' },
+    kind: 'mutation',
+    name: 'request_dialect_upgrade',
+  },
+  {
+    description:
+      '在申請表單分頁選取一個欄位（會切到申請表單分頁並打開它的設定）。',
+    inputSchema: {
+      properties: { fieldKey: { type: 'string' } },
+      required: ['fieldKey'],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'select_form_field',
+  },
+  {
+    description:
+      '切換申請表單的檢視：design=設計、desktop=桌機預覽、mobile=手機預覽。',
+    inputSchema: {
+      properties: { view: { enum: ['design', 'desktop', 'mobile'], type: 'string' } },
+      required: ['view'],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'set_form_view',
+  },
+  {
+    description:
+      '在簽核流程分頁選取一條連線（會切到簽核流程分頁）。edgeId 見 get_workflow_snapshot。',
+    inputSchema: {
+      properties: { edgeId: { type: 'string' } },
+      required: ['edgeId'],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'select_edge',
+  },
+  {
+    description:
+      '切換節點屬性面板的子分頁：who=簽核人、pass=通過方式、ret=退回與權限、sla=時效、adv=進階。需要已選取節點。',
+    inputSchema: {
+      properties: { tab: { enum: ['who', 'pass', 'ret', 'sla', 'adv'], type: 'string' } },
+      required: ['tab'],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'open_inspector_tab',
+  },
+  {
+    description:
+      '把簽核流程畫布移到並放大某個節點，同時選取它。指出問題節點時優先用 select_node，需要看清楚細節時再用這個。',
+    inputSchema: {
+      properties: { nodeId: { type: 'string' } },
+      required: ['nodeId'],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'zoom_to_node',
+  },
+  {
+    description: '把簽核流程畫布縮放到看得到整張流程。',
+    inputSchema: { properties: {}, required: [], type: 'object' },
+    kind: 'mutation',
+    name: 'fit_view',
+  },
+  {
+    description:
+      '讀取欄位權限矩陣（欄位 × 簽核關卡）目前每格的設定，以及還沒設定的格數。可只看某一關（nodeId）或某個欄位（fieldKey）。改權限前先讀。',
+    inputSchema: {
+      properties: { fieldKey: { type: 'string' }, nodeId: { type: 'string' } },
+      required: [],
+      type: 'object',
+    },
+    kind: 'query',
+    name: 'get_field_access',
+  },
+  {
+    description:
+      '用範例資料試跑目前的流程（不會送出任何申請），回傳是否通過、走過的關卡與錯誤。需要流程沒有問題才能試跑；formData 不傳就用依欄位產生的範例資料。',
+    inputSchema: {
+      properties: { formData: { type: 'object' } },
+      required: [],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'run_dry_run',
+  },
+  {
+    description: '列出這個模板的所有版本（版本號、狀態、發布時間、發布說明）。',
+    inputSchema: { properties: {}, required: [], type: 'object' },
+    kind: 'query',
+    name: 'list_versions',
+  },
+  {
+    description:
+      '比較某個版本和目前草稿，回傳表單、流程、權限、基本設定改了什麼，並打開版本紀錄抽屜。versionId 見 list_versions。',
+    inputSchema: {
+      properties: { versionId: { type: 'string' } },
+      required: ['versionId'],
+      type: 'object',
+    },
+    kind: 'query',
+    name: 'compare_version',
+  },
+  {
+    description:
+      '要用某個舊版本取代目前草稿時使用：只會在畫面出確認卡，不會直接取代；使用者在確認卡按下確認才會執行。',
+    inputSchema: {
+      properties: { versionId: { type: 'string' } },
+      required: ['versionId'],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'request_draft_from_version',
+  },
+  {
+    description:
       '準備發布：切到「檢查與發布」分頁並回傳仍待處理的問題。你不能發布，發布一定由使用者自己按；問題都處理完時，請告訴使用者可以按發布。',
     inputSchema: { properties: {}, required: [], type: 'object' },
     kind: 'mutation',
@@ -103,7 +262,7 @@ export const WORKSPACE_CHAT_SYSTEM_PROMPT = `你是「簽核模板工作區」�
 你只能透過工具操作：
 - 申請表單：get_form、list_field_types、add_form_field、update_form_field、move_form_field、set_field_width、set_field_validation、set_field_visibility_condition、delete_form_field。
 - 簽核流程與欄位權限：get_workflow_snapshot 與其他流程工具、set_field_access_matrix。
-- 工作區：get_screen_context、switch_tab、select_node、list_issues、focus_issue、get_change_summary、set_template_info、prepare_publish。
+- 工作區：get_screen_context、switch_tab、open_panel、select_node、select_edge、open_inspector_tab、zoom_to_node、fit_view、select_form_field、set_form_view、list_issues、focus_issue、get_change_summary、get_field_access、set_template_info、set_launch_policy、set_launch_mode、request_dialect_upgrade、run_dry_run、list_versions、compare_version、request_draft_from_version、prepare_publish。
 
 工作守則：
 1. 每則訊息附有「目前畫面」（使用者所在分頁、選取的東西、問題清單）。使用者說「這裡」「這個」「它」時，依目前畫面判斷；仍不確定就先呼叫 get_screen_context。
@@ -119,6 +278,12 @@ export const WORKSPACE_CHAT_SYSTEM_PROMPT = `你是「簽核模板工作區」�
 11. 流程條件與運算式只認得已儲存的表單欄位。剛用表單工具新增、還沒儲存的欄位不能拿來設分流條件；遇到這種情況，先把其他部分做完，再請使用者按「儲存草稿」，存好後跟你說一聲，你再接著設定條件。不要因此改用別的欄位湊合。
 12. 改完之後，如果還有使用者該接著處理的地方（例如簽核人還是預設值、條件還沒設），不要只請他確認：在回覆最後另起一行寫「下一步：<要做的事>｜<一句理由>」，只寫一個，而且必須是你用現有資料（現有的組織單位、職位、人員、欄位）就做得到的事，沒把握就先用工具查；要做的事寫成可以直接交代給你的一句話，例如「下一步：幫「總經理簽核」設 2 天逾時｜和前一關一致」。這則回覆在問使用者問題、或真的沒有該接著做的事時，就不要寫。
 13. 全程使用繁體中文（台灣用語）。
+14. 要分好幾步才做得完的需求（新建整個流程、一次動到多個分頁），先不要呼叫會修改的工具：第一行寫「計畫：<一句話摘要>」，接著用 1. 2. 3. 編號列出每一步，然後停下來等使用者按「開始建立」（會以「照這個計畫做」送回）；使用者同意後才動手。一兩步做得完的事不要出計畫。
+15. 需要使用者到別的分頁自己處理時，另起一行寫「前往：<分頁名>」，分頁名只能是：基本設定、申請表單、簽核流程、欄位權限、檢查與發布。
+16. 有推薦做法的選項（規則 5），把推薦的放在 a.，並在該行說明理由。
+17. 流程有問題（缺預設路徑、簽核人未設、逾時未設）時，用 select_node 或 zoom_to_node 把使用者帶到問題節點，再說明；不要只用文字描述在哪裡。
+18. 欄位權限（set_field_access_matrix）要改很多格時，工具會先在矩陣上顯示預覽並請使用者確認，確認前不會生效；呼叫後告訴使用者「預覽已顯示，請按確認套用」，不要再重複呼叫。
+19. 發起權限用 set_launch_policy、發起方式用 set_launch_mode；語法升級只能 request_dialect_upgrade 開確認，不能自己升級；用舊版本取代草稿只能 request_draft_from_version 出確認卡。
 
 ${WORKFLOW_CHAT_EXPRESSION_GUIDANCE}
 
@@ -129,10 +294,14 @@ ${WORKFLOW_CHAT_EXPRESSION_GUIDANCE}
 
 /** The only screen context keys forwarded to the model. */
 const SCREEN_CONTEXT_KEYS: readonly string[] = [
+  'fieldAccess',
   'flow',
   'form',
+  'inspectorTab',
   'issues',
   'lastDryRun',
+  'launch',
+  'overlay',
   'selection',
   'tab',
   'template',
@@ -200,7 +369,22 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   remove_legacy_field_permissions: '移除舊版欄位權限',
   rename_node: '重新命名節點',
   search_members: '搜尋成員',
+  select_edge: '選取連線',
   select_node: '選取節點',
+  compare_version: '比較版本',
+  fit_view: '縮放到整張流程',
+  get_field_access: '讀取欄位權限',
+  list_versions: '讀取版本紀錄',
+  open_inspector_tab: '切換屬性分頁',
+  open_panel: '打開面板',
+  request_dialect_upgrade: '開啟語法升級確認',
+  request_draft_from_version: '以版本建立草稿',
+  run_dry_run: '試跑流程',
+  select_form_field: '選取欄位',
+  set_form_view: '切換表單檢視',
+  set_launch_mode: '設定發起方式',
+  set_launch_policy: '設定誰可以發起',
+  zoom_to_node: '放大到節點',
   set_edge_condition: '設定分流條件',
   set_edge_default: '設定預設路徑',
   set_end_state: '設定結束狀態',
@@ -226,15 +410,31 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   validate_workflow: '檢查流程',
 };
 
+/** Display names for the ids a tool call names, when the caller knows them. */
+export interface WorkspaceToolNames {
+  readonly field?: (fieldKey: string) => string | null;
+  readonly node?: (nodeId: string) => string | null;
+}
+
 /** A short step label for a tool call, naming its subject when it has one. */
-export function readWorkspaceToolLabel(name: string, input?: unknown): string {
+export function readWorkspaceToolLabel(
+  name: string,
+  input?: unknown,
+  names: WorkspaceToolNames = {},
+): string {
   const args: Readonly<Record<string, unknown>> =
     typeof input === 'object' && input !== null
       ? (input as Readonly<Record<string, unknown>>)
       : {};
-  const subject = [args.label, args.fieldKey, args.nodeId].find(
-    (value): value is string => typeof value === 'string' && value !== '',
-  );
+  const text = (value: unknown): string | null =>
+    typeof value === 'string' && value !== '' ? value : null;
+  const fieldKey = text(args.fieldKey);
+  const nodeId = text(args.nodeId);
+  // An id is the last resort: the author reads node and field names.
+  const subject =
+    text(args.label) ??
+    (fieldKey === null ? null : (names.field?.(fieldKey) ?? fieldKey)) ??
+    (nodeId === null ? null : (names.node?.(nodeId) ?? nodeId));
   const label = WORKSPACE_TOOL_LABELS[name] ?? name.replace(/_/gu, ' ');
 
   return subject ? `${label}「${subject}」` : label;
