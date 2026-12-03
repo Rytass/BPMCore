@@ -154,10 +154,13 @@ function readMessageText(message: UIMessage): string {
 
 /** `a. …` / `b) …` lines at the end of a reply, offered as buttons. */
 export function readReplyOptions(text: string): readonly string[] {
-  return text
+  const lines = text
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => /^[a-e][.)．、]\s*\S/u.test(line));
+
+  // A model that repeats its reply would otherwise offer each option twice.
+  return [...new Set(lines)];
 }
 
 function readConversationTitle(messages: readonly UIMessage[]): string {
@@ -800,6 +803,16 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
 
     const changes = turn.steps.filter((step) => step.changed && step.ok);
     const failed = turn.steps.filter((step) => !step.ok);
+
+    // A turn that only read the screen has nothing to report once it ends.
+    if (
+      !(isLast && running) &&
+      changes.length === 0 &&
+      failed.length === 0 &&
+      !turn.undone
+    ) {
+      return null;
+    }
 
     return (
       <div style={CARD_STYLE}>
