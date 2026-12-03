@@ -34,9 +34,7 @@ describe('AiConversations0000000034000', (): void => {
     expect(statements).toEqual(['DROP TABLE IF EXISTS "bpm_ai_conversations"']);
   });
 
-  it('is registered last', (): void => {
-    expect(BPM_CORE_MIGRATIONS[BPM_CORE_MIGRATIONS.length - 1]).toBe(
-      AiConversations0000000034000,
-    );
+  it('is registered', (): void => {
+    expect(BPM_CORE_MIGRATIONS).toContain(AiConversations0000000034000);
   });
 });

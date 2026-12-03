@@ -70,6 +70,11 @@ export class ApprovalTemplateVersionEntity {
   @Field(() => String, { nullable: true })
   publishedByMemberId!: string | null;
 
+  /** Free-text note the publisher left for this version (trimmed, at most 500 characters). */
+  @Column('text', { name: 'release_note', nullable: true })
+  @Field(() => String, { nullable: true })
+  releaseNote!: string | null;
+
   @Column('timestamptz', { name: 'archived_at', nullable: true })
   @Field(() => Date, { nullable: true })
   archivedAt!: Date | null;
