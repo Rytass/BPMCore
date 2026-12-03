@@ -99,10 +99,8 @@ import {
   readInitiatorPolicyUiDraft,
 } from './initiator-policy';
 import { useDraftAutosave } from './use-draft-autosave';
-import {
-  TemplateChangeTable,
-  WorkspaceIssueTable,
-} from './workspace/WorkspaceReviewTables';
+import { PublishTab } from './workspace/PublishTab';
+import type { DryRunStepView } from './workspace/InlineDryRun';
 import {
   TemplateVersionsDrawer,
   readVersionContent,
@@ -165,6 +163,7 @@ import {
 // or every ReactFlow surface renders unpositioned. See org-unit-tree-draft-editor.
 import '@xyflow/react/dist/style.css';
 import * as dagre from 'dagre';
+import { readDryRunSampleFormData } from './dry-run-sample-data';
 import { hasOverlappingFlowNodes } from './flow/flow-node-overlap';
 import {
   Accordion,
@@ -183,7 +182,6 @@ import {
   Select,
   Tab,
   TabItem,
-  Textarea,
   Toggle,
   Typography,
 } from '@mezzanine-ui/react';
@@ -362,7 +360,6 @@ import {
   withOrgUnitSource,
   withPreferClosestOrgUnit,
 } from './approver-resolver-model';
-import { readDryRunSampleFormData } from './dry-run-sample-data';
 import {
   readNotifyRecipients,
   NOTIFY_NODE_ACTOR_STAGE_HINT,
@@ -624,23 +621,6 @@ const FORM_STACK_STYLE: CSSProperties = {
   gap: 12,
   gridTemplateColumns: 'minmax(0, 1fr)',
   minWidth: 0,
-};
-
-const DRY_RUN_RESULT_STYLE: CSSProperties = {
-  border: '1px solid var(--mzn-color-border-neutral)',
-  borderRadius: 6,
-  display: 'grid',
-  gap: 8,
-  maxHeight: 360,
-  overflow: 'auto',
-  padding: 12,
-};
-
-const DRY_RUN_STEP_STYLE: CSSProperties = {
-  borderBottom: '1px solid var(--mzn-color-border-neutral)',
-  display: 'grid',
-  gap: 4,
-  padding: '0 0 8px',
 };
 
 const BUTTON_ROW_STYLE: CSSProperties = {
@@ -1178,13 +1158,13 @@ export function TemplateDesignerView({
   // Keep the directory's refs pointed at the latest loaded org data.
   orgUnitsRef.current = orgUnits;
   positionsRef.current = positions;
-  const [dryRunModalOpen, setDryRunModalOpen] = useState(false);
+  const [dryRunFocusSignal, setDryRunFocusSignal] = useState(0);
+  const [releaseNote, setReleaseNote] = useState('');
   const [assistantBaselineNodes, setAssistantBaselineNodes] =
     useState<ReadonlyMap<string, string> | null>(null);
   const [dialectUpgradeOpen, setDialectUpgradeOpen] = useState(false);
   const [fieldAccessMatrixOpen, setFieldAccessMatrixOpen] = useState(false);
   const [dryRunRunning, setDryRunRunning] = useState(false);
-  const [dryRunFormDataJson, setDryRunFormDataJson] = useState('{}');
   const [dryRunResult, setDryRunResult] =
     useState<WorkflowDryRunResultRecord | null>(null);
   const [dryRunError, setDryRunError] = useState<string | null>(null);
@@ -1214,6 +1194,9 @@ export function TemplateDesignerView({
   const [dryRunRanAt, setDryRunRanAt] = useState<number | null>(null);
   // The `set_field_access_matrix` call waiting for 套用 on the matrix preview.
   const pendingAccessInputRef = useRef<unknown>(null);
+  // Launch settings the assistant proposed, applied only once confirmed.
+  const pendingLaunchPolicyRef = useRef<InitiatorPolicyDraft | null>(null);
+  const pendingLaunchModeRef = useRef<ApprovalTemplateLaunchMode | null>(null);
 
   // When the latest dry run finished, for the assistant's screen context.
   useEffect((): void => {
@@ -2141,6 +2124,7 @@ export function TemplateDesignerView({
     const savedInitiatorPolicyCel = initiatorPolicyCel;
     const savedLaunchMode = launchMode;
     const savedAppliedFormDraft = appliedFormDraft;
+    const note = publish ? releaseNote.trim() : '';
 
     setSaving(true);
     setError(null);
@@ -2191,7 +2175,7 @@ export function TemplateDesignerView({
       }
 
       if (appliedFormDraft !== null) {
-        await composeApprovalTemplateWithForm({
+        const composed = await composeApprovalTemplateWithForm({
           category: record?.template.category ?? null,
           categoryId: record?.template.categoryId ?? null,
           formDefinitionId: selectedFormVersionOption?.formDefinitionId ?? null,
@@ -2203,7 +2187,9 @@ export function TemplateDesignerView({
           initiatorPolicyCel,
           launchMode,
           notificationConfig: null,
-          publish,
+          // A release note rides on the separate publish call below: compose
+          // has no field for it.
+          publish: publish && note === '',
           schema: appliedFormDraft.schema,
           slaDefaults: null,
           templateDescription: null,
@@ -2212,6 +2198,13 @@ export function TemplateDesignerView({
           uiSchema: appliedFormDraft.uiSchema,
           workflowDefinition,
         });
+
+        if (publish && note !== '') {
+          await publishApprovalTemplateVersion(
+            composed.templateVersion.id,
+            note,
+          );
+        }
 
         if (soft) {
           await applySavedDesigner({
@@ -2240,7 +2233,7 @@ export function TemplateDesignerView({
         setDraft(nextDraft);
 
         if (publish) {
-          await publishApprovalTemplateVersion(nextDraft.id);
+          await publishApprovalTemplateVersion(nextDraft.id, note || undefined);
         }
 
         if (soft) {
@@ -2268,6 +2261,10 @@ export function TemplateDesignerView({
         } else {
           await refreshDesigner();
         }
+      }
+
+      if (publish) {
+        setReleaseNote('');
       }
 
       // After the publish has succeeded: a warning only, it never fails it.
@@ -2349,47 +2346,52 @@ export function TemplateDesignerView({
     await commitDesigner(false, { soft: true });
   }
 
+  const publishButtonDisabled =
+    saving ||
+    (!draft && !hasUnsavedChanges && !formDraftDirty) ||
+    Boolean(workflowIssue) ||
+    Boolean(initiatorPolicyIssue) ||
+    Boolean(publishIssue);
+
+  /** The header's and the publish tab's 發布 vN. */
+  function requestPublish(): void {
+    // Not filled in yet: say what is missing instead of a disabled button
+    // that gives no reason.
+    if (workspacePublishGateIssue) {
+      setPublishAttempted(true);
+      changeWorkspaceTab('publish');
+
+      return;
+    }
+
+    void handlePublish();
+  }
+
   async function handlePublish(): Promise<void> {
     await commitDesigner(true);
   }
 
+  /** The header's 試跑: the publish tab, scrolled to and focused on 試跑. */
   function openDryRunModal(): void {
-    setDryRunFormDataJson(
-      JSON.stringify(
-        // The schema publish would send (an applied form edit included), the
-        // same one the 依表單欄位指定 picker reads, so a member field just added
-        // to the draft gets a sample value.
-        readDryRunSampleFormData(webhookFormSchema),
-        null,
-        2,
-      ),
-    );
-    setDryRunResult(null);
-    setDryRunError(null);
-    setDryRunModalOpen(true);
+    changeWorkspaceTab('publish');
+    setDryRunFocusSignal((current) => current + 1);
   }
 
-  function closeDryRunModal(): void {
-    if (dryRunRunning) {
-      return;
-    }
-
-    setDryRunModalOpen(false);
-  }
-
-  async function handleDryRun(): Promise<void> {
+  async function handleDryRun(input: {
+    readonly formData: Readonly<Record<string, unknown>>;
+    readonly initiatorMemberId: string;
+  }): Promise<void> {
     setDryRunRunning(true);
     setDryRunError(null);
     setDryRunResult(null);
 
     try {
-      const formData = parseDryRunFormData(dryRunFormDataJson);
       const result = await dryRunApprovalWorkflow({
-        formData,
+        formData: input.formData,
         formSchema: webhookFormSchema ?? undefined,
-        initiatorMemberId: DRY_RUN_MEMBER_ID,
+        initiatorMemberId: input.initiatorMemberId,
         initiatorMetadataSnapshot: readDryRunInitiatorMetadataSnapshot(
-          DRY_RUN_MEMBER_ID,
+          input.initiatorMemberId,
           memberships,
           organizationToday,
         ),
@@ -2769,18 +2771,32 @@ export function TemplateDesignerView({
           return { error: draft.error, ok: false };
         }
 
-        setInitiatorPolicyCustomDraft(false);
-        updateInitiatorPolicyDraft(draft.value);
+        // Who may launch is an access setting: the assistant proposes it and
+        // the member confirms on a card, as with field access.
+        const before = readInitiatorPolicySummary(
+          initiatorPolicyDraft,
+          orgUnits,
+          positions,
+        );
+        const after = readInitiatorPolicySummary(draft.value, orgUnits, positions);
+
+        pendingLaunchPolicyRef.current = draft.value;
         changeWorkspaceTab('basics');
 
         return {
-          changed: true,
-          label: '設定誰可以發起',
           ok: true,
           output: {
-            summary: `${readInitiatorPolicySummary(draft.value, orgUnits, positions)}可以發起`,
+            note: '已在畫面出確認卡，使用者按確認後才會套用；不要重複呼叫。',
+            status: 'needs_user_confirmation',
           },
-          tab: 'basics',
+          request: {
+            confirmText: '套用',
+            description: `誰可以發起：${before}可以發起 → ${after}可以發起。`,
+            doneLabel: `已設定為${after}可以發起`,
+            id: `launch-policy-${Date.now()}`,
+            kind: 'apply-launch-policy',
+            title: '變更誰可以發起？',
+          },
         };
       }
       case 'set_launch_mode': {
@@ -2790,15 +2806,33 @@ export function TemplateDesignerView({
           return { error: mode.error, ok: false };
         }
 
-        setLaunchMode(mode.value);
+        if (mode.value === launchMode) {
+          return {
+            changed: false,
+            label: `發起方式已是${readLaunchModeOption(mode.value).name}`,
+            ok: true,
+            output: { mode: mode.value, note: '發起方式本來就是這個設定。' },
+            tab: 'basics',
+          };
+        }
+
+        pendingLaunchModeRef.current = mode.value;
         changeWorkspaceTab('basics');
 
         return {
-          changed: true,
-          label: `設定發起方式：${readLaunchModeOption(mode.value).name}`,
           ok: true,
-          output: { mode: mode.value },
-          tab: 'basics',
+          output: {
+            note: '已在畫面出確認卡，使用者按確認後才會套用；不要重複呼叫。',
+            status: 'needs_user_confirmation',
+          },
+          request: {
+            confirmText: '套用',
+            description: `發起方式：${readLaunchModeOption(launchMode).name} → ${readLaunchModeOption(mode.value).name}。`,
+            doneLabel: `已設定發起方式：${readLaunchModeOption(mode.value).name}`,
+            id: `launch-mode-${Date.now()}`,
+            kind: 'apply-launch-mode',
+            title: '變更發起方式？',
+          },
         };
       }
       case 'request_dialect_upgrade': {
@@ -3049,7 +3083,7 @@ export function TemplateDesignerView({
 
   /** Which overlay is open over the workspace, for the assistant. */
   function readAssistantOverlay(): WorkspacePanelName {
-    return versionsOpen ? 'versions' : dryRunModalOpen ? 'dry_run' : 'none';
+    return versionsOpen ? 'versions' : 'none';
   }
 
   /** Waits a tick so a canvas that a tab switch just mounted has a size. */
@@ -3068,7 +3102,6 @@ export function TemplateDesignerView({
     ) => WorkspaceToolOutcome,
   ): WorkspaceToolOutcome {
     if (panel === 'versions') {
-      setDryRunModalOpen(false);
       setVersionsOpen(true);
 
       return view('打開版本紀錄', { panel });
@@ -3085,11 +3118,10 @@ export function TemplateDesignerView({
       setVersionsOpen(false);
       openDryRunModal();
 
-      return view('打開試跑流程', { panel });
+      return view('打開試跑', { panel }, 'publish');
     }
 
     setVersionsOpen(false);
-    setDryRunModalOpen(false);
 
     return view('關閉面板', { panel });
   }
@@ -3119,7 +3151,7 @@ export function TemplateDesignerView({
 
     try {
       const result = await dryRunApprovalWorkflow({
-        formData: isRecord(formDataArg)
+        formData: isPlainRecord(formDataArg)
           ? formDataArg
           : readDryRunSampleFormData(webhookFormSchema),
         formSchema: webhookFormSchema ?? undefined,
@@ -3246,6 +3278,47 @@ export function TemplateDesignerView({
         ok: true,
         output: { applied: true },
         tab: 'access',
+      };
+    }
+
+    if (confirmation.kind === 'apply-launch-policy') {
+      const pending = pendingLaunchPolicyRef.current;
+
+      pendingLaunchPolicyRef.current = null;
+
+      if (pending === null) {
+        return { error: '這個變更已經失效，請重新提出。', ok: false };
+      }
+
+      setInitiatorPolicyCustomDraft(false);
+      updateInitiatorPolicyDraft(pending);
+
+      return {
+        changed: true,
+        label: confirmation.doneLabel ?? '已設定誰可以發起',
+        ok: true,
+        output: { applied: true },
+        tab: 'basics',
+      };
+    }
+
+    if (confirmation.kind === 'apply-launch-mode') {
+      const pending = pendingLaunchModeRef.current;
+
+      pendingLaunchModeRef.current = null;
+
+      if (pending === null) {
+        return { error: '這個變更已經失效，請重新提出。', ok: false };
+      }
+
+      setLaunchMode(pending);
+
+      return {
+        changed: true,
+        label: confirmation.doneLabel ?? '已設定發起方式',
+        ok: true,
+        output: { applied: true },
+        tab: 'basics',
       };
     }
 
@@ -3981,7 +4054,6 @@ export function TemplateDesignerView({
         </Section>
       </SectionGroup>
       {renderEdgeSettingsModal(editingEdge)}
-      {!embedded && showDryRun ? renderDryRunModal() : null}
       {!embedded ? (
         <DialectUpgradeModal
           draft={{
@@ -4150,25 +4222,8 @@ export function TemplateDesignerView({
             </Button>
           ) : null}
           <Button
-            disabled={
-              saving ||
-              (!draft && !hasUnsavedChanges && !formDraftDirty) ||
-              Boolean(workflowIssue) ||
-              Boolean(initiatorPolicyIssue) ||
-              Boolean(publishIssue)
-            }
-            onClick={(): void => {
-              // Not filled in yet: say what is missing instead of a disabled
-              // button that gives no reason.
-              if (workspacePublishGateIssue) {
-                setPublishAttempted(true);
-                changeWorkspaceTab('publish');
-
-                return;
-              }
-
-              void handlePublish();
-            }}
+            disabled={publishButtonDisabled}
+            onClick={requestPublish}
             variant="base-primary"
           >
             {publishButtonText}
@@ -4235,7 +4290,6 @@ export function TemplateDesignerView({
           {workspaceTab === 'publish' ? renderPublishTab() : null}
         </div>
         {renderEdgeSettingsModal(editingEdge)}
-        {showDryRun ? renderDryRunModal() : null}
         <DialectUpgradeModal
           draft={{
             formDefinitionVersionId,
@@ -4520,80 +4574,121 @@ export function TemplateDesignerView({
   }
 
   function renderPublishTab(): ReactElement {
+    const dryRunAssigneeDirectory: DryRunAssigneeDirectory = {
+      formFields: webhookFormSchema?.fields ?? [],
+      memberName: (memberId) =>
+        memberOptions.find(
+          (option) => option.memberId === memberId && !option.unresolved,
+        )?.displayName ?? null,
+      nodes: workflowDefinition.nodes.map((node) => ({
+        id: node.id,
+        name: node.data.label || node.id,
+      })),
+      orgUnits,
+      positions,
+    };
+    const dryRunSteps: readonly DryRunStepView[] | null =
+      dryRunResult === null
+        ? null
+        : dryRunResult.steps.map((step) => ({
+            description: [
+              readWorkflowNodeTypeLabel(step.nodeType),
+              ...(step.assigneeMemberId
+                ? [
+                    `簽核人：${readDryRunAssigneeLabel(
+                      step.assigneeMemberId,
+                      dryRunAssigneeDirectory,
+                    )}`,
+                  ]
+                : []),
+              ...(step.edgeLabel ? [`走「${step.edgeLabel}」`] : []),
+              ...(step.edgeReason ? [step.edgeReason] : []),
+              ...(step.entryCondition
+                ? [
+                    `進入條件${
+                      step.entryConditionMatched ? '符合' : '不符合'
+                    }：${step.entryCondition}`,
+                  ]
+                : []),
+              step.message,
+              ...(step.status === 'SKIPPED'
+                ? []
+                : readDryRunWebhookLabels(
+                    workflowDefinition,
+                    step.nodeId,
+                    webhookCatalog,
+                  ).map(
+                    (webhookLabel) => `將送出 Webhook：${webhookLabel.label}`,
+                  )),
+            ].join(' · '),
+            id: step.id,
+            state:
+              step.status === 'SKIPPED'
+                ? 'skipped'
+                : step.status === 'STOPPED'
+                  ? 'stopped'
+                  : step.status === 'WAITING'
+                    ? 'waiting'
+                    : 'passed',
+            title:
+              step.status === 'SKIPPED'
+                ? `${step.nodeLabel}（略過）`
+                : `${step.nodeLabel} · ${readDryRunStatusLabel(step.status)}`,
+          }));
+
     return (
-      <>
-        <Section
-          contentHeader={
-            <ContentHeader
-              description="發布前要全部處理完"
-              title={
-                workspaceIssues.length > 0
-                  ? `還差 ${workspaceIssues.length} 項`
-                  : '檢查結果'
+      <PublishTab
+        changes={changeSummary}
+        dryRun={
+          showDryRun
+            ? {
+                disabled:
+                  loading ||
+                  Boolean(workflowIssue) ||
+                  Boolean(initiatorPolicyIssue),
+                errors: dryRunResult?.errors ?? [],
+                failure: dryRunError,
+                focusSignal: dryRunFocusSignal,
+                formSchema: webhookFormSchema,
+                initialInitiator: {
+                  displayName: DRY_RUN_MEMBER_ID,
+                  email: '',
+                  id: DRY_RUN_MEMBER_ID,
+                  memberId: DRY_RUN_MEMBER_ID,
+                  name:
+                    memberOptions.find(
+                      (option) => option.memberId === DRY_RUN_MEMBER_ID,
+                    )?.name ?? DRY_RUN_MEMBER_ID,
+                },
+                onRun: handleDryRun,
+                running: dryRunRunning,
+                searchMembers: async (query) =>
+                  readMemberSelectOptions(await searchMemberOptions(query)),
+                steps: dryRunSteps,
+                uiSchema:
+                  appliedFormDraft?.uiSchema ?? FORM_EDIT_EMPTY_UI_SCHEMA,
+                valid: dryRunResult?.valid ?? null,
               }
-            />
-          }
-        >
-          {publishRefused ? (
-            <InlineMessage
-              content="下列項目處理完才能發布。"
-              severity="error"
-            />
-          ) : null}
-          <WorkspaceIssueTable
-            issues={workspaceIssues}
-            onGo={goToWorkspaceIssue}
-            publishAttempted={publishRefused}
-          />
-        </Section>
-        <Section
-          contentHeader={
-            <ContentHeader
-              description={
-                publishedVersion
-                  ? `和已發布的 v${publishedVersion.version} 比較`
-                  : '尚未發布過，以下都是新內容'
-              }
-              title={`這次變更 · ${changeSummary.length} 項`}
-            />
-          }
-        >
-          <TemplateChangeTable
-            emptyText="和已發布版本沒有差異。"
-            items={changeSummary}
-          />
-        </Section>
-        {showDryRun ? (
-          <Section
-            contentHeader={
-              <ContentHeader
-                description={`使用 ${DRY_RUN_MEMBER_ID} 與範例表單資料模擬目前流程，不會建立案件`}
-                title="試跑"
-              >
-                <Button
-                  disabled={
-                    loading ||
-                    Boolean(workflowIssue) ||
-                    Boolean(initiatorPolicyIssue)
-                  }
-                  onClick={openDryRunModal}
-                  variant="base-secondary"
-                >
-                  開始試跑
-                </Button>
-              </ContentHeader>
-            }
-          >
-            <Typography color="text-neutral" variant="body">
-              {dryRunResult === null
-                ? '還沒有試跑結果。'
-                : dryRunResult.valid
-                  ? `上次試跑通過，共經過 ${dryRunResult.steps.length} 個節點。`
-                  : `上次試跑失敗：${dryRunResult.errors.join('、')}`}
-            </Typography>
-          </Section>
-        ) : null}
-      </>
+            : null
+        }
+        issues={workspaceIssues}
+        nextVersion={nextPublishVersion}
+        nodeLabels={Object.fromEntries(
+          workflowDefinition.nodes.map((node) => [
+            node.id,
+            node.data.label || node.id,
+          ]),
+        )}
+        onGo={goToWorkspaceIssue}
+        onPublish={requestPublish}
+        onReleaseNoteChange={setReleaseNote}
+        publishDisabled={publishButtonDisabled}
+        publishLabel={publishButtonText}
+        publishRefused={publishRefused}
+        publishedVersion={publishedVersion?.version ?? null}
+        releaseNote={releaseNote}
+        saving={saving}
+      />
     );
   }
 
@@ -4721,125 +4816,6 @@ export function TemplateDesignerView({
           ) : null}
         </div>
       </div>
-    );
-  }
-
-  function renderDryRunModal(): ReactElement {
-    const dryRunAssigneeDirectory: DryRunAssigneeDirectory = {
-      formFields: webhookFormSchema?.fields ?? [],
-      memberName: (memberId) =>
-        memberOptions.find(
-          (option) => option.memberId === memberId && !option.unresolved,
-        )?.displayName ?? null,
-      nodes: workflowDefinition.nodes.map((node) => ({
-        id: node.id,
-        name: node.data.label || node.id,
-      })),
-      orgUnits,
-      positions,
-    };
-
-    return (
-      <Modal
-        cancelText="關閉"
-        confirmText="執行試跑"
-        loading={dryRunRunning}
-        modalType="standard"
-        onCancel={closeDryRunModal}
-        onClose={closeDryRunModal}
-        onConfirm={(): void => void handleDryRun()}
-        open={dryRunModalOpen}
-        showModalFooter
-        showModalHeader
-        size="wide"
-        supportingText={`使用 ${DRY_RUN_MEMBER_ID} 與範例表單資料模擬目前畫布流程，不會建立案件。`}
-        title="試跑流程"
-      >
-        <div style={FORM_STACK_STYLE}>
-          <BPMFormField
-            label="表單資料 JSON"
-            name="dryRunFormDataJson"
-            required
-          >
-            <Textarea
-              onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
-                setDryRunFormDataJson(event.target.value)
-              }
-              resize="vertical"
-              rows={8}
-              value={dryRunFormDataJson}
-            />
-          </BPMFormField>
-          {dryRunError ? (
-            <Typography color="text-error" variant="body">
-              {dryRunError}
-            </Typography>
-          ) : null}
-          {dryRunResult ? (
-            <div style={DRY_RUN_RESULT_STYLE}>
-              <Typography
-                color={dryRunResult.valid ? 'text-success' : 'text-error'}
-                variant="label-primary-highlight"
-              >
-                {dryRunResult.valid ? '試跑通過' : '試跑失敗'}
-              </Typography>
-              {dryRunResult.errors.map((resultError) => (
-                <Typography color="text-error" key={resultError} variant="body">
-                  {resultError}
-                </Typography>
-              ))}
-              {dryRunResult.steps.map((step) => (
-                <div key={step.id} style={DRY_RUN_STEP_STYLE}>
-                  <Typography variant="label-primary-highlight">
-                    {step.nodeLabel} · {readDryRunStatusLabel(step.status)}
-                  </Typography>
-                  <Typography color="text-neutral" variant="caption">
-                    {readWorkflowNodeTypeLabel(step.nodeType)}
-                    {step.assigneeMemberId
-                      ? ` · 處理者：${readDryRunAssigneeLabel(
-                          step.assigneeMemberId,
-                          dryRunAssigneeDirectory,
-                        )}`
-                      : ''}
-                    {step.edgeLabel ? ` · 來源線段：${step.edgeLabel}` : ''}
-                  </Typography>
-                  {step.edgeReason ? (
-                    <Typography color="text-neutral" variant="caption">
-                      {step.edgeReason}
-                    </Typography>
-                  ) : null}
-                  {step.entryCondition ? (
-                    <Typography color="text-neutral" variant="caption">
-                      進入條件：
-                      {step.entryConditionMatched ? '符合' : '不符合'} ·{' '}
-                      {step.entryCondition}
-                    </Typography>
-                  ) : null}
-                  <Typography color="text-neutral" variant="body">
-                    {step.message}
-                  </Typography>
-                  {(step.status === 'SKIPPED'
-                    ? []
-                    : readDryRunWebhookLabels(
-                        workflowDefinition,
-                        step.nodeId,
-                        webhookCatalog,
-                      )
-                  ).map((webhookLabel) => (
-                    <Typography
-                      color="text-neutral"
-                      key={webhookLabel.key}
-                      variant="caption"
-                    >
-                      將送出 Webhook：{webhookLabel.label}
-                    </Typography>
-                  ))}
-                </div>
-              ))}
-            </div>
-          ) : null}
-        </div>
-      </Modal>
     );
   }
 
@@ -8318,20 +8294,6 @@ function readFormVersionSelectOptions(
   }));
 }
 
-function parseDryRunFormData(value: string): Readonly<Record<string, unknown>> {
-  const parsedValue = JSON.parse(value) as unknown;
-
-  if (!isRecord(parsedValue)) {
-    throw new Error('表單資料 JSON 必須是物件。');
-  }
-
-  return parsedValue;
-}
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function readDryRunStatusLabel(status: string): string {
   if (status === 'COMPLETED') {
     return '完成';
@@ -8687,4 +8649,10 @@ function readServiceTaskMemberIds(action: ServiceAction): readonly string[] {
   return action.type === 'NOTIFY' && action.recipients.type === 'DIRECT'
     ? action.recipients.memberIds
     : [];
+}
+
+function isPlainRecord(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
