@@ -472,7 +472,7 @@ function buildColumns(
 
   return inputs.reduce<Outcome<readonly TableColumnDefinition[]>>(
     (accumulated, input) => {
-      if (!accumulated.ok) {
+      if (accumulated.ok === false) {
         return accumulated;
       }
 
@@ -514,7 +514,7 @@ function buildColumns(
         ? buildOptions(input.options, `欄「${input.label}」`)
         : succeed<readonly FormFieldOption[]>([]);
 
-      if (!options.ok) {
+      if (options.ok === false) {
         return options;
       }
 
@@ -805,7 +805,7 @@ function buildField(
     ? buildOptions(command.options, `欄位「${command.label}」`)
     : succeed<readonly FormFieldOption[]>([]);
 
-  if (!options.ok) {
+  if (options.ok === false) {
     return options;
   }
 
@@ -814,7 +814,7 @@ function buildField(
       ? buildColumns(command.columns ?? [{ label: '文字 1', type: 'text' }])
       : succeed<readonly TableColumnDefinition[]>([]);
 
-  if (!columns.ok) {
+  if (columns.ok === false) {
     return columns;
   }
 
@@ -837,7 +837,7 @@ function buildField(
   };
   const withProps = applyProps(base, type, command.props);
 
-  if (!withProps.ok) {
+  if (withProps.ok === false) {
     return withProps;
   }
 
@@ -847,9 +847,9 @@ function buildField(
     command.validation,
   );
 
-  return withValidation.ok
-    ? succeed(asField(withValidation.value))
-    : withValidation;
+  return withValidation.ok === false
+    ? withValidation
+    : succeed(asField(withValidation.value));
 }
 
 // ── Conditions ─────────────────────────────────────────────────────────────
@@ -1013,7 +1013,7 @@ function buildVisibilityExpression(
 
   const literal = formatConditionLiteral(source, condition.value);
 
-  if (!literal.ok) {
+  if (literal.ok === false) {
     return literal;
   }
 
@@ -1063,7 +1063,7 @@ function applyAddField(
 
   const built = buildField(command, existingKeys);
 
-  if (!built.ok) {
+  if (built.ok === false) {
     return refuse(state, built.error);
   }
 
@@ -1117,11 +1117,11 @@ function applyUpdateField(
       ? succeed<readonly TableColumnDefinition[] | null>(null)
       : buildColumns(patch.columns);
 
-  if (!options.ok) {
+  if (options.ok === false) {
     return refuse(state, options.error);
   }
 
-  if (!columns.ok) {
+  if (columns.ok === false) {
     return refuse(state, columns.error);
   }
 
@@ -1155,9 +1155,9 @@ function applyUpdateField(
   const updated = applyEntries(asDraft(field), entries);
   const withProps = applyProps(updated, field.type, patch.props);
 
-  return withProps.ok
-    ? commit(state, replaceField(state, command.key, asField(withProps.value)))
-    : refuse(state, withProps.error);
+  return withProps.ok === false
+    ? refuse(state, withProps.error)
+    : commit(state, replaceField(state, command.key, asField(withProps.value)));
 }
 
 function applyMoveField(
@@ -1243,9 +1243,9 @@ function applySetFieldValidation(
 
   const next = applyValidation(asDraft(field), field.type, command.validation);
 
-  return next.ok
-    ? commit(state, replaceField(state, command.key, asField(next.value)))
-    : refuse(state, next.error);
+  return next.ok === false
+    ? refuse(state, next.error)
+    : commit(state, replaceField(state, command.key, asField(next.value)));
 }
 
 function applySetVisibilityCondition(
@@ -1282,8 +1282,9 @@ function applySetVisibilityCondition(
     command.condition,
   );
 
-  return expression.ok
-    ? commit(
+  return expression.ok === false
+    ? refuse(state, expression.error)
+    : commit(
         state,
         replaceField(
           state,
@@ -1292,8 +1293,7 @@ function applySetVisibilityCondition(
             applyEntries(asDraft(field), { visibleWhen: expression.value }),
           ),
         ),
-      )
-    : refuse(state, expression.error);
+      );
 }
 
 function applyDeleteField(

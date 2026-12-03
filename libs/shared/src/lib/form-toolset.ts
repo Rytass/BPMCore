@@ -629,11 +629,16 @@ function buildCommand(name: string, input: Input): FormCommand {
     }
     case 'move_form_field': {
       const afterKey = readOptionalString(input, 'afterKey');
-      const toIndex = input['toIndex'];
+      const rawToIndex = input['toIndex'];
 
-      if (toIndex !== undefined && typeof toIndex !== 'number') {
+      if (rawToIndex !== undefined && typeof rawToIndex !== 'number') {
         throw new Error('參數「toIndex」必須是整數。');
       }
+
+      // Read explicitly: hosts that compile without strictNullChecks do not
+      // narrow the check above.
+      const toIndex: number | undefined =
+        typeof rawToIndex === 'number' ? rawToIndex : undefined;
 
       return {
         ...(afterKey === undefined ? {} : { afterKey }),
@@ -662,11 +667,15 @@ function buildCommand(name: string, input: Input): FormCommand {
       };
     }
     case 'set_field_visibility_condition': {
-      const condition = input['condition'];
+      const rawCondition = input['condition'];
 
-      if (condition !== null && !isRecord(condition)) {
+      if (rawCondition !== null && !isRecord(rawCondition)) {
         throw new Error('參數「condition」必須是物件或 null。');
       }
+
+      const condition: Input | null = isRecord(rawCondition)
+        ? rawCondition
+        : null;
 
       return {
         condition:
