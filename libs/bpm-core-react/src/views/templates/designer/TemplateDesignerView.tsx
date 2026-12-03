@@ -107,8 +107,22 @@ import {
 } from './workspace/TemplateVersionsDrawer';
 import { readWorkspaceToolLabel } from './workspace/workspace-ai-toolset';
 import {
+  applyAttributionPatch,
+  describeAttributionKeys,
+  diffAttributionSnapshots,
+  FORM_ORDER_KEY,
+  INITIATOR_POLICY_KEY,
+  LAUNCH_MODE_KEY,
+  mergeAttributedChanges,
+  overlayAttributionKeys,
+  readAttributionSnapshot,
+  type AttributionParts,
+  type AttributionSnapshot,
+} from './workspace/assistant-attribution';
+import {
   WorkspaceAssistantPanel,
   type AssistantQuickOption,
+  type AssistantUndoReport,
 } from './workspace/WorkspaceAssistantPanel';
 import type {
   AssistantConfirmation,
@@ -208,6 +222,7 @@ import {
 import {
   FormDefinitionSchema,
   FormFieldDefinition,
+  FormLayoutItem,
   FormUiSchema,
   isFormStaticOptionFieldDefinition,
 } from '@rytass/bpm-core-shared/form';
@@ -1102,6 +1117,10 @@ export function TemplateDesignerView({
     (): ApprovalTemplateLaunchMode =>
       embedded ? readLaunchMode(initialLaunchMode) : DEFAULT_LAUNCH_MODE,
   );
+  // The latest launch mode, for assistant calls that run between renders.
+  const launchModeRef = useRef(launchMode);
+
+  launchModeRef.current = launchMode;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formVersionLoading, setFormVersionLoading] = useState(false);
@@ -1172,6 +1191,12 @@ export function TemplateDesignerView({
   const [releaseNote, setReleaseNote] = useState('');
   const [assistantBaselineNodes, setAssistantBaselineNodes] =
     useState<ReadonlyMap<string, string> | null>(null);
+  // Field and field-permission signatures as the assistant's latest turn
+  // found them, for the AI marks on the form and 欄位權限 tabs.
+  const [assistantBaselineFields, setAssistantBaselineFields] =
+    useState<ReadonlyMap<string, string> | null>(null);
+  const [assistantBaselineAccess, setAssistantBaselineAccess] =
+    useState<ReadonlyMap<string, string> | null>(null);
   const [dialectUpgradeOpen, setDialectUpgradeOpen] = useState(false);
   const [fieldAccessMatrixOpen, setFieldAccessMatrixOpen] = useState(false);
   const [dryRunRunning, setDryRunRunning] = useState(false);
@@ -1238,6 +1263,8 @@ export function TemplateDesignerView({
   const [assistantRunning, setAssistantRunning] = useState(false);
   const [assistantPinnedWidth, setAssistantPinnedWidth] = useState(0);
   const assistantStopRef = useRef<(() => void) | null>(null);
+  const assistantUndoRef = useRef<(() => void) | null>(null);
+  const [assistantUndoable, setAssistantUndoable] = useState(false);
   // Remounts the inline form builder whenever its value is replaced from
   // outside (a load, a save, an assistant edit), since it keeps its own copy.
   const [formBuilderKey, setFormBuilderKey] = useState(0);
@@ -1583,6 +1610,34 @@ export function TemplateDesignerView({
         .map((node) => node.id),
     );
   }, [assistantBaselineNodes, workflowDefinition.nodes]);
+  const assistantChangedFieldKeys = useMemo(
+    (): ReadonlySet<string> =>
+      assistantBaselineFields === null || formDraft === null
+        ? new Set()
+        : new Set(
+            formDraft.schema.fields
+              .filter(
+                (field) =>
+                  assistantBaselineFields.get(field.fieldKey) !==
+                  JSON.stringify(field),
+              )
+              .map((field) => field.fieldKey),
+          ),
+    [assistantBaselineFields, formDraft],
+  );
+  const assistantChangedAccessCells = useMemo((): ReadonlySet<string> => {
+    if (assistantBaselineAccess === null) {
+      return new Set();
+    }
+
+    const current = readAssistantAccessSignatures(workflowDefinition.nodes);
+
+    return new Set(
+      [...new Set([...assistantBaselineAccess.keys(), ...current.keys()])].filter(
+        (key) => assistantBaselineAccess.get(key) !== current.get(key),
+      ),
+    );
+  }, [assistantBaselineAccess, workflowDefinition.nodes]);
   const flowNodes = useMemo((): FlowNode[] => {
     // Stage names for the 依前面關卡的簽核者 cards, instead of a count.
     const nodeNames = workflowDefinition.nodes.map((candidate) => ({
@@ -2584,14 +2639,31 @@ export function TemplateDesignerView({
     }));
   }
 
-  /** What the assistant restores for 復原這次變更. */
-  interface AssistantCheckpoint {
-    readonly appliedFormDraft: FormDraft | null;
-    readonly designer: ReturnType<typeof controller.getState>;
-    readonly formDraft: FormDraft | null;
+  /** The content 復原這次變更 judges, as it is right now. */
+  function readAssistantParts(): AttributionParts<
+    WorkflowNode,
+    WorkflowEdge,
+    FormFieldDefinition,
+    FormLayoutItem
+  > {
+    const designer = controller.getState();
+    const form = appliedFormDraftRef.current ?? formDraftRef.current;
+
+    return {
+      edges: designer.definition.edges,
+      formFields: form?.schema.fields ?? [],
+      formLayout: form?.uiSchema.layout ?? [],
+      initiatorPolicyCel: designer.initiatorPolicyCel,
+      launchMode: launchModeRef.current,
+      nodes: designer.definition.nodes,
+    };
   }
 
-  function createAssistantCheckpoint(): AssistantCheckpoint {
+  function captureAssistantCheckpoint(): AttributionSnapshot {
+    return readAttributionSnapshot(readAssistantParts());
+  }
+
+  function createAssistantCheckpoint(): AttributionSnapshot {
     setAssistantBaselineNodes(
       new Map(
         controller
@@ -2603,21 +2675,87 @@ export function TemplateDesignerView({
       ),
     );
 
-    return {
-      appliedFormDraft: appliedFormDraftRef.current,
-      designer: controller.getState(),
-      formDraft: formDraftRef.current,
-    };
+    const baselineForm = appliedFormDraftRef.current ?? formDraftRef.current;
+
+    setAssistantBaselineFields(
+      baselineForm === null
+        ? null
+        : new Map(
+            baselineForm.schema.fields.map((field) => [
+              field.fieldKey,
+              JSON.stringify(field),
+            ]),
+          ),
+    );
+    setAssistantBaselineAccess(
+      readAssistantAccessSignatures(controller.getState().definition.nodes),
+    );
+
+    return captureAssistantCheckpoint();
   }
 
-  function restoreAssistantCheckpoint(checkpoint: AssistantCheckpoint): void {
+  /**
+   * 復原這次變更: puts back only what the assistant changed and the user has
+   * not changed since, and names what it left alone.
+   */
+  function undoAssistantChanges(
+    before: AttributionSnapshot,
+    after: AttributionSnapshot,
+  ): AssistantUndoReport {
     setAssistantBaselineNodes(null);
-    controller.replaceState(() => checkpoint.designer);
-    formDraftRef.current = checkpoint.formDraft;
-    appliedFormDraftRef.current = checkpoint.appliedFormDraft;
-    setFormDraft(checkpoint.formDraft);
-    setAppliedFormDraft(checkpoint.appliedFormDraft);
-    setFormBuilderKey((current) => current + 1);
+    setAssistantBaselineFields(null);
+    setAssistantBaselineAccess(null);
+    const merged = mergeAttributedChanges(
+      before,
+      after,
+      captureAssistantCheckpoint(),
+    );
+    const patched = Object.keys(merged.patch);
+    const current = readAssistantParts();
+    const next = applyAttributionPatch(current, merged.patch);
+
+    if (patched.some((key) => key.startsWith('node:') || key.startsWith('access:') || key.startsWith('edge:'))) {
+      controller.replaceState((state) => ({
+        ...state,
+        definition: {
+          ...state.definition,
+          edges: next.edges,
+          nodes: next.nodes,
+        },
+      }));
+    }
+
+    if (patched.includes(INITIATOR_POLICY_KEY)) {
+      setInitiatorPolicyCustomDraft(false);
+      setInitiatorPolicyDraftOverride(null);
+      setInitiatorPolicyModeDraft(null);
+      setInitiatorPolicyCel(next.initiatorPolicyCel);
+    }
+
+    if (patched.includes(LAUNCH_MODE_KEY)) {
+      launchModeRef.current = readLaunchMode(next.launchMode);
+      setLaunchMode(launchModeRef.current);
+    }
+
+    if (patched.some((key) => key.startsWith('field:') || key === FORM_ORDER_KEY)) {
+      const base = appliedFormDraftRef.current ??
+        formDraftRef.current ?? {
+          schema: FORM_EDIT_EMPTY_SCHEMA,
+          uiSchema: FORM_EDIT_EMPTY_UI_SCHEMA,
+        };
+
+      applyAssistantFormDraft({
+        schema: { ...base.schema, fields: next.formFields },
+        uiSchema: { ...base.uiSchema, layout: next.formLayout },
+      });
+    }
+
+    const snapshots = [before, after, captureAssistantCheckpoint()];
+
+    return {
+      conflicts: describeAttributionKeys(merged.conflicts, snapshots),
+      restoredCount: merged.restored.length,
+    };
   }
 
   /** An assistant form edit: applied like a user's, and the builder remounts. */
@@ -3381,6 +3519,7 @@ export function TemplateDesignerView({
         return { error: '這個變更已經失效，請重新提出。', ok: false };
       }
 
+      launchModeRef.current = pending;
       setLaunchMode(pending);
 
       return {
@@ -4342,7 +4481,20 @@ export function TemplateDesignerView({
         <div style={WORKSPACE_BODY_STYLE}>
           {assistantRunning ? (
             <div style={ASSISTANT_BANNER_STYLE}>
-              <InlineMessage content="AI 正在編輯…" severity="info" />
+              <InlineMessage
+                content={`AI 正在編輯「${
+                  WORKSPACE_TABS.find((tab) => tab.key === workspaceTab)
+                    ?.label ?? ''
+                }」`}
+                severity="info"
+              />
+              <Typography
+                color="text-neutral"
+                style={{ flex: 1 }}
+                variant="caption"
+              >
+                你仍可操作，動到 AI 正在改的地方時它會先停下
+              </Typography>
               <Button
                 onClick={(): void => assistantStopRef.current?.()}
                 size="sub"
@@ -4390,7 +4542,7 @@ export function TemplateDesignerView({
           open={fieldAccessMatrixOpen}
         />
         {showAiAssistant && aiAssistantAvailable && templateId ? (
-          <WorkspaceAssistantPanel<AssistantCheckpoint>
+          <WorkspaceAssistantPanel<AttributionSnapshot>
             confirmAction={confirmAssistantAction}
             confirmFormDeletion={(fieldKey): Promise<WorkspaceToolOutcome> =>
               runAssistantFormTool(
@@ -4400,13 +4552,19 @@ export function TemplateDesignerView({
               )
             }
             contextLabel={readAssistantContextLabel()}
+            contextKey={`${workspaceTab}:${workspaceTab === 'flow' ? (selectedNode?.id ?? '') : ''}`}
             contextLine={readAssistantContextCaption()}
+            captureCheckpoint={captureAssistantCheckpoint}
             createCheckpoint={createAssistantCheckpoint}
+            describeChanges={describeAttributionKeys}
+            diffCheckpoints={diffAttributionSnapshots}
             execute={executeWorkspaceTool}
             getScreenContext={readAssistantScreenContext}
             onClose={(): void => {
               setChatOpen(false);
               setAssistantBaselineNodes(null);
+              setAssistantBaselineFields(null);
+              setAssistantBaselineAccess(null);
             }}
             onDryRun={
               showDryRun && !workflowIssue && !initiatorPolicyIssue
@@ -4438,7 +4596,10 @@ export function TemplateDesignerView({
             open={chatOpen}
             placeholder={readAssistantPlaceholder()}
             quickOptions={readAssistantQuickOptions()}
-            restoreCheckpoint={restoreAssistantCheckpoint}
+            onUndoableChange={setAssistantUndoable}
+            overlayCheckpoint={overlayAttributionKeys}
+            undoChanges={undoAssistantChanges}
+            undoRef={assistantUndoRef}
             stopRef={assistantStopRef}
             templateId={templateId}
           />
@@ -4590,6 +4751,7 @@ export function TemplateDesignerView({
             </Typography>
           ) : (
             <FormBuilderView
+              aiChangedFieldKeys={assistantChangedFieldKeys}
               formDefinitionId={
                 selectedFormVersionOption?.formDefinitionId ?? null
               }
@@ -4629,6 +4791,7 @@ export function TemplateDesignerView({
         }
       >
         <FieldAccessMatrixDrawer
+          aiChangedCells={assistantChangedAccessCells}
           definition={workflowDefinition}
           expressionReferences={expressionFieldReferences}
           formSchema={webhookFormSchema}
@@ -4863,6 +5026,16 @@ export function TemplateDesignerView({
                   >
                     自動排版
                   </Button>
+                  {showAiAssistant && aiAssistantAvailable ? (
+                    <Button
+                      disabled={!assistantUndoable}
+                      onClick={(): void => assistantUndoRef.current?.()}
+                      size="sub"
+                      variant="base-secondary"
+                    >
+                      復原
+                    </Button>
+                  ) : null}
                   {embedded && showAiAssistant ? (
                     <Button
                       disabled={!aiAssistantAvailable}
@@ -7720,6 +7893,22 @@ export function TemplateDesignerView({
 }
 
 /** What a node does, without where it sits. */
+/** Per `nodeId\0fieldKey`, the stored field-permission entry as JSON. */
+function readAssistantAccessSignatures(
+  nodes: readonly WorkflowNode[],
+): ReadonlyMap<string, string> {
+  return new Map(
+    nodes.flatMap((node) =>
+      node.type === 'userTask'
+        ? (node.data.fieldAccess ?? []).map(
+            (entry) =>
+              [`${node.id}\u0000${entry.fieldKey}`, JSON.stringify(entry)] as const,
+          )
+        : [],
+    ),
+  );
+}
+
 function readAssistantNodeSignature(node: WorkflowNode): string {
   return JSON.stringify({ data: node.data, type: node.type });
 }
