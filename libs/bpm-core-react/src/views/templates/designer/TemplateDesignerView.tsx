@@ -2088,12 +2088,17 @@ export function TemplateDesignerView({
     definition: WorkflowDefinition,
   ): Promise<void> {
     // The dry run's default applicant is named on 檢查與發布 too.
-    const memberIds = [
+    await resolveMemberIds([
       ...new Set([
         ...readWorkflowDirectMemberIds(definition),
         DRY_RUN_MEMBER_ID,
       ]),
-    ];
+    ]);
+  }
+
+  async function resolveMemberIds(
+    memberIds: readonly string[],
+  ): Promise<void> {
     // An unresolved placeholder counts as missing, not as cached. It carries
     // the member id, so a plain presence check treats a failed fetch as a hit
     // and never asks again — the "未知會員" sentinel would then survive every
@@ -2437,6 +2442,15 @@ export function TemplateDesignerView({
       });
 
       setDryRunResult(result);
+      // Dynamic approvers (直屬主管 and the like) are only known once the
+      // dry run picks them: name them too.
+      void resolveMemberIds([
+        ...new Set(
+          result.steps.flatMap((step) =>
+            step.assigneeMemberId ? [step.assigneeMemberId] : [],
+          ),
+        ),
+      ]);
     } catch (requestError: unknown) {
       setDryRunError(readTemplateErrorMessage(requestError, language));
     } finally {
@@ -3212,6 +3226,15 @@ export function TemplateDesignerView({
       });
 
       setDryRunResult(result);
+      // Dynamic approvers (直屬主管 and the like) are only known once the
+      // dry run picks them: name them too.
+      void resolveMemberIds([
+        ...new Set(
+          result.steps.flatMap((step) =>
+            step.assigneeMemberId ? [step.assigneeMemberId] : [],
+          ),
+        ),
+      ]);
 
       return view(
         result.valid ? '試跑通過' : '試跑發現問題',
