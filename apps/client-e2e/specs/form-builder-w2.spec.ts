@@ -25,12 +25,16 @@ test.describe('M1 W2 form builder', () => {
 
     await page.getByRole('button', { name: /^申請表單/u }).click();
     await page.getByRole('button', { name: /^文字$/u }).click();
-    await expect(page.getByText('文字 1')).toBeVisible();
+    await expect(
+      page.locator('[data-form-builder-field-key]').getByText('文字 1'),
+    ).toBeVisible();
 
     await page.getByRole('button', { name: /^簽核流程/u }).click();
     await expect(page.getByRole('button', { name: '新增關卡' })).toBeVisible();
     await page.getByRole('button', { name: /^申請表單/u }).click();
-    await expect(page.getByText('文字 1')).toBeVisible();
+    await expect(
+      page.locator('[data-form-builder-field-key]').getByText('文字 1'),
+    ).toBeVisible();
   });
 
   test('does not expose a standalone form builder route', async ({
@@ -51,15 +55,17 @@ test.describe('M1 W2 form builder', () => {
 
     await page.getByRole('button', { name: /^申請表單/u }).click();
     await page.getByRole('button', { name: /^文字$/u }).click();
-    await page.getByRole('button', { name: '預覽' }).click();
+    await page.getByText('預覽（桌機）', { exact: true }).click();
 
     const textInput = page.getByPlaceholder('請輸入文字');
     await expect(textInput).toBeVisible();
     await textInput.fill('W2 e2e 渲染填寫');
     await expect(textInput).toHaveValue('W2 e2e 渲染填寫');
 
-    await page.getByRole('button', { name: '設計' }).click();
-    await expect(page.getByText('文字 1')).toBeVisible();
+    await page.getByText('設計', { exact: true }).click();
+    await expect(
+      page.locator('[data-form-builder-field-key]').getByText('文字 1'),
+    ).toBeVisible();
   });
 
   // Replaces the removed wizard's 下一步 gate: a template now needs a name

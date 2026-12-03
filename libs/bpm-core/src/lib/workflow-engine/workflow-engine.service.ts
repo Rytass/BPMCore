@@ -34,6 +34,7 @@ import {
   isTableFieldDefinition,
   readFormFieldSelectionMode,
   readTextFieldValueIssue,
+  splitFormConditionClauses,
   TextFieldPatternTest,
 } from '@rytass/bpm-core-shared/form';
 import {
@@ -15473,7 +15474,23 @@ function isSubmittedFormFieldRequired(
   );
 }
 
+/**
+ * An expression is one rule or several joined with `&&` (all must hold). A
+ * clause this parser cannot read decides with `fallback`, as a single
+ * unreadable rule always has.
+ */
 function evaluateFormConditionExpression(
+  expression: string,
+  fields: readonly FormFieldDefinition[],
+  values: Readonly<Record<string, unknown>>,
+  fallback: boolean,
+): boolean {
+  return splitFormConditionClauses(expression).every((clause) =>
+    evaluateFormConditionClause(clause, fields, values, fallback),
+  );
+}
+
+function evaluateFormConditionClause(
   expression: string,
   fields: readonly FormFieldDefinition[],
   values: Readonly<Record<string, unknown>>,

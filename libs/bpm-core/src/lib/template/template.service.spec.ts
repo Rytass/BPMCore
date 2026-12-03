@@ -28,7 +28,7 @@ import {
   ApprovalTemplateVersionStatusEnum,
 } from './template.enums';
 import { BPMRootRuntimeOptions } from '../bpm/bpm-root-options';
-import { TemplateService } from './template.service';
+import { normalizeReleaseNote, TemplateService } from './template.service';
 import { EMPTY_WORKFLOW_DEFINITION } from './workflow-definition.validator';
 import {
   FormDataSourceBindingSource,
@@ -3877,6 +3877,42 @@ describe('TemplateService.composeApprovalTemplateWithForm', () => {
 
     expect(readVersion(fork.id).launchMode).toBe(
       ApprovalTemplateLaunchModeEnum.OPEN,
+    );
+  });
+
+  it('stores a trimmed release note on publish and keeps blank ones null', async (): Promise<void> => {
+    const { manager } = createInMemoryManager();
+    const service = createStoreBackedService(manager);
+    const first = await service.composeApprovalTemplateWithForm(
+      composeInput({ publish: true }),
+      'member-admin',
+    );
+
+    expect(first.templateVersion.releaseNote ?? null).toBeNull();
+
+    const noted = await service.publishApprovalTemplateVersion(
+      (await service.forkApprovalTemplate(first.templateVersion.templateId)).id,
+      'member-admin',
+      undefined,
+      '  tighter approval deadline  ',
+    );
+
+    expect(noted.releaseNote).toBe('tighter approval deadline');
+
+    const blank = await service.publishApprovalTemplateVersion(
+      (await service.forkApprovalTemplate(noted.templateId)).id,
+      'member-admin',
+      undefined,
+      '   ',
+    );
+
+    expect(blank.releaseNote).toBeNull();
+  });
+
+  it('refuses a release note over 500 characters before touching the draft', async (): Promise<void> => {
+    expect(normalizeReleaseNote('x'.repeat(500))).toHaveLength(500);
+    expect((): string | null => normalizeReleaseNote('x'.repeat(501))).toThrow(
+      'Release note must be at most 500 characters',
     );
   });
 

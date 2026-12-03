@@ -8,7 +8,6 @@ import {
   useState,
 } from 'react';
 import {
-  Button,
   Input,
   Section,
   Select,
@@ -16,15 +15,16 @@ import {
   Typography,
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
+import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import {
   type ApprovalTemplateRecord,
   listApprovalTemplateCategoriesPage,
-  updateApprovalTemplate,
 } from '@rytass/bpm-core-client/template';
 import { BPMFormField } from '../../../../components/bpm-form-field';
+import type { TemplateInfoDraft } from './use-template-info-draft';
 
 export interface TemplateInfoSectionProps {
-  readonly onSaved: (template: ApprovalTemplateRecord) => void;
+  readonly info: TemplateInfoDraft;
   readonly template: ApprovalTemplateRecord;
 }
 
@@ -38,33 +38,24 @@ const CATEGORY_PAGE_SIZE = 200;
 const FIELDS_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-base)',
-  maxWidth: 640,
 };
 
-const ACTIONS_STYLE: CSSProperties = {
-  display: 'flex',
-  gap: 'var(--mzn-spacing-gap-base)',
+const TWO_COLUMN_STYLE: CSSProperties = {
+  display: 'grid',
+  gap: 'var(--mzn-spacing-gap-comfort)',
+  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
 };
 
-/** 模板名稱、分類與說明, saved on their own (they are not versioned). */
+/**
+ * 模板名稱、分類與說明. They are not versioned and save on their own
+ * (`useTemplateInfoDraft`): after a quiet period, or at once on blur.
+ */
 export function TemplateInfoSection({
-  onSaved,
+  info,
   template,
 }: TemplateInfoSectionProps): ReactElement {
-  const [name, setName] = useState(template.name);
-  const [description, setDescription] = useState(template.description ?? '');
-  const [categoryId, setCategoryId] = useState<string | null>(
-    template.categoryId,
-  );
   const [categories, setCategories] = useState<readonly CategoryOption[]>([]);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect((): void => {
-    setName(template.name);
-    setDescription(template.description ?? '');
-    setCategoryId(template.categoryId);
-  }, [template]);
+  const { autosave, setCategoryId, setDescription, setName, values } = info;
 
   useEffect((): (() => void) => {
     let active = true;
@@ -96,98 +87,81 @@ export function TemplateInfoSection({
     };
   }, []);
 
-  const trimmedName = name.trim();
-  const dirty =
-    trimmedName !== template.name ||
-    description.trim() !== (template.description ?? '') ||
-    categoryId !== template.categoryId;
   const selectedCategory =
-    categories.find((category) => category.id === categoryId) ??
-    (categoryId !== null && template.categoryDetail
-      ? { id: categoryId, name: template.categoryDetail.name }
+    categories.find((category) => category.id === values.categoryId) ??
+    (values.categoryId !== null && template.categoryDetail
+      ? { id: values.categoryId, name: template.categoryDetail.name }
       : null);
-
-  async function save(): Promise<void> {
-    setSaving(true);
-    setError(null);
-
-    try {
-      onSaved(
-        await updateApprovalTemplate({
-          categoryId,
-          description: description.trim() || null,
-          id: template.id,
-          name: trimmedName,
-        }),
-      );
-    } catch (requestError: unknown) {
-      setError(
-        requestError instanceof Error ? requestError.message : '儲存失敗',
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
+  const blurFlush = (): void => void autosave.flush();
 
   return (
     <Section contentHeader={<ContentHeader title="模板資訊" />}>
       <div style={FIELDS_STYLE}>
-        <BPMFormField label="模板名稱" name="templateName" required>
-          <Input
-            fullWidth
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              setName(event.target.value)
-            }
-            value={name}
-            variant="base"
-          />
-        </BPMFormField>
-        <BPMFormField label="分類" name="templateCategory">
-          <Select
-            clearable
-            fullWidth
-            onChange={(option): void =>
-              setCategoryId(
-                categories.find(
-                  (category) =>
-                    typeof option === 'object' &&
-                    option !== null &&
-                    'id' in option &&
-                    option.id === category.id,
-                )?.id ?? null,
-              )
-            }
-            onClear={(): void => setCategoryId(null)}
-            options={[...categories]}
-            placeholder="未分類"
-            value={selectedCategory}
-          />
-        </BPMFormField>
-        <BPMFormField label="說明" name="templateDescription">
+        <div style={TWO_COLUMN_STYLE}>
+          <BPMFormField
+            label="模板名稱"
+            layout={FormFieldLayout.VERTICAL}
+            name="templateName"
+            required
+          >
+            <Input
+              fullWidth
+              onBlur={blurFlush}
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                setName(event.target.value)
+              }
+              placeholder="請輸入模板名稱"
+              value={values.name}
+              variant="base"
+            />
+          </BPMFormField>
+          <BPMFormField
+            label="分類"
+            layout={FormFieldLayout.VERTICAL}
+            name="templateCategory"
+          >
+            <Select
+              clearable
+              fullWidth
+              onChange={(option): void =>
+                setCategoryId(
+                  categories.find(
+                    (category) =>
+                      typeof option === 'object' &&
+                      option !== null &&
+                      'id' in option &&
+                      option.id === category.id,
+                  )?.id ?? null,
+                )
+              }
+              onClear={(): void => setCategoryId(null)}
+              options={[...categories]}
+              placeholder="未分類"
+              value={selectedCategory}
+            />
+          </BPMFormField>
+        </div>
+        <BPMFormField
+          label="說明"
+          layout={FormFieldLayout.VERTICAL}
+          name="templateDescription"
+        >
           <Textarea
+            fullWidth
+            onBlur={blurFlush}
             onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
               setDescription(event.target.value)
             }
-            placeholder="列表與發起頁會顯示這段說明"
+            placeholder="顯示在發起清單"
             rows={3}
-            value={description}
+            value={values.description}
           />
         </BPMFormField>
-        {error ? (
+        {autosave.status === 'error' && autosave.errorMessage ? (
           <Typography color="text-error" variant="body">
-            {error}
+            {autosave.errorMessage}
           </Typography>
         ) : null}
-        <div style={ACTIONS_STYLE}>
-          <Button
-            disabled={!dirty || trimmedName.length === 0 || saving}
-            loading={saving}
-            onClick={(): void => void save()}
-            variant="base-primary"
-          >
-            儲存模板資訊
-          </Button>
-        </div>
       </div>
     </Section>
   );

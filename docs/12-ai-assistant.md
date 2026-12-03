@@ -71,7 +71,7 @@ client 執行工具」的分工：
 | `BPM_AI_ASSISTANT_ENABLED`     | 否   | （未設＝隱藏）  | `'true'` 才會顯示 AI 助理按鈕。預設隱藏，各部署 opt-in。     |
 | `OPENAI_API_KEY`               | 否   | —               | OpenAI 金鑰。沒設則按鈕顯示為 disabled placeholder。         |
 | `BPM_LLM_MODEL`                | 否   | `gpt-5.4-mini`  | OpenAI model id（可填 `openai/` 前綴，會自動去除）。         |
-| `BPM_TEMPLATE_DRY_RUN_ENABLED` | 否   | （未設＝顯示）  | 設為 `'false'` 才隱藏設計頁的「試跑流程」按鈕。與 AI 無關，列於此因為它與上述變數同樣由 designer page shim 讀取。 |
+| `BPM_TEMPLATE_DRY_RUN_ENABLED` | 否   | （未設＝顯示）  | 設為 `'false'` 才隱藏設計頁的「試跑」按鈕。與 AI 無關，列於此因為它與上述變數同樣由 designer page shim 讀取。 |
 
 以上變數皆為選用。不設 `BPM_AI_ASSISTANT_ENABLED` 時 AI 助理隱藏；設了開關但沒有 `OPENAI_API_KEY` 時顯示為 disabled placeholder。兩者都不影響設計器其他功能。
 

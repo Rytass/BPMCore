@@ -166,9 +166,7 @@ test.describe('cel-v2 edge condition written in the designer (real backend)', ()
 
     await admin.goto(`/templates/${templateId}/designer`);
 
-    // The dialect is on the header's description line (a Tag child of
-    // ContentHeader is dropped by Mezzanine).
-    await expect(admin.getByText(/運算式方言 cel-v2/u)).toBeVisible();
+    await expect(admin.getByRole('button', { name: '版本紀錄' })).toBeVisible();
 
     await admin.getByTestId(`rf__edge-${HIGH_EDGE_ID}`).click({ force: true });
     await expect(admin.getByRole('heading', { name: '條件設定' })).toBeVisible();
@@ -216,8 +214,7 @@ test.describe('cel-v2 edge condition written in the designer (real backend)', ()
     await admin.getByRole('button', { name: '以樣本試算' }).click();
     await expect(admin.getByText(/試算結果：true/u)).toBeVisible();
 
-    await admin.getByRole('button', { name: '儲存草稿' }).click();
-    await admin.getByRole('button', { name: '發布草稿' }).click();
+    await admin.getByRole('button', { name: /^發布 v\d+$/u }).click();
     await expect(admin.getByText(/已發布 v1/u)).toBeVisible({ timeout: 20_000 });
 
     const published = await readPublishedEdges(admin, templateId);

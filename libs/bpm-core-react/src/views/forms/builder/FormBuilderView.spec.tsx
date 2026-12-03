@@ -1,4 +1,10 @@
-import { act, type ReactElement, type ReactNode } from 'react';
+import {
+  act,
+  Children,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type {
   FormDefinitionSchema,
@@ -19,9 +25,16 @@ jest.mock('@mezzanine-ui/core/form', () => ({
 
 jest.mock('@mezzanine-ui/core/table', () => ({}));
 
-jest.mock('@mezzanine-ui/icons', () => new Proxy({}, {
-  get: (_target, property): unknown => ({ name: String(property) }),
-}));
+jest.mock(
+  '@mezzanine-ui/icons',
+  () =>
+    new Proxy(
+      {},
+      {
+        get: (_target, property): unknown => ({ name: String(property) }),
+      },
+    ),
+);
 
 jest.mock('@hello-pangea/dnd', () => {
   const provided = {
@@ -33,8 +46,12 @@ jest.mock('@hello-pangea/dnd', () => {
   };
 
   return {
-    DragDropContext: (props: Readonly<Record<string, unknown>>): ReactNode =>
-      props.children as ReactNode,
+    DragDropContext: (props: Readonly<Record<string, unknown>>): ReactNode => {
+      // Lets a spec play a drop: the real context is driven by pointer events.
+      Object.assign(globalThis, { __bpmFormBuilderDragEnd: props.onDragEnd });
+
+      return props.children as ReactNode;
+    },
     Draggable: (props: Readonly<Record<string, unknown>>): ReactNode =>
       (props.children as (p: unknown, s: unknown) => ReactNode)(provided, {
         isDragging: false,
@@ -96,14 +113,15 @@ jest.mock('@mezzanine-ui/react', () => {
 
   function MockSelect(props: Readonly<Record<string, unknown>>): ReactElement {
     const options = Array.isArray(props.options) ? props.options : [];
-    const onChange = props.onChange as
-      | ((option: unknown) => void)
-      | undefined;
+    const onChange = props.onChange as ((option: unknown) => void) | undefined;
 
     return (
       <div data-mock-select="">
         {options.map((option): ReactElement => {
-          const entry = option as { readonly id: string; readonly name: string };
+          const entry = option as {
+            readonly id: string;
+            readonly name: string;
+          };
 
           return (
             <button
@@ -152,8 +170,7 @@ jest.mock('@mezzanine-ui/react', () => {
     const columns = Array.isArray(props.columns) ? props.columns : [];
     const rows = Array.isArray(props.dataSource) ? props.dataSource : [];
     const actions = props.actions as
-      | { readonly render: (row: unknown) => readonly unknown[] }
-      | undefined;
+      { readonly render: (row: unknown) => readonly unknown[] } | undefined;
     // Mirrors Mezzanine's expandable rows: a toggle per row, and the expanded
     // content rendered inside the row it belongs to.
     const expandable = props.expandable as
@@ -214,25 +231,27 @@ jest.mock('@mezzanine-ui/react', () => {
                   );
                 })()
               : null}
-            {(actions?.render(row) ?? []).map((action, actionIndex): ReactElement => {
-              const entry = action as {
-                readonly disabled?: () => boolean;
-                readonly name: string;
-                readonly onClick: () => void;
-              };
+            {(actions?.render(row) ?? []).map(
+              (action, actionIndex): ReactElement => {
+                const entry = action as {
+                  readonly disabled?: () => boolean;
+                  readonly name: string;
+                  readonly onClick: () => void;
+                };
 
-              return (
-                <button
-                  data-mock-table-action={entry.name}
-                  disabled={entry.disabled?.() === true}
-                  key={actionIndex}
-                  onClick={entry.onClick}
-                  type="button"
-                >
-                  {entry.name}
-                </button>
-              );
-            })}
+                return (
+                  <button
+                    data-mock-table-action={entry.name}
+                    disabled={entry.disabled?.() === true}
+                    key={actionIndex}
+                    onClick={entry.onClick}
+                    type="button"
+                  >
+                    {entry.name}
+                  </button>
+                );
+              },
+            )}
           </div>
         ))}
       </div>
@@ -260,10 +279,66 @@ jest.mock('@mezzanine-ui/react', () => {
     return <div>{props.children as ReactNode}</div>;
   }
 
+  // One button per tab, so a spec can switch the properties pane's sub tabs.
+  function MockTab(props: Readonly<Record<string, unknown>>): ReactElement {
+    const onChange = props.onChange as ((key: string) => void) | undefined;
+
+    return (
+      <div data-mock-tab-group="">
+        {Children.toArray(props.children as ReactNode).map(
+          (child): ReactElement | null =>
+            isValidElement(child) ? (
+              <button
+                data-mock-tab={String(child.key).replace(/^\.\$/u, '')}
+                key={String(child.key)}
+                onClick={(): void =>
+                  onChange?.(String(child.key).replace(/^\.\$/u, ''))
+                }
+                type="button"
+              >
+                tab
+              </button>
+            ) : null,
+        )}
+      </div>
+    );
+  }
+
+  function MockRadioGroup(
+    props: Readonly<Record<string, unknown>>,
+  ): ReactElement {
+    const options = Array.isArray(props.options) ? props.options : [];
+    const onChange = props.onChange as
+      | ((event: { readonly target: { readonly value: string } }) => void)
+      | undefined;
+
+    return (
+      <div data-mock-radio-group={String(props.name ?? '')}>
+        {options.map((option): ReactElement => {
+          const entry = option as {
+            readonly disabled?: boolean;
+            readonly id: string;
+          };
+
+          return (
+            <button
+              data-mock-radio-option={entry.id}
+              disabled={entry.disabled === true}
+              key={entry.id}
+              onClick={(): void => onChange?.({ target: { value: entry.id } })}
+              type="button"
+            >
+              {entry.id}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
   return {
     Accordion: MockContainer,
     AutoComplete: MockContainer,
-    BaseCard: MockContainer,
     Badge: (props: Readonly<Record<string, unknown>>): ReactElement => (
       <span data-mock-badge={String(props.text ?? '')} />
     ),
@@ -275,11 +350,14 @@ jest.mock('@mezzanine-ui/react', () => {
     Icon: (): ReactElement => <span data-mock-icon="" />,
     Input: MockInput,
     Modal: MockModal,
-    RadioGroup: MockContainer,
-    Section: MockContainer,
-    SectionGroup: MockContainer,
+    RadioGroup: MockRadioGroup,
     Select: MockSelect,
-    Tab: MockContainer,
+    Tab: MockTab,
+    InlineMessage: (props: Readonly<Record<string, unknown>>): ReactElement => (
+      <div data-mock-inline-message={String(props.severity ?? '')}>
+        {String(props.content ?? '')}
+      </div>
+    ),
     TabItem: MockContainer,
     Table: MockTable,
     Tag: MockTag,
@@ -348,6 +426,7 @@ describe('FormBuilderView field settings', () => {
         defaultValue: '預設事由',
       });
 
+      openTab(harness.container, 'validation');
       typeInto(harness.container, 'fieldMinLength', '2');
       typeInto(harness.container, 'fieldMaxLength', '20');
       expect(readField(harness.readSchema(), 'reason')).toMatchObject({
@@ -372,11 +451,13 @@ describe('FormBuilderView field settings', () => {
         hidden: true,
         required: false,
       });
-      expect(harness.container.textContent).toContain('只存不顯示');
+      expect(harness.container.textContent).toContain('只存資料');
       expect(harness.container.textContent).toContain('不是權限控管');
 
       toggleSetting(harness.container, 'fieldHidden');
-      expect(readField(harness.readSchema(), 'docId')).not.toHaveProperty('hidden');
+      expect(readField(harness.readSchema(), 'docId')).not.toHaveProperty(
+        'hidden',
+      );
     } finally {
       await unmount(harness);
     }
@@ -428,9 +509,10 @@ describe('FormBuilderView field settings', () => {
     );
 
     try {
+      typeInto(harness.container, 'fieldDefaultValue', '50');
+      openTab(harness.container, 'validation');
       typeInto(harness.container, 'fieldMinimum', '10');
       typeInto(harness.container, 'fieldMaximum', '100');
-      typeInto(harness.container, 'fieldDefaultValue', '50');
 
       expect(readField(harness.readSchema(), 'amount')).toMatchObject({
         defaultValue: 50,
@@ -509,7 +591,7 @@ describe('FormBuilderView field settings', () => {
     const harness = await mountBuilder(createSchema([]));
 
     try {
-      clickButton(harness.container, '人員選擇');
+      clickButton(harness.container, '人員');
 
       expect(harness.readSchema().fields[0]).toEqual({
         fieldKey: 'member_1',
@@ -585,6 +667,7 @@ describe('FormBuilderView field settings', () => {
 
     try {
       selectField(harness.container, 'note');
+      openTab(harness.container, 'condition');
 
       expect(harness.container.textContent).toContain(
         '目前沒有其他欄位可作為條件來源',
@@ -598,7 +681,7 @@ describe('FormBuilderView field settings', () => {
     const harness = await mountBuilder(createSchema([]));
 
     try {
-      clickButton(harness.container, '組織選擇');
+      clickButton(harness.container, '組織');
 
       expect(harness.readSchema().fields[0]).toEqual({
         fieldKey: 'org_unit_1',
@@ -673,6 +756,7 @@ describe('FormBuilderView field settings', () => {
 
     try {
       selectField(harness.container, 'note');
+      openTab(harness.container, 'condition');
 
       expect(harness.container.textContent).toContain(
         '目前沒有其他欄位可作為條件來源',
@@ -698,6 +782,7 @@ describe('FormBuilderView field settings', () => {
 
     try {
       selectField(harness.container, 'note');
+      openTab(harness.container, 'condition');
 
       expect(harness.container.textContent).not.toContain(
         '目前沒有其他欄位可作為條件來源',
@@ -782,9 +867,9 @@ describe('FormBuilderView field settings', () => {
     const harness = await mountBuilder(createSchema([createTableField()]));
 
     try {
-      expect(
-        readTableAction(harness.container, '移除此欄', 0)?.disabled,
-      ).toBe(true);
+      expect(readTableAction(harness.container, '移除此欄', 0)?.disabled).toBe(
+        true,
+      );
     } finally {
       await unmount(harness);
     }
@@ -851,9 +936,10 @@ describe('FormBuilderView field settings', () => {
     const harness = await mountBuilder(createSchema([createTableField()]));
 
     try {
+      typeInto(harness.container, 'fieldAddRowLabel', '新增品項');
+      openTab(harness.container, 'validation');
       typeInto(harness.container, 'fieldMinRows', '2');
       typeInto(harness.container, 'fieldMaxRows', '5');
-      typeInto(harness.container, 'fieldAddRowLabel', '新增品項');
 
       expect(harness.readSchema().fields[0]).toMatchObject({
         addRowLabel: '新增品項',
@@ -1054,7 +1140,10 @@ describe('FormBuilderView field settings', () => {
           }
         ).dataSource.bindings,
       ).toEqual([
-        { from: { expression: 'form.plant', kind: 'EXPRESSION' }, parameter: 'plant' },
+        {
+          from: { expression: 'form.plant', kind: 'EXPRESSION' },
+          parameter: 'plant',
+        },
       ]);
     } finally {
       await unmount(harness);
@@ -1159,9 +1248,7 @@ describe('FormBuilderView field settings', () => {
     try {
       selectTableCellOption(harness.container, 'type', 0, 'number');
 
-      expect(
-        harness.container.querySelector('[data-mock-modal]'),
-      ).toBeNull();
+      expect(harness.container.querySelector('[data-mock-modal]')).toBeNull();
       expect(readColumns(harness.readSchema())[0]).toMatchObject({
         type: 'number',
       });
@@ -1273,11 +1360,7 @@ describe('FormBuilderView field settings', () => {
 
     try {
       expandTableRow(harness.container, 1);
-      selectBindingOption(
-        harness.container,
-        'plant',
-        '__ROW_FIELD__:plant',
-      );
+      selectBindingOption(harness.container, 'plant', '__ROW_FIELD__:plant');
 
       expect(readColumns(harness.readSchema())[1]).toMatchObject({
         dataSource: {
@@ -1366,7 +1449,7 @@ describe('FormBuilderView field settings', () => {
 
     try {
       const remove = harness.container.querySelector(
-        '[data-form-builder-field-key="plant"] [data-mock-button="移除欄位"]',
+        '[data-form-builder-field-key="plant"] [data-mock-button="刪除"]',
       ) as HTMLButtonElement | null;
       expect(remove).not.toBeNull();
 
@@ -1493,7 +1576,10 @@ describe('FormBuilderView field settings', () => {
         {
           dataSource: {
             bindings: [
-              { from: { fieldKey: 'plant', kind: 'FIELD' }, parameter: 'plant' },
+              {
+                from: { fieldKey: 'plant', kind: 'FIELD' },
+                parameter: 'plant',
+              },
             ],
             key: 'demo.cost-centers',
             version: 1,
@@ -1605,7 +1691,11 @@ describe('FormBuilderView field settings', () => {
           columns: [
             { fieldKey: 'plant', label: '工廠', required: true, type: 'text' },
             {
-              dataSource: { bindings: [], key: 'demo.cost-centers', version: 1 },
+              dataSource: {
+                bindings: [],
+                key: 'demo.cost-centers',
+                version: 1,
+              },
               defaultValue: 'option_a',
               fieldKey: 'costCenter',
               label: '成本中心',
@@ -1635,7 +1725,9 @@ describe('FormBuilderView field settings', () => {
 
       confirmModal(harness.container);
 
-      expect(readColumns(harness.readSchema())[1]?.defaultValue).toBeUndefined();
+      expect(
+        readColumns(harness.readSchema())[1]?.defaultValue,
+      ).toBeUndefined();
       expect(readColumns(harness.readSchema())[1]).toMatchObject({
         dataSource: {
           bindings: [
@@ -1652,12 +1744,10 @@ describe('FormBuilderView field settings', () => {
   });
 });
 
-async function mountBuilder(
-  value: {
-    readonly schema: FormDefinitionSchema;
-    readonly uiSchema: FormUiSchema;
-  },
-): Promise<BuilderHarness> {
+async function mountBuilder(value: {
+  readonly schema: FormDefinitionSchema;
+  readonly uiSchema: FormUiSchema;
+}): Promise<BuilderHarness> {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -2023,7 +2113,9 @@ function typeIntoExpandedSetting(
   ) as HTMLInputElement | null;
 
   if (!input) {
-    throw new Error(`Expanded setting ${fieldName} of row ${rowIndex} is missing.`);
+    throw new Error(
+      `Expanded setting ${fieldName} of row ${rowIndex} is missing.`,
+    );
   }
 
   setControlValue(input, value);
@@ -2089,7 +2181,9 @@ function selectBindingOption(
   ) as HTMLButtonElement | null;
 
   if (!option) {
-    throw new Error(`Binding option ${optionId} of ${parameterKey} is missing.`);
+    throw new Error(
+      `Binding option ${optionId} of ${parameterKey} is missing.`,
+    );
   }
 
   act((): void => {
@@ -2115,9 +2209,23 @@ function selectOption(
   });
 }
 
+function openTab(container: HTMLElement, tabKey: string): void {
+  const tab = container.querySelector(
+    `[data-mock-tab="${tabKey}"]`,
+  ) as HTMLButtonElement | null;
+
+  if (!tab) {
+    throw new Error(`Settings tab ${tabKey} was not rendered.`);
+  }
+
+  act((): void => {
+    tab.click();
+  });
+}
+
 function selectField(container: HTMLElement, fieldKey: string): void {
   const block = container.querySelector(
-    `[data-form-builder-field-key="${fieldKey}"] [aria-label="選取或拖曳排序欄位"]`,
+    `[data-form-builder-field-key="${fieldKey}"]`,
   ) as HTMLElement | null;
 
   if (!block) {
@@ -2172,3 +2280,403 @@ function clickTableAction(
     action.click();
   });
 }
+
+function dropField(result: {
+  readonly destination: {
+    readonly droppableId: string;
+    readonly index: number;
+  } | null;
+  readonly draggableId: string;
+  readonly source: { readonly droppableId: string; readonly index: number };
+}): void {
+  const handler = (
+    globalThis as unknown as {
+      readonly __bpmFormBuilderDragEnd?: (value: unknown) => void;
+    }
+  ).__bpmFormBuilderDragEnd;
+
+  act((): void => {
+    handler?.(result);
+  });
+}
+
+function clickRadioOption(
+  container: HTMLElement,
+  groupName: string,
+  optionId: string,
+): void {
+  const option = container.querySelector(
+    `[data-mock-radio-group="${groupName}"] [data-mock-radio-option="${optionId}"]`,
+  ) as HTMLButtonElement | null;
+
+  if (!option) {
+    throw new Error(`Radio option ${optionId} of ${groupName} is missing.`);
+  }
+
+  act((): void => {
+    option.click();
+  });
+}
+
+function clickConditionSelect(
+  container: HTMLElement,
+  optionId: string,
+  index = 0,
+): void {
+  const options = container.querySelectorAll(
+    `[data-mock-select-option="${optionId}"]`,
+  );
+  const option = options[index] as HTMLButtonElement | undefined;
+
+  if (!option) {
+    throw new Error(`Select option ${optionId} #${index} is missing.`);
+  }
+
+  act((): void => {
+    option.click();
+  });
+}
+
+describe('FormBuilderView three-pane layout', () => {
+  beforeEach((): void => {
+    listDataSourcesMock.mockResolvedValue([]);
+  });
+
+  afterEach((): void => {
+    jest.clearAllMocks();
+  });
+
+  const textField = (
+    fieldKey: string,
+    label: string,
+  ): FormDefinitionSchema['fields'][number] => ({
+    fieldKey,
+    label,
+    required: false,
+    type: 'text',
+  });
+
+  it('drops a library item into the canvas at the chosen position', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([textField('a', '甲'), textField('b', '乙')]),
+    );
+
+    try {
+      dropField({
+        destination: { droppableId: 'form-builder-fields', index: 1 },
+        draggableId: 'library:date',
+        source: { droppableId: 'form-builder-library', index: 4 },
+      });
+
+      expect(harness.readSchema().fields.map((field) => field.type)).toEqual([
+        'text',
+        'date',
+        'text',
+      ]);
+      expect(
+        harness.readUiSchema().layout.map((item) => item.fieldKey),
+      ).toEqual(harness.readSchema().fields.map((field) => field.fieldKey));
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('appends a library drop made on the bottom drop zone', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema([textField('a', '甲')]));
+
+    try {
+      dropField({
+        destination: { droppableId: 'form-builder-drop-zone', index: 0 },
+        draggableId: 'library:number',
+        source: { droppableId: 'form-builder-library', index: 2 },
+      });
+
+      expect(harness.readSchema().fields.map((field) => field.type)).toEqual([
+        'text',
+        'number',
+      ]);
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('reorders canvas fields and moves one to the end through the drop zone', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        textField('a', '甲'),
+        textField('b', '乙'),
+        textField('c', '丙'),
+      ]),
+    );
+
+    try {
+      dropField({
+        destination: { droppableId: 'form-builder-fields', index: 2 },
+        draggableId: 'a',
+        source: { droppableId: 'form-builder-fields', index: 0 },
+      });
+      expect(
+        harness.readSchema().fields.map((field) => field.fieldKey),
+      ).toEqual(['b', 'c', 'a']);
+
+      dropField({
+        destination: { droppableId: 'form-builder-drop-zone', index: 0 },
+        draggableId: 'b',
+        source: { droppableId: 'form-builder-fields', index: 0 },
+      });
+      expect(
+        harness.readSchema().fields.map((field) => field.fieldKey),
+      ).toEqual(['c', 'a', 'b']);
+      expect(
+        harness.readUiSchema().layout.map((item) => item.fieldKey),
+      ).toEqual(['c', 'a', 'b']);
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('changes the width of the selected field from its floating toolbar', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema([textField('a', '甲')]));
+
+    try {
+      clickRadioOption(harness.container, 'formBuilderFieldWidth', 'THIRD');
+      expect(harness.readUiSchema().layout[0]?.width).toBe('THIRD');
+
+      clickRadioOption(harness.container, 'formBuilderFieldWidth', 'FULL');
+      expect(harness.readUiSchema().layout[0]?.width).toBe('FULL');
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('keeps a table field full width', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema([createTableField()]));
+
+    try {
+      const half = harness.container.querySelector(
+        '[data-mock-radio-group="formBuilderFieldWidth"] [data-mock-radio-option="HALF"]',
+      ) as HTMLButtonElement | null;
+
+      expect(half?.disabled).toBe(true);
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('duplicates the selected field right after it under a new key', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        { ...textField('a', '甲'), filterable: true },
+        textField('b', '乙'),
+      ]),
+    );
+
+    try {
+      clickButton(harness.container, '複製');
+
+      const fields = harness.readSchema().fields;
+
+      expect(fields.map((field) => field.fieldKey)).toEqual([
+        'a',
+        'aCopy',
+        'b',
+      ]);
+      expect(fields[1]).toMatchObject({ label: '甲（副本）' });
+      expect(fields[1]).not.toHaveProperty('filterable');
+      expect(
+        harness.readUiSchema().layout.map((item) => item.fieldKey),
+      ).toEqual(['a', 'aCopy', 'b']);
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('deletes the selected field from its floating toolbar', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([textField('a', '甲'), textField('b', '乙')]),
+    );
+
+    try {
+      clickButton(harness.container, '刪除');
+
+      expect(
+        harness.readSchema().fields.map((field) => field.fieldKey),
+      ).toEqual(['b']);
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('counts fields and conditional fields in the canvas toolbar', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        textField('a', '甲'),
+        { ...textField('b', '乙'), visibleWhen: 'form.a == "x"' },
+      ]),
+    );
+
+    try {
+      expect(harness.container.textContent).toContain('2 個欄位 · 1 個有條件');
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('switches between design and the desktop and mobile previews', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema([textField('a', '甲')]));
+
+    try {
+      expect(
+        harness.container.querySelector('[data-form-builder-field-key]'),
+      ).not.toBeNull();
+
+      clickRadioOption(harness.container, 'formBuilderViewMode', 'mobile');
+      expect(
+        harness.container.querySelector('[data-mock-form-renderer]'),
+      ).not.toBeNull();
+      expect(
+        harness.container.querySelector('[data-form-builder-field-key]'),
+      ).toBeNull();
+
+      clickRadioOption(harness.container, 'formBuilderViewMode', 'desktop');
+      expect(
+        harness.container.querySelector('[data-mock-form-renderer]'),
+      ).not.toBeNull();
+
+      clickRadioOption(harness.container, 'formBuilderViewMode', 'design');
+      expect(
+        harness.container.querySelector('[data-form-builder-field-key]'),
+      ).not.toBeNull();
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('opens the form JSON dialog from the advanced section', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema([textField('a', '甲')]));
+
+    try {
+      expect(
+        harness.container.querySelector('[data-mock-modal="表單 JSON"]'),
+      ).toBeNull();
+
+      clickButton(harness.container, '檢視表單 JSON');
+
+      expect(
+        harness.container.querySelector('[data-mock-modal="表單 JSON"]'),
+      ).not.toBeNull();
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('summarises the selected field in one line', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        textField('days', '請假天數'),
+        {
+          fieldKey: 'leaveType',
+          label: '假別',
+          options: [
+            { label: '特休', value: 'annual' },
+            { label: '病假', value: 'sick' },
+            { label: '事假', value: 'personal' },
+          ],
+          required: true,
+          type: 'select',
+        },
+      ]),
+    );
+
+    try {
+      selectField(harness.container, 'leaveType');
+
+      expect(
+        harness.container.querySelector('[data-mock-inline-message="info"]')
+          ?.textContent,
+      ).toBe('必填 · 3 個選項 · 一律顯示');
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('sets the required flag and the unfilled message on the validation tab', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema([textField('a', '假別')]));
+
+    try {
+      openTab(harness.container, 'validation');
+      toggleSetting(harness.container, 'fieldRequired');
+      typeInto(harness.container, 'fieldRequiredErrorMessage', '請選擇假別');
+
+      expect(readField(harness.readSchema(), 'a')).toMatchObject({
+        required: true,
+        requiredErrorMessage: '請選擇假別',
+      });
+
+      typeInto(harness.container, 'fieldRequiredErrorMessage', '');
+      expect(readField(harness.readSchema(), 'a')).not.toHaveProperty(
+        'requiredErrorMessage',
+      );
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('turns a visibility condition on, adds a second rule and reads it back as AND', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        textField('note', '備註'),
+        { fieldKey: 'days', label: '天數', required: false, type: 'number' },
+        { fieldKey: 'abroad', label: '出國', required: false, type: 'boolean' },
+      ]),
+    );
+
+    try {
+      openTab(harness.container, 'condition');
+      clickConditionSelect(harness.container, 'conditional', 0);
+
+      // The first condition field is the first other field.
+      expect(readField(harness.readSchema(), 'note').visibleWhen).toBe(
+        'form.days > 0',
+      );
+
+      clickButton(harness.container, '再加一個條件');
+      expect(readField(harness.readSchema(), 'note').visibleWhen).toBe(
+        'form.days > 0 && form.days > 0',
+      );
+
+      // The second rule moves to the boolean field.
+      clickConditionSelect(harness.container, 'abroad', 1);
+      expect(readField(harness.readSchema(), 'note').visibleWhen).toBe(
+        'form.days > 0 && form.abroad == true',
+      );
+
+      clickConditionSelect(harness.container, 'always', 0);
+      expect(
+        readField(harness.readSchema(), 'note').visibleWhen,
+      ).toBeUndefined();
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('reads a single-rule expression written before multi-condition support as one row', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        { ...textField('note', '備註'), visibleWhen: 'form.days >= 2' },
+        { fieldKey: 'days', label: '天數', required: false, type: 'number' },
+      ]),
+    );
+
+    try {
+      openTab(harness.container, 'condition');
+
+      expect(
+        harness.container.querySelectorAll('[data-condition-rule]'),
+      ).toHaveLength(1);
+      expect(harness.container.textContent).not.toContain('不是目前 UI 支援');
+    } finally {
+      await unmount(harness);
+    }
+  });
+});

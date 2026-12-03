@@ -103,11 +103,15 @@ export class TemplateMutations {
     @Args('versionId', { type: () => String }) versionId: string,
     @Args('publishedByMemberId', { nullable: true, type: () => String })
     publishedByMemberId?: string,
+    @Args('releaseNote', { nullable: true, type: () => String })
+    releaseNote?: string,
     @BPMCurrentMemberId() currentMemberId?: string,
   ): Promise<ApprovalTemplateVersionEntity> {
     return this.templateService.publishApprovalTemplateVersion(
       versionId,
       currentMemberId ?? publishedByMemberId,
+      undefined,
+      releaseNote,
     );
   }
 
