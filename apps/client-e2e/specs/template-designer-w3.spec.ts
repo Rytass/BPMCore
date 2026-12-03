@@ -109,7 +109,9 @@ test.describe('M1 W3 template designer', () => {
     await expect(page.getByRole('combobox', { name: '所有人' })).toBeVisible();
     await page.getByRole('button', { name: /^申請表單/u }).click();
     await page.getByRole('button', { name: /^文字$/u }).click();
-    await expect(page.getByText('文字 1')).toBeVisible();
+    await expect(
+      page.locator('[data-form-builder-field-key]').getByText('文字 1'),
+    ).toBeVisible();
     await page.getByRole('button', { name: /^簽核流程/u }).click();
     await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
 

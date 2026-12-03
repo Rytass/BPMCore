@@ -39,6 +39,11 @@ interface BaseFormFieldDefinition<TType extends string> {
   readonly placeholder?: string;
   readonly readonlyWhen?: string;
   readonly required: boolean;
+  /**
+   * 未填必填欄位時顯示的提示；未設定時由渲染器使用預設文字
+   * （「<標題>為必填欄位。」）。只影響填寫畫面的驗證訊息。
+   */
+  readonly requiredErrorMessage?: string;
   readonly requiredWhen?: string;
   readonly type: TType;
   readonly visibleWhen?: string;
@@ -822,4 +827,46 @@ export function isFormDataIssue(value: unknown): value is FormDataIssue {
     (limit === undefined || typeof limit === 'number') &&
     (code === undefined || typeof code === 'string')
   );
+}
+
+/**
+ * Splits a condition expression into its `&&` clauses (all must hold: AND).
+ * A `&&` inside a quoted literal does not split, so a comparison value may
+ * contain it. A single-rule expression returns one clause, which keeps every
+ * schema written before multi-condition support readable.
+ */
+export function splitFormConditionClauses(
+  expression: string,
+): readonly string[] {
+  const clauses: string[] = [];
+  let quote: string | null = null;
+  let current = '';
+
+  for (let index = 0; index < expression.length; index += 1) {
+    const char = expression.charAt(index);
+
+    if (quote) {
+      current += char;
+
+      if (char === '\\' && index + 1 < expression.length) {
+        index += 1;
+        current += expression.charAt(index);
+      } else if (char === quote) {
+        quote = null;
+      }
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+    } else if (char === '&' && expression.charAt(index + 1) === '&') {
+      clauses.push(current.trim());
+      current = '';
+      index += 1;
+    } else {
+      current += char;
+    }
+  }
+
+  clauses.push(current.trim());
+
+  return clauses;
 }

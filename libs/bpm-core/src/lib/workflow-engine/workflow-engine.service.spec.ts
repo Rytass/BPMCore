@@ -5016,6 +5016,48 @@ describe('WorkflowEngineService', () => {
     ).resolves.toMatchObject({ id: 'instance-1' });
   });
 
+  it('requires a field only when every && rule of its requiredWhen holds', async (): Promise<void> => {
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formSchema: {
+        fields: [
+          { fieldKey: 'days', label: '天數', required: false, type: 'number' },
+          { fieldKey: 'abroad', label: '出國', required: false, type: 'boolean' },
+          {
+            fieldKey: 'note',
+            label: '備註',
+            required: false,
+            requiredWhen: 'form.days > 1 && form.abroad == true',
+            type: 'text',
+          },
+        ],
+        schemaVersion: 1,
+      },
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+    const submit = (
+      formData: Readonly<Record<string, unknown>>,
+    ): Promise<unknown> =>
+      fixture.service.submitApprovalInstance({
+        formDataJson: JSON.stringify(formData),
+        initiatorMemberId: 'member-001',
+        initiatorMetadataSnapshotJson: null,
+        templateId: 'template-1',
+        title: 'Request',
+      });
+
+    await expect(submit({ abroad: false, days: 3 })).resolves.toMatchObject({
+      id: 'instance-1',
+    });
+    await expect(submit({ abroad: true, days: 1 })).resolves.toMatchObject({
+      id: 'instance-1',
+    });
+    await expect(submit({ abroad: true, days: 3 })).rejects.toThrow(
+      '缺少必填欄位：備註',
+    );
+  });
+
   it('rejects resubmit when returned instance form data is missing required fields', async (): Promise<void> => {
     const formSchema = createRequiredReasonFormSchema();
     const fixture = createServiceFixture({

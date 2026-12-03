@@ -17,6 +17,7 @@ import {
   readFormTableCellValue,
   hasRepeatedTextFieldPatternGroup,
   readTextFieldValueIssue,
+  splitFormConditionClauses,
   TABLE_COLUMN_FIELD_TYPES,
 } from './form';
 
@@ -470,5 +471,53 @@ describe('isFormDataIssue', () => {
     expect(
       isFormDataIssue({ path: 'amount', reason: 'HOST_UNKNOWN', message: 'x' }),
     ).toBe(false);
+  });
+});
+
+describe('splitFormConditionClauses', () => {
+  it('returns a single-rule expression as one clause', (): void => {
+    expect(splitFormConditionClauses('form.days > 1')).toEqual([
+      'form.days > 1',
+    ]);
+  });
+
+  it('splits rules joined with && and trims each clause', (): void => {
+    expect(
+      splitFormConditionClauses('form.days > 1 &&  form.type == "annual"'),
+    ).toEqual(['form.days > 1', 'form.type == "annual"']);
+  });
+
+  it('does not split on && inside a quoted literal', (): void => {
+    expect(
+      splitFormConditionClauses('form.note == "a && b" && form.days >= 2'),
+    ).toEqual(['form.note == "a && b"', 'form.days >= 2']);
+    expect(splitFormConditionClauses("form.note == 'x && y'")).toEqual([
+      "form.note == 'x && y'",
+    ]);
+  });
+
+  it('keeps an escaped quote inside a literal', (): void => {
+    expect(
+      splitFormConditionClauses('form.note == "say \\"&&\\"" && form.a == 1'),
+    ).toEqual(['form.note == "say \\"&&\\""', 'form.a == 1']);
+  });
+});
+
+describe('requiredErrorMessage', () => {
+  it('survives schema normalization', (): void => {
+    const schema = normalizeFormDefinitionSchema({
+      fields: [
+        {
+          fieldKey: 'leaveType',
+          label: '假別',
+          required: true,
+          requiredErrorMessage: '請選擇假別',
+          type: 'text',
+        },
+      ],
+      schemaVersion: 1,
+    });
+
+    expect(schema.fields[0]?.requiredErrorMessage).toBe('請選擇假別');
   });
 });
