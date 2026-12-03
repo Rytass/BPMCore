@@ -4,11 +4,15 @@ import {
   FormUiSchema,
 } from '@rytass/bpm-core-shared/form';
 import {
+  buildConditionExpression,
   buildFormRendererValues,
   formatDatePickerValue,
   formatDateTimePickerValue,
   isFormRendererFieldRequired,
   isFormRendererFieldVisible,
+  joinConditionClauses,
+  parseConditionRule,
+  parseConditionRules,
   readFormTableCellPath,
   readFormTableRowBounds,
   readFormTableRows,
@@ -620,5 +624,146 @@ describe('text length and format in the renderer', () => {
         values: { items: [{ note: 'ok' }, { note: 'toolong' }] },
       }).errors,
     ).toEqual({ 'items[1].note': '備註最多 3 個字。' });
+  });
+});
+
+describe('multi-rule conditions', () => {
+  const daysField: FormFieldDefinition = {
+    fieldKey: 'days',
+    label: '請假天數',
+    required: false,
+    type: 'number',
+  };
+  const typeField: FormFieldDefinition = {
+    fieldKey: 'leaveType',
+    label: '假別',
+    options: [
+      { label: '特休', value: 'annual' },
+      { label: '病假', value: 'sick' },
+    ],
+    required: false,
+    type: 'select',
+  };
+  const expression = joinConditionClauses([
+    buildConditionExpression(daysField, 'greaterThan', '1'),
+    buildConditionExpression(typeField, 'equals', 'annual'),
+  ]);
+
+  it('joins clauses with && and reads them back', (): void => {
+    expect(expression).toBe('form.days > 1 && form.leaveType == "annual"');
+    expect(parseConditionRules(expression ?? '')).toEqual([
+      { fieldKey: 'days', operator: 'greaterThan', value: '1' },
+      { fieldKey: 'leaveType', operator: 'equals', value: 'annual' },
+    ]);
+    expect(joinConditionClauses([])).toBeUndefined();
+  });
+
+  it('still reads a single-rule expression written before multi support', (): void => {
+    expect(parseConditionRules('form.days >= 2')).toEqual([
+      { fieldKey: 'days', operator: 'greaterThanOrEqual', value: '2' },
+    ]);
+    expect(parseConditionRule('form.days >= 2')).toEqual({
+      fieldKey: 'days',
+      operator: 'greaterThanOrEqual',
+      value: '2',
+    });
+  });
+
+  it('is not one rule, and is unsupported when any clause is unreadable', (): void => {
+    expect(parseConditionRule(expression ?? '')).toBeNull();
+    expect(parseConditionRules('form.days > 1 && foo()')).toBeNull();
+  });
+
+  it('shows the field only when every rule holds', (): void => {
+    const target: FormFieldDefinition = {
+      fieldKey: 'agent',
+      label: '代理人',
+      required: false,
+      type: 'text',
+      visibleWhen: expression,
+    };
+    const fields = [daysField, typeField, target];
+
+    expect(
+      isFormRendererFieldVisible(target, fields, {
+        days: 2,
+        leaveType: 'annual',
+      }),
+    ).toBe(true);
+    expect(
+      isFormRendererFieldVisible(target, fields, {
+        days: 2,
+        leaveType: 'sick',
+      }),
+    ).toBe(false);
+    expect(
+      isFormRendererFieldVisible(target, fields, {
+        days: 1,
+        leaveType: 'annual',
+      }),
+    ).toBe(false);
+  });
+
+  it('requires the field only when every rule holds', (): void => {
+    const target: FormFieldDefinition = {
+      fieldKey: 'agent',
+      label: '代理人',
+      required: false,
+      requiredWhen: expression,
+      type: 'text',
+    };
+    const fields = [daysField, typeField, target];
+
+    expect(
+      isFormRendererFieldRequired(target, fields, {
+        days: 3,
+        leaveType: 'annual',
+      }),
+    ).toBe(true);
+    expect(
+      isFormRendererFieldRequired(target, fields, {
+        days: 3,
+        leaveType: 'sick',
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('requiredErrorMessage in the renderer', () => {
+  const uiSchema: FormUiSchema = {
+    layout: [{ fieldKey: 'leaveType', width: 'FULL' }],
+    schemaVersion: 1,
+  };
+
+  it('uses the designer message when the field is left empty', (): void => {
+    const schema: FormDefinitionSchema = {
+      fields: [
+        {
+          fieldKey: 'leaveType',
+          label: '假別',
+          required: true,
+          requiredErrorMessage: '請選擇假別',
+          type: 'text',
+        },
+      ],
+      schemaVersion: 1,
+    };
+
+    expect(
+      validateFormRendererValues({ schema, uiSchema, values: {} }).errors,
+    ).toEqual({ leaveType: '請選擇假別' });
+  });
+
+  it('falls back to the default message when none is set', (): void => {
+    const schema: FormDefinitionSchema = {
+      fields: [
+        { fieldKey: 'leaveType', label: '假別', required: true, type: 'text' },
+      ],
+      schemaVersion: 1,
+    };
+
+    expect(
+      validateFormRendererValues({ schema, uiSchema, values: {} }).errors,
+    ).toEqual({ leaveType: '假別為必填欄位。' });
   });
 });

@@ -17,6 +17,7 @@ import {
   isFormTableRowValues,
   isTableFieldDefinition,
   readTextFieldValueIssue,
+  splitFormConditionClauses,
   type TextFieldPatternTest,
 } from '@rytass/bpm-core-shared/form';
 
@@ -146,7 +147,11 @@ function readFormRendererFieldErrors(
   }
 
   if (required && !isFormRendererFieldValuePresent(values[field.fieldKey])) {
-    return { [field.fieldKey]: `${field.label || field.fieldKey}為必填欄位。` };
+    return {
+      [field.fieldKey]:
+        field.requiredErrorMessage?.trim() ||
+        `${field.label || field.fieldKey}為必填欄位。`,
+    };
   }
 
   const textError = readTextValueErrorMessage(
@@ -249,7 +254,8 @@ function readFormTableRowErrors(
       const value = readFormTableCellValue(row, column);
       const error =
         column.required && !isFormRendererFieldValuePresent(value)
-          ? `${column.label || column.fieldKey}為必填欄位。`
+          ? column.requiredErrorMessage?.trim() ||
+            `${column.label || column.fieldKey}為必填欄位。`
           : readTextValueErrorMessage(column, value, testPattern);
 
       return error
@@ -422,6 +428,19 @@ export function evaluateConditionExpression(
   values: FormRendererValues,
   fallback: boolean,
 ): boolean {
+  // Several rules joined with `&&` hold only when every one does; a clause
+  // that cannot be read decides with `fallback`, as a lone one always has.
+  return splitFormConditionClauses(expression).every((clause) =>
+    evaluateConditionClause(clause, fields, values, fallback),
+  );
+}
+
+function evaluateConditionClause(
+  expression: string,
+  fields: readonly FormFieldDefinition[],
+  values: FormRendererValues,
+  fallback: boolean,
+): boolean {
   const rule = parseConditionRule(expression);
 
   if (!rule) {
@@ -447,9 +466,36 @@ export function evaluateConditionExpression(
   return evaluateConditionRule(rule, field, values[field.fieldKey]);
 }
 
+/**
+ * Reads an expression of one or more `&&`-joined rules (all must hold). `null`
+ * when any clause is not a rule this UI can show, so a hand-written expression
+ * is reported as unsupported rather than half-read.
+ */
+export function parseConditionRules(
+  expression: string,
+): readonly ParsedConditionRule[] | null {
+  const rules = splitFormConditionClauses(expression).map(parseConditionRule);
+
+  return rules.every((rule): rule is ParsedConditionRule => rule !== null)
+    ? rules
+    : null;
+}
+
+/** Joins built rule clauses with `&&`; `undefined` when there are none. */
+export function joinConditionClauses(
+  clauses: readonly string[],
+): string | undefined {
+  return clauses.length > 0 ? clauses.join(' && ') : undefined;
+}
+
+/** Reads one rule; an expression of several `&&` clauses is not one rule. */
 export function parseConditionRule(
   expression: string,
 ): ParsedConditionRule | null {
+  if (splitFormConditionClauses(expression).length > 1) {
+    return null;
+  }
+
   const match = expression
     .trim()
     .match(/^form\.([A-Za-z][A-Za-z0-9_]*)\s*(==|!=|>=|<=|>|<)\s*(.+)$/u);

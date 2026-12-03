@@ -14,6 +14,7 @@ import {
   isFormIdentifierKey,
   isFormOptionFieldDefinition,
   isTableColumnFieldType,
+  splitFormConditionClauses,
 } from './form';
 
 /**
@@ -870,6 +871,11 @@ const CONDITION_PATTERN =
 export function parseFormConditionExpression(
   expression: string | undefined | null,
 ): ParsedFormCondition | null {
+  // Several `&&` clauses are not one rule; `describeFormCondition` reads them.
+  if (expression && splitFormConditionClauses(expression).length > 1) {
+    return null;
+  }
+
   const match = expression?.trim().match(CONDITION_PATTERN);
 
   if (!match) {
@@ -898,6 +904,14 @@ export function describeFormCondition(
   expression: string,
   fields: readonly FormFieldDefinition[],
 ): string {
+  const clauses = splitFormConditionClauses(expression);
+
+  if (clauses.length > 1) {
+    return clauses
+      .map((clause) => describeFormCondition(clause, fields))
+      .join(' 且 ');
+  }
+
   const rule = parseFormConditionExpression(expression);
   const label = fields.find(
     (field) => field.fieldKey === rule?.fieldKey,

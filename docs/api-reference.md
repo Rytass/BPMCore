@@ -472,6 +472,8 @@ Form-schema definitions.
 | `isFormTableRowValues()` | function | Table row array guard |
 | `readFormTableCellValue()` | function | Narrow a field value to a cell value, `undefined` for table rows |
 | `isFormIdentifierKey()` | function | Whether a key is a plain identifier (required for table and column keys) |
+| `splitFormConditionClauses()` | function | Splits a `visibleWhen` / `requiredWhen` / `readonlyWhen` expression into its `&&` clauses (quote-aware); the engine, the renderer and the builder evaluate an expression as the AND of its clauses |
+| `FormFieldDefinition.requiredErrorMessage` | field | Optional message the renderer shows when a required field is left empty (default `<label>為必填欄位。`); schema lint requires a string |
 | `readFormFieldSelectionMode()` | function | Normalized control selection mode |
 | `normalizeFormDefinitionSchema()` | function | Additive legacy-schema normalization, recursing into table columns |
 | `FORM_DATA_ISSUE_REASONS` | const | Reasons a submitted form value is refused, for exhaustive handling: `REQUIRED`, `TYPE`, `MIN_LENGTH`, `MAX_LENGTH`, `PATTERN`, `PATTERN_TIMEOUT`, `MIN_ROWS`, `MAX_ROWS`, `UNKNOWN_COLUMN` (released in v0.21.0); `MAX_FILES` (a `file_upload` value holding more files than its `maxFiles`, counting each distinct id once, as the attachment binding attaches it; submit and resubmit check every `file_upload` field, shown or not; released in v0.21.1); `HOST_RULE` (a refusal the host's pre-decision guard returns, carrying the host's `code`; released in v0.23.0); `VALUE_NOT_RESOLVED` (an approver-fill value no longer among the field's options, refused at decide with 400; released in v0.23.0) |
@@ -853,7 +855,8 @@ gap instead of failing, while submit/resubmit stay all-or-nothing.
 | `createFormTableRow()` | function | Build one row seeded from the column defaults |
 | `isFormRendererFieldVisible / Required / Readonly` | function | Predicate helpers |
 | `evaluateConditionExpression()` | function | Evaluate a condition expression |
-| `parseConditionRule()` / `buildConditionExpression()` | function | Rule ↔ string conversion |
+| `parseConditionRule()` / `buildConditionExpression()` | function | Rule ↔ string conversion for one rule; `parseConditionRule` returns `null` for an expression of several `&&` clauses |
+| `parseConditionRules()` / `joinConditionClauses()` | function | Several rules ↔ one `&&`-joined expression (all must hold); a single-rule expression reads back as a one-item list, and any unreadable clause makes the whole expression unsupported |
 | `readDefaultConditionOperator / Value()` | function | Defaults for condition UI |
 | `readConditionOperatorOptions / Option()` | function | Operator menu helpers |
 | `readDatePickerValue` / `formatDatePickerValue` / `formatDateTimePickerValue` | function | Mezzanine DatePicker bridging |

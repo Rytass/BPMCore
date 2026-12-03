@@ -3,6 +3,7 @@ import {
   FormCommand,
   applyFormCommand,
   generateFormFieldKey,
+  describeFormCondition,
   parseFormConditionExpression,
 } from './form-command';
 import { FormFieldDefinition } from './form';
@@ -747,6 +748,18 @@ describe('applyFormCommand setFieldVisibilityCondition', () => {
       operator: 'equals',
       value: 'trip',
     });
+  });
+
+  it('treats an && expression as several rules, not one', () => {
+    const expression = 'form.amount > 1000 && form.kind == "trip"';
+
+    expect(parseFormConditionExpression(expression)).toBeNull();
+    expect(
+      describeFormCondition(expression, [
+        { fieldKey: 'amount', label: '金額', required: false, type: 'number' },
+        { fieldKey: 'kind', label: '類型', required: false, type: 'text' },
+      ]),
+    ).toBe('「金額」大於 1000 且 「類型」等於 trip');
   });
 
   it('clears the condition with null', () => {

@@ -245,6 +245,10 @@ function lintFieldDefinition(
     ...lintFieldIdentity(field, path),
     ...lintOptionalString(field.visibleWhen, `${path}.visibleWhen`),
     ...lintOptionalString(field.requiredWhen, `${path}.requiredWhen`),
+    ...lintOptionalString(
+      field.requiredErrorMessage,
+      `${path}.requiredErrorMessage`,
+    ),
     ...lintOptionalString(field.readonlyWhen, `${path}.readonlyWhen`),
     ...lintFieldRequiredFlag(field, path),
     ...lintFieldHiddenFlag(field, path),
