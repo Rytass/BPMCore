@@ -646,6 +646,13 @@ export function readAdhocBulkAddNotice({
 
   switch (outcome.type) {
     case 'ADDED':
+      if (outcome.addedCount === 0) {
+        return {
+          severity: 'info',
+          text: `這個${label}的 ${outcome.existingCount} 人都已在名單中`,
+        };
+      }
+
       return {
         severity: 'info',
         text:

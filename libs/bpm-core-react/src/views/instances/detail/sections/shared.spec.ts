@@ -383,6 +383,12 @@ describe('readAdhocBulkAddNotice', () => {
     );
   });
 
+  it('says everyone was on the list already when nobody was added', () => {
+    expect(notice({ addedCount: 0, existingCount: 2, type: 'ADDED' })).toEqual(
+      { severity: 'info', text: '這個部門的 2 人都已在名單中' },
+    );
+  });
+
   it('says nobody was found', () => {
     expect(notice({ type: 'EMPTY' })).toEqual({
       severity: 'warning',
