@@ -44,6 +44,8 @@ export interface ApprovalTemplateVersionRecord {
   readonly launchMode: ApprovalTemplateLaunchMode;
   readonly notificationConfigJson: string | null;
   readonly publishedAt: string | null;
+  /** The note given at publish time; absent on a draft or an older publish. */
+  readonly releaseNote?: string | null;
   readonly slaDefaultsJson: string | null;
   readonly status: 'ARCHIVED' | 'DRAFT' | 'PUBLISHED';
   readonly updatedAt: string;
@@ -664,6 +666,7 @@ export async function readTemplateDesigner(
         launchMode
         notificationConfigJson
         publishedAt
+        releaseNote
         slaDefaultsJson
         status
         updatedAt
@@ -816,6 +819,7 @@ export async function updateApprovalTemplateDraft({
         launchMode
         notificationConfigJson
         publishedAt
+        releaseNote
         slaDefaultsJson
         status
         updatedAt
@@ -852,6 +856,7 @@ export async function forkApprovalTemplate(
         launchMode
         notificationConfigJson
         publishedAt
+        releaseNote
         slaDefaultsJson
         status
         updatedAt
@@ -867,10 +872,11 @@ export async function forkApprovalTemplate(
 
 export async function publishApprovalTemplateVersion(
   versionId: string,
+  releaseNote?: string,
 ): Promise<ApprovalTemplateVersionRecord> {
   const data = await requestGraphQl<PublishTemplateVersionMutationData>(
-    `mutation PublishApprovalTemplateVersion($versionId: String!) {
-      publishApprovalTemplateVersion(versionId: $versionId) {
+    `mutation PublishApprovalTemplateVersion($versionId: String!, $releaseNote: String) {
+      publishApprovalTemplateVersion(versionId: $versionId, releaseNote: $releaseNote) {
         archivedAt
         formDefinitionVersionId
         id
@@ -878,6 +884,7 @@ export async function publishApprovalTemplateVersion(
         launchMode
         notificationConfigJson
         publishedAt
+        releaseNote
         slaDefaultsJson
         status
         updatedAt
@@ -885,7 +892,7 @@ export async function publishApprovalTemplateVersion(
         workflowDefinitionJson
       }
     }`,
-    { versionId },
+    { releaseNote: releaseNote ?? null, versionId },
   );
 
   return parseVersionJson(data.publishApprovalTemplateVersion);
@@ -904,6 +911,7 @@ export async function rollbackApprovalTemplateVersion(
         launchMode
         notificationConfigJson
         publishedAt
+        releaseNote
         slaDefaultsJson
         status
         updatedAt
@@ -1037,6 +1045,7 @@ export async function composeApprovalTemplateWithForm({
           launchMode
           notificationConfigJson
           publishedAt
+          releaseNote
           slaDefaultsJson
           status
           updatedAt

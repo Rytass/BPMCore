@@ -13,13 +13,42 @@ import type { UserTaskNode } from '@rytass/bpm-core-shared/workflow';
 export const FIELD_ACCESS_CHOICE_LABELS: Readonly<
   Record<FieldAccessChoice, string>
 > = {
-  DEFAULT: '預設',
-  FILL_OPTIONAL: '補填（選填）',
-  FILL_REQUIRED: '補填（必填）',
+  DEFAULT: '可見（預設）',
+  FILL_OPTIONAL: '補填・選填',
+  FILL_REQUIRED: '補填・必填',
   HIDE: '隱藏',
-  SHOW: '顯示',
-  COLUMNS: '逐欄補填',
+  SHOW: '可見',
+  COLUMNS: '補填・逐欄',
 };
+
+/** The field type's short name, shown small after the field label. */
+const FIELD_ACCESS_FIELD_TYPE_LABELS: Readonly<Record<string, string>> = {
+  autocomplete: '自動完成',
+  boolean: '開關',
+  checkbox: '複選',
+  date: '日期',
+  datetime: '日期時間',
+  file_upload: '附件',
+  member: '人員',
+  money: '金額',
+  number: '數字',
+  org_unit: '組織',
+  radio: '單選',
+  select: '下拉選單',
+  table: '表格',
+  text: '文字',
+  textarea: '長文字',
+};
+
+export function readFieldAccessFieldTypeLabel(type: string): string {
+  return FIELD_ACCESS_FIELD_TYPE_LABELS[type] ?? type;
+}
+
+export const FIELD_ACCESS_INLINE_WARNING =
+  '「隱藏」只影響畫面，資料仍可被查詢，不能用來保密。';
+
+export const FIELD_ACCESS_INLINE_FOOTNOTE =
+  '附件與資料來源欄位只有「可見／隱藏」。知會關卡沒有欄位設定。';
 
 /** The per-column fill choices under a table row in column mode. */
 export const FIELD_ACCESS_COLUMN_FILL_LABELS: Readonly<

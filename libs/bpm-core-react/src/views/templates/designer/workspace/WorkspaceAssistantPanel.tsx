@@ -14,9 +14,11 @@ import {
 } from 'react';
 import type { UIMessage } from 'ai';
 import {
+  Accordion,
   Badge,
   BaseCard,
   Button,
+  Dropdown,
   Icon,
   InlineMessage,
   Input,
@@ -24,15 +26,21 @@ import {
   SelectionCard,
   Tag,
   Textarea,
+  Tooltip,
   Typography,
 } from '@mezzanine-ui/react';
 import {
   CheckedFilledIcon,
+  CheckedIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CloseIcon,
   CopyIcon,
+  DotHorizontalIcon,
   EditIcon,
   ErrorFilledIcon,
+  LongTailArrowLeftIcon,
   MaximizeIcon,
   MinimizeIcon,
   PinFilledIcon,
@@ -42,9 +50,8 @@ import {
   SearchHistoryIcon,
   ShortTailArrowUpIcon,
   SpinnerIcon,
-  TrashIcon,
+  type IconDefinition,
 } from '@mezzanine-ui/icons';
-import type { FormToolConfirmation } from '@rytass/bpm-core-shared';
 import {
   type BPMAiConversationSummaryRecord,
   deleteBPMAiConversation,
@@ -54,15 +61,24 @@ import {
   saveBPMAiConversation,
 } from '@rytass/bpm-core-client/ai-conversation';
 import {
+  type AssistantConfirmation,
   useWorkspaceChat,
   type WorkspaceToolExecutor,
   type WorkspaceToolOutcome,
 } from './use-workspace-chat';
-import {
-  readWorkspaceTabLabel,
-  type WorkspaceTabKey,
-} from './workspace-issues';
+import { type WorkspaceTabKey } from './workspace-issues';
 import { readWorkspaceToolLabel } from './workspace-ai-toolset';
+import { AssistantMarkdown } from './assistant-markdown';
+import {
+  describeContextChange,
+  parsePlanReply,
+  readReplyWithoutLinks,
+  readReplyWithoutPlan,
+  readRunningStatus,
+  readToolNameFromPartType,
+  resolveReplyLinks,
+} from './assistant-reply-parsers';
+import { formatHistorySubtitle, groupHistory } from './assistant-history';
 
 export type AssistantPanelMode = 'float' | 'pinned' | 'full';
 
@@ -76,6 +92,12 @@ export interface AssistantQuickOption {
   readonly consequence: 'view' | 'draft' | 'confirm';
 }
 
+/** A destination a decline reply can offer (`前往：<label>`). */
+export interface AssistantLink {
+  readonly href: string;
+  readonly label: string;
+}
+
 export interface WorkspaceAssistantPanelProps<TCheckpoint> {
   readonly api?: string;
   /** Captured when a turn starts; restored by 復原這次變更. */
@@ -87,9 +109,20 @@ export interface WorkspaceAssistantPanelProps<TCheckpoint> {
   readonly confirmFormDeletion: (
     fieldKey: string,
   ) => Promise<WorkspaceToolOutcome>;
+  /**
+   * Runs any other confirmation a tool outcome asked for (`request`), after
+   * the user pressed the card's confirm button.
+   */
+  readonly confirmAction?: (
+    confirmation: AssistantConfirmation,
+  ) => Promise<WorkspaceToolOutcome>;
   readonly getScreenContext: () => unknown;
   /** What the composer chip names (current tab and selection). */
   readonly contextLabel: string;
+  /** The caption above the conversation; defaults to `contextLabel`. */
+  readonly contextLine?: string;
+  /** Destinations a decline reply may offer as buttons. */
+  readonly links?: readonly AssistantLink[];
   readonly onClose: () => void;
   /** Opens 試跑流程; omitted while the flow cannot be dry-run. */
   readonly onDryRun?: () => void;
@@ -98,6 +131,8 @@ export interface WorkspaceAssistantPanelProps<TCheckpoint> {
   readonly onRunningChange: (running: boolean) => void;
   /** 查看: shows the tab a change belongs to. */
   readonly onShowTab: (tab: WorkspaceTabKey) => void;
+  /** A turn finished (also while the panel is closed). */
+  readonly onTurnComplete?: (changedCount: number) => void;
   readonly open: boolean;
   readonly placeholder: string;
   readonly quickOptions: readonly AssistantQuickOption[];
@@ -109,6 +144,8 @@ export interface WorkspaceAssistantPanelProps<TCheckpoint> {
 interface TurnStep {
   readonly changed: boolean;
   readonly id: string;
+  /** 'read' steps are listed under 參考了; absent in older stored turns. */
+  readonly kind?: 'change' | 'confirm' | 'fail' | 'read';
   readonly label: string;
   readonly ok: boolean;
   readonly tab: WorkspaceTabKey | null;
@@ -116,16 +153,34 @@ interface TurnStep {
 
 interface Turn<TCheckpoint> {
   readonly checkpoint: TCheckpoint | null;
+  /** What 重做 restores: the state just before the turn was undone. */
+  readonly redoCheckpoint: TCheckpoint | null;
   readonly steps: readonly TurnStep[];
   readonly undone: boolean;
 }
 
+/** An older reply of a turn, kept when it is regenerated or its prompt edited. */
+interface ArchivedVersion {
+  /** The prompt of that version when it was edited; null when unchanged. */
+  readonly prompt: string | null;
+  readonly steps: readonly TurnStep[];
+  readonly text: string;
+}
+
 interface PendingConfirmation {
-  readonly confirmation: FormToolConfirmation;
+  readonly confirmation: AssistantConfirmation;
+  /** 'field' runs `confirmFormDeletion`, 'request' runs `confirmAction`. */
+  readonly source: 'field' | 'request';
   readonly turnIndex: number;
 }
 
+interface ContextEvent {
+  readonly afterMessageCount: number;
+  readonly caption: string;
+}
+
 interface StoredConversation {
+  readonly archived?: Readonly<Record<string, readonly ArchivedVersion[]>>;
   readonly messages: readonly UIMessage[];
   readonly turns: readonly {
     readonly steps: readonly TurnStep[];
@@ -139,7 +194,13 @@ const MAX_PINNED_WIDTH = 560;
 const FULL_WIDTH = 760;
 /** Below the page header, so the header's buttons stay reachable. */
 const PANEL_TOP = 119;
-const SLOW_HINT_MS = 8_000;
+const MODE_STORAGE_KEY = 'bpm-core-react:workspace-assistant:mode';
+const FOLLOW_UP_TEXT = '照這個計畫做';
+
+const STOP_ICON: IconDefinition = {
+  definition: { path: { d: 'M4 4h8v8H4z' }, svg: { viewBox: '0 0 16 16' } },
+  name: 'assistant-stop',
+};
 
 const CONSEQUENCE_BADGE: Readonly<
   Record<
@@ -151,6 +212,38 @@ const CONSEQUENCE_BADGE: Readonly<
   draft: { text: '改草稿 · 可一次復原', variant: 'dot-info' },
   view: { text: '只改畫面', variant: 'dot-success' },
 };
+
+function readStoredMode(): AssistantPanelMode | null {
+  try {
+    const value = window.localStorage.getItem(MODE_STORAGE_KEY);
+
+    return value === 'float' || value === 'pinned' || value === 'full'
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredMode(mode: AssistantPanelMode): void {
+  try {
+    window.localStorage.setItem(MODE_STORAGE_KEY, mode);
+  } catch {
+    // Storage may be blocked; the mode simply is not remembered.
+  }
+}
+
+function readStepKind(step: TurnStep): NonNullable<TurnStep['kind']> {
+  if (step.kind) {
+    return step.kind;
+  }
+
+  if (!step.ok) {
+    return 'fail';
+  }
+
+  return step.changed ? 'change' : 'read';
+}
 
 function readMessageText(message: UIMessage): string {
   return message.parts
@@ -229,22 +322,6 @@ function readConversationTitle(messages: readonly UIMessage[]): string {
   return text.length > 30 ? `${text.slice(0, 30)}…` : text || '新對話';
 }
 
-function readHistoryGroup(updatedAt: string, now: Date): string {
-  const updated = new Date(updatedAt);
-  const startOfToday = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  );
-  const days = (startOfToday.getTime() - updated.getTime()) / 86_400_000;
-
-  if (updated >= startOfToday) {
-    return '今天';
-  }
-
-  return days < 7 ? '過去 7 天' : '更早';
-}
-
 const SHELL_BASE_STYLE: CSSProperties = {
   background: 'var(--mzn-color-background-base)',
   border: '1px solid var(--mzn-color-border-neutral-faint)',
@@ -254,6 +331,16 @@ const SHELL_BASE_STYLE: CSSProperties = {
   position: 'fixed',
   zIndex: 1000,
 };
+
+/** Keeps the content column at FULL_WIDTH in the full-screen mode. */
+function readInlinePadding(
+  mode: AssistantPanelMode,
+  base: string,
+): string | undefined {
+  return mode === 'full'
+    ? `max(${base}, calc((100% - ${FULL_WIDTH}px) / 2))`
+    : undefined;
+}
 
 const HEADER_STYLE: CSSProperties = {
   alignItems: 'center',
@@ -309,6 +396,11 @@ const BETWEEN_STYLE: CSSProperties = {
   justifyContent: 'space-between',
 };
 
+const STACK_STYLE: CSSProperties = {
+  display: 'grid',
+  gap: 'var(--mzn-spacing-gap-calm)',
+};
+
 const USER_BUBBLE_STYLE: CSSProperties = {
   justifySelf: 'end',
   background: 'var(--mzn-color-background-neutral-faint)',
@@ -318,7 +410,9 @@ const USER_BUBBLE_STYLE: CSSProperties = {
   whiteSpace: 'pre-wrap',
 };
 
-const ASSISTANT_TEXT_STYLE: CSSProperties = { whiteSpace: 'pre-wrap' };
+const FADED_STYLE: CSSProperties = { opacity: 0.55 };
+
+const CAPTION_CENTER_STYLE: CSSProperties = { textAlign: 'center' };
 
 const OPTION_LIST_STYLE: CSSProperties = {
   display: 'grid',
@@ -349,6 +443,15 @@ const STEP_ROW_STYLE: CSSProperties = {
   minHeight: 26,
 };
 
+const HISTORY_ROW_STYLE: CSSProperties = {
+  alignItems: 'center',
+  cursor: 'pointer',
+  display: 'grid',
+  gap: 'var(--mzn-spacing-gap-tight)',
+  gridTemplateColumns: 'minmax(0, 1fr) auto',
+  padding: 'var(--mzn-spacing-padding-vertical-tight) 0',
+};
+
 const RESIZE_HANDLE_STYLE: CSSProperties = {
   bottom: 0,
   cursor: 'col-resize',
@@ -368,26 +471,17 @@ const JUMP_STYLE: CSSProperties = {
   right: 0,
 };
 
-const BACKDROP_STYLE: CSSProperties = {
-  background: 'rgba(0, 0, 0, 0.24)',
-  inset: 0,
-  position: 'fixed',
-  zIndex: 999,
-};
-
 function readShellStyle(
   mode: AssistantPanelMode,
   pinnedWidth: number,
 ): CSSProperties {
   if (mode === 'full') {
+    // Edge to edge and without a backdrop: nothing is dimmed behind it.
     return {
       ...SHELL_BASE_STYLE,
-      borderRadius: 12,
-      bottom: 24,
-      left: '50%',
-      top: 24,
-      transform: 'translateX(-50%)',
-      width: `min(${FULL_WIDTH}px, calc(100vw - 48px))`,
+      border: 'none',
+      boxShadow: 'none',
+      inset: 0,
     };
   }
 
@@ -416,6 +510,48 @@ function readShellStyle(
   };
 }
 
+/** The tool a reply is still waiting on, if any. */
+function readRunningToolLabel(messages: readonly UIMessage[]): string | null {
+  const last = messages[messages.length - 1];
+
+  if (!last || last.role !== 'assistant') {
+    return null;
+  }
+
+  const waiting = [...last.parts]
+    .reverse()
+    .map((part) => part as { type: string; state?: string; input?: unknown })
+    .find(
+      (part) =>
+        readToolNameFromPartType(part.type) !== null &&
+        part.state !== 'output-available' &&
+        part.state !== 'output-error' &&
+        part.state !== 'output-denied',
+    );
+
+  const name = waiting ? readToolNameFromPartType(waiting.type) : null;
+
+  return name ? readWorkspaceToolLabel(name, waiting?.input) : null;
+}
+
+/** The reply text of the turn that starts at `userIndex`. */
+function readTurnReplyText(
+  messages: readonly UIMessage[],
+  userIndex: number,
+): string {
+  const texts: string[] = [];
+
+  for (let index = userIndex + 1; index < messages.length; index += 1) {
+    if (messages[index].role === 'user') {
+      break;
+    }
+
+    texts.push(readMessageText(messages[index]));
+  }
+
+  return texts.join('\n\n').trim();
+}
+
 /**
  * The template workspace assistant: a float / pinned / full panel shell
  * (Mezzanine's Drawer always brings a backdrop, which a side-by-side
@@ -423,16 +559,20 @@ function readShellStyle(
  */
 export function WorkspaceAssistantPanel<TCheckpoint>({
   api,
+  confirmAction,
   confirmFormDeletion,
   contextLabel,
+  contextLine,
   createCheckpoint,
   execute,
   getScreenContext,
+  links,
   onClose,
   onDryRun,
   onLayoutChange,
   onRunningChange,
   onShowTab,
+  onTurnComplete,
   open,
   placeholder,
   quickOptions,
@@ -447,12 +587,28 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   const [queued, setQueued] = useState<readonly string[]>([]);
   const [turns, setTurns] = useState<readonly Turn<TCheckpoint>[]>([]);
   const turnsRef = useRef<readonly Turn<TCheckpoint>[]>([]);
-  const [pending, setPending] = useState<PendingConfirmation | null>(null);
+  const [pending, setPendingState] = useState<PendingConfirmation | null>(null);
+  const pendingRef = useRef<PendingConfirmation | null>(null);
+  const [voided, setVoided] = useState<
+    readonly { readonly id: string; readonly title: string }[]
+  >([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [chipDismissedFor, setChipDismissedFor] = useState<string | null>(null);
+  const [oldChip, setOldChip] = useState<string | null>(null);
+  const [contextEvents, setContextEvents] = useState<readonly ContextEvent[]>(
+    [],
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [slow, setSlow] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const [elapsed, setElapsed] = useState(0);
   const [atBottom, setAtBottom] = useState(true);
+  const [archived, setArchived] = useState<
+    Readonly<Record<string, readonly ArchivedVersion[]>>
+  >({});
+  const [viewing, setViewing] = useState<Readonly<Record<string, number>>>({});
+  const [editing, setEditing] = useState<string | null>(null);
+  const [userHovered, setUserHovered] = useState(false);
+  const [regenPrompt, setRegenPrompt] = useState(false);
   const [history, setHistory] = useState<
     readonly BPMAiConversationSummaryRecord[]
   >([]);
@@ -462,9 +618,13 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     id: string;
     title: string;
   } | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
   const composingRef = useRef(false);
 
   const updateTurns = useCallback(
@@ -475,6 +635,47 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     ): void => {
       turnsRef.current = update(turnsRef.current);
       setTurns(turnsRef.current);
+    },
+    [],
+  );
+
+  const setPending = useCallback((next: PendingConfirmation | null): void => {
+    pendingRef.current = next;
+    setPendingState(next);
+  }, []);
+
+  // A card the user did not answer before changing direction stays as a
+  // greyed note instead of vanishing.
+  const voidPending = useCallback((): void => {
+    const current = pendingRef.current;
+
+    if (current) {
+      setVoided((list) => [
+        ...list,
+        { id: current.confirmation.id, title: current.confirmation.title },
+      ]);
+      setPending(null);
+    }
+  }, [setPending]);
+
+  // Remember the mode across visits.
+  useEffect((): void => {
+    const stored = readStoredMode();
+
+    if (stored) {
+      setMode(stored);
+    }
+  }, []);
+
+  const changeMode = useCallback(
+    (next: (current: AssistantPanelMode) => AssistantPanelMode): void => {
+      setMode((current) => {
+        const value = next(current);
+
+        writeStoredMode(value);
+
+        return value;
+      });
     },
     [],
   );
@@ -507,13 +708,25 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     getScreenContext,
     onToolOutcome: (toolCallId, name, outcome): void => {
       if (outcome.ok && 'confirmation' in outcome) {
+        voidPending();
         setPending({
-          confirmation: outcome.confirmation,
+          confirmation: {
+            confirmText: '確認刪除',
+            description: `這些地方還在用它：${outcome.confirmation.references
+              .map((reference) => reference.description)
+              .join('；')}`,
+            doneLabel: `已刪除欄位「${outcome.confirmation.fieldLabel}」`,
+            id: outcome.confirmation.fieldKey,
+            kind: 'delete-field',
+            title: `刪除欄位「${outcome.confirmation.fieldLabel}」？`,
+          },
+          source: 'field',
           turnIndex: turnsRef.current.length - 1,
         });
         recordStep({
           changed: false,
           id: toolCallId,
+          kind: 'confirm',
           label: `等你確認：刪除「${outcome.confirmation.fieldLabel}」`,
           ok: true,
           tab: 'form',
@@ -522,14 +735,38 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         return;
       }
 
+      if (outcome.ok && 'request' in outcome) {
+        voidPending();
+        setPending({
+          confirmation: outcome.request,
+          source: 'request',
+          turnIndex: turnsRef.current.length - 1,
+        });
+        recordStep({
+          changed: false,
+          id: toolCallId,
+          kind: 'confirm',
+          label: `等你確認：${outcome.request.title}`,
+          ok: true,
+          tab: null,
+        });
+
+        return;
+      }
+
+      const changed = outcome.ok && 'changed' in outcome && outcome.changed;
+
       recordStep({
-        changed: outcome.ok ? outcome.changed : false,
+        changed,
         id: toolCallId,
+        kind: !outcome.ok ? 'fail' : changed ? 'change' : 'read',
         label: outcome.ok
-          ? outcome.label
+          ? 'label' in outcome
+            ? outcome.label
+            : readWorkspaceToolLabel(name)
           : `${readWorkspaceToolLabel(name)}：${outcome.error}`,
         ok: outcome.ok,
-        tab: outcome.ok ? outcome.tab : null,
+        tab: outcome.ok && 'tab' in outcome ? outcome.tab : null,
       });
     },
   });
@@ -548,6 +785,22 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     onRunningChange(running);
   }, [onRunningChange, running]);
 
+  // A turn that ended well, even while the panel is closed, is reported so
+  // the entry button can say how many changes it made.
+  const wasRunningRef = useRef(false);
+
+  useEffect((): void => {
+    if (wasRunningRef.current && !running && !error) {
+      const last = turnsRef.current[turnsRef.current.length - 1];
+
+      onTurnComplete?.(
+        last ? last.steps.filter((step) => step.ok && step.changed).length : 0,
+      );
+    }
+
+    wasRunningRef.current = running;
+  }, [error, onTurnComplete, running]);
+
   useEffect((): void => {
     if (stopRef) {
       stopRef.current = (): void => void stop();
@@ -558,18 +811,48 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     onLayoutChange(open && mode === 'pinned' ? pinnedWidth : 0);
   }, [mode, onLayoutChange, open, pinnedWidth]);
 
-  // A hint when a turn takes long, so a slow model does not look stuck.
+  // Seconds a turn has been running, for the 已經 N 秒 hint.
   useEffect((): (() => void) | void => {
     if (!running) {
-      setSlow(false);
+      setElapsed(0);
 
       return undefined;
     }
 
-    const timer = window.setTimeout((): void => setSlow(true), SLOW_HINT_MS);
+    const timer = window.setInterval(
+      (): void => setElapsed((seconds) => seconds + 1),
+      1_000,
+    );
 
-    return (): void => window.clearTimeout(timer);
+    return (): void => window.clearInterval(timer);
   }, [running]);
+
+  // The user moved to another tab or selection: say so in the conversation,
+  // so a suggestion made before it is not mistaken for one about this page.
+  const previousContextRef = useRef(contextLabel);
+
+  useEffect((): void => {
+    const previous = previousContextRef.current;
+
+    if (previous === contextLabel) {
+      return;
+    }
+
+    previousContextRef.current = contextLabel;
+
+    // The assistant itself switches tabs while it works.
+    const caption = running
+      ? null
+      : describeContextChange(previous, contextLabel);
+
+    if (caption && messages.length > 0) {
+      setContextEvents((list) => [
+        ...list,
+        { afterMessageCount: messages.length, caption },
+      ]);
+      setOldChip(previous);
+    }
+  }, [contextLabel, messages.length, running]);
 
   // Set as soon as a turn starts, before `status` catches up, so a second
   // click in the same moment (a double click on an option card) queues
@@ -584,18 +867,22 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   }, [status]);
 
   const startTurn = useCallback(
-    (text: string): void => {
+    (text: string, replaceMessageId?: string): void => {
       startingRef.current = true;
       const checkpoint = createCheckpoint();
 
+      voidPending();
       updateTurns((current) => [
         ...current,
-        { checkpoint, steps: [], undone: false },
+        { checkpoint, redoCheckpoint: null, steps: [], undone: false },
       ]);
-      setPending(null);
-      void sendMessage({ text });
+      setViewing({});
+      setRegenPrompt(false);
+      void sendMessage(
+        replaceMessageId ? { messageId: replaceMessageId, text } : { text },
+      );
     },
-    [createCheckpoint, sendMessage, updateTurns],
+    [createCheckpoint, sendMessage, updateTurns, voidPending],
   );
 
   // A follow-up typed while a turn runs waits for it, then goes out.
@@ -617,6 +904,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     }
 
     const stored: StoredConversation = {
+      archived,
       messages,
       turns: turns.map((turn) => ({ steps: turn.steps, undone: turn.undone })),
     };
@@ -646,7 +934,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       .catch((): void =>
         setSaveError('對話紀錄沒有存到，下次開啟可能看不到這段對話。'),
       );
-  }, [conversationId, messages, running, templateId, turns]);
+  }, [archived, conversationId, messages, running, templateId, turns]);
 
   // Follow the newest message unless the user scrolled up.
   useEffect((): void => {
@@ -703,10 +991,30 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       return;
     }
 
+    // Taken before restoring, so 重做 can put the changes back.
+    const redoCheckpoint = createCheckpoint();
+
     restoreCheckpoint(turn.checkpoint);
     updateTurns((current) =>
       current.map((candidate, candidateIndex) =>
-        candidateIndex === index ? { ...candidate, undone: true } : candidate,
+        candidateIndex === index
+          ? { ...candidate, redoCheckpoint, undone: true }
+          : candidate,
+      ),
+    );
+  }
+
+  function redoTurn(index: number): void {
+    const turn = turnsRef.current[index];
+
+    if (!turn || !turn.undone || turn.redoCheckpoint === null) {
+      return;
+    }
+
+    restoreCheckpoint(turn.redoCheckpoint);
+    updateTurns((current) =>
+      current.map((candidate, candidateIndex) =>
+        candidateIndex === index ? { ...candidate, undone: false } : candidate,
       ),
     );
   }
@@ -717,7 +1025,14 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     updateTurns(() => []);
     setConversationId(null);
     setPending(null);
+    setVoided([]);
     setQueued([]);
+    setArchived({});
+    setViewing({});
+    setContextEvents([]);
+    setOldChip(null);
+    setEditing(null);
+    setRegenPrompt(false);
     lastSavedRef.current = '';
     setView('chat');
   }
@@ -740,10 +1055,17 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       updateTurns(() =>
         stored.turns.map((turn) => ({
           checkpoint: null,
+          redoCheckpoint: null,
           steps: turn.steps,
           undone: turn.undone,
         })),
       );
+      setArchived(stored.archived ?? {});
+      setViewing({});
+      setVoided([]);
+      setContextEvents([]);
+      setOldChip(null);
+      setEditing(null);
       lastSavedRef.current = record.messagesJson;
       setConversationId(record.id);
       setPending(null);
@@ -753,35 +1075,92 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     }
   }
 
-  // 重新產生: undo what the last turn changed, then ask again.
+  function archiveTurn(
+    turnIndex: number,
+    userIndex: number,
+    prompt: string | null,
+  ): void {
+    const turn = turnsRef.current[turnIndex];
+    const version: ArchivedVersion = {
+      prompt,
+      steps: turn ? turn.steps : [],
+      text: readTurnReplyText(messages, userIndex),
+    };
+
+    setArchived((current) => ({
+      ...current,
+      [turnIndex]: [...(current[turnIndex] ?? []), version],
+    }));
+  }
+
+  // 重新產生: undo what the last turn changed, then ask again. The old
+  // reply stays reachable through the version switch.
   function regenerateLast(): void {
     const lastIndex = turnsRef.current.length - 1;
+    const userIndex = messages
+      .map((message) => message.role)
+      .lastIndexOf('user');
 
+    archiveTurn(lastIndex, userIndex, null);
     undoTurn(lastIndex);
     updateTurns((current) =>
       current.map((turn, index) =>
         index === lastIndex
-          ? { checkpoint: turn.checkpoint, steps: [], undone: false }
+          ? {
+              checkpoint: turn.checkpoint,
+              redoCheckpoint: null,
+              steps: [],
+              undone: false,
+            }
           : turn,
       ),
     );
+    setViewing({});
+    setRegenPrompt(false);
     void regenerate();
   }
 
-  // 編輯: only the last prompt; its turn is undone and taken back.
-  function editLastPrompt(): void {
-    const lastUserIndex = messages
-      .map((message) => message.role)
-      .lastIndexOf('user');
+  function requestRegenerate(): void {
+    const last = turnsRef.current[turnsRef.current.length - 1];
+    const hasChanges =
+      last !== undefined &&
+      last.checkpoint !== null &&
+      !last.undone &&
+      last.steps.some((step) => step.ok && step.changed);
 
-    if (lastUserIndex < 0) {
+    if (hasChanges) {
+      setRegenPrompt(true);
+
       return;
     }
 
-    undoTurn(turnsRef.current.length - 1);
-    setDraftText(readMessageText(messages[lastUserIndex]));
-    setMessages(messages.slice(0, lastUserIndex));
+    regenerateLast();
+  }
+
+  // 重試 after a failed turn keeps what was already done.
+  function retryFailed(): void {
+    void regenerate();
+  }
+
+  // 編輯: only the last prompt. Nothing is touched until it is sent; then
+  // the turn is undone and the edited prompt replaces it.
+  function submitEdit(): void {
+    const text = (editing ?? '').trim();
+    const userIndex = messages
+      .map((message) => message.role)
+      .lastIndexOf('user');
+
+    if (!text || userIndex < 0) {
+      return;
+    }
+
+    const turnIndex = turnsRef.current.length - 1;
+
+    archiveTurn(turnIndex, userIndex, readMessageText(messages[userIndex]));
+    undoTurn(turnIndex);
     updateTurns((current) => current.slice(0, -1));
+    setEditing(null);
+    startTurn(text, messages[userIndex].id);
   }
 
   async function confirmPending(): Promise<void> {
@@ -789,19 +1168,35 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       return;
     }
 
-    const { confirmation } = pending;
-    const outcome = await confirmFormDeletion(confirmation.fieldKey);
+    const { confirmation, source } = pending;
 
     setPending(null);
+
+    const outcome: WorkspaceToolOutcome =
+      source === 'field'
+        ? await confirmFormDeletion(confirmation.id)
+        : confirmAction
+          ? await confirmAction(confirmation)
+          : { error: '目前無法執行這項確認。', ok: false };
+    const changed =
+      outcome.ok && 'changed' in outcome ? outcome.changed : false;
+
     recordStep({
-      changed:
-        outcome.ok && !('confirmation' in outcome) ? outcome.changed : false,
-      id: `confirm-${confirmation.fieldKey}`,
-      label: outcome.ok
-        ? `已刪除欄位「${confirmation.fieldLabel}」`
-        : `刪除失敗：${outcome.error}`,
+      changed,
+      id: `confirm-${confirmation.id}`,
+      kind: !outcome.ok ? 'fail' : changed ? 'change' : 'read',
+      label: !outcome.ok
+        ? `${confirmation.title.replace(/？$/u, '')}失敗：${outcome.error}`
+        : 'label' in outcome
+          ? outcome.label
+          : (confirmation.doneLabel ?? `已完成：${confirmation.title}`),
       ok: outcome.ok,
-      tab: 'form',
+      tab:
+        outcome.ok && 'tab' in outcome
+          ? outcome.tab
+          : source === 'field'
+            ? 'form'
+            : null,
     });
   }
 
@@ -828,13 +1223,6 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   function handleComposerKeyDown(
     event: ReactKeyboardEvent<HTMLTextAreaElement>,
   ): void {
-    if (event.key === 'Escape' && running) {
-      event.preventDefault();
-      void stop();
-
-      return;
-    }
-
     // An IME confirming a word must not send the message.
     if (
       event.key === 'Enter' &&
@@ -847,50 +1235,98 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     }
   }
 
+  // Esc stops a running turn from anywhere inside the panel.
+  function handleShellKeyDown(event: ReactKeyboardEvent<HTMLElement>): void {
+    if (event.key === 'Escape' && running) {
+      event.preventDefault();
+      void stop();
+    }
+  }
+
+  function focusComposer(): void {
+    composerRef.current?.querySelector('textarea')?.focus();
+  }
+
   async function copyMessage(message: UIMessage): Promise<void> {
     await navigator.clipboard.writeText(readMessageText(message));
     setCopiedId(message.id);
-    window.setTimeout((): void => setCopiedId(null), 2_000);
+
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+
+    copyTimerRef.current = window.setTimeout((): void => {
+      setCopiedId(null);
+      copyTimerRef.current = null;
+    }, 2_000);
   }
 
-  const groupedHistory = useMemo((): readonly (readonly [
-    string,
-    readonly BPMAiConversationSummaryRecord[],
-  ])[] => {
-    const now = new Date();
+  // 現在就併入: the model cannot take a new line mid-turn, so the running
+  // turn is stopped and the original request goes out again with it.
+  function mergeQueued(index: number): void {
+    const text = queued[index];
+    const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+    const combined = lastUser
+      ? `${readMessageText(lastUser)}\n\n（補充）${text}`
+      : text;
 
-    return ['今天', '過去 7 天', '更早']
-      .map(
-        (group) =>
-          [
-            group,
-            history.filter(
-              (item) => readHistoryGroup(item.updatedAt, now) === group,
-            ),
-          ] as const,
-      )
-      .filter(([, items]) => items.length > 0);
-  }, [history]);
+    setQueued((current) => [
+      combined,
+      ...current.filter((_, candidate) => candidate !== index),
+    ]);
+    void stop();
+  }
+
+  function takeOverWithQueued(index: number): void {
+    const text = queued[index];
+
+    setQueued((current) => [
+      text,
+      ...current.filter((_, candidate) => candidate !== index),
+    ]);
+    void stop();
+  }
+
+  const groupedHistory = useMemo(
+    () => groupHistory(history, new Date()),
+    [history],
+  );
 
   if (!open) {
     return null;
   }
 
+  const now = new Date();
   const userIndexes = messages
     .map((message, index) => (message.role === 'user' ? index : -1))
     .filter((index) => index >= 0);
   const lastMessage = messages[messages.length - 1];
-  const lastReplyOptions =
+  const lastAssistantText =
     !running && lastMessage?.role === 'assistant'
-      ? readReplyOptions(readMessageText(lastMessage))
-      : [];
-  const lastNextStep =
-    !running && lastMessage?.role === 'assistant'
-      ? readReplyNextStep(readMessageText(lastMessage))
-      : null;
+      ? readMessageText(lastMessage)
+      : '';
+  const lastReplyOptions = lastAssistantText
+    ? readReplyOptions(lastAssistantText)
+    : [];
+  const lastNextStep = lastAssistantText
+    ? readReplyNextStep(lastAssistantText)
+    : null;
   const showChip = chipDismissedFor !== contextLabel;
+  const stale = contextEvents.some(
+    (event) => event.afterMessageCount >= messages.length,
+  );
   const title =
     messages.length === 0 ? 'AI 助理' : readConversationTitle(messages);
+  const lastTurn = turns[turns.length - 1];
+  const composerPlaceholder = running
+    ? '繼續說…'
+    : lastReplyOptions.length > 0
+      ? '或直接打字回答…'
+      : placeholder;
+  const sidePadding = readInlinePadding(
+    mode,
+    'var(--mzn-spacing-padding-horizontal-open)',
+  );
 
   function renderTurnSummary(turnIndex: number): ReactElement | null {
     const turn = turns[turnIndex];
@@ -902,32 +1338,29 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
 
     const changes = turn.steps.filter((step) => step.changed && step.ok);
     const failed = turn.steps.filter((step) => !step.ok);
+    const reads = turn.steps.filter((step) => readStepKind(step) === 'read');
     const runningNow = isLast && running;
+    const failedTurn = isLast && Boolean(error);
 
     // A turn that only read the screen has nothing to report once it ends.
     if (
       !runningNow &&
       changes.length === 0 &&
       failed.length === 0 &&
+      reads.length === 0 &&
       !turn.undone
     ) {
       return null;
     }
 
-    // While running every step shows; afterwards only what changed or failed.
-    const shownSteps = runningNow
-      ? turn.steps
-      : turn.steps.filter((step) => step.changed || !step.ok);
+    const readLabels = [...new Set(reads.map((step) => step.label))];
 
     return (
       <div style={TURN_SUMMARY_STYLE}>
-        {turn.undone ||
-        shownSteps.length + (runningNow ? 1 : 0) === 0 ? null : (
+        {runningNow && turn.steps.length > 0 ? (
           <div style={STEP_LIST_STYLE}>
-            <Typography variant="label-primary-highlight">
-              {runningNow ? '執行中' : `已執行 ${shownSteps.length} 個動作`}
-            </Typography>
-            {shownSteps.map((step): ReactElement => (
+            <Typography variant="label-primary-highlight">執行中</Typography>
+            {turn.steps.map((step): ReactElement => (
               <div key={step.id} style={STEP_ROW_STYLE}>
                 <Icon
                   color={step.ok ? 'success' : 'error'}
@@ -943,27 +1376,34 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                     size="minor"
                     variant="base-text-link"
                   >
-                    {readWorkspaceTabLabel(step.tab)}
+                    查看
                   </Button>
                 ) : (
                   <span />
                 )}
               </div>
             ))}
-            {runningNow ? (
-              <div style={STEP_ROW_STYLE}>
-                <Icon color="brand" icon={SpinnerIcon} size={14} spin />
-                <Typography color="text-neutral" variant="body">
-                  {slow ? '還在處理，內容較多時會久一點…' : '處理中…'}
-                </Typography>
-                <span />
+          </div>
+        ) : null}
+        {runningNow ? null : turn.undone ? (
+          <BaseCard
+            description="模板已回到這一輪開始前的樣子。"
+            readOnly
+            title="這次變更已復原"
+          >
+            {turn.redoCheckpoint !== null ? (
+              <div style={ROW_STYLE}>
+                <Button
+                  onClick={(): void => redoTurn(turnIndex)}
+                  size="sub"
+                  variant="base-secondary"
+                >
+                  重做
+                </Button>
               </div>
             ) : null}
-          </div>
-        )}
-        {runningNow ? null : turn.undone ? (
-          <BaseCard readOnly title="這次變更已復原" />
-        ) : changes.length > 0 ? (
+          </BaseCard>
+        ) : changes.length > 0 && !failedTurn ? (
           <BaseCard
             description={
               changes.some((step) => step.tab === 'flow')
@@ -972,31 +1412,77 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
             }
             title={`這次變更 · ${changes.length} 項`}
           >
-            {turn.checkpoint !== null || (isLast && onDryRun) ? (
-              <div style={ROW_STYLE}>
-                {turn.checkpoint !== null ? (
-                  <Button
-                    onClick={(): void => undoTurn(turnIndex)}
-                    size="sub"
-                    variant="base-secondary"
-                  >
-                    復原這次變更
-                  </Button>
-                ) : null}
-                {isLast && onDryRun ? (
-                  <Button
-                    onClick={onDryRun}
-                    size="sub"
-                    variant="base-secondary"
-                  >
-                    試跑
-                  </Button>
-                ) : null}
+            <div style={STACK_STYLE}>
+              <div
+                style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-tiny)' }}
+              >
+                {changes.map((step): ReactElement => (
+                  <div key={step.id} style={STEP_ROW_STYLE}>
+                    <Icon color="success" icon={CheckedFilledIcon} size={14} />
+                    <Typography ellipsis title={step.label} variant="body">
+                      {step.label}
+                    </Typography>
+                    {step.tab ? (
+                      <Button
+                        aria-label={`查看：${step.label}`}
+                        onClick={(): void =>
+                          onShowTab(step.tab as WorkspaceTabKey)
+                        }
+                        size="minor"
+                        variant="base-text-link"
+                      >
+                        查看
+                      </Button>
+                    ) : (
+                      <span />
+                    )}
+                  </div>
+                ))}
               </div>
-            ) : null}
+              {turn.checkpoint !== null || (isLast && onDryRun) ? (
+                <div style={ROW_STYLE}>
+                  {turn.checkpoint !== null ? (
+                    <Button
+                      onClick={(): void => undoTurn(turnIndex)}
+                      size="sub"
+                      variant="base-secondary"
+                    >
+                      復原這次變更
+                    </Button>
+                  ) : null}
+                  {isLast && onDryRun ? (
+                    <Button
+                      onClick={onDryRun}
+                      size="sub"
+                      variant="base-secondary"
+                    >
+                      試跑
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </BaseCard>
         ) : null}
-        {!runningNow && failed.length > 0 && !turn.undone ? (
+        {!runningNow && readLabels.length > 0 ? (
+          <Accordion
+            size="sub"
+            title={`參考了：${readLabels.slice(0, 2).join('、')}${
+              readLabels.length > 2 ? ` 等 ${readLabels.length} 項` : ''
+            }`}
+          >
+            <div
+              style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-tiny)' }}
+            >
+              {readLabels.map((label) => (
+                <Typography color="text-neutral" key={label} variant="caption">
+                  {label}
+                </Typography>
+              ))}
+            </div>
+          </Accordion>
+        ) : null}
+        {!runningNow && failed.length > 0 && !turn.undone && !failedTurn ? (
           <>
             <InlineMessage
               content={`有 ${failed.length} 個步驟沒有完成，已完成的保留著。`}
@@ -1021,59 +1507,241 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     );
   }
 
-  function renderMessage(message: UIMessage, index: number): ReactElement {
-    if (message.role === 'user') {
-      const isLastUser = index === userIndexes[userIndexes.length - 1];
+  // 1/2 switch under a reply that has older versions.
+  function renderVersionSwitch(turnIndex: number): ReactElement | null {
+    const versions = archived[turnIndex] ?? [];
 
+    if (versions.length === 0) {
+      return null;
+    }
+
+    const total = versions.length + 1;
+    const current = viewing[turnIndex] ?? versions.length;
+    const go = (target: number): void =>
+      setViewing((state) => {
+        const rest = Object.fromEntries(
+          Object.entries(state).filter(([key]) => key !== String(turnIndex)),
+        );
+
+        return target >= versions.length
+          ? rest
+          : { ...rest, [turnIndex]: target };
+      });
+
+    return (
+      <div style={ROW_STYLE}>
+        <Button
+          aria-label="上一個版本"
+          disabled={current <= 0}
+          icon={ChevronLeftIcon}
+          iconType="icon-only"
+          onClick={(): void => go(current - 1)}
+          size="minor"
+          variant="base-ghost"
+        />
+        <Typography color="text-neutral" variant="caption">
+          {current + 1}/{total}
+        </Typography>
+        <Button
+          aria-label="下一個版本"
+          disabled={current >= total - 1}
+          icon={ChevronRightIcon}
+          iconType="icon-only"
+          onClick={(): void => go(current + 1)}
+          size="minor"
+          variant="base-ghost"
+        />
+        {current < total - 1 ? (
+          <Typography color="text-neutral" variant="caption">
+            舊版只供查看，沒有套用到模板
+          </Typography>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderPlanCard(
+    plan: NonNullable<ReturnType<typeof parsePlanReply>>,
+    actionable: boolean,
+  ): ReactElement {
+    return (
+      <BaseCard description={plan.summary} title="計畫" readOnly={!actionable}>
+        <div style={STACK_STYLE}>
+          <ol
+            style={{
+              display: 'grid',
+              gap: 'var(--mzn-spacing-gap-tiny)',
+              margin: 0,
+              paddingInlineStart: '1.4em',
+            }}
+          >
+            {plan.steps.map((step, index) => (
+              <li key={`${index}:${step}`}>
+                <Typography component="span" variant="body">
+                  {step}
+                </Typography>
+              </li>
+            ))}
+          </ol>
+          {actionable ? (
+            <div style={ROW_STYLE}>
+              <Button
+                onClick={(): void => send(FOLLOW_UP_TEXT)}
+                size="sub"
+                variant="base-primary"
+              >
+                開始建立
+              </Button>
+              <Button
+                onClick={focusComposer}
+                size="sub"
+                variant="base-secondary"
+              >
+                修改計畫
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      </BaseCard>
+    );
+  }
+
+  function renderUserMessage(
+    message: UIMessage,
+    viewedPrompt: string | null,
+  ): ReactElement {
+    const isLastUser =
+      message === messages[userIndexes[userIndexes.length - 1]];
+    const canEdit = isLastUser && !running && viewedPrompt === null;
+
+    if (editing !== null && isLastUser) {
       return (
         <div
           key={message.id}
-          style={{
-            justifySelf: 'end',
-            display: 'grid',
-            gap: 4,
-            maxWidth: '85%',
-          }}
+          style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-tight)' }}
         >
-          <div style={USER_BUBBLE_STYLE}>
-            <Typography variant="body">{readMessageText(message)}</Typography>
+          <Textarea
+            onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
+              setEditing(event.target.value)
+            }
+            rows={3}
+            value={editing}
+          />
+          <div style={{ ...ROW_STYLE, justifyContent: 'flex-end' }}>
+            <Button
+              onClick={(): void => setEditing(null)}
+              size="sub"
+              variant="base-secondary"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={!editing.trim()}
+              onClick={submitEdit}
+              size="sub"
+              variant="base-primary"
+            >
+              送出
+            </Button>
           </div>
-          {isLastUser && !running ? (
-            <div style={{ ...ROW_STYLE, justifyContent: 'flex-end' }}>
-              <Button
-                aria-label="編輯"
-                icon={EditIcon}
-                iconType="icon-only"
-                onClick={editLastPrompt}
-                size="minor"
-                variant="base-ghost"
-              />
-            </div>
-          ) : null}
+          <Typography color="text-neutral" variant="caption">
+            送出時才會復原這輪的變更並重送，取消不影響任何東西。
+          </Typography>
         </div>
       );
     }
 
+    return (
+      <div
+        key={message.id}
+        onBlur={(): void => setUserHovered(false)}
+        onFocus={(): void => setUserHovered(true)}
+        onMouseEnter={(): void => setUserHovered(true)}
+        onMouseLeave={(): void => setUserHovered(false)}
+        style={{
+          justifySelf: 'end',
+          display: 'grid',
+          gap: 4,
+          maxWidth: '85%',
+        }}
+      >
+        <div style={USER_BUBBLE_STYLE}>
+          <Typography variant="body">
+            {viewedPrompt ?? readMessageText(message)}
+          </Typography>
+        </div>
+        {canEdit ? (
+          <div
+            style={{
+              ...ROW_STYLE,
+              justifyContent: 'flex-end',
+              opacity: userHovered ? 1 : 0,
+            }}
+          >
+            <Button
+              aria-label="編輯"
+              icon={EditIcon}
+              iconType="icon-only"
+              onClick={(): void => setEditing(readMessageText(message))}
+              size="minor"
+              variant="base-ghost"
+            />
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderAssistantMessage(
+    message: UIMessage,
+    index: number,
+  ): ReactElement {
     const isLast = index === messages.length - 1;
     const fullText = readMessageText(message);
     // The last reply's options show as cards, so their lines are not repeated.
-    const text =
+    const withoutOptions =
       isLast && lastReplyOptions.length > 0
         ? readReplyWithoutOptions(fullText)
         : readReplyWithoutNextStep(fullText);
+    const plan = isLast && running ? null : parsePlanReply(withoutOptions);
+    const text = readReplyWithoutLinks(
+      plan ? readReplyWithoutPlan(withoutOptions) : withoutOptions,
+    );
+    const replyLinks =
+      isLast && !running ? resolveReplyLinks(fullText, links ?? []) : [];
 
     return (
       <div key={message.id} style={{ display: 'grid', gap: 4 }}>
-        {text ? (
-          <Typography style={ASSISTANT_TEXT_STYLE} variant="body">
-            {text}
-          </Typography>
+        {text ? <AssistantMarkdown text={text} /> : null}
+        {plan ? (
+          <div style={stale && isLast ? FADED_STYLE : undefined}>
+            {renderPlanCard(plan, isLast && !running && !stale)}
+            {stale && isLast ? (
+              <Typography color="text-neutral" variant="caption">
+                來自上一頁
+              </Typography>
+            ) : null}
+          </div>
+        ) : null}
+        {replyLinks.length > 0 ? (
+          <div style={ROW_STYLE}>
+            {replyLinks.map((link) => (
+              <Button
+                key={link.label}
+                onClick={(): void => window.location.assign(link.href)}
+                size="sub"
+                variant="base-secondary"
+              >
+                {link.label}
+              </Button>
+            ))}
+          </div>
         ) : null}
         {text && !(isLast && running) ? (
           <div style={ROW_STYLE}>
             <Button
               aria-label={copiedId === message.id ? '已複製' : '複製'}
-              icon={CopyIcon}
+              icon={copiedId === message.id ? CheckedIcon : CopyIcon}
               iconType="icon-only"
               onClick={(): void => void copyMessage(message)}
               size="minor"
@@ -1089,161 +1757,206 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                 aria-label="重新產生"
                 icon={RefreshCwIcon}
                 iconType="icon-only"
-                onClick={regenerateLast}
+                onClick={requestRegenerate}
                 size="minor"
                 variant="base-ghost"
               />
             ) : null}
           </div>
         ) : null}
+        {isLast && regenPrompt ? (
+          <div style={STACK_STYLE}>
+            <InlineMessage
+              content="重新產生會先復原這一輪已做的變更，再重新回答。"
+              severity="info"
+            />
+            <div style={ROW_STYLE}>
+              <Button
+                onClick={regenerateLast}
+                size="sub"
+                variant="base-primary"
+              >
+                復原並重新產生
+              </Button>
+              <Button
+                onClick={(): void => setRegenPrompt(false)}
+                size="sub"
+                variant="base-secondary"
+              >
+                取消
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </div>
     );
   }
 
+  // An older version of a turn: read-only, never applied.
+  function renderArchivedReply(version: ArchivedVersion): ReactElement {
+    const changes = version.steps.filter((step) => step.changed && step.ok);
+
+    return (
+      <div style={{ ...STACK_STYLE, ...FADED_STYLE }}>
+        {version.text ? <AssistantMarkdown text={version.text} /> : null}
+        {changes.length > 0 ? (
+          <Typography color="text-neutral" variant="caption">
+            這個版本曾做過 {changes.length} 項變更，已復原。
+          </Typography>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderContextEvent(event: ContextEvent, key: string): ReactElement {
+    return (
+      <Typography
+        color="text-neutral"
+        key={key}
+        style={CAPTION_CENTER_STYLE}
+        variant="caption"
+      >
+        {event.caption}
+      </Typography>
+    );
+  }
+
   function renderConversation(): ReactElement {
+    const contextCaption = (
+      <Typography color="text-neutral" variant="caption">
+        {contextLine ?? contextLabel}
+      </Typography>
+    );
+
     if (messages.length === 0) {
       return (
-        <div style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-base)' }}>
-          <Typography variant="h3">要我幫你做什麼？</Typography>
-          {quickOptions.map((option) => (
-            <BaseCard
-              actionName="照這樣做"
-              description={`依據：${option.basis}`}
-              key={option.id}
-              onActionClick={(): void => send(option.prompt)}
-              title={option.prompt}
-              type="action"
-            >
-              <Badge
-                text={CONSEQUENCE_BADGE[option.consequence].text}
-                variant={CONSEQUENCE_BADGE[option.consequence].variant}
-              />
-            </BaseCard>
-          ))}
-          {quickOptions.length > 0 ? (
-            <Typography color="text-neutral" variant="caption">
-              建議依據目前分頁與檢查結果產生。
-            </Typography>
-          ) : null}
-        </div>
+        <>
+          {contextCaption}
+          <div style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-base)' }}>
+            <Typography variant="h3">要我幫你做什麼？</Typography>
+            {quickOptions.map((option) => (
+              <BaseCard
+                actionName="照這樣做"
+                description={`依據：${option.basis}`}
+                key={option.id}
+                onActionClick={(): void => send(option.prompt)}
+                title={option.prompt}
+                type="action"
+              >
+                <Badge
+                  text={CONSEQUENCE_BADGE[option.consequence].text}
+                  variant={CONSEQUENCE_BADGE[option.consequence].variant}
+                />
+              </BaseCard>
+            ))}
+            {quickOptions.length > 0 ? (
+              <Typography color="text-neutral" variant="caption">
+                建議依據目前分頁與檢查結果產生。
+              </Typography>
+            ) : null}
+          </div>
+        </>
       );
     }
+
+    const lastChanges = lastTurn
+      ? lastTurn.steps.filter((step) => step.ok && step.changed).length
+      : 0;
 
     // Each turn: its user message, the replies after it, then its summary.
     return (
       <>
+        {contextCaption}
+        {mode === 'full' && running ? (
+          <InlineMessage
+            content="AI 改到畫面時，全螢幕會自動縮回釘選，讓你看得到變化；完成後可再展開。"
+            severity="info"
+          />
+        ) : null}
         {messages.map((message, index) => {
           const turnIndex =
             userIndexes.filter((userIndex) => userIndex <= index).length - 1;
           const nextIsUser =
             index === messages.length - 1 ||
             messages[index + 1].role === 'user';
+          const versions = archived[turnIndex] ?? [];
+          const viewIndex = viewing[turnIndex];
+          const viewed =
+            viewIndex !== undefined && viewIndex < versions.length
+              ? versions[viewIndex]
+              : null;
+          const firstAssistant =
+            message.role === 'assistant' &&
+            messages[index - 1]?.role === 'user';
+          const events = contextEvents.filter(
+            (event) => event.afterMessageCount === index,
+          );
 
           return (
             <div
               key={message.id}
               style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-calm)' }}
             >
-              {renderMessage(message, index)}
-              {nextIsUser && message.role === 'assistant' && turnIndex >= 0
-                ? renderTurnSummary(turnIndex)
-                : null}
-              {nextIsUser &&
-              message.role === 'user' &&
-              index === messages.length - 1 &&
-              running ? (
-                <Badge text="思考中…" variant="dot-info" />
+              {events.map((event, eventIndex) =>
+                renderContextEvent(event, `event-${index}-${eventIndex}`),
+              )}
+              {message.role === 'user'
+                ? renderUserMessage(message, viewed ? viewed.prompt : null)
+                : viewed
+                  ? firstAssistant
+                    ? renderArchivedReply(viewed)
+                    : null
+                  : renderAssistantMessage(message, index)}
+              {nextIsUser && message.role === 'assistant' && turnIndex >= 0 ? (
+                <>
+                  {viewed ? null : renderTurnSummary(turnIndex)}
+                  {renderVersionSwitch(turnIndex)}
+                </>
               ) : null}
             </div>
           );
         })}
-        {pending !== null ? (
-          <BaseCard
-            description={`這些地方還在用它：${pending.confirmation.references
-              .map((reference) => reference.description)
-              .join('；')}`}
-            title={`刪除欄位「${pending.confirmation.fieldLabel}」？`}
-          >
-            <div style={ROW_STYLE}>
-              <Button
-                onClick={(): void => void confirmPending()}
-                size="sub"
-                variant="destructive-primary"
-              >
-                確認刪除
-              </Button>
-              <Button
-                onClick={(): void => setPending(null)}
-                size="sub"
-                variant="base-secondary"
-              >
-                不要刪
-              </Button>
-            </div>
-          </BaseCard>
-        ) : null}
-        {lastReplyOptions.length > 0 ? (
-          <div style={OPTION_LIST_STYLE}>
-            {lastReplyOptions.map((option) => {
-              const { supportingText, text } = splitReplyOption(option);
-
-              return (
-                <SelectionCard
-                  checked={false}
-                  key={option}
-                  name="assistant-reply-option"
-                  onChange={(): void => send(option)}
-                  selector="radio"
-                  style={{ boxSizing: 'border-box', width: '100%' }}
-                  supportingText={supportingText}
-                  supportingTextMaxWidth="100%"
-                  text={text}
-                  textMaxWidth="100%"
-                  value={option}
-                />
-              );
-            })}
-            <Typography color="text-neutral" variant="caption">
-              也可以直接在下方打字回答。
+        {contextEvents
+          .filter((event) => event.afterMessageCount >= messages.length)
+          .map((event, eventIndex) =>
+            renderContextEvent(event, `event-tail-${eventIndex}`),
+          )}
+        {running ? (
+          <div style={STEP_ROW_STYLE}>
+            <Icon color="brand" icon={SpinnerIcon} size={14} spin />
+            <Typography color="text-neutral" variant="body">
+              {readRunningStatus(readRunningToolLabel(messages), elapsed)}
             </Typography>
+            <span />
           </div>
         ) : null}
-        {lastNextStep !== null ? (
-          <BaseCard
-            actionName="照做"
-            description={lastNextStep.reason}
-            onActionClick={(): void => send(lastNextStep.title)}
-            title={`建議下一步：${lastNextStep.title}`}
-            type="action"
-          >
-            <Badge
-              text={CONSEQUENCE_BADGE.draft.text}
-              variant={CONSEQUENCE_BADGE.draft.variant}
-            />
-          </BaseCard>
-        ) : null}
-        {error ? (
-          <InlineMessage
-            content="助理沒有回應，請稍後再試。"
-            severity="error"
-          />
-        ) : null}
         {queued.map((text, index) => (
-          <BaseCard
-            description="排隊中，這一輪結束後送出"
+          <div
             key={`${index}:${text}`}
-            title={text}
+            style={{
+              display: 'grid',
+              gap: 4,
+              justifySelf: 'end',
+              maxWidth: '85%',
+            }}
           >
-            <div style={ROW_STYLE}>
+            <div style={{ ...USER_BUBBLE_STYLE, ...FADED_STYLE }}>
+              <Typography variant="body">{text}</Typography>
+            </div>
+            <div style={{ ...ROW_STYLE, justifyContent: 'flex-end' }}>
+              <Typography color="text-neutral" variant="caption">
+                等這輪結束後處理
+              </Typography>
               <Button
-                onClick={(): void => {
-                  setQueued((current) =>
-                    current.filter((_, candidate) => candidate !== index),
-                  );
-                  void stop();
-                  setQueued((current) => [text, ...current]);
-                }}
-                size="sub"
+                onClick={(): void => mergeQueued(index)}
+                size="minor"
+                variant="base-text-link"
+              >
+                現在就併入
+              </Button>
+              <Button
+                onClick={(): void => takeOverWithQueued(index)}
+                size="minor"
                 variant="base-text-link"
               >
                 停下來改做這個
@@ -1254,14 +1967,157 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                     current.filter((_, candidate) => candidate !== index),
                   )
                 }
-                size="sub"
+                size="minor"
                 variant="base-text-link"
               >
                 取消
               </Button>
             </div>
-          </BaseCard>
+          </div>
         ))}
+        {pending !== null || lastReplyOptions.length > 0 || lastNextStep ? (
+          <div
+            style={{
+              ...STACK_STYLE,
+              ...(stale ? FADED_STYLE : {}),
+            }}
+          >
+            {stale ? (
+              <Typography color="text-neutral" variant="caption">
+                來自上一頁
+              </Typography>
+            ) : null}
+            {pending !== null ? (
+              <BaseCard
+                description={pending.confirmation.description}
+                title={pending.confirmation.title}
+              >
+                <div style={STACK_STYLE}>
+                  {pending.confirmation.details &&
+                  pending.confirmation.details.length > 0 ? (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gap: 'var(--mzn-spacing-gap-tiny)',
+                      }}
+                    >
+                      {pending.confirmation.details.map((detail) => (
+                        <Typography key={detail} variant="body">
+                          {detail}
+                        </Typography>
+                      ))}
+                    </div>
+                  ) : null}
+                  <div style={ROW_STYLE}>
+                    <Button
+                      onClick={(): void => void confirmPending()}
+                      size="sub"
+                      variant="destructive-primary"
+                    >
+                      {pending.confirmation.confirmText ?? '確認'}
+                    </Button>
+                    <Button
+                      onClick={(): void => setPending(null)}
+                      size="sub"
+                      variant="base-secondary"
+                    >
+                      不要
+                    </Button>
+                  </div>
+                </div>
+              </BaseCard>
+            ) : null}
+            {lastReplyOptions.length > 0 ? (
+              <BaseCard title="要用哪一種？">
+                <div style={OPTION_LIST_STYLE}>
+                  {lastReplyOptions.map((option, optionIndex) => {
+                    const { supportingText, text } = splitReplyOption(option);
+
+                    return (
+                      <div
+                        key={option}
+                        style={{
+                          display: 'grid',
+                          gap: 'var(--mzn-spacing-gap-tiny)',
+                        }}
+                      >
+                        {optionIndex === 0 ? (
+                          <Badge text="推薦" variant="dot-success" />
+                        ) : null}
+                        <SelectionCard
+                          checked={false}
+                          name="assistant-reply-option"
+                          onChange={(): void => send(option)}
+                          selector="radio"
+                          style={{ boxSizing: 'border-box', width: '100%' }}
+                          supportingText={supportingText}
+                          supportingTextMaxWidth="100%"
+                          text={text}
+                          textMaxWidth="100%"
+                          value={option}
+                        />
+                      </div>
+                    );
+                  })}
+                  <Typography color="text-neutral" variant="caption">
+                    也可以直接在下方打字回答。
+                  </Typography>
+                </div>
+              </BaseCard>
+            ) : null}
+            {lastNextStep !== null ? (
+              <BaseCard
+                actionName="照做"
+                description={lastNextStep.reason}
+                onActionClick={(): void => send(lastNextStep.title)}
+                title={`建議下一步：${lastNextStep.title}`}
+                type="action"
+              >
+                <Badge
+                  text={CONSEQUENCE_BADGE.draft.text}
+                  variant={CONSEQUENCE_BADGE.draft.variant}
+                />
+              </BaseCard>
+            ) : null}
+          </div>
+        ) : null}
+        {voided.map((item, index) => (
+          <div key={`${item.id}-${index}`} style={FADED_STYLE}>
+            <BaseCard
+              readOnly
+              title={`確認卡「${item.title}」已因改變方向取消`}
+            />
+          </div>
+        ))}
+        {error ? (
+          <div style={STACK_STYLE}>
+            <InlineMessage
+              content={
+                lastChanges > 0
+                  ? `助理沒有回應，已保留 ${lastChanges} 項完成的變更。`
+                  : '助理沒有回應，這次沒有改到任何東西。'
+              }
+              severity="error"
+            />
+            <div style={ROW_STYLE}>
+              <Button onClick={retryFailed} size="sub" variant="base-primary">
+                重試
+              </Button>
+              {lastTurn &&
+              lastTurn.checkpoint !== null &&
+              !lastTurn.undone &&
+              lastChanges > 0 ? (
+                <Button
+                  onClick={(): void => undoTurn(turns.length - 1)}
+                  size="sub"
+                  variant="base-secondary"
+                >
+                  復原這次變更
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
       </>
     );
   }
@@ -1273,7 +2129,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           onChange={(event: ChangeEvent<HTMLInputElement>): void =>
             setHistorySearch(event.target.value)
           }
-          placeholder="搜尋對話"
+          placeholder="搜尋這個模板的對話"
           value={historySearch}
           variant="search"
         />
@@ -1294,36 +2150,59 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
               {group}
             </Typography>
             {items.map((item) => (
-              <div key={item.id} style={BETWEEN_STYLE}>
-                <Button
-                  onClick={(): void => void openConversation(item.id)}
-                  size="sub"
-                  variant={
-                    item.id === conversationId ? 'base-secondary' : 'base-ghost'
+              <div
+                key={item.id}
+                onClick={(): void => void openConversation(item.id)}
+                onKeyDown={(event): void => {
+                  if (event.key === 'Enter') {
+                    void openConversation(item.id);
                   }
-                >
-                  {item.title}
-                </Button>
-                <div style={ROW_STYLE}>
-                  <Button
-                    aria-label="重新命名"
-                    icon={EditIcon}
-                    iconType="icon-only"
-                    onClick={(): void =>
-                      setRenaming({ id: item.id, title: item.title })
+                }}
+                role="button"
+                style={HISTORY_ROW_STYLE}
+                tabIndex={0}
+              >
+                <div style={{ display: 'grid', minWidth: 0 }}>
+                  <Typography
+                    ellipsis
+                    variant={
+                      item.id === conversationId ? 'body-highlight' : 'body'
                     }
-                    size="minor"
-                    variant="base-ghost"
-                  />
-                  <Button
-                    aria-label="刪除"
-                    icon={TrashIcon}
-                    iconType="icon-only"
-                    onClick={(): void => setDeletingId(item.id)}
-                    size="minor"
-                    variant="base-ghost"
-                  />
+                  >
+                    {item.title}
+                  </Typography>
+                  <Typography color="text-neutral" variant="caption">
+                    {formatHistorySubtitle(
+                      item.changeCount,
+                      item.updatedAt,
+                      now,
+                    )}
+                  </Typography>
                 </div>
+                <span onClick={(event): void => event.stopPropagation()}>
+                  <Dropdown
+                    onSelect={(option): void => {
+                      if (option.id === 'rename') {
+                        setRenaming({ id: item.id, title: item.title });
+                      } else {
+                        setDeleting({ id: item.id, title: item.title });
+                      }
+                    }}
+                    options={[
+                      { id: 'rename', name: '重新命名' },
+                      { id: 'delete', name: '刪除' },
+                    ]}
+                    placement="bottom-end"
+                  >
+                    <Button
+                      aria-label="更多"
+                      icon={DotHorizontalIcon}
+                      iconType="icon-only"
+                      size="minor"
+                      variant="base-ghost"
+                    />
+                  </Dropdown>
+                </span>
               </div>
             ))}
           </div>
@@ -1332,29 +2211,54 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     );
   }
 
+  const stopButton = running && !draftText.trim();
+
   return (
     <>
-      {mode === 'full' ? (
-        <div onClick={(): void => setMode('pinned')} style={BACKDROP_STYLE} />
-      ) : null}
-      <section aria-label="AI 助理" style={readShellStyle(mode, pinnedWidth)}>
+      <section
+        aria-label="AI 助理"
+        onKeyDown={handleShellKeyDown}
+        style={readShellStyle(mode, pinnedWidth)}
+      >
         {mode === 'pinned' ? (
           <div onPointerDown={startResize} style={RESIZE_HANDLE_STYLE} />
         ) : null}
-        <div style={HEADER_STYLE}>
+        <div
+          style={{
+            ...HEADER_STYLE,
+            paddingLeft: readInlinePadding(
+              mode,
+              'var(--mzn-spacing-padding-horizontal-spacious)',
+            ),
+            paddingRight: readInlinePadding(
+              mode,
+              'var(--mzn-spacing-padding-horizontal-base)',
+            ),
+          }}
+        >
+          {view === 'history' ? (
+            <Button
+              aria-label="返回對話"
+              icon={LongTailArrowLeftIcon}
+              iconType="icon-only"
+              onClick={(): void => setView('chat')}
+              size="sub"
+              variant="base-ghost"
+            />
+          ) : null}
           <Typography style={TITLE_STYLE} variant="label-primary-highlight">
             {view === 'history' ? '對話紀錄' : title}
           </Typography>
-          <Button
-            aria-label="對話紀錄"
-            icon={SearchHistoryIcon}
-            iconType="icon-only"
-            onClick={(): void =>
-              setView((current) => (current === 'history' ? 'chat' : 'history'))
-            }
-            size="sub"
-            variant={view === 'history' ? 'base-secondary' : 'base-ghost'}
-          />
+          {view === 'chat' ? (
+            <Button
+              aria-label="對話紀錄"
+              icon={SearchHistoryIcon}
+              iconType="icon-only"
+              onClick={(): void => setView('history')}
+              size="sub"
+              variant="base-ghost"
+            />
+          ) : null}
           <Button
             aria-label="新對話"
             icon={PlusIcon}
@@ -1363,26 +2267,37 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
             size="sub"
             variant="base-ghost"
           />
-          <Button
-            aria-label={mode === 'pinned' ? '取消釘選' : '釘選'}
-            icon={mode === 'pinned' ? PinFilledIcon : PinIcon}
-            iconType="icon-only"
-            onClick={(): void =>
-              setMode((current) => (current === 'pinned' ? 'float' : 'pinned'))
-            }
-            size="sub"
-            variant="base-ghost"
-          />
-          <Button
-            aria-label={mode === 'full' ? '縮回' : '全螢幕'}
-            icon={mode === 'full' ? MinimizeIcon : MaximizeIcon}
-            iconType="icon-only"
-            onClick={(): void =>
-              setMode((current) => (current === 'full' ? 'float' : 'full'))
-            }
-            size="sub"
-            variant="base-ghost"
-          />
+          {view === 'chat' && mode !== 'full' ? (
+            <Tooltip title={mode === 'pinned' ? '取消釘選' : '釘選到側邊'}>
+              {(tooltipProps): ReactElement => (
+                <Button
+                  {...tooltipProps}
+                  aria-label={mode === 'pinned' ? '取消釘選' : '釘選到側邊'}
+                  icon={mode === 'pinned' ? PinFilledIcon : PinIcon}
+                  iconType="icon-only"
+                  onClick={(): void =>
+                    changeMode((current) =>
+                      current === 'pinned' ? 'float' : 'pinned',
+                    )
+                  }
+                  size="sub"
+                  variant="base-ghost"
+                />
+              )}
+            </Tooltip>
+          ) : null}
+          {view === 'chat' ? (
+            <Button
+              aria-label={mode === 'full' ? '縮回' : '全螢幕'}
+              icon={mode === 'full' ? MinimizeIcon : MaximizeIcon}
+              iconType="icon-only"
+              onClick={(): void =>
+                changeMode((current) => (current === 'full' ? 'float' : 'full'))
+              }
+              size="sub"
+              variant="base-ghost"
+            />
+          ) : null}
           <Button
             aria-label="關閉"
             icon={CloseIcon}
@@ -1401,7 +2316,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
             );
           }}
           ref={bodyRef}
-          style={BODY_STYLE}
+          style={{
+            ...BODY_STYLE,
+            paddingLeft: sidePadding,
+            paddingRight: sidePadding,
+          }}
         >
           {view === 'history' ? renderHistory() : renderConversation()}
           {view === 'chat' && !atBottom ? (
@@ -1420,17 +2339,41 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           ) : null}
         </div>
         {view === 'chat' ? (
-          <div style={COMPOSER_STYLE}>
+          <div
+            ref={composerRef}
+            style={{
+              ...COMPOSER_STYLE,
+              paddingLeft: readInlinePadding(
+                mode,
+                'var(--mzn-spacing-padding-horizontal-comfort)',
+              ),
+              paddingRight: readInlinePadding(
+                mode,
+                'var(--mzn-spacing-padding-horizontal-comfort)',
+              ),
+            }}
+          >
             {saveError ? (
               <InlineMessage content={saveError} severity="warning" />
             ) : null}
-            {showChip ? (
+            {showChip || (oldChip !== null && oldChip !== contextLabel) ? (
               <div style={ROW_STYLE}>
-                <Tag
-                  label={contextLabel}
-                  onClose={(): void => setChipDismissedFor(contextLabel)}
-                  type="dismissable"
-                />
+                {oldChip !== null && oldChip !== contextLabel ? (
+                  <span style={FADED_STYLE}>
+                    <Tag
+                      label={oldChip}
+                      onClose={(): void => setOldChip(null)}
+                      type="dismissable"
+                    />
+                  </span>
+                ) : null}
+                {showChip ? (
+                  <Tag
+                    label={contextLabel}
+                    onClose={(): void => setChipDismissedFor(contextLabel)}
+                    type="dismissable"
+                  />
+                ) : null}
               </div>
             ) : null}
             <Textarea
@@ -1444,7 +2387,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                 composingRef.current = true;
               }}
               onKeyDown={handleComposerKeyDown}
-              placeholder={placeholder}
+              placeholder={composerPlaceholder}
               rows={3}
               value={draftText}
             />
@@ -1452,14 +2395,15 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
               <Typography color="text-neutral" variant="caption">
                 Enter 送出 · Shift+Enter 換行{running ? ' · Esc 停止' : ''}
               </Typography>
-              {running && !draftText.trim() ? (
+              {stopButton ? (
                 <Button
+                  aria-label="停止"
+                  icon={STOP_ICON}
+                  iconType="icon-only"
                   onClick={(): void => void stop()}
                   size="sub"
                   variant="base-secondary"
-                >
-                  停止
-                </Button>
+                />
               ) : (
                 <Button
                   aria-label={running ? '排入' : '送出'}
@@ -1511,30 +2455,34 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       </Modal>
       <Modal
         cancelText="取消"
+        confirmButtonProps={{ variant: 'destructive-primary' }}
         confirmText="刪除"
         modalStatusType="warning"
         modalType="standard"
-        onCancel={(): void => setDeletingId(null)}
-        onClose={(): void => setDeletingId(null)}
+        onCancel={(): void => setDeleting(null)}
+        onClose={(): void => setDeleting(null)}
         onConfirm={(): void => {
-          if (deletingId !== null) {
-            void deleteBPMAiConversation(deletingId).then((): Promise<void> => {
-              if (deletingId === conversationId) {
+          if (deleting !== null) {
+            const target = deleting;
+
+            void deleteBPMAiConversation(target.id).then((): Promise<void> => {
+              if (target.id === conversationId) {
                 startNewConversation();
+                setView('history');
               }
 
               return refreshHistory(historySearch);
             });
           }
 
-          setDeletingId(null);
+          setDeleting(null);
         }}
-        open={deletingId !== null}
+        open={deleting !== null}
         showModalFooter
         showModalHeader
         size="regular"
         supportingText="對話會從紀錄移除。這段對話對模板做的變更不受影響。"
-        title="刪除這段對話？"
+        title={`刪除「${deleting?.title ?? ''}」？`}
       />
     </>
   );

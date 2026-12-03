@@ -32395,6 +32395,7 @@ function createTemplateVersion(
     notificationConfigJson: null,
     publishedAt: new Date('2026-05-04T09:00:00.000Z'),
     publishedByMemberId: null,
+    releaseNote: null,
     slaDefaults: null,
     slaDefaultsJson: null,
     status,
