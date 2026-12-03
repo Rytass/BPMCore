@@ -79,6 +79,14 @@ export type WorkflowCommand =
   | { readonly type: 'renameNode'; readonly nodeId: string; readonly label: string }
   | { readonly type: 'deleteNode'; readonly nodeId: string }
   | {
+      /**
+       * Copies a user task, service task or gateway with its settings and
+       * wires the copy in right after the original, then selects it.
+       */
+      readonly type: 'duplicateNode';
+      readonly nodeId: string;
+    }
+  | {
       readonly type: 'setNodeTriggerMode';
       readonly nodeId: string;
       readonly triggerMode: WorkflowNodeTriggerMode;
@@ -312,6 +320,8 @@ export function applyWorkflowCommand(
       return applyRenameNode(state, command);
     case 'deleteNode':
       return applyDeleteNode(state, command);
+    case 'duplicateNode':
+      return applyDuplicateNode(state, command, createEdgeId);
     case 'setNodeTriggerMode':
       return applySetNodeTriggerMode(state, command);
     case 'setUserTaskApprover':
@@ -566,6 +576,61 @@ function applyDeleteNode(
     },
     true,
     NO_EFFECTS,
+  );
+}
+
+function applyDuplicateNode(
+  state: WorkflowDesignerState,
+  command: Extract<WorkflowCommand, { type: 'duplicateNode' }>,
+  createEdgeId: WorkflowEdgeIdFactory,
+): WorkflowCommandResult {
+  const source = state.definition.nodes.find(
+    (candidate) => candidate.id === command.nodeId,
+  );
+
+  if (!source) {
+    return reject(state, `找不到節點：${command.nodeId}`);
+  }
+
+  if (
+    source.type === 'startEvent' ||
+    source.type === 'endEvent' ||
+    source.type === 'parallelGateway'
+  ) {
+    return reject(state, '這個節點無法複製。');
+  }
+
+  const nodeIndex = readNextWorkflowNodeIndex(
+    state.definition.nodes,
+    source.type,
+  );
+  const copy = {
+    ...source,
+    data: { ...source.data, label: `${source.data.label}（複本）` },
+    id: `${source.type}_${nodeIndex}`,
+    position: {
+      x: source.position.x + 48,
+      y: source.position.y + 42,
+    },
+  } as WorkflowDefinition['nodes'][number];
+  const inserted = insertWorkflowNodeIntoDefinition({
+    createId: createEdgeId,
+    definition: state.definition,
+    node: copy,
+    selectedEdgeId: null,
+    selectedNodeId: source.id,
+  });
+
+  return finalize(
+    {
+      ...state,
+      definition: normalizeDesignerWorkflowDefinition(inserted.definition),
+      editingEdgeId: inserted.editingEdgeId,
+      selectedEdgeIds: inserted.selectedEdgeIds,
+      selectedNodeId: inserted.selectedNodeId,
+    },
+    true,
+    LAYOUT_EFFECTS,
   );
 }
 
