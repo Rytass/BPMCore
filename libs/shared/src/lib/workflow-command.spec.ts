@@ -1487,3 +1487,31 @@ describe('insert on an edge and duplicate', () => {
     expect(result.error).not.toBeNull();
   });
 });
+
+describe('setUserTaskAllowReturn', () => {
+  it('turns return off and on without touching its other settings', () => {
+    const added = applyWorkflowCommand(
+      initialState(),
+      { nodeType: 'userTask', type: 'addNode' },
+      deterministicEdgeIds(),
+    ).state;
+    const off = applyWorkflowCommand(added, {
+      allowReturn: false,
+      nodeId: 'userTask_1',
+      type: 'setUserTaskAllowReturn',
+    });
+    const node = off.state.definition.nodes.find((n) => n.id === 'userTask_1');
+
+    expect(off.changed).toBe(true);
+    expect(node?.type === 'userTask' && node.data.returnBehavior.allowReturn).toBe(
+      false,
+    );
+    expect(
+      applyWorkflowCommand(off.state, {
+        allowReturn: true,
+        nodeId: 'start',
+        type: 'setUserTaskAllowReturn',
+      }).changed,
+    ).toBe(false);
+  });
+});

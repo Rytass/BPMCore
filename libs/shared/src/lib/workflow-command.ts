@@ -97,6 +97,12 @@ export type WorkflowCommand =
       readonly approverResolver: ApproverResolver;
     }
   | {
+      /** Turns the 退回 action of this user task on or off. */
+      readonly type: 'setUserTaskAllowReturn';
+      readonly nodeId: string;
+      readonly allowReturn: boolean;
+    }
+  | {
       readonly type: 'setUserTaskReturnAllowedTargets';
       readonly nodeId: string;
       readonly allowedTargets: ReturnBehavior['allowedTargets'];
@@ -326,6 +332,25 @@ export function applyWorkflowCommand(
       return applySetNodeTriggerMode(state, command);
     case 'setUserTaskApprover':
       return applySetUserTaskApprover(state, command);
+    case 'setUserTaskAllowReturn':
+      return mapNode(
+        state,
+        command.nodeId,
+        (node) =>
+          node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  returnBehavior: {
+                    ...node.data.returnBehavior,
+                    allowReturn: command.allowReturn,
+                  },
+                },
+              }
+            : node,
+        'userTask',
+      );
     case 'setUserTaskReturnAllowedTargets':
       return applySetUserTaskReturnAllowedTargets(state, command);
     case 'setUserTaskReturnResubmitStrategy':
