@@ -101,6 +101,8 @@ const CARD_GRID_STYLE: CSSProperties = {
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
 };
 
+const CARD_STYLE: CSSProperties = { width: '100%' };
+
 const STACK_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-base)',
@@ -327,6 +329,7 @@ export function BasicsTab({
                 name="initiatorChoice"
                 onChange={(): void => initiator.onChoose(card.choice)}
                 selector="radio"
+                style={CARD_STYLE}
                 supportingText={card.hint}
                 text={card.name}
                 value={card.choice}
@@ -345,6 +348,7 @@ export function BasicsTab({
               name="launchMode"
               onChange={(): void => onLaunchModeChange(option.id)}
               selector="radio"
+              style={CARD_STYLE}
               supportingText={
                 option.id === 'OPEN' ? '出現在發起清單' : '由外部系統呼叫'
               }
