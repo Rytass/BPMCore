@@ -1,4 +1,9 @@
-import { act, type ReactElement, type ReactNode } from 'react';
+import {
+  act,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type {
   FieldAccessEntry,
@@ -52,11 +57,19 @@ jest.mock('@mezzanine-ui/react', () => {
     const columns = props.columns as readonly {
       readonly key: string;
       readonly render: (row: unknown) => ReactNode;
+      readonly title?: ReactNode;
     }[];
     const rows = props.dataSource as readonly Readonly<{ key: string }>[];
 
     return (
       <div>
+        <div data-header>
+          {columns.map((column): ReactElement => (
+            <span data-title={column.key} key={column.key}>
+              {column.title as ReactNode}
+            </span>
+          ))}
+        </div>
         {rows.map((row): ReactElement => (
           <div data-row={row.key} key={row.key}>
             {columns.map((column): ReactElement => (
@@ -102,6 +115,7 @@ jest.mock('@mezzanine-ui/react', () => {
     ),
     Button: (props: Readonly<Record<string, unknown>>): ReactElement => (
       <button
+        aria-label={props['aria-label'] as string | undefined}
         disabled={Boolean(props.disabled)}
         onClick={props.onClick as () => void}
         type="button"
@@ -116,7 +130,25 @@ jest.mock('@mezzanine-ui/react', () => {
     ),
     Select,
     Table,
-    Toggle: (props: Readonly<Record<string, unknown>>): ReactElement => (
+    Dropdown: (props: Readonly<Record<string, unknown>>): ReactElement => (
+      <div>
+        {props.children as ReactNode}
+        {(props.options as readonly { id: string; name: string }[]).map(
+          (option): ReactElement => (
+            <button
+              key={option.id}
+              onClick={(): void =>
+                (props.onSelect as (selected: unknown) => void)(option)
+              }
+              type="button"
+            >
+              {option.name}
+            </button>
+          ),
+        )}
+      </div>
+    ),
+    Checkbox: (props: Readonly<Record<string, unknown>>): ReactElement => (
       <label>
         <input
           checked={Boolean(props.checked)}
@@ -223,6 +255,7 @@ describe('FieldAccessMatrixDrawer', () => {
   function render(
     definition: WorkflowDefinition,
     formSchema: FormDefinitionSchema = schema,
+    extra: Partial<ComponentProps<typeof FieldAccessMatrixDrawer>> = {},
   ): void {
     act((): void => {
       root.render(
@@ -233,6 +266,7 @@ describe('FieldAccessMatrixDrawer', () => {
           onApply={onApply}
           onClose={onClose}
           open
+          {...extra}
         />,
       );
     });
@@ -303,7 +337,7 @@ describe('FieldAccessMatrixDrawer', () => {
     const manager = select('欄位note 在關卡 1的設定');
 
     expect(manager.value).toBe('DEFAULT');
-    expect(manager.selectedOptions[0].textContent).toBe('預設：不顯示');
+    expect(manager.selectedOptions[0].textContent).toBe('可見（預設）');
     expect(
       container.querySelector('[data-row="note"] [data-column="applicant"]')
         ?.textContent,
@@ -462,16 +496,11 @@ describe('FieldAccessMatrixDrawer', () => {
 
     expect(options('欄位flag 在關卡 2的設定')).toEqual([
       'DEFAULT',
-      'SHOW',
       'HIDE',
       'FILL_OPTIONAL',
       'FILL_REQUIRED',
     ]);
-    expect(options('欄位note 在關卡 1的設定')).toEqual([
-      'DEFAULT',
-      'SHOW',
-      'HIDE',
-    ]);
+    expect(options('欄位note 在關卡 1的設定')).toEqual(['DEFAULT', 'HIDE']);
   });
 
   it('keeps a disabled choice an old draft already holds', () => {
@@ -595,7 +624,10 @@ describe('FieldAccessMatrixDrawer', () => {
   });
 
   it('applies a per-column fill chosen under a table row', () => {
-    render(definitionOf([userTask('manager'), userTask('finance')]), tableSchema);
+    render(
+      definitionOf([userTask('manager'), userTask('finance')]),
+      tableSchema,
+    );
     choose('明細 在關卡 1的設定', 'COLUMNS');
     choose('明細 · 數量 在關卡 1的補填設定', 'REQUIRED');
     click('套用');
@@ -641,7 +673,10 @@ describe('FieldAccessMatrixDrawer', () => {
   });
 
   it('blocks 套用 while column mode has no column chosen', () => {
-    render(definitionOf([userTask('manager'), userTask('finance')]), tableSchema);
+    render(
+      definitionOf([userTask('manager'), userTask('finance')]),
+      tableSchema,
+    );
     choose('明細 在關卡 1的設定', 'COLUMNS');
     click('套用');
 
@@ -650,6 +685,125 @@ describe('FieldAccessMatrixDrawer', () => {
     expect(
       container.querySelector('[data-variant="dot-error"]')?.textContent,
     ).toBe('逐欄補填沒有選任何欄位，請至少選一欄或改回預設。');
+  });
+});
+
+describe('FieldAccessMatrixDrawer inline', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const onApply = jest.fn<string | null, [readonly FieldAccessMatrixEntry[]]>();
+
+  beforeEach((): void => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    onApply.mockReset();
+    onApply.mockReturnValue(null);
+  });
+
+  afterEach((): void => {
+    act((): void => root.unmount());
+    container.remove();
+  });
+
+  function render(
+    extra: Partial<ComponentProps<typeof FieldAccessMatrixDrawer>> = {},
+  ): void {
+    act((): void => {
+      root.render(
+        <FieldAccessMatrixDrawer
+          definition={definitionOf([userTask('manager'), userTask('finance')])}
+          formSchema={{
+            fields: [field('note'), field('file', 'file_upload')],
+            schemaVersion: 1,
+          }}
+          language="zh-TW"
+          onApply={onApply}
+          onClose={(): void => undefined}
+          open
+          presentation="inline"
+          {...extra}
+        />,
+      );
+    });
+  }
+
+  function labelled(label: string): HTMLSelectElement {
+    const element = container.querySelector<HTMLSelectElement>(
+      `select[aria-label="${label}"]`,
+    );
+
+    if (!element) {
+      throw new Error(`No select labelled ${label}`);
+    }
+
+    return element;
+  }
+
+  function click(text: string): void {
+    const button = [...container.querySelectorAll('button')].find(
+      (candidate) => candidate.textContent === text,
+    );
+
+    act((): void => button?.click());
+  }
+
+  it('has no 套用、還原 or 檢查 and always shows the warning', () => {
+    render();
+
+    expect(container.textContent).not.toContain('套用');
+    expect(container.textContent).not.toContain('還原');
+    expect(container.querySelector('[data-column="check"]')).toBeNull();
+    expect(
+      container.querySelector('[data-severity="warning"]')?.textContent,
+    ).toBe('「隱藏」只影響畫面，資料仍可被查詢，不能用來保密。');
+    expect(
+      container.querySelector('[data-column="applicant"]')?.textContent,
+    ).toBe('填寫');
+  });
+
+  it('writes a cell through onApply as soon as it changes', () => {
+    render();
+
+    act((): void => {
+      const element = labelled('欄位note 在關卡 1的設定');
+
+      element.value = 'HIDE';
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onApply.mock.calls[0][0]).toEqual([
+      { display: 'HIDE', fieldKey: 'note', fill: 'NONE', nodeId: 'manager' },
+    ]);
+  });
+
+  it('sets a whole stage column and skips what the field cannot take', () => {
+    render();
+    click('整欄設為補填・必填');
+
+    expect(onApply.mock.calls[0][0]).toEqual([
+      {
+        display: 'SHOW',
+        fieldKey: 'note',
+        fill: 'REQUIRED',
+        nodeId: 'manager',
+      },
+    ]);
+  });
+
+  it('marks a previewed cell without writing it', () => {
+    render({
+      previewCells: [{ choice: 'HIDE', fieldKey: 'note', nodeId: 'finance' }],
+    });
+
+    expect(labelled('欄位note 在關卡 2的設定').value).toBe('HIDE');
+    expect(
+      [...container.querySelectorAll('[data-variant="dot-info"]')].map(
+        (badge) => badge.textContent,
+      ),
+    ).toEqual(['預覽']);
+    expect(onApply).not.toHaveBeenCalled();
   });
 });
 
