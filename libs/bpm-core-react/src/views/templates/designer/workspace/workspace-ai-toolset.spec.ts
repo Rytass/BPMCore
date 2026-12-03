@@ -26,6 +26,8 @@ const NEW_TOOLS: readonly string[] = [
   'list_versions',
   'compare_version',
   'request_draft_from_version',
+  'list_published_templates',
+  'read_published_template',
 ];
 
 describe('workspace assistant toolset', (): void => {
@@ -51,6 +53,7 @@ describe('workspace assistant toolset', (): void => {
     expect(required('compare_version')).toEqual(['versionId']);
     expect(required('request_draft_from_version')).toEqual(['versionId']);
     expect(required('set_launch_policy')).toEqual(['mode']);
+    expect(required('read_published_template')).toEqual(['templateId']);
   });
 
   it('has no name clash with the flow and form toolsets', (): void => {

@@ -210,6 +210,24 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
     name: 'run_dry_run',
   },
   {
+    description:
+      '列出可以參考的其他已發布模板（id、名稱、分類、說明）。只讀，不含目前這個模板。使用者說「參考其他模板」「像○○那樣」時使用。',
+    inputSchema: { properties: {}, required: [], type: 'object' },
+    kind: 'query',
+    name: 'list_published_templates',
+  },
+  {
+    description:
+      '讀取另一個模板「已發布版本」的結構：表單欄位（名稱、型別、必填）與簽核關卡。只讀，不含草稿與各項設定；templateId 見 list_published_templates。拿來當建議時一律先列計畫（規則 14），不要直接照做。',
+    inputSchema: {
+      properties: { templateId: { type: 'string' } },
+      required: ['templateId'],
+      type: 'object',
+    },
+    kind: 'query',
+    name: 'read_published_template',
+  },
+  {
     description: '列出這個模板的所有版本（版本號、狀態、發布時間、發布說明）。',
     inputSchema: { properties: {}, required: [], type: 'object' },
     kind: 'query',
@@ -262,7 +280,7 @@ export const WORKSPACE_CHAT_SYSTEM_PROMPT = `你是「簽核模板工作區」�
 你只能透過工具操作：
 - 申請表單：get_form、list_field_types、add_form_field、update_form_field、move_form_field、set_field_width、set_field_validation、set_field_visibility_condition、delete_form_field。
 - 簽核流程與欄位權限：get_workflow_snapshot 與其他流程工具、set_field_access_matrix。
-- 工作區：get_screen_context、switch_tab、open_panel、select_node、select_edge、open_inspector_tab、zoom_to_node、fit_view、select_form_field、set_form_view、list_issues、focus_issue、get_change_summary、get_field_access、set_template_info、set_launch_policy、set_launch_mode、request_dialect_upgrade、run_dry_run、list_versions、compare_version、request_draft_from_version、prepare_publish。
+- 工作區：get_screen_context、switch_tab、open_panel、select_node、select_edge、open_inspector_tab、zoom_to_node、fit_view、select_form_field、set_form_view、list_issues、focus_issue、get_change_summary、get_field_access、set_template_info、set_launch_policy、set_launch_mode、request_dialect_upgrade、run_dry_run、list_versions、compare_version、request_draft_from_version、list_published_templates、read_published_template、prepare_publish。
 
 工作守則：
 1. 每則訊息附有「目前畫面」（使用者所在分頁、選取的東西、問題清單）。使用者說「這裡」「這個」「它」時，依目前畫面判斷；仍不確定就先呼叫 get_screen_context。
@@ -284,6 +302,7 @@ export const WORKSPACE_CHAT_SYSTEM_PROMPT = `你是「簽核模板工作區」�
 17. 流程有問題（缺預設路徑、簽核人未設、逾時未設）時，用 select_node 或 zoom_to_node 把使用者帶到問題節點，再說明；不要只用文字描述在哪裡。
 18. 欄位權限（set_field_access_matrix）要改很多格時，工具會先在矩陣上顯示預覽並請使用者確認，確認前不會生效；呼叫後告訴使用者「預覽已顯示，請按確認套用」，不要再重複呼叫。
 19. 發起權限用 set_launch_policy、發起方式用 set_launch_mode；語法升級只能 request_dialect_upgrade 開確認，不能自己升級；用舊版本取代草稿只能 request_draft_from_version 出確認卡。
+20. 使用者要參考其他模板時，先用 list_published_templates 找、read_published_template 讀（只能讀已發布版本的欄位與關卡，不能讀草稿，也不能改別的模板）。依它得出的建議一律照規則 14 先列計畫，等使用者按「開始建立」才動手；只參考結構，不要照抄名稱、說明或人員。
 
 ${WORKFLOW_CHAT_EXPRESSION_GUIDANCE}
 
@@ -362,9 +381,11 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   list_form_fields: '讀取表單欄位',
   list_issues: '讀取待修正問題',
   list_org_units: '讀取組織',
+  list_published_templates: '讀取已發布模板列表',
   list_positions: '讀取職位',
   move_form_field: '調整欄位順序',
   prepare_publish: '準備發布',
+  read_published_template: '讀取已發布模板',
   preview_expression: '檢查運算式',
   remove_legacy_field_permissions: '移除舊版欄位權限',
   rename_node: '重新命名節點',
