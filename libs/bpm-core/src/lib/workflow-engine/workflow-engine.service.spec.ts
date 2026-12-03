@@ -32366,6 +32366,7 @@ function createTemplate(
     currentVersionId,
     deletedAt: null,
     description: null,
+    hasDraftVersion: false,
     hostManaged: false,
     id: 'template-1',
     isActive,
