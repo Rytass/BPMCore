@@ -5,6 +5,7 @@ import {
   readTemplateContentOutline,
   type TemplateContentSnapshot,
 } from './template-change-summary';
+import { normalizeDesignerWorkflowDefinition } from '../flow/workflow-normalize';
 
 function snapshot(
   fields: readonly string[],
@@ -34,6 +35,19 @@ function snapshot(
 }
 
 describe('readTemplateChangeSummary', () => {
+  it('does not count the defaults the designer fills in on load', () => {
+    const published = snapshot(['a'], [{ id: 'u1', label: '主管' }]);
+    const draft: TemplateContentSnapshot = {
+      ...published,
+      workflowDefinition: normalizeDesignerWorkflowDefinition(
+        published.workflowDefinition,
+      ),
+    };
+
+    expect(draft.workflowDefinition).not.toEqual(published.workflowDefinition);
+    expect(readTemplateChangeSummary(published, draft)).toEqual([]);
+  });
+
   it('lists everything as new when nothing was published', () => {
     expect(
       readTemplateChangeSummary(

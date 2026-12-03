@@ -164,6 +164,11 @@ import {
 import '@xyflow/react/dist/style.css';
 import * as dagre from 'dagre';
 import { readDryRunSampleFormData } from './dry-run-sample-data';
+import {
+  applyWorkflowNodeTriggerMode,
+  isAsyncNotifyServiceTask,
+  normalizeDesignerWorkflowDefinition,
+} from './flow/workflow-normalize';
 import { hasOverlappingFlowNodes } from './flow/flow-node-overlap';
 import { isHorizontalFlowLayout } from './flow/flow-orientation';
 import {
@@ -2083,12 +2088,17 @@ export function TemplateDesignerView({
     definition: WorkflowDefinition,
   ): Promise<void> {
     // The dry run's default applicant is named on 檢查與發布 too.
-    const memberIds = [
+    await resolveMemberIds([
       ...new Set([
         ...readWorkflowDirectMemberIds(definition),
         DRY_RUN_MEMBER_ID,
       ]),
-    ];
+    ]);
+  }
+
+  async function resolveMemberIds(
+    memberIds: readonly string[],
+  ): Promise<void> {
     // An unresolved placeholder counts as missing, not as cached. It carries
     // the member id, so a plain presence check treats a failed fetch as a hit
     // and never asks again — the "未知會員" sentinel would then survive every
@@ -2432,6 +2442,15 @@ export function TemplateDesignerView({
       });
 
       setDryRunResult(result);
+      // Dynamic approvers (直屬主管 and the like) are only known once the
+      // dry run picks them: name them too.
+      void resolveMemberIds([
+        ...new Set(
+          result.steps.flatMap((step) =>
+            step.assigneeMemberId ? [step.assigneeMemberId] : [],
+          ),
+        ),
+      ]);
     } catch (requestError: unknown) {
       setDryRunError(readTemplateErrorMessage(requestError, language));
     } finally {
@@ -3207,6 +3226,15 @@ export function TemplateDesignerView({
       });
 
       setDryRunResult(result);
+      // Dynamic approvers (直屬主管 and the like) are only known once the
+      // dry run picks them: name them too.
+      void resolveMemberIds([
+        ...new Set(
+          result.steps.flatMap((step) =>
+            step.assigneeMemberId ? [step.assigneeMemberId] : [],
+          ),
+        ),
+      ]);
 
       return view(
         result.valid ? '試跑通過' : '試跑發現問題',
@@ -4620,10 +4648,18 @@ export function TemplateDesignerView({
   function renderPublishTab(): ReactElement {
     const dryRunAssigneeDirectory: DryRunAssigneeDirectory = {
       formFields: webhookFormSchema?.fields ?? [],
-      memberName: (memberId) =>
-        memberOptions.find(
-          (option) => option.memberId === memberId && !option.unresolved,
-        )?.displayName ?? null,
+      memberName: (memberId) => {
+        const option = memberOptions.find(
+          (candidate) => candidate.memberId === memberId,
+        );
+
+        // A member the directory does not know reads as such, not as an id.
+        return option === undefined
+          ? null
+          : option.unresolved
+            ? `未知會員（${memberId}）`
+            : option.displayName;
+      },
       nodes: workflowDefinition.nodes.map((node) => ({
         id: node.id,
         name: node.data.label || node.id,
@@ -7870,151 +7906,11 @@ function readFlowEdge(
   };
 }
 
-function applyWorkflowNodeTriggerMode(
-  node: WorkflowNode,
-  triggerMode: WorkflowNodeTriggerMode,
-): WorkflowNode {
-  if (node.type === 'startEvent') {
-    return node;
-  }
 
-  if (node.type === 'endEvent') {
-    return { ...node, data: { ...node.data, triggerMode } };
-  }
 
-  if (node.type === 'userTask') {
-    return { ...node, data: { ...node.data, triggerMode } };
-  }
 
-  if (node.type === 'serviceTask') {
-    return { ...node, data: { ...node.data, triggerMode } };
-  }
 
-  if (node.type === 'exclusiveGateway') {
-    return { ...node, data: { ...node.data, triggerMode } };
-  }
 
-  return { ...node, data: { ...node.data, triggerMode } };
-}
-
-function normalizeDesignerWorkflowDefinition(
-  definition: WorkflowDefinition,
-): WorkflowDefinition {
-  const withEdgeData = normalizeDesignerEdgeData(definition);
-  const withoutAsyncNotifyEdges = removeAsyncNotifyOutgoingEdges(withEdgeData);
-
-  return normalizeSingleIncomingTriggerModes(
-    normalizeUserTaskPolicies(withoutAsyncNotifyEdges),
-  );
-}
-
-function normalizeDesignerEdgeData(
-  definition: WorkflowDefinition,
-): WorkflowDefinition {
-  const edges = definition.edges.map((edge): WorkflowEdge => {
-    const data = edge.data ?? {};
-
-    return edge.data === data ? edge : { ...edge, data };
-  });
-  const hasEdgeChanges = edges.some(
-    (edge, index) => edge !== definition.edges[index],
-  );
-
-  return hasEdgeChanges ? { ...definition, edges } : definition;
-}
-
-function normalizeUserTaskPolicies(
-  definition: WorkflowDefinition,
-): WorkflowDefinition {
-  const nodes = definition.nodes.map((node) => {
-    if (node.type !== 'userTask') {
-      return node;
-    }
-
-    const allowAddSigner = node.data.allowAddSigner ?? false;
-    const allowReject = node.data.allowReject ?? true;
-    const allowTransfer = node.data.allowTransfer ?? true;
-    // The schema types `decisionPolicy` as required, but templates authored
-    // before the field existed carry no such key at runtime (see
-    // `readDecisionPolicyType`). Only the read side tolerated that until now,
-    // so the field stayed permanently blank-but-required in the publish
-    // validator (`decisionPolicy is required`). Write the same default here,
-    // and only when it is actually missing — an already-set policy (whatever
-    // its value) must not be touched.
-    const decisionPolicyIsMissing = !node.data.decisionPolicy;
-
-    if (
-      node.data.allowAddSigner === allowAddSigner &&
-      node.data.allowReject === allowReject &&
-      node.data.allowTransfer === allowTransfer &&
-      !decisionPolicyIsMissing
-    ) {
-      return node;
-    }
-
-    return {
-      ...node,
-      data: {
-        ...node.data,
-        allowAddSigner,
-        allowReject,
-        allowTransfer,
-        decisionPolicy: node.data.decisionPolicy ?? { type: 'SINGLE' },
-      },
-    };
-  });
-
-  const hasNodeChanges = nodes.some(
-    (node, index) => node !== definition.nodes[index],
-  );
-
-  return hasNodeChanges ? { ...definition, nodes } : definition;
-}
-
-function removeAsyncNotifyOutgoingEdges(
-  definition: WorkflowDefinition,
-): WorkflowDefinition {
-  const asyncNotifyNodeIds = new Set(
-    definition.nodes
-      .filter((node) => isAsyncNotifyServiceTask(node))
-      .map((node) => node.id),
-  );
-  const edges = definition.edges.filter(
-    (edge) => !asyncNotifyNodeIds.has(edge.source),
-  );
-
-  return edges.length === definition.edges.length
-    ? definition
-    : { ...definition, edges };
-}
-
-function normalizeSingleIncomingTriggerModes(
-  definition: WorkflowDefinition,
-): WorkflowDefinition {
-  const incomingEdgeCounts = definition.edges.reduce<Record<string, number>>(
-    (counts, edge) => ({
-      ...counts,
-      [edge.target]: (counts[edge.target] ?? 0) + 1,
-    }),
-    {},
-  );
-  const nodes = definition.nodes.map((node) => {
-    if (node.type === 'startEvent') {
-      return node;
-    }
-
-    const incomingEdgeCount = incomingEdgeCounts[node.id] ?? 0;
-
-    return incomingEdgeCount < 2 && node.data.triggerMode !== 'AND'
-      ? applyWorkflowNodeTriggerMode(node, 'AND')
-      : node;
-  });
-  const hasNodeChanges = nodes.some(
-    (node, index) => node !== definition.nodes[index],
-  );
-
-  return hasNodeChanges ? { ...definition, nodes } : definition;
-}
 
 function readFallbackWorkflowDefinition(): WorkflowDefinition {
   // Phase 23 P4: a new template starts on cel-v2; an existing one keeps the
@@ -8336,9 +8232,6 @@ function isWorkflowNodeOutputConnectable(node: WorkflowNode): boolean {
   return node.type !== 'endEvent' && !isAsyncNotifyServiceTask(node);
 }
 
-function isAsyncNotifyServiceTask(node: WorkflowNode): boolean {
-  return node.type === 'serviceTask' && node.data.action.type === 'NOTIFY';
-}
 
 function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {

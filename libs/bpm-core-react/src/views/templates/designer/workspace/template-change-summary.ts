@@ -8,6 +8,7 @@ import type {
   WorkflowNode,
 } from '@rytass/bpm-core-shared/workflow';
 import type { WorkspaceTabKey } from './workspace-issues';
+import { normalizeDesignerWorkflowDefinition } from '../flow/workflow-normalize';
 
 /** One side of a comparison: what a version (or the draft) holds. */
 export interface TemplateContentSnapshot {
@@ -32,17 +33,20 @@ export function readTemplateChangeSummary(
   before: TemplateContentSnapshot | null,
   after: TemplateContentSnapshot,
 ): readonly TemplateChangeItem[] {
+  // Defaults the designer fills in on load are not edits.
+  const flowBefore =
+    before === null
+      ? null
+      : normalizeDesignerWorkflowDefinition(before.workflowDefinition);
+  const flowAfter = normalizeDesignerWorkflowDefinition(
+    after.workflowDefinition,
+  );
+
   return [
     ...readBasicsChanges(before, after),
     ...readFormChanges(before?.formSchema ?? null, after.formSchema),
-    ...readFlowChanges(
-      before?.workflowDefinition ?? null,
-      after.workflowDefinition,
-    ),
-    ...readAccessChanges(
-      before?.workflowDefinition ?? null,
-      after.workflowDefinition,
-    ),
+    ...readFlowChanges(flowBefore, flowAfter),
+    ...readAccessChanges(flowBefore, flowAfter),
   ];
 }
 
