@@ -45,6 +45,7 @@ import {
   WORKSPACE_TABS,
   countWorkspaceIssuesByTab,
   isWorkspaceTabKey,
+  readWorkspaceTabLabel,
   readWorkspaceIssues,
   type WorkspaceIssue,
   type WorkspaceTabKey,
@@ -63,6 +64,17 @@ import {
   TemplateVersionsDrawer,
   readVersionContent,
 } from './workspace/TemplateVersionsDrawer';
+import { readWorkspaceToolLabel } from './workspace/workspace-ai-toolset';
+import {
+  WorkspaceAssistantPanel,
+  type AssistantQuickOption,
+} from './workspace/WorkspaceAssistantPanel';
+import type { WorkspaceToolOutcome } from './workspace/use-workspace-chat';
+import {
+  executeFormTool,
+  FORM_TOOL_BY_NAME,
+  WORKFLOW_TOOL_BY_NAME,
+} from '@rytass/bpm-core-shared';
 import { useBPMRoutes } from '../../../lib/routes-config';
 import { useBPMLanguage } from '../../../lib/language-provider';
 import {
@@ -225,6 +237,7 @@ import {
   publishApprovalTemplateVersion,
   PublishedFormVersionOption,
   readTemplateDesigner,
+  updateApprovalTemplate,
   readWorkflowLintMessage,
   resolveMemberOptions,
   listWorkflowWebhookEndpoints,
@@ -414,6 +427,8 @@ type WorkflowConnectionCandidate = Readonly<{
 }>;
 
 const WORKSPACE_PAGE_STYLE: CSSProperties = {
+  // The pinned assistant's width is added as padding; it must not widen the page.
+  boxSizing: 'border-box',
   display: 'flex',
   flexDirection: 'column',
   rowGap: 'var(--mzn-spacing-gap-calm)',
@@ -426,6 +441,12 @@ const WORKSPACE_BODY_STYLE: CSSProperties = {
   paddingBlockEnd: 'var(--mzn-spacing-padding-vertical-spacious)',
   paddingInline: 'var(--mzn-spacing-padding-horizontal-spacious)',
   rowGap: 'var(--mzn-spacing-gap-calm)',
+};
+
+const ASSISTANT_BANNER_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  gap: 'var(--mzn-spacing-gap-base)',
 };
 
 const BASICS_PANEL_STYLE: CSSProperties = {
@@ -1202,11 +1223,18 @@ export function TemplateDesignerView({
     DEFAULT_WORKSPACE_TAB,
   );
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [assistantRunning, setAssistantRunning] = useState(false);
+  const [assistantPinnedWidth, setAssistantPinnedWidth] = useState(0);
+  const assistantStopRef = useRef<(() => void) | null>(null);
   // Remounts the inline form builder whenever its value is replaced from
   // outside (a load, a save, an assistant edit), since it keeps its own copy.
   const [formBuilderKey, setFormBuilderKey] = useState(0);
   // The form as loaded, to tell a real edit from the builder's mount echo.
   const loadedFormDraftRef = useRef<string | null>(null);
+  // The latest form copies, for assistant tool calls that run back to back
+  // before React re-renders.
+  const formDraftRef = useRef<FormDraft | null>(null);
+  const appliedFormDraftRef = useRef<FormDraft | null>(null);
   const [formEditOpen, setFormEditOpen] = useState(false);
   const [formDraft, setFormDraft] = useState<FormDraft | null>(null);
   // The form edit last applied from the drawer and not saved yet. `formDraft`
@@ -1216,6 +1244,9 @@ export function TemplateDesignerView({
     null,
   );
   const formDraftDirty = appliedFormDraft !== null;
+
+  formDraftRef.current = formDraft;
+  appliedFormDraftRef.current = appliedFormDraft;
   const [formDraftLoading, setFormDraftLoading] = useState(false);
   const [formEditChecking, setFormEditChecking] = useState(false);
   const publishButtonText =
@@ -1662,6 +1693,26 @@ export function TemplateDesignerView({
     }
     // Read once on mount; later changes come from the tabs themselves.
   }, []);
+
+  // ⌘J / Ctrl+J opens and closes the assistant.
+  useEffect((): (() => void) => {
+    const toggle = (event: KeyboardEvent): void => {
+      if (
+        !embedded &&
+        showAiAssistant &&
+        aiAssistantAvailable &&
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === 'j'
+      ) {
+        event.preventDefault();
+        setChatOpen((current) => !current);
+      }
+    };
+
+    window.addEventListener('keydown', toggle);
+
+    return (): void => window.removeEventListener('keydown', toggle);
+  }, [aiAssistantAvailable, embedded, showAiAssistant]);
 
   // The workspace edits the template's own form inline, so it loads it as
   // soon as the template is known (and again after a save resets it).
@@ -2224,6 +2275,370 @@ export function TemplateDesignerView({
       ...current,
       formSchema: next.schema,
     }));
+  }
+
+  /** What the assistant restores for 復原這次變更. */
+  interface AssistantCheckpoint {
+    readonly appliedFormDraft: FormDraft | null;
+    readonly designer: ReturnType<typeof controller.getState>;
+    readonly formDraft: FormDraft | null;
+  }
+
+  function createAssistantCheckpoint(): AssistantCheckpoint {
+    return {
+      appliedFormDraft: appliedFormDraftRef.current,
+      designer: controller.getState(),
+      formDraft: formDraftRef.current,
+    };
+  }
+
+  function restoreAssistantCheckpoint(checkpoint: AssistantCheckpoint): void {
+    controller.replaceState(() => checkpoint.designer);
+    formDraftRef.current = checkpoint.formDraft;
+    appliedFormDraftRef.current = checkpoint.appliedFormDraft;
+    setFormDraft(checkpoint.formDraft);
+    setAppliedFormDraft(checkpoint.appliedFormDraft);
+    setFormBuilderKey((current) => current + 1);
+  }
+
+  /** An assistant form edit: applied like a user's, and the builder remounts. */
+  function applyAssistantFormDraft(next: FormDraft): void {
+    formDraftRef.current = next;
+    appliedFormDraftRef.current = next;
+    setFormDraft(next);
+    setAppliedFormDraft(next);
+    setFormBuilderKey((current) => current + 1);
+    controller.replaceState((current) => ({
+      ...current,
+      formSchema: next.schema,
+    }));
+  }
+
+  async function runAssistantFormTool(
+    name: string,
+    input: unknown,
+    confirmedDeletions?: ReadonlySet<string>,
+  ): Promise<WorkspaceToolOutcome> {
+    const state = appliedFormDraftRef.current ??
+      formDraftRef.current ?? {
+        schema: FORM_EDIT_EMPTY_SCHEMA,
+        uiSchema: FORM_EDIT_EMPTY_UI_SCHEMA,
+      };
+    const result = await executeFormTool(state, name, input, {
+      confirmedDeletions,
+      workflowDefinition: controller.getState().definition,
+    });
+
+    if (!result.ok) {
+      return result;
+    }
+
+    if (result.kind === 'confirmation') {
+      return {
+        confirmation: result.confirmation,
+        ok: true,
+        output: {
+          status: 'needs_user_confirmation',
+          ...result.confirmation,
+        },
+      };
+    }
+
+    if (result.kind === 'query') {
+      return {
+        changed: false,
+        label: readWorkspaceToolLabel(name),
+        ok: true,
+        output: result.data,
+        tab: null,
+      };
+    }
+
+    if (result.result.changed) {
+      applyAssistantFormDraft(result.result.state);
+      // Show what changed, whether or not the model asks for the tab.
+      changeWorkspaceTab('form');
+    }
+
+    return {
+      changed: result.result.changed,
+      label: readWorkspaceToolLabel(name, input),
+      ok: true,
+      output: result.snapshot,
+      tab: 'form',
+    };
+  }
+
+  /** Runs one assistant tool call against the workspace. */
+  async function executeWorkspaceTool(
+    name: string,
+    input: unknown,
+  ): Promise<WorkspaceToolOutcome> {
+    const args: Readonly<Record<string, unknown>> =
+      typeof input === 'object' && input !== null
+        ? (input as Readonly<Record<string, unknown>>)
+        : {};
+
+    if (FORM_TOOL_BY_NAME.has(name)) {
+      return runAssistantFormTool(name, input);
+    }
+
+    if (WORKFLOW_TOOL_BY_NAME.has(name)) {
+      const result = await controller.executeTool(name, input);
+
+      if (!result.ok) {
+        return result;
+      }
+
+      const changed = result.kind !== 'query' && result.result.changed;
+
+      const tab: WorkspaceTabKey | null = changed
+        ? name.includes('field_access') || name.includes('field_permissions')
+          ? 'access'
+          : name === 'set_initiator_policy_cel'
+            ? 'basics'
+            : 'flow'
+        : null;
+
+      if (tab !== null) {
+        changeWorkspaceTab(tab);
+      }
+
+      return {
+        changed,
+        label: readWorkspaceToolLabel(name, input),
+        ok: true,
+        output: result.kind === 'query' ? result.data : result.snapshot,
+        tab,
+      };
+    }
+
+    const view = (
+      label: string,
+      output: unknown,
+      tab: WorkspaceTabKey | null = null,
+    ): WorkspaceToolOutcome => ({
+      changed: false,
+      label,
+      ok: true,
+      output,
+      tab,
+    });
+
+    switch (name) {
+      case 'get_screen_context':
+        return view('讀取目前畫面', readAssistantScreenContext());
+      case 'list_issues':
+        return view('讀取待修正問題', workspaceIssues);
+      case 'get_change_summary':
+        return view('讀取這次變更', changeSummary);
+      case 'switch_tab': {
+        if (!isWorkspaceTabKey(args.tab)) {
+          return { error: `沒有這個分頁：${String(args.tab)}`, ok: false };
+        }
+
+        changeWorkspaceTab(args.tab);
+
+        return view(`切到「${readWorkspaceTabLabel(args.tab)}」`, { ok: true });
+      }
+      case 'select_node': {
+        const node = controller
+          .getState()
+          .definition.nodes.find((candidate) => candidate.id === args.nodeId);
+
+        if (!node) {
+          return { error: `找不到節點：${String(args.nodeId)}`, ok: false };
+        }
+
+        changeWorkspaceTab('flow');
+        setSelectedEdgeIds([]);
+        setSelectedNodeId(node.id);
+
+        return view(`選取「${node.data.label || node.id}」`, { ok: true });
+      }
+      case 'focus_issue': {
+        const issue = workspaceIssues.find(
+          (candidate) => candidate.id === args.issueId,
+        );
+
+        if (!issue) {
+          return { error: `找不到問題：${String(args.issueId)}`, ok: false };
+        }
+
+        goToWorkspaceIssue(issue);
+
+        return view(`帶到「${readWorkspaceTabLabel(issue.tab)}」`, issue);
+      }
+      case 'prepare_publish':
+        changeWorkspaceTab('publish');
+
+        return view('切到「檢查與發布」', {
+          issues: workspaceIssues,
+          note: '發布由使用者自己按。',
+        });
+      case 'set_template_info': {
+        if (record === null) {
+          return { error: '模板還沒載入。', ok: false };
+        }
+
+        const name =
+          typeof args.name === 'string' && args.name.trim()
+            ? args.name.trim()
+            : record.template.name;
+        const description =
+          typeof args.description === 'string'
+            ? args.description.trim() || null
+            : record.template.description;
+
+        try {
+          const template = await updateApprovalTemplate({
+            categoryId: record.template.categoryId,
+            description,
+            id: record.template.id,
+            name,
+          });
+
+          setRecord((current) =>
+            current === null ? current : { ...current, template },
+          );
+
+          return {
+            changed: false,
+            label: '修改模板資訊（已儲存）',
+            ok: true,
+            output: { description: template.description, name: template.name },
+            tab: 'basics',
+          };
+        } catch (requestError: unknown) {
+          return {
+            error: readTemplateErrorMessage(requestError, language),
+            ok: false,
+          };
+        }
+      }
+      default:
+        return { error: `未知的工具：${name}`, ok: false };
+    }
+  }
+
+  /** What the assistant sees of the screen (sent with every message). */
+  function readAssistantScreenContext(): unknown {
+    const state = controller.getState();
+    const form = appliedFormDraftRef.current ?? formDraftRef.current;
+    const node = state.definition.nodes.find(
+      (candidate) => candidate.id === state.selectedNodeId,
+    );
+
+    return {
+      flow: {
+        edgeCount: state.definition.edges.length,
+        nodes: state.definition.nodes.map((candidate) => ({
+          id: candidate.id,
+          label: candidate.data.label,
+          type: candidate.type,
+        })),
+      },
+      form: {
+        fields:
+          (form?.schema ?? webhookFormSchema)?.fields.map((field) => ({
+            key: field.fieldKey,
+            label: field.label,
+            required: field.required ?? false,
+            type: field.type,
+          })) ?? [],
+      },
+      issues: workspaceIssues.map((issue) => ({
+        id: issue.id,
+        message: issue.message,
+        tab: issue.tab,
+      })),
+      lastDryRun:
+        dryRunResult === null
+          ? null
+          : { errors: dryRunResult.errors, valid: dryRunResult.valid },
+      selection:
+        workspaceTab === 'flow' && node
+          ? { id: node.id, kind: 'node', label: node.data.label }
+          : null,
+      tab: workspaceTab,
+      template: {
+        hasUnsavedChanges: hasUnsavedChanges || formDraftDirty,
+        name: record?.template.name ?? null,
+        publishedVersion: publishedVersion?.version ?? null,
+        status: draft ? 'DRAFT' : 'PUBLISHED',
+      },
+    };
+  }
+
+  function readAssistantContextLabel(): string {
+    const tabLabel = readWorkspaceTabLabel(workspaceTab);
+
+    return workspaceTab === 'flow' && selectedNode
+      ? `${tabLabel} · ${selectedNode.data.label || selectedNode.id}`
+      : tabLabel;
+  }
+
+  function readAssistantPlaceholder(): string {
+    switch (workspaceTab) {
+      case 'basics':
+        return '例如：只讓財務部可以發起';
+      case 'form':
+        return '例如：加一個金額欄位，超過 10 萬要填說明';
+      case 'access':
+        return '例如：主管只能看、不能改金額';
+      case 'publish':
+        return '例如：還有什麼要處理才能發布？';
+      default:
+        return '例如：金額超過 10 萬再加一關財務長';
+    }
+  }
+
+  /** Rule-based suggestions, shown at once when the panel opens. */
+  function readAssistantQuickOptions(): readonly AssistantQuickOption[] {
+    const [firstIssue] = workspaceIssues;
+    const fieldCount = webhookFormSchema?.fields.length ?? 0;
+    const hasApproval = workflowDefinition.nodes.some(
+      (node) => node.type === 'userTask',
+    );
+
+    return [
+      ...(fieldCount === 0
+        ? [
+            {
+              basis: '申請表單還沒有欄位',
+              consequence: 'draft' as const,
+              id: 'form-empty',
+              prompt: `依「${record?.template.name ?? '這個模板'}」建立常用的申請表單欄位`,
+            },
+          ]
+        : []),
+      ...(!hasApproval
+        ? [
+            {
+              basis: '簽核流程還沒有簽核關卡',
+              consequence: 'draft' as const,
+              id: 'flow-empty',
+              prompt: '畫一個常見的簽核流程：直屬主管核准後完成',
+            },
+          ]
+        : []),
+      ...(firstIssue
+        ? [
+            {
+              basis: `檢查結果有 ${workspaceIssues.length} 項待處理`,
+              consequence: 'draft' as const,
+              id: 'fix-issue',
+              prompt: `幫我修正：${firstIssue.message}`,
+            },
+          ]
+        : []),
+      {
+        basis: '發布前看一遍',
+        consequence: 'view' as const,
+        id: 'review',
+        prompt: '幫我檢查還有什麼要處理才能發布',
+      },
+    ].slice(0, 3);
   }
 
   function changeWorkspaceTab(next: WorkspaceTabKey): void {
@@ -2885,9 +3300,18 @@ export function TemplateDesignerView({
             <Button
               disabled={!aiAssistantAvailable}
               onClick={(): void => setChatOpen((current) => !current)}
+              title={
+                aiAssistantAvailable
+                  ? 'AI 助理（⌘J）'
+                  : '尚未設定 AI 模型，請洽系統管理員'
+              }
               variant={chatOpen ? 'base-primary' : 'base-secondary'}
             >
-              {aiAssistantAvailable ? 'AI 助理' : 'AI 助理（未設定）'}
+              {!aiAssistantAvailable
+                ? 'AI 助理（未設定）'
+                : assistantRunning && !chatOpen
+                  ? 'AI 助理 · 執行中'
+                  : 'AI 助理'}
             </Button>
           ) : null}
           <Button
@@ -2942,7 +3366,12 @@ export function TemplateDesignerView({
     const issueCounts = countWorkspaceIssuesByTab(workspaceIssues);
 
     return (
-      <div style={WORKSPACE_PAGE_STYLE}>
+      <div
+        style={{
+          ...WORKSPACE_PAGE_STYLE,
+          paddingInlineEnd: assistantPinnedWidth || undefined,
+        }}
+      >
         <style>{SIDE_PANEL_GLOBAL_STYLE}</style>
         {renderPageHeader()}
         <Tab
@@ -2964,6 +3393,18 @@ export function TemplateDesignerView({
           ))}
         </Tab>
         <div style={WORKSPACE_BODY_STYLE}>
+          {assistantRunning ? (
+            <div style={ASSISTANT_BANNER_STYLE}>
+              <InlineMessage content="AI 正在編輯…" severity="info" />
+              <Button
+                onClick={(): void => assistantStopRef.current?.()}
+                size="sub"
+                variant="base-secondary"
+              >
+                停止
+              </Button>
+            </div>
+          ) : null}
           {renderWorkspaceMessages()}
           {workspaceTab === 'basics' ? renderBasicsTab() : null}
           {workspaceTab === 'form' ? renderFormTab() : null}
@@ -3002,11 +3443,29 @@ export function TemplateDesignerView({
           onClose={(): void => setFieldAccessMatrixOpen(false)}
           open={fieldAccessMatrixOpen}
         />
-        {showAiAssistant && aiAssistantAvailable ? (
-          <WorkflowChatDrawer
-            controller={controller}
+        {showAiAssistant && aiAssistantAvailable && templateId ? (
+          <WorkspaceAssistantPanel<AssistantCheckpoint>
+            confirmFormDeletion={(fieldKey): Promise<WorkspaceToolOutcome> =>
+              runAssistantFormTool(
+                'delete_form_field',
+                { fieldKey },
+                new Set([fieldKey]),
+              )
+            }
+            contextLabel={readAssistantContextLabel()}
+            createCheckpoint={createAssistantCheckpoint}
+            execute={executeWorkspaceTool}
+            getScreenContext={readAssistantScreenContext}
             onClose={(): void => setChatOpen(false)}
+            onLayoutChange={setAssistantPinnedWidth}
+            onRunningChange={setAssistantRunning}
+            onShowTab={changeWorkspaceTab}
             open={chatOpen}
+            placeholder={readAssistantPlaceholder()}
+            quickOptions={readAssistantQuickOptions()}
+            restoreCheckpoint={restoreAssistantCheckpoint}
+            stopRef={assistantStopRef}
+            templateId={templateId}
           />
         ) : null}
         <TemplateVersionsDrawer

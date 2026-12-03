@@ -9,8 +9,17 @@ import {
   type UIMessage,
 } from 'ai';
 import { openai } from '@ai-sdk/openai';
-import { WORKFLOW_TOOLSET } from '@rytass/bpm-core-shared';
+import {
+  FORM_TOOLSET,
+  WORKFLOW_TOOLSET,
+  type WorkflowTool,
+} from '@rytass/bpm-core-shared';
 import { WORKFLOW_CHAT_SYSTEM_PROMPT } from '../views/templates/designer/workflow-chat-prompt';
+import {
+  WORKSPACE_CHAT_SYSTEM_PROMPT,
+  WORKSPACE_UI_TOOLSET,
+  formatScreenContextForModel,
+} from '../views/templates/designer/workspace/workspace-ai-toolset';
 
 /**
  * Next.js route handler for the workflow designer LLM assistant.
@@ -52,11 +61,20 @@ function resolveModel(setting: string): LanguageModel {
  * client-supplied messages (the route drops every `system` message a client
  * sends). Shared with the offline Chrome model through `workflow-chat-prompt`.
  */
-export { WORKFLOW_CHAT_SYSTEM_PROMPT };
+export { WORKFLOW_CHAT_SYSTEM_PROMPT, WORKSPACE_CHAT_SYSTEM_PROMPT };
 
-/** Build AI SDK tools from WORKFLOW_TOOLSET — no `execute`, so the browser runs them. */
-export function buildWorkflowAiSdkTools(): ToolSet {
-  const entries: readonly (readonly [string, Tool])[] = WORKFLOW_TOOLSET.map(
+/**
+ * Build AI SDK tools — no `execute`, so the browser runs them. By default the
+ * whole template workspace: the workflow, the form and the workspace tools.
+ */
+export function buildWorkflowAiSdkTools(
+  toolset: readonly WorkflowTool[] = [
+    ...WORKFLOW_TOOLSET,
+    ...FORM_TOOLSET,
+    ...WORKSPACE_UI_TOOLSET,
+  ],
+): ToolSet {
+  const entries: readonly (readonly [string, Tool])[] = toolset.map(
     (workflowTool) =>
       [
         workflowTool.name,
@@ -143,7 +161,12 @@ function isUIMessage(value: unknown): value is UIMessage {
 }
 
 type ReadMessagesResult =
-  | { readonly messages: readonly UIMessage[]; readonly ok: true }
+  | {
+      readonly messages: readonly UIMessage[];
+      readonly ok: true;
+      /** What the workspace showed when the message was sent, if sent. */
+      readonly screenContext?: unknown;
+    }
   | { readonly ok: false; readonly response: Response };
 
 /**
@@ -247,6 +270,7 @@ export async function readWorkflowChatMessages(
   return {
     messages: messages.filter((message) => message.role !== 'system'),
     ok: true,
+    screenContext: (body as { readonly screenContext?: unknown }).screenContext,
   };
 }
 
@@ -414,7 +438,14 @@ export function createWorkflowChatPOST(
       model: resolveModel(
         options.model ?? process.env.BPM_LLM_MODEL ?? DEFAULT_MODEL,
       ),
-      system: options.system ?? WORKFLOW_CHAT_SYSTEM_PROMPT,
+      // The screen context comes from the client, so it is appended as data
+      // after the route's own prompt and can never replace it.
+      system: [
+        options.system ?? WORKSPACE_CHAT_SYSTEM_PROMPT,
+        formatScreenContextForModel(read.screenContext),
+      ]
+        .filter((part): part is string => part !== null)
+        .join('\n\n'),
       tools,
     });
 
