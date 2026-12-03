@@ -10,6 +10,19 @@ import {
 } from './WorkspaceAssistantPanel';
 
 describe('readReplyOptions', (): void => {
+  it('drops markdown emphasis from an option line', (): void => {
+    expect(
+      readReplyOptions('a. **採購請款**——常見的付款流程\nb. `請購`'),
+    ).toEqual(['a. 採購請款——常見的付款流程', 'b. 請購']);
+  });
+
+  it('splits an option at an em dash pair', (): void => {
+    expect(splitReplyOption('a. 採購請款——常見的付款流程')).toEqual({
+      supportingText: '常見的付款流程',
+      text: 'a. 採購請款',
+    });
+  });
+
   it('offers each a. / b. line once, even when the model repeats its reply', (): void => {
     const reply = [
       '這個需求有兩種做法：',
