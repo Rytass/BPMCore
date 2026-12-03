@@ -22,9 +22,7 @@ import {
   type WorkflowDirectory,
 } from '@rytass/bpm-core-shared';
 import {
-  DECISION_POLICY_OPTIONS,
   readDecisionPolicyHint,
-  readDecisionPolicyOption,
 } from './decision-policy-options';
 import {
   buildDraftLaunchModeInput,
@@ -37,13 +35,47 @@ import { useWorkflowDesignerController } from './use-workflow-designer-controlle
 import { WorkflowChatDrawer } from './workflow-chat-drawer';
 import { FieldAccessMatrixDrawer } from './field-access-matrix/FieldAccessMatrixDrawer';
 import { FieldAccessNodeSection } from './field-access-matrix/FieldAccessNodeSection';
-import { readFieldAccessNodeTag } from './field-access-matrix/field-access-copy';
+import {
+  WORKFLOW_INPUT_HANDLE_ID,
+  WORKFLOW_OUTPUT_HANDLE_ID,
+  WorkflowNodeCard,
+  readFlowNodeDimensions,
+  type FlowNode,
+} from './flow/FlowNodeCard';
+import {
+  FlowEdgeInsertProvider,
+  WorkflowEdgeLine,
+  type FlowInsertNodeType,
+} from './flow/InsertOnEdge';
+import {
+  readFlowNodeKindLabel,
+  readFlowNodeSentence,
+  readSlaChipLabel,
+} from './flow/flow-node-model';
+import {
+  ApproverSourcePicker,
+  CapabilityCheckbox,
+  DecisionPolicyRadios,
+  EntryConditionEditor,
+  ExceptionSummaryList,
+  GatewayRouteList,
+  InspectorDetailCard,
+  InspectorSectionTitle,
+  NodeInspectorHeader,
+  type ExceptionRow,
+  type GatewayRoute,
+} from './flow/NodeInspectorParts';
+import {
+  readFieldAccessNodeCounts,
+  readFieldAccessNodeTag,
+} from './field-access-matrix/field-access-copy';
 import { FormBuilderView } from '../../forms/builder/FormBuilderView';
 import {
   DEFAULT_WORKSPACE_TAB,
   WORKSPACE_TAB_QUERY_PARAM,
   WORKSPACE_TABS,
   countWorkspaceErrorsByTab,
+  countWorkspaceIssuesByNode,
   countWorkspaceIssuesByTab,
   isWorkspaceTabKey,
   readWorkspaceTabLabel,
@@ -83,10 +115,8 @@ import {
   ControlButton,
   Controls,
   Edge,
-  Handle,
+  EdgeTypes,
   MiniMap,
-  Node,
-  NodeProps,
   NodeTypes,
   Panel,
   Position,
@@ -103,9 +133,11 @@ import {
 import '@xyflow/react/dist/style.css';
 import * as dagre from 'dagre';
 import {
+  Accordion,
   AutoComplete,
   Badge,
   Button,
+  Dropdown,
   Icon,
   InlineMessage,
   Input,
@@ -116,7 +148,6 @@ import {
   Select,
   Tab,
   TabItem,
-  Tag,
   Textarea,
   Toggle,
   Typography,
@@ -129,6 +160,7 @@ import {
   EyeIcon,
   FilterIcon,
   MailIcon,
+  PlusIcon,
   SaveIcon,
   TrashIcon,
   UserIcon,
@@ -181,6 +213,7 @@ import {
   readDesignTimeApproverCount,
   readNotifyWebhookTargets,
   readSlaDurationParts,
+  readApproverResolverIssue,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import {
   previewResolveFormFieldOptions,
@@ -254,7 +287,6 @@ import {
   NotifyWebhookTargetsEditor,
 } from './NotifyWebhookTargetsEditor';
 import {
-  APPROVER_RESOLVER_MODE_OPTIONS,
   MANAGER_LEVEL_OPTIONS,
   MemberSelectOption,
   NodeNameRecord,
@@ -356,19 +388,6 @@ import {
   type PublishDefaultValueNotice,
 } from './publish-default-value-check';
 
-type FlowNodeData = Readonly<{
-  /** Changed by the assistant's latest turn: outlined, with an AI tag. */
-  aiChanged: boolean;
-  approverLines: readonly string[] | null;
-  approverSummary: string | null;
-  fieldAccessTag: string | null;
-  hasInput: boolean;
-  hasOutput: boolean;
-  initiatorPolicySummary: string | null;
-  label: string;
-  nodeKind: WorkflowNode['type'];
-}>;
-type FlowNode = Node<FlowNodeData, WorkflowNode['type']>;
 type FlowNodeHandle = Omit<FlowHandle, 'nodeId'>;
 type FlowEdgeData = Readonly<WorkflowEdgeData>;
 type FlowEdge = Edge<FlowEdgeData>;
@@ -468,7 +487,7 @@ const TWO_COLUMN_STYLE: CSSProperties = {
   alignItems: 'start',
   display: 'grid',
   gap: 16,
-  gridTemplateColumns: 'minmax(0, 1fr) 420px',
+  gridTemplateColumns: 'minmax(0, 1fr) 400px',
 };
 
 const FLOW_CANVAS_STYLE: CSSProperties = {
@@ -570,6 +589,23 @@ const PANEL_STYLE: CSSProperties = {
   minWidth: 0,
 };
 
+const INSPECTOR_PANEL_STYLE: CSSProperties = {
+  ...PANEL_STYLE,
+  alignContent: 'start',
+  border: '1px solid var(--mzn-color-border-neutral)',
+  borderRadius: 6,
+  boxSizing: 'border-box',
+  height: 620,
+  overflowY: 'auto',
+  padding: 'var(--mzn-spacing-padding-vertical-comfort) var(--mzn-spacing-padding-horizontal-comfort)',
+};
+
+const FLOW_ADD_NODE_OPTIONS: readonly { readonly icon: IconDefinition; readonly id: string; readonly name: string }[] = [
+  { icon: UserIcon, id: 'userTask', name: '簽核關卡' },
+  { icon: MailIcon, id: 'serviceTask', name: '知會' },
+  { icon: FilterIcon, id: 'exclusiveGateway', name: '條件分流' },
+];
+
 const FORM_STACK_STYLE: CSSProperties = {
   display: 'grid',
   gap: 12,
@@ -617,91 +653,8 @@ const FORM_BIND_BUTTON_STYLE: CSSProperties = {
   flex: '0 0 auto',
 };
 
-const TOOL_GROUP_STYLE: CSSProperties = {
-  display: 'grid',
-  gap: 8,
-};
-
-const NODE_STYLE: CSSProperties = {
-  alignContent: 'center',
-  background: 'var(--mzn-color-bg-surface)',
-  border: '1px solid var(--mzn-color-border-neutral)',
-  borderRadius: 6,
-  boxShadow: '0 8px 20px rgba(15, 23, 42, 0.08)',
-  boxSizing: 'border-box',
-  display: 'grid',
-  gap: 4,
-  height: '100%',
-  minWidth: 132,
-  overflow: 'visible',
-  padding: '10px 12px',
-  textAlign: 'center',
-  width: '100%',
-};
-const SELECTED_NODE_BOX_SHADOW =
-  '0 8px 20px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--mzn-color-primary, #0057ff), 0 0 10px rgba(0, 87, 255, 0.3)';
-const FLOW_NODE_INITIAL_HEIGHT = 64;
-const FLOW_NODE_INITIAL_WIDTH = 160;
-const FLOW_NODE_ADDITIONAL_LINE_HEIGHT = 20;
-// The 補填 / 隱藏 tag under a user task's labels.
-const FLOW_NODE_FIELD_ACCESS_TAG_HEIGHT = 24;
-
 const FIELD_ACCESS_NO_FORM_REASON =
   '先綁定表單版本，才能設定欄位在各關的顯示與補填。';
-const GATEWAY_NODE_INITIAL_HEIGHT = 64;
-const GATEWAY_NODE_INITIAL_WIDTH = 180;
-
-const GATEWAY_NODE_STYLE: CSSProperties = {
-  ...NODE_STYLE,
-  display: 'grid',
-  gap: 8,
-  padding: '10px 12px',
-};
-
-const EXCLUSIVE_GATEWAY_NODE_STYLE: CSSProperties = {
-  ...GATEWAY_NODE_STYLE,
-  background: '#eff6ff',
-  border: '1px solid #2563eb',
-};
-
-const PARALLEL_GATEWAY_NODE_STYLE: CSSProperties = {
-  ...GATEWAY_NODE_STYLE,
-  background: '#f0fdfa',
-  border: '1px solid #0f766e',
-};
-
-const USER_TASK_NODE_STYLE: CSSProperties = {
-  ...NODE_STYLE,
-  background: '#ffffff',
-};
-
-const START_NODE_STYLE: CSSProperties = {
-  ...NODE_STYLE,
-  background: '#ecfdf3',
-  border: '1px solid #2f855a',
-};
-
-const END_NODE_STYLE: CSSProperties = {
-  ...NODE_STYLE,
-  background: '#fff4ed',
-  border: '1px solid #c2410c',
-};
-
-const NODE_TEXT_STYLE: CSSProperties = {
-  display: 'block',
-  maxWidth: '100%',
-  minWidth: 0,
-};
-
-const NODE_PRIMARY_LABELS_STYLE: CSSProperties = {
-  display: 'grid',
-  gap: 2,
-  minWidth: 0,
-};
-
-const WORKFLOW_INPUT_HANDLE_ID = 'input';
-const WORKFLOW_OUTPUT_HANDLE_ID = 'output';
-
 const NODE_TYPE_LABELS: Readonly<Record<WorkflowNode['type'], string>> = {
   endEvent: '結束',
   exclusiveGateway: '條件分流',
@@ -711,25 +664,12 @@ const NODE_TYPE_LABELS: Readonly<Record<WorkflowNode['type'], string>> = {
   userTask: '簽核',
 };
 
-const ACTION_NODE_PALETTE: readonly {
-  readonly icon: IconDefinition;
-  readonly label: string;
-  readonly type: Extract<NodePaletteType, 'serviceTask' | 'userTask'>;
-}[] = [
-  { icon: UserIcon, label: '簽核節點', type: 'userTask' },
-  { icon: MailIcon, label: '知會節點', type: 'serviceTask' },
-];
-const FLOW_CONTROL_PALETTE: readonly {
-  readonly icon: IconDefinition;
-  readonly label: string;
-  readonly type: Extract<NodePaletteType, 'exclusiveGateway'>;
-}[] = [{ icon: FilterIcon, label: '條件分流', type: 'exclusiveGateway' }];
 const NODE_TRIGGER_MODE_OPTIONS: readonly {
   readonly id: WorkflowNodeTriggerMode;
   readonly name: string;
 }[] = [
-  { id: 'AND', name: '全部前置完成' },
-  { id: 'OR', name: '任一前置完成' },
+  { id: 'AND', name: '全部前面關卡完成才進入' },
+  { id: 'OR', name: '任一前面關卡完成就進入' },
 ];
 const RETURN_ALLOWED_TARGETS_OPTIONS: readonly ReturnAllowedTargetsOption[] = [
   { id: 'INITIATOR', name: '退回申請人' },
@@ -853,6 +793,22 @@ type FormDraft = Readonly<{
   schema: FormDefinitionSchema;
   uiSchema: FormUiSchema;
 }>;
+
+type InspectorTabKey = 'adv' | 'pass' | 'ret' | 'sla' | 'who';
+
+const INSPECTOR_TABS: readonly { readonly key: InspectorTabKey; readonly label: string }[] = [
+  { key: 'who', label: '簽核人' },
+  { key: 'pass', label: '通過方式' },
+  { key: 'ret', label: '退回與權限' },
+  { key: 'sla', label: '時效' },
+  { key: 'adv', label: '進階' },
+];
+
+function readInspectorTab(key: unknown): InspectorTabKey {
+  return INSPECTOR_TABS.find((tab) => tab.key === key)?.key ?? 'who';
+}
+
+const edgeTypes: EdgeTypes = { workflow: WorkflowEdgeLine };
 
 const nodeTypes: NodeTypes = {
   endEvent: WorkflowNodeCard,
@@ -985,6 +941,10 @@ export function TemplateDesignerView({
     useState(false);
   // The edge switched to a hand-written condition before any text was typed.
   const [expressionEdgeId, setExpressionEdgeId] = useState<string | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTabKey>('who');
+  const [exceptionModal, setExceptionModal] = useState<
+    'actors' | 'fallback' | 'initiator' | null
+  >(null);
   const flowCanvasRef = useRef<HTMLDivElement | null>(null);
   const [flowViewport, setFlowViewport] = useState<Viewport | undefined>(
     undefined,
@@ -1605,6 +1565,7 @@ export function TemplateDesignerView({
         webhookFormSchema,
         nodeNames,
         assistantChangedNodeIds.has(node.id),
+        0,
       ),
     );
   }, [
@@ -1677,6 +1638,17 @@ export function TemplateDesignerView({
       workflowIssue,
     ],
   );
+  // The canvas cards, each told how many open issues name it.
+  const displayedFlowNodes = useMemo((): FlowNode[] => {
+    const issueCounts = countWorkspaceIssuesByNode(workspaceIssues);
+
+    return flowNodes.map(
+      (node): FlowNode => ({
+        ...node,
+        data: { ...node.data, issueCount: issueCounts.get(node.id) ?? 0 },
+      }),
+    );
+  }, [flowNodes, workspaceIssues]);
   // Publish needs a form with a field and a flow with an approval step,
   // besides every rule the publish lint runs.
   const workspacePublishGateIssue = embedded
@@ -2890,6 +2862,18 @@ export function TemplateDesignerView({
     });
   }
 
+  function updateUserTaskAllowReturn(allowReturn: boolean): void {
+    if (!selectedNode || selectedNode.type !== 'userTask') {
+      return;
+    }
+
+    controller.dispatch({
+      allowReturn,
+      nodeId: selectedNode.id,
+      type: 'setUserTaskAllowReturn',
+    });
+  }
+
   function updateUserTaskReturnAllowedTargets(
     allowedTargets: ReturnBehavior['allowedTargets'],
   ): void {
@@ -3823,131 +3807,110 @@ export function TemplateDesignerView({
     return (
       <div style={TWO_COLUMN_STYLE}>
         <div ref={flowCanvasRef} style={FLOW_CANVAS_STYLE}>
-          <ReactFlow
-            connectionMode={ConnectionMode.Strict}
-            edges={flowEdges}
-            fitView
-            isValidConnection={(connection): boolean =>
-              isWorkflowConnectionValid(connection, workflowDefinition.nodes)
-            }
-            nodeTypes={nodeTypes}
-            nodes={flowNodes}
-            deleteKeyCode={null}
-            multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
-            onConnect={handleConnect}
-            onEdgeClick={handleEdgeClick}
-            onNodeClick={(_, node): void => {
-              setSelectedNodeId(node.id);
-              setSelectedEdgeIds([]);
-            }}
-            onNodesChange={handleNodeChanges}
-            onPaneClick={(): void => {
-              setSelectedNodeId(null);
-              setSelectedEdgeIds([]);
-            }}
-            onViewportChange={setFlowViewport}
-            viewport={flowViewport}
-          >
-            <Background />
-            <style>{FLOW_CANVAS_GLOBAL_STYLE}</style>
-            <Controls>
-              {hasDeletableSelection ? (
-                <ControlButton
-                  aria-label="刪除選取項目"
-                  className="workflow-selection-delete-control"
-                  onClick={removeSelectedWorkflowElements}
-                  style={SELECTION_DELETE_CONTROL_BUTTON_STYLE}
-                  title="刪除選取項目"
-                >
-                  <span style={SELECTION_DELETE_CONTROL_ICON_STYLE}>
-                    <Icon color="error" icon={TrashIcon} size={16} />
-                  </span>
-                </ControlButton>
-              ) : null}
-            </Controls>
-            <AutoLayoutPanel onApplyAutoLayout={applyAutoLayout} />
-            <MiniMap />
-          </ReactFlow>
+          <FlowEdgeInsertProvider value={insertNodeOnEdge}>
+            <ReactFlow
+              connectionMode={ConnectionMode.Strict}
+              edges={flowEdges}
+              edgeTypes={edgeTypes}
+              fitView
+              isValidConnection={(connection): boolean =>
+                isWorkflowConnectionValid(connection, workflowDefinition.nodes)
+              }
+              nodeTypes={nodeTypes}
+              nodes={displayedFlowNodes}
+              deleteKeyCode={null}
+              multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
+              onConnect={handleConnect}
+              onEdgeClick={handleEdgeClick}
+              onNodeClick={(_, node): void => {
+                setSelectedNodeId(node.id);
+                setSelectedEdgeIds([]);
+              }}
+              onNodesChange={handleNodeChanges}
+              onPaneClick={(): void => {
+                setSelectedNodeId(null);
+                setSelectedEdgeIds([]);
+              }}
+              onViewportChange={setFlowViewport}
+              viewport={flowViewport}
+            >
+              <Background />
+              <style>{FLOW_CANVAS_GLOBAL_STYLE}</style>
+              <Controls>
+                {hasDeletableSelection ? (
+                  <ControlButton
+                    aria-label="刪除選取項目"
+                    className="workflow-selection-delete-control"
+                    onClick={removeSelectedWorkflowElements}
+                    style={SELECTION_DELETE_CONTROL_BUTTON_STYLE}
+                    title="刪除選取項目"
+                  >
+                    <span style={SELECTION_DELETE_CONTROL_ICON_STYLE}>
+                      <Icon color="error" icon={TrashIcon} size={16} />
+                    </span>
+                  </ControlButton>
+                ) : null}
+              </Controls>
+              <Panel position="top-left">
+                <div style={BUTTON_ROW_STYLE}>
+                  <Dropdown
+                    onSelect={(option): void =>
+                      addWorkflowNode(option.id as NodePaletteType)
+                    }
+                    options={FLOW_ADD_NODE_OPTIONS.map((option) => ({
+                      ...option,
+                    }))}
+                    placement="bottom-start"
+                  >
+                    <Button
+                      icon={PlusIcon}
+                      iconType="leading"
+                      size="sub"
+                      variant="base-secondary"
+                    >
+                      新增關卡
+                    </Button>
+                  </Dropdown>
+                  <Button
+                    icon={DotGridIcon}
+                    iconType="leading"
+                    onClick={applyAutoLayout}
+                    size="sub"
+                    variant="base-secondary"
+                  >
+                    自動排版
+                  </Button>
+                  {embedded && showAiAssistant ? (
+                    <Button
+                      disabled={!aiAssistantAvailable}
+                      onClick={(): void => setChatOpen((current) => !current)}
+                      size="sub"
+                      variant={chatOpen ? 'base-primary' : 'base-secondary'}
+                    >
+                      {aiAssistantAvailable ? 'AI 助理' : 'AI 助理（未設定）'}
+                    </Button>
+                  ) : null}
+                </div>
+              </Panel>
+              <Panel position="top-right">
+                <div style={BUTTON_ROW_STYLE}>
+                  <Button
+                    onClick={(): void => changeWorkspaceTab('publish')}
+                    size="sub"
+                    variant="base-secondary"
+                  >
+                    待處理問題
+                  </Button>
+                  {workspaceIssues.length > 0 ? (
+                    <Badge count={workspaceIssues.length} variant="count-alert" />
+                  ) : null}
+                </div>
+              </Panel>
+              <MiniMap />
+            </ReactFlow>
+          </FlowEdgeInsertProvider>
         </div>
-        <div className={SIDE_PANEL_CLASS_NAME} style={PANEL_STYLE}>
-          <Typography component="h2" variant="h3">
-            流程工具
-          </Typography>
-          {embedded && showAiAssistant ? (
-            <div style={TOOL_GROUP_STYLE}>
-              <Typography color="text-neutral" variant="caption">
-                AI 協助
-              </Typography>
-              <div style={BUTTON_ROW_STYLE}>
-                <Button
-                  disabled={!aiAssistantAvailable}
-                  onClick={(): void => setChatOpen((current) => !current)}
-                  size="sub"
-                  variant={chatOpen ? 'base-primary' : 'base-secondary'}
-                >
-                  {aiAssistantAvailable ? 'AI 助理' : 'AI 助理（未設定）'}
-                </Button>
-              </div>
-            </div>
-          ) : null}
-          <div style={TOOL_GROUP_STYLE}>
-            <Typography color="text-neutral" variant="caption">
-              動作節點
-            </Typography>
-            <div style={BUTTON_ROW_STYLE}>
-              {ACTION_NODE_PALETTE.map((item) => (
-                <Button
-                  icon={item.icon}
-                  iconType="leading"
-                  key={item.type}
-                  onClick={(): void => addWorkflowNode(item.type)}
-                  size="sub"
-                  variant="base-secondary"
-                >
-                  {item.label}
-                </Button>
-              ))}
-            </div>
-          </div>
-          <div style={TOOL_GROUP_STYLE}>
-            <Typography color="text-neutral" variant="caption">
-              流程控制
-            </Typography>
-            <div style={BUTTON_ROW_STYLE}>
-              {FLOW_CONTROL_PALETTE.map((item) => (
-                <Button
-                  icon={item.icon}
-                  iconType="leading"
-                  key={item.type}
-                  onClick={(): void => addWorkflowNode(item.type)}
-                  size="sub"
-                  variant="base-secondary"
-                >
-                  {item.label}
-                </Button>
-              ))}
-            </div>
-          </div>
-          <div style={TOOL_GROUP_STYLE}>
-            <Typography color="text-neutral" variant="caption">
-              表單欄位
-            </Typography>
-            <div style={BUTTON_ROW_STYLE}>
-              <Button
-                disabled={webhookFormSchema === null}
-                onClick={(): void => setFieldAccessMatrixOpen(true)}
-                size="sub"
-                title={
-                  webhookFormSchema === null
-                    ? FIELD_ACCESS_NO_FORM_REASON
-                    : undefined
-                }
-                variant="base-secondary"
-              >
-                欄位總覽
-              </Button>
-            </div>
-          </div>
+        <div className={SIDE_PANEL_CLASS_NAME} style={INSPECTOR_PANEL_STYLE}>
           {selectedEdges.length > 1
             ? renderSelectedEdgesPanel(selectedEdges)
             : null}
@@ -3957,6 +3920,11 @@ export function TemplateDesignerView({
           {selectedEdges.length === 0 && selectedNode
             ? renderNodePanel(selectedNode)
             : null}
+          {selectedEdges.length === 0 && !selectedNode ? (
+            <Typography color="text-neutral" variant="body">
+              點選畫布上的關卡或連線，在這裡編輯屬性；連線中間的「＋」可以插入關卡。
+            </Typography>
+          ) : null}
         </div>
       </div>
     );
@@ -4082,46 +4050,232 @@ export function TemplateDesignerView({
   }
 
   function renderNodePanel(node: WorkflowNode): ReactElement {
+    const nodeNames = workflowDefinition.nodes.map((candidate) => ({
+      id: candidate.id,
+      name: candidate.data.label || candidate.id,
+    }));
+    const approverSummary =
+      node.type === 'serviceTask'
+        ? (readNodeApproverLines(
+            node,
+            memberOptions,
+            orgUnits,
+            positions,
+            webhookFormSchema,
+            nodeNames,
+          )?.join('、') ?? null)
+        : readNodeApproverSummary(
+            node,
+            memberOptions,
+            orgUnits,
+            positions,
+            webhookFormSchema,
+            nodeNames,
+          );
+    const summary =
+      node.type === 'startEvent'
+        ? `${readInitiatorPolicySummary(
+            initiatorPolicyDraft,
+            orgUnits,
+            positions,
+          )}可以發起，${readLaunchModeOption(launchMode).name}。`
+        : readFlowNodeSentence(node, approverSummary);
+    const fieldCounts =
+      node.type === 'userTask' ? readFieldAccessNodeCounts(node) : null;
+    const duplicable =
+      node.type === 'userTask' ||
+      node.type === 'serviceTask' ||
+      node.type === 'exclusiveGateway';
+
     return (
       <div style={FORM_STACK_STYLE}>
-        <Typography component="h2" variant="h3">
-          節點屬性
-        </Typography>
-        <Typography color="text-neutral" variant="body">
-          {NODE_TYPE_LABELS[node.type]} · {node.id}
-        </Typography>
-        <BPMFormField label="顯示名稱" name="nodeLabel" required>
-          <Input
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              updateSelectedNodeLabel(event.target.value)
-            }
-            value={node.data.label}
-            variant="base"
-          />
-        </BPMFormField>
-        {node.type === 'startEvent' ? renderStartEventPanel() : null}
-        {node.type !== 'startEvent' ? renderNodeTriggerModePanel(node) : null}
-        {hasWorkflowEntryCondition(node) ? (
-          <ExpressionField
-            dialect={expressionDialect}
-            evaluable
-            formDefinitionVersionId={formDefinitionVersionId}
-            hintText="不符合時跳過這個節點；空白代表一律執行。"
-            label="進入條件"
-            name="entryCondition"
-            onChange={(condition): void =>
-              updateWorkflowDefinitionDirectly((definition) =>
-                setWorkflowNodeEntryCondition(definition, node.id, condition),
-              )
-            }
-            usagePoint="ENTRY_CONDITION"
-            value={node.data.entryCondition ?? ''}
-          />
+        <NodeInspectorHeader
+          accessLink={
+            fieldCounts
+              ? {
+                  onOpen: (): void => changeWorkspaceTab('access'),
+                  text: `欄位：補填 ${fieldCounts.fill}、隱藏 ${fieldCounts.hidden}`,
+                }
+              : undefined
+          }
+          kindLabel={readFlowNodeKindLabel(node.type)}
+          name={node.data.label}
+          onDelete={
+            isWorkflowNodeRemovable(node)
+              ? (): void =>
+                  void controller.dispatch({
+                    nodeId: node.id,
+                    type: 'deleteNode',
+                  })
+              : undefined
+          }
+          onDuplicate={
+            duplicable
+              ? (): void =>
+                  void controller.dispatch({
+                    nodeId: node.id,
+                    type: 'duplicateNode',
+                  })
+              : undefined
+          }
+          onRename={updateSelectedNodeLabel}
+          summary={summary}
+        />
+        {node.type === 'startEvent' ? (
+          <div>
+            <Button
+              onClick={(): void => changeWorkspaceTab('basics')}
+              size="sub"
+              variant="base-text-link"
+            >
+              到「基本設定」修改 →
+            </Button>
+          </div>
         ) : null}
         {node.type === 'userTask' ? renderUserTaskPanel(node) : null}
         {node.type === 'serviceTask' ? renderServiceTaskPanel(node) : null}
+        {node.type === 'exclusiveGateway' ? renderGatewayPanel(node) : null}
+        {node.type === 'serviceTask' ||
+        node.type === 'exclusiveGateway' ||
+        node.type === 'parallelGateway' ||
+        node.type === 'endEvent'
+          ? renderNodeAdvancedAccordion(node)
+          : null}
       </div>
     );
+  }
+
+  function renderNodeAdvancedAccordion(
+    node: Exclude<WorkflowNode, { type: 'startEvent' | 'userTask' }>,
+  ): ReactElement {
+    return (
+      <Accordion size="sub" title="進階">
+        <div style={FORM_STACK_STYLE}>
+          {hasWorkflowEntryCondition(node) ? (
+            <div style={FORM_STACK_STYLE}>
+              <InspectorSectionTitle>進入條件</InspectorSectionTitle>
+              <EntryConditionEditor
+                expression={node.data.entryCondition ?? ''}
+                formSchema={webhookFormSchema}
+                key={node.id}
+                onChange={(condition): void =>
+                  updateWorkflowDefinitionDirectly((definition) =>
+                    setWorkflowNodeEntryCondition(definition, node.id, condition),
+                  )
+                }
+                renderExpressionField={(): ReactElement => (
+                  <ExpressionField
+                    dialect={expressionDialect}
+                    evaluable
+                    formDefinitionVersionId={formDefinitionVersionId}
+                    hintText="不符合時略過這一關；留空代表一律執行。"
+                    label="進入條件"
+                    name="entryCondition"
+                    onChange={(condition): void =>
+                      updateWorkflowDefinitionDirectly((definition) =>
+                        setWorkflowNodeEntryCondition(
+                          definition,
+                          node.id,
+                          condition,
+                        ),
+                      )
+                    }
+                    usagePoint="ENTRY_CONDITION"
+                    value={node.data.entryCondition ?? ''}
+                  />
+                )}
+              />
+            </div>
+          ) : null}
+          {renderNodeTriggerModePanel(node)}
+        </div>
+      </Accordion>
+    );
+  }
+
+  function renderGatewayPanel(
+    node: Extract<WorkflowNode, { type: 'exclusiveGateway' }>,
+  ): ReactElement {
+    const labelOf = (nodeId: string): string =>
+      workflowDefinition.nodes.find((candidate) => candidate.id === nodeId)
+        ?.data.label ?? nodeId;
+    const outgoing = workflowDefinition.edges.filter(
+      (edge) => edge.source === node.id,
+    );
+    const routes: readonly GatewayRoute[] = outgoing.map(
+      (edge): GatewayRoute => ({
+        condition: edge.data.isDefault
+          ? '其他情況'
+          : (readEdgeCanvasLabel(edge, workflowDefinition) ?? '尚未設定條件'),
+        edgeId: edge.id,
+        isDefault: Boolean(edge.data.isDefault),
+        targetName: labelOf(edge.target),
+      }),
+    );
+    const addTargets = workflowDefinition.nodes
+      .filter(
+        (candidate) =>
+          candidate.id !== node.id &&
+          isWorkflowNodeInputConnectable(candidate) &&
+          !outgoing.some((edge) => edge.target === candidate.id),
+      )
+      .map((candidate) => ({
+        id: candidate.id,
+        name: candidate.data.label || candidate.id,
+      }));
+
+    return (
+      <GatewayRouteList
+        addTargets={addTargets}
+        onAddTarget={(targetId): void =>
+          void controller.dispatch({
+            source: node.id,
+            target: targetId,
+            type: 'connectEdge',
+          })
+        }
+        onEdit={(edgeId): void => setEditingEdgeId(edgeId)}
+        onMove={moveGatewayRoute}
+        routes={routes}
+      />
+    );
+  }
+
+  // The engine takes the first matching outgoing edge in stored order, so
+  // moving a route swaps it with its neighbour in the edge list.
+  function moveGatewayRoute(edgeId: string, direction: -1 | 1): void {
+    updateWorkflowDefinitionDirectly((definition) => {
+      const edge = definition.edges.find((candidate) => candidate.id === edgeId);
+
+      if (!edge) {
+        return definition;
+      }
+
+      const siblings = definition.edges.filter(
+        (candidate) => candidate.source === edge.source,
+      );
+      const neighbour = siblings[siblings.indexOf(edge) + direction];
+
+      return neighbour
+        ? {
+            ...definition,
+            edges: definition.edges.map((candidate) =>
+              candidate.id === edge.id
+                ? neighbour
+                : candidate.id === neighbour.id
+                  ? edge
+                  : candidate,
+            ),
+          }
+        : definition;
+    });
+  }
+
+  function insertNodeOnEdge(
+    edgeId: string,
+    nodeType: FlowInsertNodeType,
+  ): void {
+    controller.dispatch({ anchor: { edgeId }, nodeType, type: 'addNode' });
   }
 
   function renderStartEventPanel(): ReactElement {
@@ -4318,12 +4472,10 @@ export function TemplateDesignerView({
       <BPMFormField
         hintText={
           triggerModeLocked
-            ? '需要至少兩條前置連線，才可切換為任一前置完成。'
-            : incomingEdgeCount > 1
-              ? `${incomingEdgeCount} 條前置連線會依此規則觸發。`
-              : '只有一條前置連線時，兩種設定效果相同。'
+            ? '這一關只有一條路徑進入，無需設定。'
+            : `${incomingEdgeCount} 條路徑匯入這一關，會依此規則觸發。`
         }
-        label="前置條件"
+        label="多條路徑匯入時"
         name="triggerMode"
         required
       >
@@ -4556,67 +4708,112 @@ export function TemplateDesignerView({
       );
     }
 
+    const fallbackValue =
+      unsupportedFallbackType !== null
+        ? '較新版本的設定'
+        : fallback.type === 'DIRECT'
+          ? fallbackMember
+            ? `改派給 ${fallbackMember.name}`
+            : '尚未設定'
+          : fallback.type === 'POSITION'
+            ? fallbackPosition
+              ? `改派給職位 ${fallbackPosition.name}`
+              : '尚未設定'
+            : '停止流程並提示';
+    const exceptionRows: readonly ExceptionRow[] = [
+      {
+        onEdit:
+          managerRule !== null ? (): void => setExceptionModal('fallback') : null,
+        title: '找不到簽核人時',
+        value: managerRule !== null ? fallbackValue : '這個來源不適用',
+        warn: managerRule !== null && fallbackValue === '尚未設定',
+      },
+      {
+        onEdit: (): void => setExceptionModal('initiator'),
+        title: '申請人剛好是簽核人',
+        value: excludeInitiator
+          ? `不可自簽，${
+              readSelectOption(
+                EXCLUDE_INITIATOR_WHEN_EMPTY_OPTIONS,
+                excludeInitiator.whenEmpty,
+              )?.name ?? ''
+            }`
+          : '可以自簽',
+      },
+      {
+        onEdit: (): void => setExceptionModal('actors'),
+        title: '簽過前面關卡的人',
+        value: excludeNodeActors
+          ? `不可再簽（${excludeNodeActors.nodeIds.length} 個關卡）`
+          : '可以再簽',
+        warn: Boolean(
+          excludeNodeActorChoice && excludeNodeActorChoice.problems.length > 0,
+        ),
+      },
+    ];
+    const nodeIssueCount = workspaceIssues.filter(
+      (issue) => issue.nodeId === node.id,
+    ).length;
+    const inspectorTabWarnings: Readonly<Record<InspectorTabKey, boolean>> = {
+      adv: false,
+      pass: false,
+      ret: false,
+      sla: Boolean(sla && !slaDurationParts),
+      who:
+        readApproverResolverIssue(resolver) !== null ||
+        exceptionRows.some((row) => row.warn === true) ||
+        nodeIssueCount > 0,
+    };
+
     return (
       <>
-        <BPMFormField
-          hintText={sourceChoice.hint ?? undefined}
-          label="簽核來源"
-          name="approverResolverType"
-          required
+        <Tab
+          activeKey={inspectorTab}
+          onChange={(key): void => setInspectorTab(readInspectorTab(key))}
+          size="sub"
         >
-          <Select
-            clearable={false}
-            onChange={(option): void => {
-              // Re-picking the source already stored, or the read-only entry of
-              // an unsupported type, writes nothing. An EXPRESSION resolver is
-              // shown as 指定會員 but is not one, so picking 指定會員 on it still
-              // switches (and replaces the expression).
-              const next = readApproverSourcePick(
-                resolver,
-                option?.id ?? null,
-                positions,
-              );
+          {INSPECTOR_TABS.map((tab) => (
+            <TabItem key={tab.key}>
+              {tab.label}
+              {inspectorTabWarnings[tab.key] ? (
+                <Badge variant="dot-warning" />
+              ) : null}
+            </TabItem>
+          ))}
+        </Tab>
+        {inspectorTab === 'who' ? (
+          <>
+            <ApproverSourcePicker
+              onPick={(optionId): void => {
+                // Re-picking the source already stored, or the read-only entry
+                // of an unsupported type, writes nothing. An EXPRESSION
+                // resolver is shown as 指定會員 but is not one, so picking
+                // 指定會員 on it still switches (and replaces the expression).
+                const next = readApproverSourcePick(
+                  resolver,
+                  optionId,
+                  positions,
+                );
 
-              if (next) {
-                updateUserTaskResolver(next);
-              }
-            }}
-            options={[...sourceChoice.options]}
-            value={sourceChoice.selected}
-          />
-        </BPMFormField>
-        <BPMFormField
-          hintText="以運算式算出簽核人 id；結果必須是會員 id 的清單。"
-          label="以運算式指定"
-          name="approverResolverExpressionMode"
-        >
-          <Toggle
-            checked={resolver.type === 'EXPRESSION'}
-            onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-              const next = event.target.checked
-                ? ({ expression: '', type: 'EXPRESSION' } as const)
-                : readApproverSourcePick(resolver, 'DIRECT', positions);
-
-              if (next) {
-                updateUserTaskResolver(next);
-              }
-            }}
-          />
-        </BPMFormField>
-        {resolver.type === 'EXPRESSION' ? (
-          <ExpressionField
-            dialect={expressionDialect}
-            formDefinitionVersionId={formDefinitionVersionId}
-            label="簽核人運算式"
-            name="approverResolverExpression"
-            onChange={(expression): void =>
-              updateUserTaskResolver({ expression, type: 'EXPRESSION' })
-            }
-            required
-            usagePoint="APPROVER_RESOLVER"
-            value={resolver.expression}
-          />
-        ) : null}
+                if (next) {
+                  updateUserTaskResolver(next);
+                }
+              }}
+              options={[...sourceChoice.options]}
+              selectedId={sourceChoice.selected.id}
+            />
+            {sourceChoice.hint ? (
+              <Typography color="text-neutral" variant="caption">
+                {sourceChoice.hint}
+              </Typography>
+            ) : null}
+            <InspectorDetailCard>
+              {resolver.type === 'EXPRESSION' ? (
+                <InlineMessage
+                  content="目前以運算式指定簽核人，這裡的設定不會生效；到「進階」調整。"
+                  severity="warning"
+                />
+              ) : null}
         {resolver.type === 'DIRECT' ? (
           <BPMFormField
             hintText={readDecisionPolicyHint(node.data.decisionPolicy)}
@@ -5067,8 +5264,8 @@ export function TemplateDesignerView({
             />
           </BPMFormField>
         ) : null}
-        {managerRule !== null ? (
-          <>
+              {managerRule !== null ? (
+                <>
             {managerRule.showPreferClosestOrgUnit ? (
               <BPMFormField
                 hintText="開啟後只取離該員最近一層的主管規則；掛在上層單位、涵蓋範圍較大的規則不會再一併加入簽核人。"
@@ -5089,6 +5286,554 @@ export function TemplateDesignerView({
                 />
               </BPMFormField>
             ) : null}
+                </>
+              ) : null}
+        {resolver.type === 'ORG_UNIT_MEMBER' ||
+        resolver.type === 'ORG_UNIT_POSITION' ? (
+          <BPMFormField label="包含下層" name="includeDescendants">
+            <Toggle
+              checked={Boolean(resolver.includeDescendants)}
+              inputProps={{
+                id: 'includeDescendants',
+                name: 'includeDescendants',
+              }}
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                updateUserTaskResolver({
+                  ...resolver,
+                  includeDescendants: event.target.checked,
+                  ...(resolver.type === 'ORG_UNIT_POSITION'
+                    ? { positionId: '' }
+                    : {}),
+                })
+              }
+            />
+          </BPMFormField>
+        ) : null}
+        {resolver.type === 'POSITION' ? (
+          <BPMFormField
+            hintText="指派給目前有效歸屬中擁有此職位的會員；主要歸屬優先。"
+            label="職位"
+            name="positionId"
+            required
+          >
+            <PositionPicker
+              name="positionId"
+              onChange={(option): void =>
+                updateUserTaskResolver({
+                  positionId: option?.id ?? '',
+                  type: 'POSITION',
+                })
+              }
+              placeholder="選擇職位"
+              positions={positions}
+              value={selectedPosition}
+            />
+          </BPMFormField>
+        ) : null}
+        {resolver.type === 'ORG_UNIT_POSITION' ? (
+          <BPMFormField
+            hintText={
+              orgPositionPicker.isInactive
+                ? ORG_POSITION_INACTIVE_HINT
+                : '只納入指定組織範圍內擁有此職位的有效會員。'
+            }
+            label="職位"
+            name="orgUnitPositionId"
+            required
+          >
+            <PositionPicker
+              disabled={!resolver.orgUnitId.trim()}
+              name="orgUnitPositionId"
+              onChange={(option): void =>
+                updateUserTaskResolver({
+                  includeDescendants: resolver.includeDescendants,
+                  orgUnitId: resolver.orgUnitId,
+                  positionId: option?.id ?? '',
+                  type: 'ORG_UNIT_POSITION',
+                })
+              }
+              placeholder={
+                resolver.orgUnitId.trim() ? '選擇職位' : '請先選擇組織'
+              }
+              positions={orgPositionPicker.options}
+              value={selectedPosition}
+            />
+          </BPMFormField>
+        ) : null}
+            </InspectorDetailCard>
+            <ExceptionSummaryList rows={exceptionRows} />
+          </>
+        ) : null}
+        {inspectorTab === 'pass' ? (
+          <>
+            <Typography color="text-neutral" variant="body">
+              簽核人有多位時，怎樣算通過
+            </Typography>
+            <DecisionPolicyRadios
+              allowedTypes={
+                resolver.type === 'ORG_MANAGER_CHAIN'
+                  ? ['SEQUENTIAL', 'PARALLEL_ALL']
+                  : null
+              }
+              onPick={(type): void =>
+                updateUserTaskDecisionPolicy(
+                  readDecisionPolicyFromOptionId(type, node.data.decisionPolicy),
+                )
+              }
+              policyType={decisionPolicyType}
+            />
+            <Typography color="text-neutral" variant="caption">
+              {readDecisionPolicyHint(node.data.decisionPolicy)}
+            </Typography>
+        {decisionPolicyType === 'QUORUM' ? (
+          <>
+            <BPMFormField
+              label="門檻計算方式"
+              name="quorumThresholdType"
+              required
+            >
+              <Select
+                clearable={false}
+                onChange={(option): void =>
+                  updateUserTaskDecisionPolicy({
+                    threshold: quorum.threshold,
+                    thresholdType: readQuorumThresholdType(option?.id ?? null),
+                    type: 'QUORUM',
+                  })
+                }
+                options={[...QUORUM_THRESHOLD_TYPE_OPTIONS]}
+                value={readSelectOption(
+                  QUORUM_THRESHOLD_TYPE_OPTIONS,
+                  quorum.thresholdType,
+                )}
+              />
+            </BPMFormField>
+            <BPMFormField
+              hintText={
+                quorum.thresholdType === 'PERCENTAGE'
+                  ? '達到簽核者總數的這個百分比即通過，換算人數時無條件進位；超過 100 的輸入會自動夾至 100。'
+                  : '達到這個同意人數即通過；門檻超過實際簽核者人數時，這一關將永遠無法通過，請勿設定超過實際簽核者人數。'
+              }
+              label={
+                quorum.thresholdType === 'PERCENTAGE'
+                  ? '門檻百分比'
+                  : '門檻人數'
+              }
+              name="quorumThreshold"
+              required
+            >
+              <Input
+                id="quorumThreshold"
+                inputProps={
+                  quorum.thresholdType === 'PERCENTAGE'
+                    ? { max: 100, min: 1 }
+                    : { min: 1 }
+                }
+                inputType="number"
+                name="quorumThreshold"
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  updateUserTaskDecisionPolicy({
+                    threshold: composeQuorumThreshold(
+                      Number(event.target.value),
+                      quorum.thresholdType,
+                    ),
+                    thresholdType: quorum.thresholdType,
+                    type: 'QUORUM',
+                  })
+                }
+                value={String(quorum.threshold)}
+                variant="base"
+              />
+            </BPMFormField>
+          </>
+        ) : null}
+        <BPMFormField
+          hintText="開啟後，簽核者按下同意時必須填寫意見，未填寫會被擋下；逾時自動同意不受影響。"
+          label="核准時意見必填"
+          name="approvalRequireComment"
+        >
+          <Toggle
+            checked={node.data.requireApprovalComment === true}
+            // FormField renders `<label htmlFor={name}>`, so the control needs
+            // the matching id for the label to be clickable.
+            inputProps={{
+              id: 'approvalRequireComment',
+              name: 'approvalRequireComment',
+            }}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              updateUserTaskRequireApprovalComment(event.target.checked)
+            }
+          />
+        </BPMFormField>
+          </>
+        ) : null}
+        {inspectorTab === 'ret' ? (
+          <>
+            <BPMFormField
+              hintText="關閉後，簽核人在這一關看不到「退回」按鈕。"
+              label="允許退回"
+              name="allowReturn"
+            >
+              <Toggle
+                checked={node.data.returnBehavior.allowReturn}
+                inputProps={{ id: 'allowReturn', name: 'allowReturn' }}
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  updateUserTaskAllowReturn(event.target.checked)
+                }
+              />
+            </BPMFormField>
+        {node.data.returnBehavior.allowReturn ? (
+          <BPMFormField
+            hintText="簽核者按下退回時，單子要回到哪裡。選「由簽核者選擇」時，可以退回申請人，或這一關之前任一個簽核節點。"
+            label="可退回到"
+            name="returnAllowedTargets"
+            required
+          >
+            <Select
+              clearable={false}
+              onChange={(option): void =>
+                updateUserTaskReturnAllowedTargets(
+                  readReturnAllowedTargets(option?.id ?? null),
+                )
+              }
+              options={[...RETURN_ALLOWED_TARGETS_OPTIONS]}
+              value={readSelectOption(
+                RETURN_ALLOWED_TARGETS_OPTIONS,
+                node.data.returnBehavior.allowedTargets,
+              )}
+            />
+          </BPMFormField>
+        ) : null}
+        {node.data.returnBehavior.allowReturn ? (
+          <BPMFormField
+            hintText="退回發起人後，重新送出時要從流程開始重跑，或直接回到退回的簽核節點。"
+            label="重送策略"
+            name="returnResubmitStrategy"
+            required
+          >
+            <Select
+              clearable={false}
+              onChange={(option): void =>
+                updateUserTaskReturnResubmitStrategy(
+                  readReturnResubmitStrategy(option?.id ?? null),
+                )
+              }
+              options={[...RETURN_RESUBMIT_STRATEGY_OPTIONS]}
+              value={readSelectOption(
+                RETURN_RESUBMIT_STRATEGY_OPTIONS,
+                resubmitStrategy,
+              )}
+            />
+          </BPMFormField>
+        ) : null}
+        {node.data.returnBehavior.allowReturn ? (
+          <BPMFormField
+            hintText="開啟後，簽核者按下退回時必須填寫意見，未填寫會被擋下。"
+            label="退回時意見必填"
+            name="returnRequireComment"
+          >
+            <Toggle
+              checked={node.data.returnBehavior.requireComment === true}
+              // FormField renders `<label htmlFor={name}>`, so the control needs
+              // the matching id for the label to be clickable.
+              inputProps={{
+                id: 'returnRequireComment',
+                name: 'returnRequireComment',
+              }}
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                updateUserTaskReturnRequireComment(event.target.checked)
+              }
+            />
+          </BPMFormField>
+        ) : null}
+            <InspectorSectionTitle>簽核人在這一關可以</InspectorSectionTitle>
+            <CapabilityCheckbox
+              checked={node.data.allowReject}
+              label="拒絕（結束案件）"
+              name="allowReject"
+              onChange={(checked): void =>
+                updateUserTaskOptions({ allowReject: checked })
+              }
+            />
+            <CapabilityCheckbox
+              checked={node.data.allowTransfer}
+              label="轉派給其他人"
+              name="allowTransfer"
+              onChange={(checked): void =>
+                updateUserTaskOptions({ allowTransfer: checked })
+              }
+            />
+            <CapabilityCheckbox
+              checked={node.data.allowAddSigner}
+              label="加簽（臨時加入簽核人；會簽平行處理，加簽需等加入者簽完才往下）"
+              name="allowAddSigner"
+              onChange={(checked): void =>
+                updateUserTaskOptions({ allowAddSigner: checked })
+              }
+            />
+          </>
+        ) : null}
+        {inspectorTab === 'sla' ? (
+          <>
+        <BPMFormField
+          hintText="開啟後可設定簽核期限，逾時將依下方設定處理。"
+          label="啟用時效"
+          name="slaEnabled"
+        >
+          <Toggle
+            checked={Boolean(sla)}
+            inputProps={{ id: 'slaEnabled', name: 'slaEnabled' }}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              updateUserTaskSla(
+                event.target.checked ? DEFAULT_SLA_CONFIG : null,
+              )
+            }
+          />
+        </BPMFormField>
+        {sla && !slaDurationParts ? (
+          <BPMFormField
+            hintText="此期限混用了日與時，無法在表單中編輯。請改以單一單位設定，或透過 API 維護。"
+            label="時效期限"
+            name="slaDurationRaw"
+          >
+            <Input disabled value={sla.duration} variant="base" />
+          </BPMFormField>
+        ) : null}
+        {sla && slaDurationParts ? (
+          <>
+            <BPMFormField label="時效期限" name="slaDurationValue" required>
+              <Input
+                id="slaDurationValue"
+                inputProps={{ min: 1 }}
+                inputType="number"
+                name="slaDurationValue"
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  updateUserTaskSla(
+                    withSlaDuration(sla, {
+                      unit: slaDurationUnit,
+                      value: Number(event.target.value),
+                    }),
+                  )
+                }
+                value={String(slaDurationParts.value)}
+                variant="base"
+              />
+            </BPMFormField>
+            <BPMFormField label="期限單位" name="slaDurationUnit" required>
+              <Select
+                clearable={false}
+                onChange={(option): void =>
+                  updateUserTaskSla(
+                    withSlaDuration(sla, {
+                      unit: readSlaDurationUnit(option?.id ?? null),
+                      value: slaDurationParts.value,
+                    }),
+                  )
+                }
+                options={[...SLA_DURATION_UNIT_OPTIONS]}
+                value={readSelectOption(
+                  SLA_DURATION_UNIT_OPTIONS,
+                  slaDurationUnit,
+                )}
+              />
+            </BPMFormField>
+          </>
+        ) : null}
+        {sla && slaDurationUnit === 'DAY' ? (
+          <BPMFormField
+            hintText="工作日會跳過週末與行事曆上的假日，補班日仍計為工作日；行事曆由系統管理者設定。"
+            label="計算方式"
+            name="slaCalendar"
+            required
+          >
+            <Select
+              clearable={false}
+              onChange={(option): void =>
+                updateUserTaskSla({
+                  ...sla,
+                  calendar: readSlaCalendarMode(option?.id ?? null),
+                })
+              }
+              options={[...SLA_CALENDAR_MODE_OPTIONS]}
+              value={readSelectOption(
+                SLA_CALENDAR_MODE_OPTIONS,
+                sla.calendar ?? 'CALENDAR',
+              )}
+            />
+          </BPMFormField>
+        ) : null}
+        {sla ? (
+          <BPMFormField
+            hintText="在期限到達前先送出一次提醒。"
+            label="到期前提醒"
+            name="slaWarningAt"
+          >
+            <Select
+              clearable={false}
+              onChange={(option): void =>
+                updateUserTaskSla(
+                  withSlaWarningAt(
+                    sla,
+                    readSlaWarningAtOptionById(option?.id ?? null).value,
+                  ),
+                )
+              }
+              options={[...SLA_WARNING_AT_OPTIONS]}
+              value={slaWarningAtOption}
+            />
+          </BPMFormField>
+        ) : null}
+        {sla ? (
+          <BPMFormField label="逾期後" name="slaOnTimeout" required>
+            <Select
+              clearable={false}
+              onChange={(option): void =>
+                updateUserTaskSla(
+                  withSlaTimeoutAction(
+                    sla,
+                    readSlaTimeoutAction(option?.id ?? null),
+                  ),
+                )
+              }
+              options={[...SLA_TIMEOUT_ACTION_OPTIONS]}
+              value={readSelectOption(
+                SLA_TIMEOUT_ACTION_OPTIONS,
+                sla.onTimeout,
+              )}
+            />
+          </BPMFormField>
+        ) : null}
+        {sla?.onTimeout === 'ESCALATE' ? (
+          <BPMFormField
+            hintText="逾時後改派給簽核者的上層主管，只會升級一次。"
+            label="升級層級"
+            name="slaEscalateLevelsUp"
+            required
+          >
+            <Select
+              clearable={false}
+              onChange={(option): void =>
+                updateUserTaskSla({
+                  ...sla,
+                  escalateLevelsUp: readManagerLevelOptionById(
+                    option?.id ?? null,
+                  ).value,
+                })
+              }
+              options={[...MANAGER_LEVEL_OPTIONS]}
+              value={slaEscalateLevel}
+            />
+          </BPMFormField>
+        ) : null}
+          </>
+        ) : null}
+        {inspectorTab === 'adv' ? (
+          <>
+            {hasWorkflowEntryCondition(node) ? (
+              <div style={FORM_STACK_STYLE}>
+                <InspectorSectionTitle>進入條件</InspectorSectionTitle>
+                <EntryConditionEditor
+                  expression={node.data.entryCondition ?? ''}
+                  formSchema={webhookFormSchema}
+                  key={node.id}
+                  onChange={(condition): void =>
+                    updateWorkflowDefinitionDirectly((definition) =>
+                      setWorkflowNodeEntryCondition(
+                        definition,
+                        node.id,
+                        condition,
+                      ),
+                    )
+                  }
+                  renderExpressionField={(): ReactElement => (
+                    <ExpressionField
+                      dialect={expressionDialect}
+                      evaluable
+                      formDefinitionVersionId={formDefinitionVersionId}
+                      hintText="不符合時略過這一關；留空代表一律執行。"
+                      label="進入條件"
+                      name="entryCondition"
+                      onChange={(condition): void =>
+                        updateWorkflowDefinitionDirectly((definition) =>
+                          setWorkflowNodeEntryCondition(
+                            definition,
+                            node.id,
+                            condition,
+                          ),
+                        )
+                      }
+                      usagePoint="ENTRY_CONDITION"
+                      value={node.data.entryCondition ?? ''}
+                    />
+                  )}
+                />
+              </div>
+            ) : null}
+            {renderNodeTriggerModePanel(node)}
+            <InspectorSectionTitle>以運算式指定簽核人</InspectorSectionTitle>
+        <BPMFormField
+          hintText="以運算式算出簽核人 id；結果必須是會員 id 的清單。"
+          label="以運算式指定"
+          name="approverResolverExpressionMode"
+        >
+          <Toggle
+            checked={resolver.type === 'EXPRESSION'}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void => {
+              const next = event.target.checked
+                ? ({ expression: '', type: 'EXPRESSION' } as const)
+                : readApproverSourcePick(resolver, 'DIRECT', positions);
+
+              if (next) {
+                updateUserTaskResolver(next);
+              }
+            }}
+          />
+        </BPMFormField>
+        {resolver.type === 'EXPRESSION' ? (
+          <ExpressionField
+            dialect={expressionDialect}
+            formDefinitionVersionId={formDefinitionVersionId}
+            label="簽核人運算式"
+            name="approverResolverExpression"
+            onChange={(expression): void =>
+              updateUserTaskResolver({ expression, type: 'EXPRESSION' })
+            }
+            required
+            usagePoint="APPROVER_RESOLVER"
+            value={resolver.expression}
+          />
+        ) : null}
+        <FieldAccessNodeSection
+          definition={workflowDefinition}
+          language={language}
+          node={node}
+          onOpenMatrix={(): void => setFieldAccessMatrixOpen(true)}
+          onRemoveLegacy={(): void => {
+            controller.dispatch({
+              nodeId: node.id,
+              type: 'removeLegacyFieldPermissions',
+            });
+          }}
+          openDisabledReason={
+            webhookFormSchema === null ? FIELD_ACCESS_NO_FORM_REASON : null
+          }
+        />
+          </>
+        ) : null}
+        <Modal
+          cancelText="關閉"
+          confirmText="完成"
+          modalType="standard"
+          onCancel={(): void => setExceptionModal(null)}
+          onClose={(): void => setExceptionModal(null)}
+          onConfirm={(): void => setExceptionModal(null)}
+          open={exceptionModal === 'fallback'}
+          showModalFooter
+          showModalHeader
+          size="regular"
+          title="找不到簽核人時"
+        >
+          <div style={FORM_STACK_STYLE}>
             <BPMFormField
               hintText={
                 unsupportedFallbackType !== null
@@ -5258,443 +6003,22 @@ export function TemplateDesignerView({
                 </BPMFormField>
               </>
             ) : null}
-          </>
-        ) : null}
-        {resolver.type === 'ORG_UNIT_MEMBER' ||
-        resolver.type === 'ORG_UNIT_POSITION' ? (
-          <BPMFormField label="包含下層" name="includeDescendants">
-            <Toggle
-              checked={Boolean(resolver.includeDescendants)}
-              inputProps={{
-                id: 'includeDescendants',
-                name: 'includeDescendants',
-              }}
-              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                updateUserTaskResolver({
-                  ...resolver,
-                  includeDescendants: event.target.checked,
-                  ...(resolver.type === 'ORG_UNIT_POSITION'
-                    ? { positionId: '' }
-                    : {}),
-                })
-              }
-            />
-          </BPMFormField>
-        ) : null}
-        {resolver.type === 'POSITION' ? (
-          <BPMFormField
-            hintText="指派給目前有效歸屬中擁有此職位的會員；主要歸屬優先。"
-            label="職位"
-            name="positionId"
-            required
-          >
-            <PositionPicker
-              name="positionId"
-              onChange={(option): void =>
-                updateUserTaskResolver({
-                  positionId: option?.id ?? '',
-                  type: 'POSITION',
-                })
-              }
-              placeholder="選擇職位"
-              positions={positions}
-              value={selectedPosition}
-            />
-          </BPMFormField>
-        ) : null}
-        {resolver.type === 'ORG_UNIT_POSITION' ? (
-          <BPMFormField
-            hintText={
-              orgPositionPicker.isInactive
-                ? ORG_POSITION_INACTIVE_HINT
-                : '只納入指定組織範圍內擁有此職位的有效會員。'
-            }
-            label="職位"
-            name="orgUnitPositionId"
-            required
-          >
-            <PositionPicker
-              disabled={!resolver.orgUnitId.trim()}
-              name="orgUnitPositionId"
-              onChange={(option): void =>
-                updateUserTaskResolver({
-                  includeDescendants: resolver.includeDescendants,
-                  orgUnitId: resolver.orgUnitId,
-                  positionId: option?.id ?? '',
-                  type: 'ORG_UNIT_POSITION',
-                })
-              }
-              placeholder={
-                resolver.orgUnitId.trim() ? '選擇職位' : '請先選擇組織'
-              }
-              positions={orgPositionPicker.options}
-              value={selectedPosition}
-            />
-          </BPMFormField>
-        ) : null}
-        <BPMFormField
-          hintText="決定這一關要幾位簽核者同意才會通過；單人簽核與任一人同意的效果完全相同，皆為其中一人同意即通過。"
-          label="決策方式"
-          name="decisionPolicy"
-          required
+          </div>
+        </Modal>
+        <Modal
+          cancelText="關閉"
+          confirmText="完成"
+          modalType="standard"
+          onCancel={(): void => setExceptionModal(null)}
+          onClose={(): void => setExceptionModal(null)}
+          onConfirm={(): void => setExceptionModal(null)}
+          open={exceptionModal === 'initiator'}
+          showModalFooter
+          showModalHeader
+          size="regular"
+          title="申請人剛好是簽核人"
         >
-          <Select
-            clearable={false}
-            onChange={(option): void =>
-              updateUserTaskDecisionPolicy(
-                readDecisionPolicyFromOptionId(
-                  option?.id ?? null,
-                  node.data.decisionPolicy,
-                ),
-              )
-            }
-            options={[
-              // A chain needs every manager to sign, so only the policies the
-              // validator accepts are offered; a stored one stays readable
-              // through `readDecisionPolicyOption`.
-              ...DECISION_POLICY_OPTIONS.filter(
-                (option) =>
-                  resolver.type !== 'ORG_MANAGER_CHAIN' ||
-                  option.id === 'SEQUENTIAL' ||
-                  option.id === 'PARALLEL_ALL',
-              ),
-            ]}
-            value={readDecisionPolicyOption(decisionPolicyType)}
-          />
-        </BPMFormField>
-        {decisionPolicyType === 'QUORUM' ? (
-          <>
-            <BPMFormField
-              label="門檻計算方式"
-              name="quorumThresholdType"
-              required
-            >
-              <Select
-                clearable={false}
-                onChange={(option): void =>
-                  updateUserTaskDecisionPolicy({
-                    threshold: quorum.threshold,
-                    thresholdType: readQuorumThresholdType(option?.id ?? null),
-                    type: 'QUORUM',
-                  })
-                }
-                options={[...QUORUM_THRESHOLD_TYPE_OPTIONS]}
-                value={readSelectOption(
-                  QUORUM_THRESHOLD_TYPE_OPTIONS,
-                  quorum.thresholdType,
-                )}
-              />
-            </BPMFormField>
-            <BPMFormField
-              hintText={
-                quorum.thresholdType === 'PERCENTAGE'
-                  ? '達到簽核者總數的這個百分比即通過，換算人數時無條件進位；超過 100 的輸入會自動夾至 100。'
-                  : '達到這個同意人數即通過；門檻超過實際簽核者人數時，這一關將永遠無法通過，請勿設定超過實際簽核者人數。'
-              }
-              label={
-                quorum.thresholdType === 'PERCENTAGE'
-                  ? '門檻百分比'
-                  : '門檻人數'
-              }
-              name="quorumThreshold"
-              required
-            >
-              <Input
-                id="quorumThreshold"
-                inputProps={
-                  quorum.thresholdType === 'PERCENTAGE'
-                    ? { max: 100, min: 1 }
-                    : { min: 1 }
-                }
-                inputType="number"
-                name="quorumThreshold"
-                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                  updateUserTaskDecisionPolicy({
-                    threshold: composeQuorumThreshold(
-                      Number(event.target.value),
-                      quorum.thresholdType,
-                    ),
-                    thresholdType: quorum.thresholdType,
-                    type: 'QUORUM',
-                  })
-                }
-                value={String(quorum.threshold)}
-                variant="base"
-              />
-            </BPMFormField>
-          </>
-        ) : null}
-        {node.data.returnBehavior.allowReturn ? (
-          <BPMFormField
-            hintText="簽核者按下退回時，單子要回到哪裡。選「由簽核者選擇」時，可以退回申請人，或這一關之前任一個簽核節點。"
-            label="可退回到"
-            name="returnAllowedTargets"
-            required
-          >
-            <Select
-              clearable={false}
-              onChange={(option): void =>
-                updateUserTaskReturnAllowedTargets(
-                  readReturnAllowedTargets(option?.id ?? null),
-                )
-              }
-              options={[...RETURN_ALLOWED_TARGETS_OPTIONS]}
-              value={readSelectOption(
-                RETURN_ALLOWED_TARGETS_OPTIONS,
-                node.data.returnBehavior.allowedTargets,
-              )}
-            />
-          </BPMFormField>
-        ) : null}
-        {node.data.returnBehavior.allowReturn ? (
-          <BPMFormField
-            hintText="退回發起人後，重新送出時要從流程開始重跑，或直接回到退回的簽核節點。"
-            label="重送策略"
-            name="returnResubmitStrategy"
-            required
-          >
-            <Select
-              clearable={false}
-              onChange={(option): void =>
-                updateUserTaskReturnResubmitStrategy(
-                  readReturnResubmitStrategy(option?.id ?? null),
-                )
-              }
-              options={[...RETURN_RESUBMIT_STRATEGY_OPTIONS]}
-              value={readSelectOption(
-                RETURN_RESUBMIT_STRATEGY_OPTIONS,
-                resubmitStrategy,
-              )}
-            />
-          </BPMFormField>
-        ) : null}
-        {node.data.returnBehavior.allowReturn ? (
-          <BPMFormField
-            hintText="開啟後，簽核者按下退回時必須填寫意見，未填寫會被擋下。"
-            label="退回時意見必填"
-            name="returnRequireComment"
-          >
-            <Toggle
-              checked={node.data.returnBehavior.requireComment === true}
-              // FormField renders `<label htmlFor={name}>`, so the control needs
-              // the matching id for the label to be clickable.
-              inputProps={{
-                id: 'returnRequireComment',
-                name: 'returnRequireComment',
-              }}
-              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                updateUserTaskReturnRequireComment(event.target.checked)
-              }
-            />
-          </BPMFormField>
-        ) : null}
-        <BPMFormField
-          hintText="開啟後，簽核者按下同意時必須填寫意見，未填寫會被擋下；逾時自動同意不受影響。"
-          label="核准時意見必填"
-          name="approvalRequireComment"
-        >
-          <Toggle
-            checked={node.data.requireApprovalComment === true}
-            // FormField renders `<label htmlFor={name}>`, so the control needs
-            // the matching id for the label to be clickable.
-            inputProps={{
-              id: 'approvalRequireComment',
-              name: 'approvalRequireComment',
-            }}
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              updateUserTaskRequireApprovalComment(event.target.checked)
-            }
-          />
-        </BPMFormField>
-        <BPMFormField
-          hintText="開啟後可設定簽核期限，逾時將依下方設定處理。"
-          label="啟用時效"
-          name="slaEnabled"
-        >
-          <Toggle
-            checked={Boolean(sla)}
-            inputProps={{ id: 'slaEnabled', name: 'slaEnabled' }}
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              updateUserTaskSla(
-                event.target.checked ? DEFAULT_SLA_CONFIG : null,
-              )
-            }
-          />
-        </BPMFormField>
-        {sla && !slaDurationParts ? (
-          <BPMFormField
-            hintText="此期限混用了日與時，無法在表單中編輯。請改以單一單位設定，或透過 API 維護。"
-            label="時效期限"
-            name="slaDurationRaw"
-          >
-            <Input disabled value={sla.duration} variant="base" />
-          </BPMFormField>
-        ) : null}
-        {sla && slaDurationParts ? (
-          <>
-            <BPMFormField label="時效期限" name="slaDurationValue" required>
-              <Input
-                id="slaDurationValue"
-                inputProps={{ min: 1 }}
-                inputType="number"
-                name="slaDurationValue"
-                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                  updateUserTaskSla(
-                    withSlaDuration(sla, {
-                      unit: slaDurationUnit,
-                      value: Number(event.target.value),
-                    }),
-                  )
-                }
-                value={String(slaDurationParts.value)}
-                variant="base"
-              />
-            </BPMFormField>
-            <BPMFormField label="期限單位" name="slaDurationUnit" required>
-              <Select
-                clearable={false}
-                onChange={(option): void =>
-                  updateUserTaskSla(
-                    withSlaDuration(sla, {
-                      unit: readSlaDurationUnit(option?.id ?? null),
-                      value: slaDurationParts.value,
-                    }),
-                  )
-                }
-                options={[...SLA_DURATION_UNIT_OPTIONS]}
-                value={readSelectOption(
-                  SLA_DURATION_UNIT_OPTIONS,
-                  slaDurationUnit,
-                )}
-              />
-            </BPMFormField>
-          </>
-        ) : null}
-        {sla && slaDurationUnit === 'DAY' ? (
-          <BPMFormField
-            hintText="工作日會跳過週末與行事曆上的假日，補班日仍計為工作日；行事曆由系統管理者設定。"
-            label="計算方式"
-            name="slaCalendar"
-            required
-          >
-            <Select
-              clearable={false}
-              onChange={(option): void =>
-                updateUserTaskSla({
-                  ...sla,
-                  calendar: readSlaCalendarMode(option?.id ?? null),
-                })
-              }
-              options={[...SLA_CALENDAR_MODE_OPTIONS]}
-              value={readSelectOption(
-                SLA_CALENDAR_MODE_OPTIONS,
-                sla.calendar ?? 'CALENDAR',
-              )}
-            />
-          </BPMFormField>
-        ) : null}
-        {sla ? (
-          <BPMFormField label="逾時處理" name="slaOnTimeout" required>
-            <Select
-              clearable={false}
-              onChange={(option): void =>
-                updateUserTaskSla(
-                  withSlaTimeoutAction(
-                    sla,
-                    readSlaTimeoutAction(option?.id ?? null),
-                  ),
-                )
-              }
-              options={[...SLA_TIMEOUT_ACTION_OPTIONS]}
-              value={readSelectOption(
-                SLA_TIMEOUT_ACTION_OPTIONS,
-                sla.onTimeout,
-              )}
-            />
-          </BPMFormField>
-        ) : null}
-        {sla?.onTimeout === 'ESCALATE' ? (
-          <BPMFormField
-            hintText="逾時後改派給簽核者的上層主管，只會升級一次。"
-            label="升級層級"
-            name="slaEscalateLevelsUp"
-            required
-          >
-            <Select
-              clearable={false}
-              onChange={(option): void =>
-                updateUserTaskSla({
-                  ...sla,
-                  escalateLevelsUp: readManagerLevelOptionById(
-                    option?.id ?? null,
-                  ).value,
-                })
-              }
-              options={[...MANAGER_LEVEL_OPTIONS]}
-              value={slaEscalateLevel}
-            />
-          </BPMFormField>
-        ) : null}
-        {sla ? (
-          <BPMFormField
-            hintText="在期限到達前先送出一次提醒。"
-            label="預警提醒"
-            name="slaWarningAt"
-          >
-            <Select
-              clearable={false}
-              onChange={(option): void =>
-                updateUserTaskSla(
-                  withSlaWarningAt(
-                    sla,
-                    readSlaWarningAtOptionById(option?.id ?? null).value,
-                  ),
-                )
-              }
-              options={[...SLA_WARNING_AT_OPTIONS]}
-              value={slaWarningAtOption}
-            />
-          </BPMFormField>
-        ) : null}
-        <BPMFormField
-          hintText="關閉後，簽核者在此關卡看不到「拒絕」按鈕。"
-          label="允許拒絕"
-          name="allowReject"
-        >
-          <Toggle
-            checked={node.data.allowReject}
-            inputProps={{ id: 'allowReject', name: 'allowReject' }}
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              updateUserTaskOptions({ allowReject: event.target.checked })
-            }
-          />
-        </BPMFormField>
-        <BPMFormField
-          hintText="關閉後，簽核者無法把此關卡的任務轉派給其他人。"
-          label="允許轉派"
-          name="allowTransfer"
-        >
-          <Toggle
-            checked={node.data.allowTransfer}
-            inputProps={{ id: 'allowTransfer', name: 'allowTransfer' }}
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              updateUserTaskOptions({ allowTransfer: event.target.checked })
-            }
-          />
-        </BPMFormField>
-        <BPMFormField
-          hintText="開啟後，簽核者可在此關卡臨時加入其他簽核人；會簽為平行處理，加簽則需等加入者簽完才往下。"
-          label="允許加簽"
-          name="allowAddSigner"
-        >
-          <Toggle
-            checked={node.data.allowAddSigner}
-            inputProps={{ id: 'allowAddSigner', name: 'allowAddSigner' }}
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              updateUserTaskOptions({ allowAddSigner: event.target.checked })
-            }
-          />
-        </BPMFormField>
+          <div style={FORM_STACK_STYLE}>
         <BPMFormField
           hintText="開啟後，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關。"
           label="申請人不可簽核自己的單"
@@ -5741,6 +6065,22 @@ export function TemplateDesignerView({
             />
           </BPMFormField>
         ) : null}
+          </div>
+        </Modal>
+        <Modal
+          cancelText="關閉"
+          confirmText="完成"
+          modalType="standard"
+          onCancel={(): void => setExceptionModal(null)}
+          onClose={(): void => setExceptionModal(null)}
+          onConfirm={(): void => setExceptionModal(null)}
+          open={exceptionModal === 'actors'}
+          showModalFooter
+          showModalHeader
+          size="regular"
+          title="簽過前面關卡的人"
+        >
+          <div style={FORM_STACK_STYLE}>
         <BPMFormField
           hintText="開啟後，實際簽核過所選前面關卡的人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關。例：信管審核與會計審核不能是同一人。臨時加簽、會簽的同意者不在此限。"
           label="不可與前面關卡同一人"
@@ -5822,21 +6162,8 @@ export function TemplateDesignerView({
             </BPMFormField>
           </>
         ) : null}
-        <FieldAccessNodeSection
-          definition={workflowDefinition}
-          language={language}
-          node={node}
-          onOpenMatrix={(): void => setFieldAccessMatrixOpen(true)}
-          onRemoveLegacy={(): void => {
-            controller.dispatch({
-              nodeId: node.id,
-              type: 'removeLegacyFieldPermissions',
-            });
-          }}
-          openDisabledReason={
-            webhookFormSchema === null ? FIELD_ACCESS_NO_FORM_REASON : null
-          }
-        />
+          </div>
+        </Modal>
       </>
     );
   }
@@ -5954,7 +6281,7 @@ export function TemplateDesignerView({
     // Phase 23 P4: a SET_FORM_FIELD node gets its own editor, so the NOTIFY
     // pickers below can never rewrite its action into a notification.
     const actionTypePicker = (
-      <BPMFormField label="系統動作" name="serviceActionType" required>
+      <BPMFormField label="動作" name="serviceActionType" required>
         <Select
           clearable={false}
           onChange={(option): void => {
@@ -6074,30 +6401,29 @@ export function TemplateDesignerView({
     return (
       <>
         {actionTypePicker}
-        <BPMFormField
-          hintText={sourceHint ?? undefined}
-          label="知會對象來源"
-          name="notifyRecipientType"
-        >
-          <Select
-            clearable={false}
-            onChange={(option): void => {
-              // Re-picking the source already stored, or the read-only entry
-              // of a source this panel does not edit, writes nothing.
-              const next = readNotifyRecipientSourcePick(
-                recipients,
-                option?.id ?? null,
-                positions,
-              );
+        <InspectorSectionTitle>知會對象</InspectorSectionTitle>
+        <ApproverSourcePicker
+          onPick={(optionId): void => {
+            // Re-picking the source already stored, or the read-only entry
+            // of a source this panel does not edit, writes nothing.
+            const next = readNotifyRecipientSourcePick(
+              recipients,
+              optionId,
+              positions,
+            );
 
-              if (next) {
-                updateNotifyRecipients(next);
-              }
-            }}
-            options={[...sourceChoice.options]}
-            value={sourceChoice.selected}
-          />
-        </BPMFormField>
+            if (next) {
+              updateNotifyRecipients(next);
+            }
+          }}
+          options={[...sourceChoice.options]}
+          selectedId={sourceChoice.selected.id}
+        />
+        {sourceHint ? (
+          <Typography color="text-neutral" variant="caption">
+            {sourceHint}
+          </Typography>
+        ) : null}
         {recipients.type === 'DIRECT' ? (
           <BPMFormField
             hintText={
@@ -6387,13 +6713,19 @@ export function TemplateDesignerView({
         ) : null}
         {action.type === 'NOTIFY' &&
         isNotifyWebhookListEditable(action.webhooks) ? (
-          <NotifyWebhookTargetsEditor
-            catalog={webhookCatalog}
-            catalogState={webhookCatalogState}
-            formFields={webhookFormSchema?.fields ?? null}
-            onChange={updateNotifyWebhooks}
-            targets={readNotifyWebhookTargets(action)}
-          />
+          <Accordion
+            defaultExpanded={readNotifyWebhookTargets(action).length > 0}
+            size="sub"
+            title="同時送到外部系統（Webhook）"
+          >
+            <NotifyWebhookTargetsEditor
+              catalog={webhookCatalog}
+              catalogState={webhookCatalogState}
+              formFields={webhookFormSchema?.fields ?? null}
+              onChange={updateNotifyWebhooks}
+              targets={readNotifyWebhookTargets(action)}
+            />
+          </Accordion>
         ) : null}
       </>
     );
@@ -6677,210 +7009,9 @@ export function TemplateDesignerView({
   }
 }
 
-function AutoLayoutPanel({
-  onApplyAutoLayout,
-}: {
-  readonly onApplyAutoLayout: () => void;
-}): ReactElement {
-  function handleAutoLayout(): void {
-    onApplyAutoLayout();
-  }
-
-  return (
-    <Panel position="top-right">
-      <Button
-        icon={DotGridIcon}
-        iconType="leading"
-        onClick={handleAutoLayout}
-        size="sub"
-        variant="base-secondary"
-      >
-        自動排版
-      </Button>
-    </Panel>
-  );
-}
-
-function WorkflowNodeCard({
-  data,
-  selected,
-  type,
-}: NodeProps<FlowNode>): ReactElement {
-  const primaryLabels = data.approverLines ?? [
-    data.approverSummary ?? data.label,
-  ];
-  const secondaryLabel = readWorkflowNodeSecondaryLabel(data);
-  const nodeStyle = readWorkflowNodeCardStyle(type, selected);
-
-  return (
-    <div
-      style={
-        data.aiChanged ? { ...nodeStyle, ...AI_CHANGED_NODE_STYLE } : nodeStyle
-      }
-    >
-      {data.aiChanged ? (
-        <span style={AI_CHANGED_TAG_STYLE}>
-          <Badge text="AI" variant="dot-info" />
-        </span>
-      ) : null}
-      {renderWorkflowNodeHandles(data)}
-      <div style={NODE_PRIMARY_LABELS_STYLE}>
-        {primaryLabels.map((primaryLabel, index) => (
-          <Typography
-            component="span"
-            ellipsis
-            key={`${primaryLabel}_${index}`}
-            style={NODE_TEXT_STYLE}
-            title={primaryLabel}
-            variant="label-primary"
-          >
-            {primaryLabel}
-          </Typography>
-        ))}
-      </div>
-      <Typography
-        color="text-neutral"
-        component="span"
-        ellipsis
-        style={NODE_TEXT_STYLE}
-        title={secondaryLabel}
-        variant="caption"
-      >
-        {secondaryLabel}
-      </Typography>
-      {data.fieldAccessTag ? (
-        <span>
-          <Tag label={data.fieldAccessTag} readOnly size="minor" />
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-function readWorkflowNodeSecondaryLabel(data: FlowNodeData): string {
-  if (data.nodeKind === 'startEvent') {
-    return data.initiatorPolicySummary ?? '所有人';
-  }
-
-  if (data.approverSummary || data.approverLines) {
-    return data.label;
-  }
-
-  if (data.nodeKind === 'exclusiveGateway') {
-    return '條件在線上';
-  }
-
-  if (data.nodeKind === 'parallelGateway') {
-    return '多條路徑同時進行';
-  }
-
-  return NODE_TYPE_LABELS[data.nodeKind];
-}
-
-/** The assistant's latest changes on the canvas: a dashed brand outline. */
-const AI_CHANGED_NODE_STYLE: CSSProperties = {
-  outline: '2px dashed var(--mzn-color-border-brand)',
-  outlineOffset: 3,
-  position: 'relative',
-};
-
-const AI_CHANGED_TAG_STYLE: CSSProperties = {
-  background: 'var(--mzn-color-background-base)',
-  borderRadius: 'var(--mzn-radius-full)',
-  lineHeight: 1,
-  padding: '0 var(--mzn-spacing-padding-horizontal-tiny)',
-  position: 'absolute',
-  right: -6,
-  top: -12,
-};
-
 /** What a node does, without where it sits. */
 function readAssistantNodeSignature(node: WorkflowNode): string {
   return JSON.stringify({ data: node.data, type: node.type });
-}
-
-function readWorkflowNodeCardStyle(
-  type: WorkflowNode['type'],
-  selected: boolean,
-): CSSProperties {
-  const baseStyle = readWorkflowNodeBaseCardStyle(type);
-
-  return selected
-    ? {
-        ...baseStyle,
-        border: '1px solid var(--mzn-color-primary, #0057ff)',
-        boxShadow: SELECTED_NODE_BOX_SHADOW,
-      }
-    : baseStyle;
-}
-
-function readWorkflowNodeBaseCardStyle(
-  type: WorkflowNode['type'],
-): CSSProperties {
-  if (type === 'exclusiveGateway') {
-    return EXCLUSIVE_GATEWAY_NODE_STYLE;
-  }
-
-  if (type === 'parallelGateway') {
-    return PARALLEL_GATEWAY_NODE_STYLE;
-  }
-
-  if (type === 'startEvent') {
-    return START_NODE_STYLE;
-  }
-
-  if (type === 'endEvent') {
-    return END_NODE_STYLE;
-  }
-
-  if (type === 'userTask') {
-    return USER_TASK_NODE_STYLE;
-  }
-
-  return NODE_STYLE;
-}
-
-function renderWorkflowNodeHandles(
-  data: FlowNodeData,
-): ReactElement | readonly ReactElement[] | null {
-  if (!data.hasInput && data.hasOutput) {
-    return (
-      <Handle
-        id={WORKFLOW_OUTPUT_HANDLE_ID}
-        position={Position.Right}
-        type="source"
-      />
-    );
-  }
-
-  if (data.hasInput && !data.hasOutput) {
-    return (
-      <Handle
-        id={WORKFLOW_INPUT_HANDLE_ID}
-        position={Position.Left}
-        type="target"
-      />
-    );
-  }
-
-  if (!data.hasInput && !data.hasOutput) {
-    return null;
-  }
-
-  return [
-    <Handle
-      id={WORKFLOW_INPUT_HANDLE_ID}
-      key="target"
-      position={Position.Left}
-      type="target"
-    />,
-    <Handle
-      id={WORKFLOW_OUTPUT_HANDLE_ID}
-      key="source"
-      position={Position.Right}
-      type="source"
-    />,
-  ];
 }
 
 function readFlowNode(
@@ -6893,42 +7024,57 @@ function readFlowNode(
   formSchema: FormDefinitionSchema | null,
   nodes: readonly NodeNameRecord[],
   aiChanged: boolean,
+  issueCount: number,
 ): FlowNode {
-  const dimensions = readWorkflowNodeDimensions(node);
+  const dimensions = readFlowNodeDimensions(node);
+  const approverSummary = readNodeApproverSummary(
+    node,
+    memberOptions,
+    orgUnits,
+    positions,
+    formSchema,
+    nodes,
+  );
+  const approverLines = readNodeApproverLines(
+    node,
+    memberOptions,
+    orgUnits,
+    positions,
+    formSchema,
+    nodes,
+  );
+  const fieldAccessTag =
+    node.type === 'userTask' ? readFieldAccessNodeTag(node) : null;
+  const chips =
+    node.type === 'userTask'
+      ? [
+          ...(approverSummary ? [approverSummary] : []),
+          ...(readSlaChipLabel(node.data.sla)
+            ? [readSlaChipLabel(node.data.sla) as string]
+            : []),
+          ...(fieldAccessTag ? [fieldAccessTag] : []),
+        ]
+      : node.type === 'serviceTask'
+        ? (approverLines ?? [])
+        : [];
 
   return {
     data: {
       aiChanged,
-      approverLines: readNodeApproverLines(
-        node,
-        memberOptions,
-        orgUnits,
-        positions,
-        formSchema,
-        nodes,
-      ),
-      approverSummary: readNodeApproverSummary(
-        node,
-        memberOptions,
-        orgUnits,
-        positions,
-        formSchema,
-        nodes,
-      ),
-      fieldAccessTag:
-        node.type === 'userTask' ? readFieldAccessNodeTag(node) : null,
+      chips,
       hasInput: isWorkflowNodeInputConnectable(node),
       hasOutput: isWorkflowNodeOutputConnectable(node),
-      initiatorPolicySummary:
+      issueCount,
+      label: node.data.label,
+      nodeKind: node.type,
+      startSummary:
         node.type === 'startEvent'
-          ? readInitiatorPolicySummary(
+          ? `${readInitiatorPolicySummary(
               initiatorPolicyDraft,
               orgUnits,
               positions,
-            )
+            )} 可發起`
           : null,
-      label: node.data.label,
-      nodeKind: node.type,
     },
     height: dimensions.height,
     handles: readFlowNodeHandles(node),
@@ -6944,39 +7090,8 @@ function readFlowNode(
   };
 }
 
-function readWorkflowNodeDimensions(
-  node: WorkflowNode,
-): Readonly<{ height: number; width: number }> {
-  if (node.type === 'exclusiveGateway' || node.type === 'parallelGateway') {
-    return {
-      height: GATEWAY_NODE_INITIAL_HEIGHT,
-      width: GATEWAY_NODE_INITIAL_WIDTH,
-    };
-  }
-
-  if (node.type === 'serviceTask') {
-    const lineCount = readServiceTaskLineCount(node.data.action);
-
-    return {
-      height:
-        FLOW_NODE_INITIAL_HEIGHT +
-        (lineCount - 1) * FLOW_NODE_ADDITIONAL_LINE_HEIGHT,
-      width: FLOW_NODE_INITIAL_WIDTH,
-    };
-  }
-
-  return {
-    height:
-      FLOW_NODE_INITIAL_HEIGHT +
-      (node.type === 'userTask' && readFieldAccessNodeTag(node) !== null
-        ? FLOW_NODE_FIELD_ACCESS_TAG_HEIGHT
-        : 0),
-    width: FLOW_NODE_INITIAL_WIDTH,
-  };
-}
-
 function readFlowNodeHandles(node: WorkflowNode): FlowNodeHandle[] {
-  const dimensions = readWorkflowNodeDimensions(node);
+  const dimensions = readFlowNodeDimensions(node);
 
   return [
     ...(isWorkflowNodeInputConnectable(node)
@@ -7077,7 +7192,7 @@ function readFlowEdge(
     },
     target: edge.target,
     targetHandle: edge.targetHandle,
-    type: edge.type ?? 'smoothstep',
+    type: 'workflow',
   };
 }
 
@@ -7269,7 +7384,7 @@ function layoutWorkflowDefinition(
   graph.setDefaultEdgeLabel(() => ({}));
   graph.setGraph({ rankdir: 'LR', ranksep: 120 });
   definition.nodes.forEach((node): void => {
-    graph.setNode(node.id, readWorkflowNodeDimensions(node));
+    graph.setNode(node.id, readFlowNodeDimensions(node));
   });
   definition.edges.forEach((edge): void => {
     graph.setEdge(edge.source, edge.target);
@@ -7286,8 +7401,8 @@ function layoutWorkflowDefinition(
         ? {
             ...node,
             position: {
-              x: positionedNode.x - readWorkflowNodeDimensions(node).width / 2,
-              y: positionedNode.y - readWorkflowNodeDimensions(node).height / 2,
+              x: positionedNode.x - readFlowNodeDimensions(node).width / 2,
+              y: positionedNode.y - readFlowNodeDimensions(node).height / 2,
             },
           }
         : node;
@@ -7996,17 +8111,6 @@ function readNodeApproverLines(
   return lines.length ? lines : ['未指定知會對象'];
 }
 
-/** Must match the line count {@link readNodeApproverLines} produces. */
-function readServiceTaskLineCount(action: ServiceAction): number {
-  const recipientLines =
-    action.type === 'NOTIFY' && action.recipients.type !== 'DIRECT'
-      ? 1
-      : readServiceTaskMemberIds(action).length;
-  const webhookLines = readNotifyWebhookTargets(action).length ? 1 : 0;
-
-  return Math.max(1, recipientLines + webhookLines);
-}
-
 function readDryRunWebhookLabels(
   definition: WorkflowDefinition,
   nodeId: string,
@@ -8042,7 +8146,7 @@ function readWorkflowViewport(
 
   const bounds = definition.nodes.reduce(
     (currentBounds, node) => {
-      const dimensions = readWorkflowNodeDimensions(node);
+      const dimensions = readFlowNodeDimensions(node);
 
       return {
         maxX: Math.max(currentBounds.maxX, node.position.x + dimensions.width),
