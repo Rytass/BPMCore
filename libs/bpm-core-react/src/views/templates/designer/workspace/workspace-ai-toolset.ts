@@ -410,15 +410,31 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   validate_workflow: '檢查流程',
 };
 
+/** Display names for the ids a tool call names, when the caller knows them. */
+export interface WorkspaceToolNames {
+  readonly field?: (fieldKey: string) => string | null;
+  readonly node?: (nodeId: string) => string | null;
+}
+
 /** A short step label for a tool call, naming its subject when it has one. */
-export function readWorkspaceToolLabel(name: string, input?: unknown): string {
+export function readWorkspaceToolLabel(
+  name: string,
+  input?: unknown,
+  names: WorkspaceToolNames = {},
+): string {
   const args: Readonly<Record<string, unknown>> =
     typeof input === 'object' && input !== null
       ? (input as Readonly<Record<string, unknown>>)
       : {};
-  const subject = [args.label, args.fieldKey, args.nodeId].find(
-    (value): value is string => typeof value === 'string' && value !== '',
-  );
+  const text = (value: unknown): string | null =>
+    typeof value === 'string' && value !== '' ? value : null;
+  const fieldKey = text(args.fieldKey);
+  const nodeId = text(args.nodeId);
+  // An id is the last resort: the author reads node and field names.
+  const subject =
+    text(args.label) ??
+    (fieldKey === null ? null : (names.field?.(fieldKey) ?? fieldKey)) ??
+    (nodeId === null ? null : (names.node?.(nodeId) ?? nodeId));
   const label = WORKSPACE_TOOL_LABELS[name] ?? name.replace(/_/gu, ' ');
 
   return subject ? `${label}「${subject}」` : label;

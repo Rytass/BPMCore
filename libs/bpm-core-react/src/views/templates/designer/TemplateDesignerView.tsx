@@ -2689,9 +2689,18 @@ export function TemplateDesignerView({
         changeWorkspaceTab(tab);
       }
 
+      const nodesAfter = controller.getState().definition.nodes;
+
       return {
         changed,
-        label: readWorkspaceToolLabel(name, input),
+        label: readWorkspaceToolLabel(name, input, {
+          field: (fieldKey) =>
+            webhookFormSchema?.fields.find(
+              (field) => field.fieldKey === fieldKey,
+            )?.label || null,
+          node: (nodeId) =>
+            nodesAfter.find((node) => node.id === nodeId)?.data.label || null,
+        }),
         ok: true,
         output: result.kind === 'query' ? result.data : result.snapshot,
         tab,
