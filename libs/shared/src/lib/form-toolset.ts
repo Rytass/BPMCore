@@ -284,11 +284,8 @@ export const FORM_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '刪除欄位。若流程的分流條件、簽核人、系統節點、欄位權限，或其他欄位的條件仍引用這個欄位，不會刪除，而是回傳需要使用者確認的清單，請把引用處告訴使用者並等待他確認。confirmed 只由使用者介面在使用者按下確認後設定，你絕對不可以自行傳 confirmed。',
-    inputSchema: objectSchema(
-      { confirmed: { type: 'boolean' }, fieldKey: { type: 'string' } },
-      ['fieldKey'],
-    ),
+      '刪除欄位。若流程的分流條件、簽核人、系統節點、欄位權限，或其他欄位的條件仍引用這個欄位，不會刪除，而是回傳需要使用者確認的清單，請把引用處告訴使用者並等待他在畫面上確認；確認後的刪除由畫面執行，你不需要也無法再呼叫一次。',
+    inputSchema: objectSchema({ fieldKey: { type: 'string' } }, ['fieldKey']),
     kind: 'mutation',
     name: 'delete_form_field',
   },
@@ -422,6 +419,12 @@ export type FormToolResult =
   | { readonly ok: false; readonly error: string };
 
 export interface ExecuteFormToolOptions {
+  /**
+   * Field keys the user confirmed deleting in the UI. Only the host sets it,
+   * after the user pressed confirm on the card a `confirmation` result asked
+   * for; the model's input can never carry it.
+   */
+  readonly confirmedDeletions?: ReadonlySet<string>;
   /** Unsaved field access entries, read in addition to the definition's own. */
   readonly fieldAccess?: readonly FormFieldAccessSource[];
   /** The template's workflow; `null` when it has none yet. */
@@ -724,7 +727,10 @@ function executeDelete(
     workflowDefinition: options.workflowDefinition,
   });
 
-  if (references.length > 0 && input['confirmed'] !== true) {
+  if (
+    references.length > 0 &&
+    options.confirmedDeletions?.has(fieldKey) !== true
+  ) {
     return {
       confirmation: {
         action: 'delete_form_field',

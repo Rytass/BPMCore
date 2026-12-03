@@ -95,11 +95,15 @@ describe('FORM_TOOLSET', () => {
     });
   });
 
-  it('tells the model never to set confirmed', () => {
+  it('gives the model no way to confirm a deletion itself', () => {
     const tool = FORM_TOOLSET.find((item) => item.name === 'delete_form_field');
 
-    expect(tool?.description).toContain('confirmed');
-    expect(tool?.description).toContain('絕對不可以');
+    expect(
+      Object.keys(
+        (tool?.inputSchema as { properties: Record<string, unknown> })
+          .properties,
+      ),
+    ).toEqual(['fieldKey']);
   });
 });
 
@@ -318,13 +322,16 @@ describe('executeFormTool delete_form_field', () => {
     });
   });
 
-  it('deletes once confirmed is set by the UI', async () => {
+  it('deletes once the UI confirmed that field', async () => {
     const state = await withFields();
-    const result = await call(
+    const result = await executeFormTool(
       state,
       'delete_form_field',
-      { confirmed: true, fieldKey: 'amount' },
-      workflowUsing('amount'),
+      { fieldKey: 'amount' },
+      {
+        confirmedDeletions: new Set(['amount']),
+        workflowDefinition: workflowUsing('amount'),
+      },
     );
 
     expect(
@@ -332,11 +339,11 @@ describe('executeFormTool delete_form_field', () => {
     ).toBe(2);
   });
 
-  it('does not treat a non-true confirmed as confirmation', async () => {
+  it('ignores a confirmation the model puts in its input', async () => {
     const result = await call(
       await withFields(),
       'delete_form_field',
-      { confirmed: 'yes', fieldKey: 'amount' },
+      { confirmed: true, fieldKey: 'amount' },
       workflowUsing('amount'),
     );
 

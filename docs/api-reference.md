@@ -680,8 +680,8 @@ Provider-agnostic LLM toolset (JSON Schema) over the form command layer, the for
 | `FORM_TOOL_BY_NAME` | const | `ReadonlyMap<string, WorkflowTool>` lookup |
 | `FormFieldSnapshot` / `FormSnapshot` / `readFormSnapshot` | interface / function | LLM-readable view of the form |
 | `FormToolResult` / `FormToolConfirmation` | type / interface | `{ ok, kind: 'mutation' \| 'query' \| 'confirmation', … }`; a confirmation is `{ action: 'delete_form_field', fieldKey, fieldLabel, references }` |
-| `ExecuteFormToolOptions` | interface | `{ workflowDefinition: WorkflowDefinition \| null, fieldAccess? }` |
-| `executeFormTool` | function | Run one tool call. `delete_form_field` on a referenced field returns a `confirmation` and deletes nothing until the UI re-sends it with `confirmed: true` (the model must never set it) |
+| `ExecuteFormToolOptions` | interface | `{ workflowDefinition: WorkflowDefinition \| null, fieldAccess?, confirmedDeletions? }`; `confirmedDeletions` is set only by the host UI after the user confirms, never from model input |
+| `executeFormTool` | function | Run one tool call. `delete_form_field` on a referenced field returns a `confirmation` and deletes nothing until the host runs it again with that field in `confirmedDeletions` (the tool schema has no way for the model to confirm) |
 
 ---
 
