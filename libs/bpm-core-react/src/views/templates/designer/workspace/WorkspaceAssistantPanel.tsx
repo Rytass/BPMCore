@@ -116,6 +116,8 @@ export interface WorkspaceAssistantPanelProps<TCheckpoint> {
   readonly confirmAction?: (
     confirmation: AssistantConfirmation,
   ) => Promise<WorkspaceToolOutcome>;
+  /** The user turned a confirmation down (不要), or moved on without it. */
+  readonly onDismissAction?: (confirmation: AssistantConfirmation) => void;
   readonly getScreenContext: () => unknown;
   /** What the composer chip names (current tab and selection). */
   readonly contextLabel: string;
@@ -123,6 +125,8 @@ export interface WorkspaceAssistantPanelProps<TCheckpoint> {
   readonly contextLine?: string;
   /** Destinations a decline reply may offer as buttons. */
   readonly links?: readonly AssistantLink[];
+  /** Called instead of leaving the page when a 前往 button is pressed. */
+  readonly onNavigate?: (link: AssistantLink) => void;
   readonly onClose: () => void;
   /** Opens 試跑流程; omitted while the flow cannot be dry-run. */
   readonly onDryRun?: () => void;
@@ -560,6 +564,7 @@ function readTurnReplyText(
 export function WorkspaceAssistantPanel<TCheckpoint>({
   api,
   confirmAction,
+  onDismissAction,
   confirmFormDeletion,
   contextLabel,
   contextLine,
@@ -567,6 +572,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   execute,
   getScreenContext,
   links,
+  onNavigate,
   onClose,
   onDryRun,
   onLayoutChange,
@@ -654,9 +660,10 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         ...list,
         { id: current.confirmation.id, title: current.confirmation.title },
       ]);
+      onDismissAction?.(current.confirmation);
       setPending(null);
     }
-  }, [setPending]);
+  }, [onDismissAction, setPending]);
 
   // Remember the mode across visits.
   useEffect((): void => {
@@ -1728,7 +1735,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
             {replyLinks.map((link) => (
               <Button
                 key={link.label}
-                onClick={(): void => window.location.assign(link.href)}
+                onClick={(): void =>
+                  onNavigate
+                    ? onNavigate(link)
+                    : window.location.assign(link.href)
+                }
                 size="sub"
                 variant="base-secondary"
               >
@@ -2017,7 +2028,10 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                       {pending.confirmation.confirmText ?? '確認'}
                     </Button>
                     <Button
-                      onClick={(): void => setPending(null)}
+                      onClick={(): void => {
+                        onDismissAction?.(pending.confirmation);
+                        setPending(null);
+                      }}
                       size="sub"
                       variant="base-secondary"
                     >
