@@ -1,4 +1,4 @@
-import { Field, ID, ObjectType } from '@nestjs/graphql';
+import { Field, ID, Int, ObjectType } from '@nestjs/graphql';
 import {
   Column,
   CreateDateColumn,
@@ -121,6 +121,14 @@ export class ApprovalTemplateEntity {
   @Field(() => String, { nullable: true })
   createdByMemberId!: string | null;
 
+  @Column('text', { name: 'updated_by_member_id', nullable: true })
+  @Field(() => String, {
+    description:
+      'The member who last changed the template: created it, edited its details, saved its draft or published a version. Null for rows older than the column or written without a member.',
+    nullable: true,
+  })
+  updatedByMemberId!: string | null;
+
   /**
    * Whether the template has an unpublished draft version. Read-only: computed
    * by a sub-select whenever the entity is loaded, never written. With
@@ -138,4 +146,34 @@ export class ApprovalTemplateEntity {
       'Whether the template has an unpublished draft version. With currentVersionId: published + draft = unpublished changes; no currentVersionId = never published.',
   })
   hasDraftVersion!: boolean;
+
+  /**
+   * Version number of the template's current (published) version. Read-only,
+   * computed by a sub-select on load like {@link hasDraftVersion}, so a list
+   * page needs no per-row lookup. Null when never published.
+   */
+  @VirtualColumn({
+    query: (alias: string): string =>
+      `SELECT current_version.version FROM approval_template_versions current_version WHERE current_version.id = ${alias}.current_version_id`,
+    type: 'int',
+  })
+  @Field(() => Int, {
+    description:
+      'Version number of the current published version; null when the template was never published.',
+    nullable: true,
+  })
+  currentVersionNumber!: number | null;
+
+  /** Publish time of the current version; see {@link currentVersionNumber}. */
+  @VirtualColumn({
+    query: (alias: string): string =>
+      `SELECT current_version.published_at FROM approval_template_versions current_version WHERE current_version.id = ${alias}.current_version_id`,
+    type: 'timestamptz',
+  })
+  @Field(() => Date, {
+    description:
+      'When the current version was published; null when the template was never published.',
+    nullable: true,
+  })
+  currentVersionPublishedAt!: Date | null;
 }

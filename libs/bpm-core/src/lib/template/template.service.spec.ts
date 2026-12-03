@@ -3821,6 +3821,46 @@ describe('TemplateService.composeApprovalTemplateWithForm', () => {
     expect(firstWriteAt).toBeGreaterThan(lockAt);
   });
 
+  it('records the member who last created, saved a draft of or published a template', async (): Promise<void> => {
+    const { manager, store } = createInMemoryManager();
+    const service = createStoreBackedService(manager);
+    const readTemplate = (id: string): ApprovalTemplateEntity =>
+      store(ApprovalTemplateEntity).get(id) as ApprovalTemplateEntity;
+    const drafted = await service.composeApprovalTemplateWithForm(
+      composeInput(),
+      'member-author',
+    );
+    const templateId = drafted.templateVersion.templateId;
+
+    expect(readTemplate(templateId).updatedByMemberId).toBe('member-author');
+
+    await service.updateApprovalTemplateDraft(
+      {
+        formDefinitionVersionId: drafted.formDefinitionVersion.id,
+        initiatorPolicyCel: null,
+        notificationConfigJson: null,
+        slaDefaultsJson: null,
+        versionId: drafted.templateVersion.id,
+        workflowDefinitionJson: JSON.stringify(VALID_WORKFLOW_DEFINITION),
+      },
+      undefined,
+      'member-editor',
+    );
+
+    expect(readTemplate(templateId).updatedByMemberId).toBe('member-editor');
+
+    await service.composeApprovalTemplateWithForm(
+      composeInput({
+        formDefinitionId: drafted.formDefinitionVersion.formDefinitionId,
+        publish: true,
+        templateId,
+      }),
+      'member-publisher',
+    );
+
+    expect(readTemplate(templateId).updatedByMemberId).toBe('member-publisher');
+  });
+
   it('keeps a draft launchMode unless the caller sets one, and carries it into the next draft (ADR 27 §5)', async (): Promise<void> => {
     const { manager, store } = createInMemoryManager();
     const service = createStoreBackedService(manager);
