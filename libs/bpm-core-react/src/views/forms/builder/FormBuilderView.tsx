@@ -20,17 +20,14 @@ import {
 } from '@hello-pangea/dnd';
 import {
   Accordion,
-  BaseCard,
   Badge,
   Button,
   DatePicker,
   DateTimePicker,
-  Icon,
   InlineMessage,
   Input,
   Modal,
-  Section,
-  SectionGroup,
+  RadioGroup,
   Select,
   Tab,
   TabItem,
@@ -45,8 +42,8 @@ import {
   CalendarIcon,
   CheckedIcon,
   CheckedOutlineIcon,
+  CopyIcon,
   CurrencyDollarIcon,
-  DotDragVerticalIcon,
   DotGridIcon,
   FileAttachmentIcon,
   FileIcon,
@@ -89,8 +86,12 @@ import {
   isTableColumnFieldType,
   isTableFieldDefinition,
   readFormFieldSelectionMode,
+  type FormLayoutItem,
 } from '@rytass/bpm-core-shared/form';
-import { readFilterableFieldPaths } from '@rytass/bpm-core-shared';
+import {
+  describeFormCondition,
+  readFilterableFieldPaths,
+} from '@rytass/bpm-core-shared';
 import {
   createFieldDefinition,
   createTableColumnDefinition,
@@ -122,7 +123,9 @@ import {
   isDateFieldDefinition,
   isNumberFieldDefinition,
   isSelectFieldDefinition,
-  parseConditionRule,
+  joinConditionClauses,
+  parseConditionRules,
+  type ParsedConditionRule,
   parseOptionalNumberInput,
   readConditionOperatorOption,
   readConditionOperatorOptions,
@@ -147,7 +150,14 @@ import { FormRenderer } from '../renderer/FormRendererView';
 import { JsonCodeEditor } from './json-code-editor';
 
 type FieldType = FormFieldDefinition['type'];
-type BuilderTabKey = 'design' | 'preview' | 'advanced';
+type BuilderViewMode = 'design' | 'desktop' | 'mobile';
+type SettingsTabKey = 'condition' | 'content' | 'validation';
+/**
+ * Which half of a type's settings a panel tab renders; a table column's
+ * expanded row has no tabs and shows both.
+ */
+type SettingsSection = 'all' | 'content' | 'validation';
+type FieldWidth = FormLayoutItem['width'];
 type FieldOptionRow = Readonly<
   Record<string, unknown> & {
     index: number;
@@ -177,10 +187,16 @@ type TableColumnRow = Readonly<
 type ConditionRuleTarget = 'readonlyWhen' | 'requiredWhen' | 'visibleWhen';
 
 type ConditionRuleConfig = Readonly<{
+  alwaysLabel: string;
+  conditionalLabel: string;
   label: string;
   name: string;
-  supportingText: string;
   target: ConditionRuleTarget;
+}>;
+
+type LibraryGroup = Readonly<{
+  title: string;
+  types: readonly FieldType[];
 }>;
 
 type DataSourceCatalogState = 'loading' | 'ready' | 'unavailable';
@@ -337,13 +353,13 @@ const FIELD_TYPE_OPTIONS: readonly FieldTypeOption[] = [
   {
     description: '從成員名單挑選一或多位人員',
     icon: UserIcon,
-    label: '人員選擇',
+    label: '人員',
     type: 'member',
   },
   {
     description: '從組織圖挑選一個組織',
     icon: FolderIcon,
-    label: '組織選擇',
+    label: '組織',
     type: 'org_unit',
   },
   {
@@ -369,29 +385,41 @@ const TABLE_COLUMN_TYPE_OPTIONS: readonly {
   name: option.label,
 }));
 
-const WORKSPACE_GRID_STYLE: CSSProperties = {
-  alignItems: 'start',
+// Three panes: field library, canvas, field properties. The properties pane is
+// a fixed width so a settings row never has to share a line with the canvas.
+const BUILDER_LAYOUT_STYLE: CSSProperties = {
+  alignItems: 'flex-start',
   display: 'flex',
   flexWrap: 'wrap',
-  gap: 16,
+  gap: 'var(--mzn-spacing-gap-base)',
 };
 
-const CANVAS_COLUMN_STYLE: CSSProperties = {
-  flex: '0.55 1 300px',
+const LIBRARY_PANE_STYLE: CSSProperties = {
+  display: 'grid',
+  flex: '0 0 220px',
+  gap: 'var(--mzn-spacing-gap-tight)',
+};
+
+const CANVAS_PANE_STYLE: CSSProperties = {
+  display: 'grid',
+  flex: '1 1 480px',
+  gap: 'var(--mzn-spacing-gap-base)',
   minWidth: 0,
 };
 
 // Mezzanine's dropdown always opens downward — its Popper carries no flip or
 // shift middleware — so a select sitting at the very bottom of the page has its
 // menu clipped by the viewport with no way to scroll to it. Reserving room
-// below the settings column lets the page scroll far enough that the menu of
+// below the properties pane lets the page scroll far enough that the menu of
 // the last control still fits (see `TYPE_MENU_MAX_HEIGHT`).
-const SETTINGS_COLUMN_TRAILING_SPACE = 260;
+const SETTINGS_PANE_TRAILING_SPACE = 260;
 
-const SETTINGS_COLUMN_STYLE: CSSProperties = {
-  flex: '1.45 1 720px',
-  minWidth: 620,
-  paddingBottom: SETTINGS_COLUMN_TRAILING_SPACE,
+const SETTINGS_PANE_STYLE: CSSProperties = {
+  display: 'grid',
+  flex: '0 0 360px',
+  gap: 'var(--mzn-spacing-gap-base)',
+  minWidth: 0,
+  paddingBottom: SETTINGS_PANE_TRAILING_SPACE,
 };
 
 // Kept under the reserved space above so the whole menu fits once the page is
@@ -422,75 +450,133 @@ const STACK_STYLE: CSSProperties = {
   gap: 12,
 };
 
-const FIELD_LIBRARY_STYLE: CSSProperties = {
+const LIBRARY_GRID_STYLE: CSSProperties = {
+  display: 'grid',
+  gap: 6,
+  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+};
+
+const LIBRARY_BUTTON_STYLE: CSSProperties = {
+  minWidth: 0,
+  whiteSpace: 'nowrap',
+  width: '100%',
+};
+
+const CANVAS_TOOLBAR_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: 'var(--mzn-spacing-gap-base)',
+  justifyContent: 'space-between',
+};
+
+const CANVAS_PAPER_STYLE: CSSProperties = {
+  background: 'var(--mzn-color-bg-surface)',
+  border: '1px solid var(--mzn-color-border-neutral)',
+  borderRadius: 'var(--mzn-radius-base)',
+  boxSizing: 'border-box',
+  display: 'grid',
+  gap: 'var(--mzn-spacing-gap-base)',
+  margin: '0 auto',
+  // Room above the first row for the floating toolbar of a selected field.
+  padding: '32px 24px 24px',
+  width: '100%',
+};
+
+const CANVAS_DESKTOP_MAX_WIDTH = 760;
+const CANVAS_MOBILE_WIDTH = 375;
+const CANVAS_GAP = 8;
+
+const CANVAS_FIELDS_STYLE: CSSProperties = {
+  alignContent: 'flex-start',
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: CANVAS_GAP,
+};
+
+const FIELD_CARD_STYLE: CSSProperties = {
+  borderRadius: 'var(--mzn-radius-base)',
+  boxSizing: 'border-box',
+  cursor: 'pointer',
+  display: 'grid',
+  flex: '0 0 auto',
+  gap: 6,
+  outline: '1px solid transparent',
+  padding: 12,
+  position: 'relative',
+  userSelect: 'none',
+};
+
+// Selected field: tint the whole card with a light brand fill over the surface
+// so the active field is obvious.
+const FIELD_CARD_SELECTED_STYLE: CSSProperties = {
+  backgroundColor:
+    'color-mix(in srgb, var(--mzn-color-primary) 8%, var(--mzn-color-bg-surface))',
+  outline: '2px solid var(--mzn-color-border-primary)',
+};
+
+const FIELD_CARD_DRAGGING_STYLE: CSSProperties = {
+  filter: 'drop-shadow(0 8px 18px rgba(0, 0, 0, 0.12))',
+};
+
+const FIELD_CARD_TITLE_STYLE: CSSProperties = {
+  alignItems: 'center',
   display: 'flex',
   flexWrap: 'wrap',
   gap: 6,
 };
 
-const FIELD_LIBRARY_BUTTON_STYLE: CSSProperties = {
-  flex: '0 0 auto',
-  whiteSpace: 'nowrap',
-};
-
-const FIELD_LIBRARY_HEADER_STYLE: CSSProperties = {
-  display: 'grid',
-  gap: 8,
-};
-
-const FIELD_BLOCK_ROW_STYLE: CSSProperties = {
+const FIELD_CARD_CONTROL_STYLE: CSSProperties = {
   alignItems: 'center',
-  cursor: 'grab',
+  border: '1px solid var(--mzn-color-border-neutral)',
+  borderRadius: 'var(--mzn-radius-base)',
+  boxSizing: 'border-box',
+  color: 'var(--mzn-color-text-neutral)',
   display: 'flex',
-  gap: 12,
-  touchAction: 'none',
+  fontSize: 13,
+  minHeight: 36,
+  padding: '0 10px',
 };
 
-const FIELD_BLOCK_TEXT_STYLE: CSSProperties = {
-  display: 'grid',
-  flex: '1 1 auto',
-  gap: 2,
-  minWidth: 0,
+const FIELD_CARD_TALL_CONTROL_STYLE: CSSProperties = {
+  ...FIELD_CARD_CONTROL_STYLE,
+  alignItems: 'flex-start',
+  minHeight: 64,
+  paddingTop: 8,
 };
 
-const FIELD_BLOCK_ACTIONS_STYLE: CSSProperties = {
+const FIELD_TOOLBAR_STYLE: CSSProperties = {
   alignItems: 'center',
+  background: 'var(--mzn-color-bg-surface)',
+  border: '1px solid var(--mzn-color-border-neutral)',
+  borderRadius: 'var(--mzn-radius-base)',
+  boxShadow: 'var(--mzn-shadow-floating)',
   display: 'flex',
-  flex: '0 0 auto',
   gap: 4,
+  padding: 3,
+  position: 'absolute',
+  right: 8,
+  top: -18,
+  zIndex: 2,
 };
 
-const FIELD_BLOCK_REQUIRED_STYLE: CSSProperties = {
+const DROP_ZONE_STYLE: CSSProperties = {
   alignItems: 'center',
+  border: '1.5px dashed var(--mzn-color-border-neutral)',
+  borderRadius: 'var(--mzn-radius-base)',
+  color: 'var(--mzn-color-text-neutral)',
   display: 'flex',
-  gap: 6,
-};
-
-const FIELD_BLOCK_STYLE: CSSProperties = {
-  cursor: 'pointer',
-  userSelect: 'none',
-};
-
-const FIELD_BLOCK_DRAGGING_STYLE: CSSProperties = {
-  filter: 'drop-shadow(0 8px 18px rgba(0, 0, 0, 0.12))',
-};
-
-// Selected field: tint the whole card with a light brand fill over the surface
-// so the active row is obvious without relying on the (removed) edit button.
-const FIELD_BLOCK_SELECTED_CARD_STYLE: CSSProperties = {
-  backgroundColor:
-    'color-mix(in srgb, var(--mzn-color-primary) 8%, var(--mzn-color-bg-surface))',
-  boxShadow: 'inset 0 0 0 1px var(--mzn-color-border-primary)',
+  fontSize: 13,
+  justifyContent: 'center',
+  minHeight: 44,
 };
 
 const EMPTY_CANVAS_STYLE: CSSProperties = {
   alignItems: 'center',
-  border: '1px dashed var(--mzn-color-border-neutral)',
-  borderRadius: 6,
   display: 'grid',
   gap: 12,
-  minHeight: 240,
-  padding: 32,
+  justifyItems: 'center',
+  padding: 16,
   textAlign: 'center',
 };
 
@@ -498,6 +584,37 @@ const EMPTY_CANVAS_ACTIONS_STYLE: CSSProperties = {
   display: 'flex',
   gap: 8,
   justifyContent: 'center',
+};
+
+const PREVIEW_FRAME_STYLE: CSSProperties = {
+  ...CANVAS_PAPER_STYLE,
+  padding: 24,
+};
+
+const SETTINGS_HEADER_STYLE: CSSProperties = {
+  display: 'grid',
+  gap: 6,
+};
+
+const CONDITION_GROUP_STYLE: CSSProperties = {
+  display: 'grid',
+  gap: 8,
+};
+
+const CONDITION_RULES_BOX_STYLE: CSSProperties = {
+  background: 'var(--mzn-color-bg-surface-secondary)',
+  border: '1px solid var(--mzn-color-border-neutral)',
+  borderRadius: 'var(--mzn-radius-base)',
+  display: 'grid',
+  gap: 8,
+  padding: 12,
+};
+
+const CONDITION_RULE_ROW_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'grid',
+  gap: 6,
+  gridTemplateColumns: 'auto minmax(0, 1fr) auto',
 };
 
 const FIELD_SETTINGS_FORM_STYLE: CSSProperties = {
@@ -516,18 +633,6 @@ const FIELD_SETTINGS_SECTION_STYLE: CSSProperties = {
   justifyContent: 'start',
   maxWidth: 736,
   rowGap: 8,
-};
-
-const FIELD_SETTINGS_SECTION_TITLE_STYLE: CSSProperties = {
-  gridColumn: '1 / -1',
-};
-
-const FIELD_SETTINGS_BADGE_ROW_STYLE: CSSProperties = {
-  alignItems: 'center',
-  display: 'flex',
-  gap: 8,
-  gridColumn: '1 / -1',
-  justifyContent: 'flex-end',
 };
 
 const FIELD_SETTINGS_HINT_STYLE: CSSProperties = {
@@ -575,27 +680,6 @@ const ADVANCED_SCHEMA_MESSAGE_STYLE: CSSProperties = {
   gridColumn: '2 / -1',
 };
 
-const CONDITION_RULE_CONTROL_STYLE: CSSProperties = {
-  display: 'grid',
-  gap: 10,
-  width: '100%',
-};
-
-const CONDITION_RULE_GRID_STYLE: CSSProperties = {
-  display: 'grid',
-  gap: 8,
-  gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-};
-
-const DRAG_HANDLE_STYLE: CSSProperties = {
-  display: 'inline-flex',
-};
-
-const WORKBENCH_STYLE: CSSProperties = {
-  display: 'grid',
-  gap: 16,
-};
-
 const COMPACT_STACK_STYLE: CSSProperties = {
   display: 'grid',
   gap: 8,
@@ -603,7 +687,8 @@ const COMPACT_STACK_STYLE: CSSProperties = {
 
 const OPTION_ACTIONS_STYLE: CSSProperties = {
   display: 'flex',
-  justifyContent: 'flex-end',
+  gap: 12,
+  justifyContent: 'flex-start',
 };
 
 const REQUIRED_ASTERISK_STYLE: CSSProperties = {
@@ -745,23 +830,80 @@ const BOOLEAN_CONDITION_VALUE_OPTIONS: readonly {
 
 const CONDITION_RULE_CONFIGS: readonly ConditionRuleConfig[] = [
   {
-    label: '顯示',
+    alwaysLabel: '一律顯示',
+    conditionalLabel: '符合條件時才顯示',
+    label: '何時顯示',
     name: 'fieldVisibleWhen',
-    supportingText: '符合條件時才顯示這個欄位。',
     target: 'visibleWhen',
   },
   {
-    label: '必填',
+    alwaysLabel: '依「驗證」設定',
+    conditionalLabel: '符合條件時才必填',
+    label: '何時必填',
     name: 'fieldRequiredWhen',
-    supportingText: '符合條件時才要求填寫這個欄位。',
     target: 'requiredWhen',
   },
   {
-    label: '唯讀',
+    alwaysLabel: '不唯讀',
+    conditionalLabel: '符合條件時唯讀',
+    label: '何時唯讀',
     name: 'fieldReadonlyWhen',
-    supportingText: '符合條件時不允許修改這個欄位。',
     target: 'readonlyWhen',
   },
+];
+
+const CONDITION_MODE_ALWAYS = 'always';
+const CONDITION_MODE_CONDITIONAL = 'conditional';
+
+const LIBRARY_GROUPS: readonly LibraryGroup[] = [
+  { title: '文字與數字', types: ['text', 'textarea', 'number', 'money'] },
+  { title: '日期', types: ['date', 'datetime'] },
+  {
+    title: '選擇',
+    types: ['select', 'radio', 'checkbox', 'boolean', 'autocomplete'],
+  },
+  { title: '人員與組織', types: ['member', 'org_unit'] },
+  { title: '其他', types: ['file_upload', 'table'] },
+];
+
+/** The library in display order; a drag's source index addresses this list. */
+const LIBRARY_ITEMS: readonly FieldTypeOption[] = LIBRARY_GROUPS.flatMap(
+  (group) =>
+    group.types.flatMap((type) =>
+      FIELD_TYPE_OPTIONS.filter((option) => option.type === type),
+    ),
+);
+
+const LIBRARY_DROPPABLE_ID = 'form-builder-library';
+const CANVAS_DROPPABLE_ID = 'form-builder-fields';
+const DROP_ZONE_DROPPABLE_ID = 'form-builder-drop-zone';
+const LIBRARY_DRAGGABLE_PREFIX = 'library:';
+
+const VIEW_MODE_OPTIONS: readonly {
+  readonly id: BuilderViewMode;
+  readonly name: string;
+}[] = [
+  { id: 'design', name: '設計' },
+  { id: 'desktop', name: '預覽（桌機）' },
+  { id: 'mobile', name: '預覽（手機）' },
+];
+
+const FIELD_WIDTH_OPTIONS: readonly {
+  readonly id: FieldWidth;
+  readonly name: string;
+}[] = [
+  { id: 'THIRD', name: '⅓ 寬' },
+  { id: 'HALF', name: '½ 寬' },
+  { id: 'FULL', name: '全寬' },
+];
+
+const SETTINGS_TAB_ITEMS: readonly {
+  readonly key: SettingsTabKey;
+  readonly label: string;
+}[] = [
+  { key: 'content', label: '內容' },
+  { key: 'validation', label: '驗證' },
+  { key: 'condition', label: '條件' },
 ];
 
 export interface FormBuilderViewProps {
@@ -872,7 +1014,9 @@ export function FormBuilderView({
       new Map(filterableIssues.map((issue) => [issue.path, issue.message])),
     [filterableIssues],
   );
-  const [activeTab, setActiveTab] = useState<BuilderTabKey>('design');
+  const [viewMode, setViewMode] = useState<BuilderViewMode>('design');
+  const [settingsTab, setSettingsTab] = useState<SettingsTabKey>('content');
+  const [jsonOpen, setJsonOpen] = useState(false);
   const [selectedFieldKey, setSelectedFieldKey] = useState<string | null>(null);
   const [dataSourceCatalog, setDataSourceCatalog] = useState<
     readonly FormDataSourceDescriptorRecord[]
@@ -944,13 +1088,14 @@ export function FormBuilderView({
   }, [schema.fields]);
 
   useEffect((): void => {
-    if (activeTab === 'advanced') {
+    // While the JSON dialog is open its text is the source being edited.
+    if (jsonOpen) {
       return;
     }
 
     setSchemaJsonText(stringifyJson(schema));
     setUiSchemaJsonText(stringifyJson(uiSchema));
-  }, [activeTab, schema, uiSchema]);
+  }, [jsonOpen, schema, uiSchema]);
 
   const selectedField = useMemo(
     (): FormFieldDefinition | null =>
@@ -963,43 +1108,101 @@ export function FormBuilderView({
     onChange?.({ schema, uiSchema });
   }, [schema, uiSchema]);
 
-  function handleAddField(type: FieldType): void {
-    const nextIndex = schema.fields.length + 1;
-    const field = createFieldDefinition(type, nextIndex);
+  /**
+   * Adds a field of `type` at `index` (the end by default). The library button
+   * appends; a drag from the library lands where it was dropped.
+   */
+  function handleAddField(
+    type: FieldType,
+    index: number = schema.fields.length,
+  ): void {
+    const field = createFieldDefinition(type, schema.fields.length + 1);
+    const position = Math.min(Math.max(index, 0), schema.fields.length);
+    const layoutItem: FormLayoutItem = {
+      fieldKey: field.fieldKey,
+      // A table must be FULL width or the publish lint rejects it
+      // (ADR 16 §3.7).
+      width:
+        type === 'textarea' || type === 'file_upload' || type === 'table'
+          ? 'FULL'
+          : 'HALF',
+    };
 
     setSchema({
       ...schema,
-      fields: [...schema.fields, field],
+      fields: insertAt(schema.fields, position, field),
     });
     setUiSchema({
       ...uiSchema,
-      layout: [
-        ...uiSchema.layout,
-        {
-          fieldKey: field.fieldKey,
-          // A table must be FULL width or the publish lint rejects it
-          // (ADR 16 §3.7).
-          width:
-            type === 'textarea' || type === 'file_upload' || type === 'table'
-              ? 'FULL'
-              : 'HALF',
-        },
-      ],
+      layout: insertAt(uiSchema.layout, position, layoutItem),
     });
     setSelectedFieldKey(field.fieldKey);
-    setActiveTab('design');
+    setViewMode('design');
+    setSettingsTab('content');
     setAdvancedSchemaMessage(null);
   }
 
-  function handleTabChange(activeKey: Key): void {
-    const nextTab = activeKey as BuilderTabKey;
+  /** Inserts a copy right after the original, under a fresh key. */
+  function handleDuplicateField(fieldKey: string): void {
+    const index = schema.fields.findIndex(
+      (candidate) => candidate.fieldKey === fieldKey,
+    );
+    const source = schema.fields[index];
 
-    if (nextTab === 'advanced' && activeTab !== 'advanced') {
-      setSchemaJsonText(stringifyJson(schema));
-      setUiSchemaJsonText(stringifyJson(uiSchema));
+    if (!source) {
+      return;
     }
 
-    setActiveTab(nextTab);
+    const copyKey = readNextCopyFieldKey(
+      schema.fields.map((candidate) => candidate.fieldKey),
+      fieldKey,
+    );
+    // A filterable key is frozen after publish, so the copy starts without it
+    // rather than silently promising that to a field nobody chose it for.
+    const copy = {
+      ...removeFieldKey(source, 'filterable'),
+      fieldKey: copyKey,
+      label: source.label ? `${source.label}（副本）` : '',
+    } as FormFieldDefinition;
+    const width = readFieldWidth(source.fieldKey);
+
+    setSchema({
+      ...schema,
+      fields: insertAt(schema.fields, index + 1, copy),
+    });
+    setUiSchema({
+      ...uiSchema,
+      layout: insertAt(uiSchema.layout, index + 1, {
+        fieldKey: copyKey,
+        width,
+      }),
+    });
+    setSelectedFieldKey(copyKey);
+    setAdvancedSchemaMessage(null);
+  }
+
+  function handleFieldWidthChange(fieldKey: string, width: FieldWidth): void {
+    setUiSchema({
+      ...uiSchema,
+      layout: uiSchema.layout.map((item) =>
+        item.fieldKey === fieldKey ? { ...item, width } : item,
+      ),
+    });
+    setAdvancedSchemaMessage(null);
+  }
+
+  function readFieldWidth(fieldKey: string): FieldWidth {
+    return (
+      uiSchema.layout.find((item) => item.fieldKey === fieldKey)?.width ??
+      'FULL'
+    );
+  }
+
+  function handleOpenJson(): void {
+    setSchemaJsonText(stringifyJson(schema));
+    setUiSchemaJsonText(stringifyJson(uiSchema));
+    setAdvancedSchemaMessage(null);
+    setJsonOpen(true);
   }
 
   function handleRemoveField(fieldKey: string): void {
@@ -1057,14 +1260,36 @@ export function FormBuilderView({
     setDataSourceLint(null);
   }
 
-  function handleFieldDragEnd(result: DropResult): void {
+  function handleDragEnd(result: DropResult): void {
     const destination = result.destination;
 
-    if (!destination) {
+    if (!destination || destination.droppableId === LIBRARY_DROPPABLE_ID) {
       return;
     }
 
-    if (result.source.index === destination.index) {
+    // The bottom drop zone appends, whether the drag came from the library or
+    // from the canvas.
+    const toEnd = destination.droppableId === DROP_ZONE_DROPPABLE_ID;
+
+    if (result.source.droppableId === LIBRARY_DROPPABLE_ID) {
+      const option = LIBRARY_ITEMS.find(
+        (item) =>
+          `${LIBRARY_DRAGGABLE_PREFIX}${item.type}` === result.draggableId,
+      );
+
+      if (option) {
+        handleAddField(
+          option.type,
+          toEnd ? schema.fields.length : destination.index,
+        );
+      }
+
+      return;
+    }
+
+    const toIndex = toEnd ? schema.fields.length - 1 : destination.index;
+
+    if (result.source.index === toIndex) {
       return;
     }
 
@@ -1073,7 +1298,7 @@ export function FormBuilderView({
       fields: moveItemByIndex(
         currentSchema.fields,
         result.source.index,
-        destination.index,
+        toIndex,
       ),
     }));
     setUiSchema((currentUiSchema) => ({
@@ -1081,7 +1306,7 @@ export function FormBuilderView({
       layout: moveItemByIndex(
         currentUiSchema.layout,
         result.source.index,
-        destination.index,
+        toIndex,
       ),
     }));
     setAdvancedSchemaMessage(null);
@@ -1613,31 +1838,40 @@ export function FormBuilderView({
 
   return (
     <>
-      <>
-        {filterableCheckError ? (
-          <InlineMessage content={filterableCheckError} severity="warning" />
-        ) : null}
-        {filterableIssues.length > 0 ? (
-          <Typography color="text-error" style={PRE_LINE_STYLE} variant="body">
-            {filterableIssues.map((issue): string => issue.message).join('\n')}
-          </Typography>
-        ) : null}
-        <SectionGroup>
-          <Section>
-            <div style={WORKBENCH_STYLE}>
-              <Tab activeKey={activeTab} onChange={handleTabChange} size="sub">
-                <TabItem key="design">設計</TabItem>
-                <TabItem key="preview">預覽</TabItem>
-                <TabItem key="advanced">進階</TabItem>
-              </Tab>
-
-              {activeTab === 'design' ? renderDesignTab() : null}
-              {activeTab === 'preview' ? renderPreviewTab() : null}
-              {activeTab === 'advanced' ? renderAdvancedTab() : null}
-            </div>
-          </Section>
-        </SectionGroup>
-      </>
+      {filterableCheckError ? (
+        <InlineMessage content={filterableCheckError} severity="warning" />
+      ) : null}
+      {filterableIssues.length > 0 ? (
+        <Typography color="text-error" style={PRE_LINE_STYLE} variant="body">
+          {filterableIssues.map((issue): string => issue.message).join('\n')}
+        </Typography>
+      ) : null}
+      <DragDropContext onDragEnd={handleDragEnd}>
+        <div style={BUILDER_LAYOUT_STYLE}>
+          {renderLibraryPane()}
+          <div style={CANVAS_PANE_STYLE}>
+            {renderCanvasToolbar()}
+            {viewMode === 'design' ? renderDesignCanvas() : renderPreview()}
+          </div>
+          {renderSettingsPane()}
+        </div>
+      </DragDropContext>
+      {jsonOpen ? (
+        <Modal
+          confirmText="關閉"
+          modalType="standard"
+          onClose={(): void => setJsonOpen(false)}
+          onConfirm={(): void => setJsonOpen(false)}
+          open
+          showCancelButton={false}
+          showModalFooter
+          showModalHeader
+          size="wide"
+          title="表單 JSON"
+        >
+          {renderAdvancedTab()}
+        </Modal>
+      ) : null}
       {pendingBuilderConfirmation ? (
         <Modal
           cancelText="返回"
@@ -1676,288 +1910,576 @@ export function FormBuilderView({
     </>
   );
 
-  function renderDesignTab(): ReactElement {
+  /** Left pane: the field library, grouped; click to add or drag to the canvas. */
+  function renderLibraryPane(): ReactElement {
     return (
-      <div style={STACK_STYLE}>
-        <div style={FIELD_LIBRARY_HEADER_STYLE}>
-          <Typography component="h2" variant="label-primary">
-            新增欄位
-          </Typography>
-          <div style={FIELD_LIBRARY_STYLE}>
-            {FIELD_TYPE_OPTIONS.map((option) => (
-              <Button
-                icon={option.icon}
-                iconType="leading"
-                key={option.type}
-                onClick={(): void => handleAddField(option.type)}
-                size="sub"
-                style={FIELD_LIBRARY_BUTTON_STYLE}
-                type="button"
-                variant="base-secondary"
-              >
-                {option.label}
-              </Button>
-            ))}
-          </div>
-        </div>
+      <aside aria-label="欄位元件" style={LIBRARY_PANE_STYLE}>
+        <Typography component="h2" variant="label-primary">
+          新增欄位
+        </Typography>
+        <Droppable
+          droppableId={LIBRARY_DROPPABLE_ID}
+          isDropDisabled
+          renderClone={(provided, _snapshot, rubric): ReactElement =>
+            renderLibraryItem(
+              LIBRARY_ITEMS[rubric.source.index],
+              rubric.source.index,
+              provided,
+            )
+          }
+        >
+          {(droppableProvided): ReactElement => (
+            <div
+              {...droppableProvided.droppableProps}
+              ref={droppableProvided.innerRef}
+              style={COMPACT_STACK_STYLE}
+            >
+              {LIBRARY_GROUPS.map((group) => (
+                <div key={group.title} style={COMPACT_STACK_STYLE}>
+                  <Typography color="text-neutral" variant="caption">
+                    {group.title}
+                  </Typography>
+                  <div style={LIBRARY_GRID_STYLE}>
+                    {group.types.map((type): ReactElement | null => {
+                      const index = LIBRARY_ITEMS.findIndex(
+                        (item) => item.type === type,
+                      );
+                      const option = LIBRARY_ITEMS[index];
 
-        <div style={WORKSPACE_GRID_STYLE}>
-          <div style={{ ...STACK_STYLE, ...CANVAS_COLUMN_STYLE }}>
-            <Typography component="h2" variant="label-primary">
-              表單畫布
-            </Typography>
-            {schema.fields.length > 0 ? (
-              <DragDropContext onDragEnd={handleFieldDragEnd}>
-                <Droppable droppableId="form-builder-fields">
-                  {(droppableProvided): ReactElement => (
-                    <div
-                      {...droppableProvided.droppableProps}
-                      ref={droppableProvided.innerRef}
-                      style={STACK_STYLE}
-                    >
-                      {schema.fields.map((field, index) => (
+                      return option ? (
                         <Draggable
-                          draggableId={field.fieldKey}
+                          disableInteractiveElementBlocking
+                          draggableId={`${LIBRARY_DRAGGABLE_PREFIX}${type}`}
                           index={index}
-                          key={field.fieldKey}
+                          key={type}
                         >
-                          {(draggableProvided, snapshot): ReactElement =>
-                            renderFieldBlock(
-                              field,
-                              draggableProvided,
-                              snapshot.isDragging,
-                            )
+                          {(draggableProvided): ReactElement =>
+                            renderLibraryItem(option, index, draggableProvided)
                           }
                         </Draggable>
-                      ))}
-                      {droppableProvided.placeholder}
-                    </div>
-                  )}
-                </Droppable>
-              </DragDropContext>
-            ) : (
-              <div style={EMPTY_CANVAS_STYLE}>
-                <div style={STACK_STYLE}>
-                  <Typography component="h3" variant="h3">
-                    尚未建立欄位
-                  </Typography>
-                  <Typography color="text-neutral" variant="body">
-                    從上方新增第一個欄位，或直接建立常用文字欄位開始設計。
-                  </Typography>
+                      ) : null;
+                    })}
+                  </div>
                 </div>
-                <div style={EMPTY_CANVAS_ACTIONS_STYLE}>
-                  <Button
-                    onClick={(): void => handleAddField('text')}
-                    variant="base-primary"
-                  >
-                    新增文字欄位
-                  </Button>
-                  <Button
-                    onClick={(): void => handleAddField('textarea')}
-                    variant="base-secondary"
-                  >
-                    新增長文字
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
+              ))}
+              {droppableProvided.placeholder}
+            </div>
+          )}
+        </Droppable>
+      </aside>
+    );
+  }
 
-          <div style={{ ...STACK_STYLE, ...SETTINGS_COLUMN_STYLE }}>
-            <Typography component="h2" variant="label-primary">
-              欄位設定
-            </Typography>
-            {selectedField ? (
-              renderFieldSettings(selectedField)
-            ) : (
-              <Typography color="text-neutral" variant="body">
-                請先新增或選取欄位。
-              </Typography>
-            )}
-          </div>
-        </div>
+  function renderLibraryItem(
+    option: FieldTypeOption | undefined,
+    index: number,
+    draggableProvided: DraggableProvided,
+  ): ReactElement {
+    return (
+      <div
+        {...draggableProvided.draggableProps}
+        {...(draggableProvided.dragHandleProps ?? {})}
+        data-form-builder-library-item={option?.type}
+        key={index}
+        ref={draggableProvided.innerRef}
+        // The drag handle defaults to role="button", which would nest a second
+        // button around the one that adds the field on click.
+        role="group"
+        style={draggableProvided.draggableProps.style}
+      >
+        {option ? (
+          <Button
+            icon={option.icon}
+            iconType="leading"
+            onClick={(): void => handleAddField(option.type)}
+            size="sub"
+            style={LIBRARY_BUTTON_STYLE}
+            type="button"
+            variant="base-secondary"
+          >
+            {option.label}
+          </Button>
+        ) : null}
       </div>
+    );
+  }
+
+  function renderCanvasToolbar(): ReactElement {
+    const conditionalCount = schema.fields.filter(hasConditionRules).length;
+
+    return (
+      <div style={CANVAS_TOOLBAR_STYLE}>
+        <RadioGroup
+          name="formBuilderViewMode"
+          onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+            setViewMode(readViewMode(event.target.value))
+          }
+          options={[...VIEW_MODE_OPTIONS]}
+          size="sub"
+          type="segment"
+          value={viewMode}
+        />
+        <Typography color="text-neutral" variant="caption">
+          {schema.fields.length} 個欄位 · {conditionalCount} 個有條件
+        </Typography>
+      </div>
+    );
+  }
+
+  function renderDesignCanvas(): ReactElement {
+    return (
+      <div
+        style={{ ...CANVAS_PAPER_STYLE, maxWidth: CANVAS_DESKTOP_MAX_WIDTH }}
+      >
+        {schema.fields.length === 0 ? (
+          <div style={EMPTY_CANVAS_STYLE}>
+            <div style={COMPACT_STACK_STYLE}>
+              <Typography component="h3" variant="h3">
+                尚未建立欄位
+              </Typography>
+              <Typography color="text-neutral" variant="body">
+                從左側新增第一個欄位，或直接建立常用文字欄位開始設計。
+              </Typography>
+            </div>
+            <div style={EMPTY_CANVAS_ACTIONS_STYLE}>
+              <Button
+                onClick={(): void => handleAddField('text')}
+                variant="base-primary"
+              >
+                新增文字欄位
+              </Button>
+              <Button
+                onClick={(): void => handleAddField('textarea')}
+                variant="base-secondary"
+              >
+                新增長文字
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        <Droppable direction="horizontal" droppableId={CANVAS_DROPPABLE_ID}>
+          {(droppableProvided): ReactElement => (
+            <div
+              {...droppableProvided.droppableProps}
+              ref={droppableProvided.innerRef}
+              style={CANVAS_FIELDS_STYLE}
+            >
+              {schema.fields.map((field, index) => (
+                <Draggable
+                  draggableId={field.fieldKey}
+                  index={index}
+                  key={field.fieldKey}
+                >
+                  {(draggableProvided, snapshot): ReactElement =>
+                    renderFieldCard(
+                      field,
+                      draggableProvided,
+                      snapshot.isDragging,
+                    )
+                  }
+                </Draggable>
+              ))}
+              {droppableProvided.placeholder}
+            </div>
+          )}
+        </Droppable>
+        <Droppable droppableId={DROP_ZONE_DROPPABLE_ID}>
+          {(droppableProvided): ReactElement => (
+            <div
+              {...droppableProvided.droppableProps}
+              ref={droppableProvided.innerRef}
+              style={DROP_ZONE_STYLE}
+            >
+              拖曳欄位到這裡
+              {droppableProvided.placeholder}
+            </div>
+          )}
+        </Droppable>
+      </div>
+    );
+  }
+
+  function renderFieldCard(
+    field: FormFieldDefinition,
+    draggableProvided: DraggableProvided,
+    isDragging: boolean,
+  ): ReactElement {
+    const selected = field.fieldKey === selectedField?.fieldKey;
+    const width = readFieldWidth(field.fieldKey);
+
+    return (
+      <div
+        {...draggableProvided.draggableProps}
+        {...(draggableProvided.dragHandleProps ?? {})}
+        data-form-builder-field-key={field.fieldKey}
+        onClick={(): void => setSelectedFieldKey(field.fieldKey)}
+        ref={draggableProvided.innerRef}
+        style={{
+          ...FIELD_CARD_STYLE,
+          ...readFieldWidthStyle(width),
+          ...(selected ? FIELD_CARD_SELECTED_STYLE : null),
+          ...(isDragging ? FIELD_CARD_DRAGGING_STYLE : null),
+          ...draggableProvided.draggableProps.style,
+        }}
+        title="點擊選取，拖曳排序"
+      >
+        <div style={FIELD_CARD_TITLE_STYLE}>
+          <Typography component="span" variant="label-primary">
+            {field.label}
+            {field.required ? (
+              <sup aria-label="必填" style={REQUIRED_ASTERISK_STYLE}>
+                *
+              </sup>
+            ) : null}
+          </Typography>
+          {field.visibleWhen ? (
+            <Badge size="sub" text="條件顯示" variant="dot-info" />
+          ) : hasConditionRules(field) ? (
+            <Badge size="sub" text="條件規則" variant="dot-info" />
+          ) : null}
+          {field.hidden ? (
+            <Badge size="sub" text="只存不顯示" variant="dot-inactive" />
+          ) : null}
+        </div>
+        <div
+          style={
+            field.type === 'textarea'
+              ? FIELD_CARD_TALL_CONTROL_STYLE
+              : FIELD_CARD_CONTROL_STYLE
+          }
+        >
+          {readFieldPreviewText(field)}
+        </div>
+        {selected && !isDragging ? (
+          <div
+            onClick={(event: MouseEvent<HTMLDivElement>): void =>
+              event.stopPropagation()
+            }
+            style={FIELD_TOOLBAR_STYLE}
+          >
+            <RadioGroup
+              name="formBuilderFieldWidth"
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                handleFieldWidthChange(
+                  field.fieldKey,
+                  readFieldWidthOption(event.target.value),
+                )
+              }
+              options={FIELD_WIDTH_OPTIONS.map((option) => ({
+                // A table must stay FULL width (ADR 16 §3.7).
+                disabled: field.type === 'table' && option.id !== 'FULL',
+                id: option.id,
+                name: option.name,
+              }))}
+              size="sub"
+              type="segment"
+              value={width}
+            />
+            <Button
+              icon={CopyIcon}
+              iconType="leading"
+              onClick={(): void => handleDuplicateField(field.fieldKey)}
+              size="sub"
+              type="button"
+              variant="base-ghost"
+            >
+              複製
+            </Button>
+            <Button
+              icon={TrashIcon}
+              iconType="leading"
+              onClick={(): void => handleRemoveField(field.fieldKey)}
+              size="sub"
+              type="button"
+              variant="destructive-ghost"
+            >
+              刪除
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderPreview(): ReactElement {
+    return (
+      <div
+        style={{
+          ...PREVIEW_FRAME_STYLE,
+          maxWidth: viewMode === 'mobile' ? CANVAS_MOBILE_WIDTH : '100%',
+        }}
+      >
+        <FormRenderer
+          dataSourceContext={{ kind: 'preview' }}
+          onChange={updatePreviewValues}
+          schema={schema}
+          uiSchema={uiSchema}
+          value={previewValues}
+        />
+      </div>
+    );
+  }
+
+  /** Right pane: the selected field's properties, in three sub tabs. */
+  function renderSettingsPane(): ReactElement {
+    return (
+      <aside aria-label="欄位屬性" style={SETTINGS_PANE_STYLE}>
+        {selectedField ? (
+          renderFieldSettings(selectedField)
+        ) : (
+          <Typography color="text-neutral" variant="body">
+            請先新增或選取欄位。
+          </Typography>
+        )}
+      </aside>
     );
   }
 
   function renderFieldSettings(field: FormFieldDefinition): ReactElement {
     return (
       <div style={FIELD_SETTINGS_FORM_STYLE}>
-        {renderMainFieldSettings(field)}
-        {isTableFieldDefinition(field)
-          ? renderTableColumnsSection(field)
-          : null}
-        {renderAdvancedFieldSettings(field)}
+        <div style={SETTINGS_HEADER_STYLE}>
+          <Typography color="text-neutral" variant="caption">
+            {readFieldTypeLabel(field.type)}
+          </Typography>
+          <Typography component="h2" variant="h3">
+            {field.label || field.fieldKey}
+          </Typography>
+          <InlineMessage
+            content={readFieldSummary(field, schema.fields)}
+            severity="info"
+          />
+          {filterableIssueByPath.has(field.fieldKey) ? (
+            <InlineMessage
+              content={filterableIssueByPath.get(field.fieldKey) ?? ''}
+              severity="error"
+            />
+          ) : null}
+        </div>
+        <Tab
+          activeKey={settingsTab}
+          onChange={(activeKey: Key): void =>
+            setSettingsTab(activeKey as SettingsTabKey)
+          }
+          size="sub"
+        >
+          {SETTINGS_TAB_ITEMS.map((item) => (
+            <TabItem key={item.key}>{item.label}</TabItem>
+          ))}
+        </Tab>
+        {settingsTab === 'content' ? renderContentSettings(field) : null}
+        {settingsTab === 'validation' ? renderValidationSettings(field) : null}
+        {settingsTab === 'condition' ? renderConditionSettings(field) : null}
+        {renderSystemSettings(field)}
       </div>
     );
   }
 
-  function renderMainFieldSettings(field: FormFieldDefinition): ReactElement {
+  function renderContentSettings(field: FormFieldDefinition): ReactElement {
+    return (
+      <>
+        <div style={FIELD_SETTINGS_SECTION_STYLE}>
+          {renderSettingsFormRow(
+            '標題',
+            'fieldLabel',
+            <Input
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                updateSelectedField({ label: event.target.value })
+              }
+              placeholder="例如：申請金額"
+              value={field.label}
+              variant="base"
+            />,
+          )}
+          {/*
+            A table has no single control to hint at — `FormTableField` never
+            reads `placeholder` — so the input is hidden rather than left there
+            doing nothing. Any value already stored is kept untouched.
+          */}
+          {isTableFieldDefinition(field)
+            ? null
+            : renderSettingsFormRow(
+                '提示文字',
+                'fieldPlaceholder',
+                <Input
+                  onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                    updateSelectedField({
+                      placeholder: event.target.value || undefined,
+                    })
+                  }
+                  placeholder="例如：請輸入申請金額"
+                  value={field.placeholder ?? ''}
+                  variant="base"
+                />,
+              )}
+          {renderTypeSpecificSettings(
+            field,
+            commitSelectedField,
+            requestDataSourceFieldChange,
+            requestDataSourceFieldChange,
+            undefined,
+            'content',
+          )}
+          {isTextFieldDefinition(field)
+            ? renderSettingsFormRow(
+                '以連結顯示',
+                'fieldDisplayAsLink',
+                <Toggle
+                  checked={field.displayAs === 'link'}
+                  onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                    updateSelectedFieldWith((current) =>
+                      event.target.checked
+                        ? isTextFieldDefinition(current)
+                          ? { ...current, displayAs: 'link' }
+                          : current
+                        : removeFieldKey(current, 'displayAs'),
+                    )
+                  }
+                />,
+              )
+            : null}
+        </div>
+        {isTableFieldDefinition(field)
+          ? renderTableColumnsSection(field)
+          : null}
+      </>
+    );
+  }
+
+  function renderValidationSettings(field: FormFieldDefinition): ReactElement {
     return (
       <div style={FIELD_SETTINGS_SECTION_STYLE}>
-        <div style={FIELD_SETTINGS_BADGE_ROW_STYLE}>
-          <Badge
-            size="main"
-            text={readFieldTypeLabel(field.type)}
-            variant="text-info"
-          />
-        </div>
         {renderSettingsFormRow(
-          '標題',
-          'fieldLabel',
+          '必填',
+          'fieldRequired',
+          <Toggle
+            checked={Boolean(field.required)}
+            disabled={field.hidden === true}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              updateFieldRequired(field.fieldKey, event.target.checked)
+            }
+          />,
+          false,
+          field.hidden === true
+            ? {
+                severity: 'info',
+                text: '只存資料、不顯示的欄位不能設為必填。',
+              }
+            : undefined,
+        )}
+        {renderSettingsFormRow(
+          '未填時的提示',
+          'fieldRequiredErrorMessage',
           <Input
             onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              updateSelectedField({ label: event.target.value })
+              updateSelectedFieldWith((current) =>
+                event.target.value
+                  ? { ...current, requiredErrorMessage: event.target.value }
+                  : removeFieldKey(current, 'requiredErrorMessage'),
+              )
             }
-            placeholder="例如：申請金額"
-            value={field.label}
+            placeholder={`預設為「${field.label || field.fieldKey}為必填欄位。」`}
+            value={field.requiredErrorMessage ?? ''}
             variant="base"
           />,
         )}
-        {renderSettingsFormRow(
-          '欄位 Key',
-          'fieldKey',
-          <Input
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              updateSelectedField({ fieldKey: event.target.value })
-            }
-            placeholder="例如：amount"
-            value={field.fieldKey}
-            variant="base"
-          />,
-        )}
-        {/*
-          A table has no single control to hint at — `FormTableField` never
-          reads `placeholder` — so the input is hidden rather than left there
-          doing nothing. Any value already stored is kept untouched.
-        */}
-        {isTableFieldDefinition(field)
-          ? null
-          : renderSettingsFormRow(
-              '提示文字',
-              'fieldPlaceholder',
-              <Input
-                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                  updateSelectedField({
-                    placeholder: event.target.value || undefined,
-                  })
-                }
-                placeholder="例如：請輸入申請金額"
-                value={field.placeholder ?? ''}
-                variant="base"
-              />,
-            )}
         {renderTypeSpecificSettings(
           field,
           commitSelectedField,
           requestDataSourceFieldChange,
           requestDataSourceFieldChange,
+          undefined,
+          'validation',
         )}
-        {isTextFieldDefinition(field)
-          ? renderSettingsFormRow(
-              '以連結顯示',
-              'fieldDisplayAsLink',
-              <Toggle
-                checked={field.displayAs === 'link'}
-                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                  updateSelectedFieldWith((current) =>
-                    event.target.checked
-                      ? isTextFieldDefinition(current)
-                        ? { ...current, displayAs: 'link' }
-                        : current
-                      : removeFieldKey(current, 'displayAs'),
-                  )
-                }
-              />,
-            )
-          : null}
-        {renderSettingsFormRow(
-          '可篩選',
-          'fieldFilterable',
-          <Toggle
-            checked={field.filterable === true}
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              updateSelectedFieldWith((current) =>
-                event.target.checked
-                  ? { ...current, filterable: true }
-                  : removeFieldKey(current, 'filterable'),
-              )
-            }
-          />,
-        )}
-        {field.filterable === true ? (
-          <Typography
-            color="text-neutral"
-            style={FIELD_SETTINGS_HINT_STYLE}
-            variant="body"
-          >
-            {FILTERABLE_WARNING}
-          </Typography>
-        ) : null}
-        {filterableIssueByPath.has(field.fieldKey) ? (
-          <Typography
-            color="text-error"
-            style={FIELD_SETTINGS_HINT_STYLE}
-            variant="body"
-          >
-            {filterableIssueByPath.get(field.fieldKey)}
-          </Typography>
-        ) : null}
-        {renderSettingsFormRow(
-          '只存不顯示（系統整合用）',
-          'fieldHidden',
-          <Toggle
-            checked={field.hidden === true}
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              // A hidden field can never be required (the publish lint
-              // rejects the pair), so ticking it also clears 必填.
-              updateSelectedFieldWith((current) =>
-                event.target.checked
-                  ? { ...current, hidden: true, required: false }
-                  : removeFieldKey(current, 'hidden'),
-              )
-            }
-          />,
-        )}
-        {field.hidden === true ? (
-          <Typography
-            color="text-neutral"
-            style={FIELD_SETTINGS_HINT_STYLE}
-            variant="body"
-          >
-            填寫、唯讀與重送畫面都不會顯示這個欄位，值仍會存下來； 透過 API
-            仍然讀得到這個值，不是權限控管。
-          </Typography>
-        ) : null}
       </div>
     );
   }
 
-  function renderAdvancedFieldSettings(
-    field: FormFieldDefinition,
-  ): ReactElement {
+  /** The 「進階（系統整合）」 accordion at the foot of the properties pane. */
+  function renderSystemSettings(field: FormFieldDefinition): ReactElement {
     return (
-      <Accordion
-        defaultExpanded={hasConditionRules(field)}
-        size="sub"
-        title="進階設定"
-      >
+      <Accordion size="sub" title="進階（系統整合）">
         <div style={FIELD_SETTINGS_SECTION_STYLE}>
-          <Typography
-            component="h3"
-            style={FIELD_SETTINGS_SECTION_TITLE_STYLE}
-            variant="label-primary"
-          >
-            條件規則
-          </Typography>
-          <Typography
-            color="text-neutral"
-            style={FIELD_SETTINGS_HINT_STYLE}
-            variant="body"
-          >
-            只有需要根據其他欄位改變顯示、必填或唯讀狀態時才需要設定。
-          </Typography>
-          {renderConditionSettings(field)}
+          {renderSettingsFormRow(
+            '欄位 Key',
+            'fieldKey',
+            <Input
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                updateSelectedField({ fieldKey: event.target.value })
+              }
+              placeholder="例如：amount"
+              value={field.fieldKey}
+              variant="base"
+            />,
+          )}
+          {renderSettingsFormRow(
+            '可在案件搜尋中篩選',
+            'fieldFilterable',
+            <Toggle
+              checked={field.filterable === true}
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                updateSelectedFieldWith((current) =>
+                  event.target.checked
+                    ? { ...current, filterable: true }
+                    : removeFieldKey(current, 'filterable'),
+                )
+              }
+            />,
+          )}
+          {field.filterable === true ? (
+            <Typography
+              color="text-neutral"
+              style={FIELD_SETTINGS_HINT_STYLE}
+              variant="body"
+            >
+              {FILTERABLE_WARNING}
+            </Typography>
+          ) : null}
+          {filterableIssueByPath.has(field.fieldKey) ? (
+            <Typography
+              color="text-error"
+              style={FIELD_SETTINGS_HINT_STYLE}
+              variant="body"
+            >
+              {filterableIssueByPath.get(field.fieldKey)}
+            </Typography>
+          ) : null}
+          {renderSettingsFormRow(
+            '只存資料、不顯示',
+            'fieldHidden',
+            <Toggle
+              checked={field.hidden === true}
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                // A hidden field can never be required (the publish lint
+                // rejects the pair), so ticking it also clears 必填.
+                updateSelectedFieldWith((current) =>
+                  event.target.checked
+                    ? { ...current, hidden: true, required: false }
+                    : removeFieldKey(current, 'hidden'),
+                )
+              }
+            />,
+          )}
+          {field.hidden === true ? (
+            <Typography
+              color="text-neutral"
+              style={FIELD_SETTINGS_HINT_STYLE}
+              variant="body"
+            >
+              填寫、唯讀與重送畫面都不會顯示這個欄位，值仍會存下來； 透過 API
+              仍然讀得到這個值，不是權限控管。
+            </Typography>
+          ) : null}
+          <div style={FIELD_SETTINGS_HINT_STYLE}>
+            <Button
+              onClick={handleOpenJson}
+              size="sub"
+              type="button"
+              variant="base-secondary"
+            >
+              檢視表單 JSON
+            </Button>
+          </div>
         </div>
       </Accordion>
     );
@@ -1973,96 +2495,113 @@ export function FormBuilderView({
      * the field being edited is itself a table column (ADR 16 §3.4).
      */
     rowColumns?: readonly TableColumnDefinition[],
+    section: SettingsSection = 'all',
   ): ReactElement | null {
+    const showContent = section !== 'validation';
+    const showValidation = section !== 'content';
+
     if (isTextFieldDefinition(field)) {
-      return renderTextFieldSettings(field, commit);
+      return renderTextFieldSettings(field, commit, section);
     }
 
     if (isNumberFieldDefinition(field)) {
-      return renderNumberFieldSettings(field, commit);
+      return renderNumberFieldSettings(field, commit, section);
     }
 
     if (isDateFieldDefinition(field)) {
-      return renderDateFieldSettings(field, commit);
+      return showContent ? renderDateFieldSettings(field, commit) : null;
     }
 
     if (isFormOptionFieldDefinition(field)) {
-      return renderOptionFieldSettings(
-        field,
-        commit,
-        requestChange,
-        requestDependencyChange,
-        rowColumns,
-      );
+      return showContent
+        ? renderOptionFieldSettings(
+            field,
+            commit,
+            requestChange,
+            requestDependencyChange,
+            rowColumns,
+          )
+        : null;
     }
 
     if (field.type === 'boolean') {
-      return renderBooleanFieldSettings(field, commit);
+      return showContent ? renderBooleanFieldSettings(field, commit) : null;
     }
 
     if (field.type === 'file_upload') {
-      return renderFileUploadFieldSettings(field, commit);
+      return showValidation
+        ? renderFileUploadFieldSettings(field, commit)
+        : null;
     }
 
     if (isMemberFieldDefinition(field)) {
-      return renderMemberFieldSettings(field, commit);
+      return showContent ? renderMemberFieldSettings(field, commit) : null;
     }
 
     if (isTableFieldDefinition(field)) {
-      return renderTableFieldSettings(field);
+      return renderTableFieldSettings(field, section);
     }
 
     return null;
   }
 
-  function renderTableFieldSettings(field: TableFieldDefinition): ReactElement {
+  function renderTableFieldSettings(
+    field: TableFieldDefinition,
+    section: SettingsSection,
+  ): ReactElement {
     const bounds = readFormTableRowBounds(field);
 
     return (
       <>
-        {renderSettingsFormRow(
-          '最少列數',
-          'fieldMinRows',
-          renderNumberInput(
-            field.minRows,
-            (value): void =>
-              updateTableField(field.fieldKey, (currentField) => ({
-                ...currentField,
-                minRows: value,
-              })),
-            '例如：1',
-            { max: bounds.maxRows, min: 0 },
-          ),
-        )}
-        {renderSettingsFormRow(
-          '最多列數',
-          'fieldMaxRows',
-          renderNumberInput(
-            field.maxRows,
-            (value): void =>
-              updateTableField(field.fieldKey, (currentField) => ({
-                ...currentField,
-                maxRows: value,
-              })),
-            `未設定即為 ${FORM_TABLE_MAX_ROWS}`,
-            { max: FORM_TABLE_MAX_ROWS, min: Math.max(bounds.minRows, 1) },
-          ),
-        )}
-        {renderSettingsFormRow(
-          '新增列按鈕文字',
-          'fieldAddRowLabel',
-          <Input
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              updateTableField(field.fieldKey, (currentField) => ({
-                ...currentField,
-                addRowLabel: event.target.value || undefined,
-              }))
-            }
-            placeholder="預設為「新增一列」"
-            value={field.addRowLabel ?? ''}
-            variant="base"
-          />,
-        )}
+        {section !== 'content'
+          ? renderSettingsFormRow(
+              '最少列數',
+              'fieldMinRows',
+              renderNumberInput(
+                field.minRows,
+                (value): void =>
+                  updateTableField(field.fieldKey, (currentField) => ({
+                    ...currentField,
+                    minRows: value,
+                  })),
+                '例如：1',
+                { max: bounds.maxRows, min: 0 },
+              ),
+            )
+          : null}
+        {section !== 'content'
+          ? renderSettingsFormRow(
+              '最多列數',
+              'fieldMaxRows',
+              renderNumberInput(
+                field.maxRows,
+                (value): void =>
+                  updateTableField(field.fieldKey, (currentField) => ({
+                    ...currentField,
+                    maxRows: value,
+                  })),
+                `未設定即為 ${FORM_TABLE_MAX_ROWS}`,
+                { max: FORM_TABLE_MAX_ROWS, min: Math.max(bounds.minRows, 1) },
+              ),
+            )
+          : null}
+        {section !== 'validation'
+          ? renderSettingsFormRow(
+              '新增列按鈕文字',
+              'fieldAddRowLabel',
+              <Input
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  updateTableField(field.fieldKey, (currentField) => ({
+                    ...currentField,
+                    addRowLabel: event.target.value || undefined,
+                  }))
+                }
+                placeholder="預設為「新增一列」"
+                value={field.addRowLabel ?? ''}
+                variant="base"
+              />,
+            )
+          : null}
       </>
     );
   }
@@ -2416,35 +2955,49 @@ export function FormBuilderView({
   function renderTextFieldSettings(
     field: TextFieldDefinition,
     commit: FieldCommit<TextFieldDefinition>,
+    section: SettingsSection,
   ): ReactElement {
     return (
       <>
-        {renderSettingsFormRow(
-          '預設值',
-          'fieldDefaultValue',
-          field.type === 'textarea' ? (
-            renderSettingsTextarea({
-              name: 'fieldDefaultValue',
-              onChange: (value): void =>
-                commit({ ...field, defaultValue: value || undefined }),
-              placeholder: '輸入此欄位的預設文字',
-              rows: 3,
-              value: readStringDefaultValue(field.defaultValue),
-            })
-          ) : (
-            <Input
-              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                commit({
-                  ...field,
-                  defaultValue: event.target.value || undefined,
+        {section !== 'validation'
+          ? renderSettingsFormRow(
+              '預設值',
+              'fieldDefaultValue',
+              field.type === 'textarea' ? (
+                renderSettingsTextarea({
+                  name: 'fieldDefaultValue',
+                  onChange: (value): void =>
+                    commit({ ...field, defaultValue: value || undefined }),
+                  placeholder: '輸入此欄位的預設文字',
+                  rows: 3,
+                  value: readStringDefaultValue(field.defaultValue),
                 })
-              }
-              placeholder="輸入此欄位的預設文字"
-              value={readStringDefaultValue(field.defaultValue)}
-              variant="base"
-            />
-          ),
-        )}
+              ) : (
+                <Input
+                  onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                    commit({
+                      ...field,
+                      defaultValue: event.target.value || undefined,
+                    })
+                  }
+                  placeholder="輸入此欄位的預設文字"
+                  value={readStringDefaultValue(field.defaultValue)}
+                  variant="base"
+                />
+              ),
+            )
+          : null}
+        {section !== 'content' ? renderTextValidationRows(field, commit) : null}
+      </>
+    );
+  }
+
+  function renderTextValidationRows(
+    field: TextFieldDefinition,
+    commit: FieldCommit<TextFieldDefinition>,
+  ): ReactElement {
+    return (
+      <>
         {renderSettingsFormRow(
           '最小長度',
           'fieldMinLength',
@@ -2504,39 +3057,46 @@ export function FormBuilderView({
   function renderNumberFieldSettings(
     field: NumberFieldDefinition,
     commit: FieldCommit<NumberFieldDefinition>,
+    section: SettingsSection,
   ): ReactElement {
     return (
       <>
-        {renderSettingsFormRow(
-          '預設值',
-          'fieldDefaultValue',
-          renderNumberInput(
-            typeof field.defaultValue === 'number'
-              ? field.defaultValue
-              : undefined,
-            (value): void => commit({ ...field, defaultValue: value }),
-            field.type === 'money' ? '例如：1000' : '輸入預設數值',
-            { max: field.maximum, min: field.minimum },
-          ),
-        )}
-        {renderSettingsFormRow(
-          '最小值',
-          'fieldMinimum',
-          renderNumberInput(
-            field.minimum,
-            (value): void => commit({ ...field, minimum: value }),
-            '例如：0',
-          ),
-        )}
-        {renderSettingsFormRow(
-          '最大值',
-          'fieldMaximum',
-          renderNumberInput(
-            field.maximum,
-            (value): void => commit({ ...field, maximum: value }),
-            '例如：999999',
-          ),
-        )}
+        {section !== 'validation'
+          ? renderSettingsFormRow(
+              '預設值',
+              'fieldDefaultValue',
+              renderNumberInput(
+                typeof field.defaultValue === 'number'
+                  ? field.defaultValue
+                  : undefined,
+                (value): void => commit({ ...field, defaultValue: value }),
+                field.type === 'money' ? '例如：1000' : '輸入預設數值',
+                { max: field.maximum, min: field.minimum },
+              ),
+            )
+          : null}
+        {section !== 'content'
+          ? renderSettingsFormRow(
+              '最小值',
+              'fieldMinimum',
+              renderNumberInput(
+                field.minimum,
+                (value): void => commit({ ...field, minimum: value }),
+                '例如：0',
+              ),
+            )
+          : null}
+        {section !== 'content'
+          ? renderSettingsFormRow(
+              '最大值',
+              'fieldMaximum',
+              renderNumberInput(
+                field.maximum,
+                (value): void => commit({ ...field, maximum: value }),
+                '例如：999999',
+              ),
+            )
+          : null}
       </>
     );
   }
@@ -2603,6 +3163,7 @@ export function FormBuilderView({
         : []),
     ];
     const mode = readFormFieldSelectionMode(field);
+    const firstDescriptor = compatibleDescriptors[0];
 
     return (
       <>
@@ -2651,7 +3212,18 @@ export function FormBuilderView({
               compatibleDescriptors,
               bindingScope,
             )
-          : renderStaticOptionFieldSettings(field, commit)}
+          : renderStaticOptionFieldSettings(
+              field,
+              commit,
+              firstDescriptor
+                ? (): void =>
+                    handleOptionSourceChange(
+                      field,
+                      readDataSourceDescriptorOptionId(firstDescriptor),
+                      commit,
+                    )
+                : undefined,
+            )}
       </>
     );
   }
@@ -2689,7 +3261,10 @@ export function FormBuilderView({
           key={`${field.fieldKey}:${String(dependent)}`}
           disabled={dependent}
           onCommit={(values): void =>
-            scope.commit({ ...field, defaultValue: values ? [...values] : undefined })
+            scope.commit({
+              ...field,
+              defaultValue: values ? [...values] : undefined,
+            })
           }
           value={defaultValues}
         />,
@@ -2758,9 +3333,7 @@ export function FormBuilderView({
         {descriptor && descriptor.parameters.length > 0
           ? renderDataSourceParameterTable(field, descriptor, scope)
           : null}
-        {descriptor
-          ? renderDataSourceDefaultValueRow(field, scope)
-          : null}
+        {descriptor ? renderDataSourceDefaultValueRow(field, scope) : null}
         {compatibleDescriptors.length === 0 && !dataSourceCatalogError ? (
           <Typography color="text-warning" variant="body">
             沒有支援目前控制項的已註冊來源。
@@ -3314,6 +3887,7 @@ export function FormBuilderView({
   function renderStaticOptionFieldSettings(
     field: FormStaticOptionFieldDefinition,
     commit: FieldCommit<FormStaticOptionFieldDefinition>,
+    onUseDataSource: (() => void) | undefined,
   ): ReactElement {
     const mode = readFormFieldSelectionMode(field);
     const defaultValues = Array.isArray(field.defaultValue)
@@ -3326,6 +3900,12 @@ export function FormBuilderView({
 
     return (
       <>
+        {renderSettingsFormRow(
+          '選項',
+          'fieldOptions',
+          renderFieldOptionsTable(field, commit, onUseDataSource),
+          true,
+        )}
         {renderSettingsFormRow(
           '預設值',
           'fieldDefaultValue',
@@ -3360,12 +3940,6 @@ export function FormBuilderView({
               }
             />
           ),
-        )}
-        {renderSettingsFormRow(
-          '選項',
-          'fieldOptions',
-          renderFieldOptionsTable(field, commit),
-          true,
         )}
       </>
     );
@@ -3476,147 +4050,303 @@ export function FormBuilderView({
 
     if (!conditionFieldOptions.length) {
       return (
-        <Typography
-          color="text-neutral"
-          style={FIELD_SETTINGS_HINT_STYLE}
-          variant="body"
-        >
+        <Typography color="text-neutral" variant="body">
           目前沒有其他欄位可作為條件來源。新增更多欄位後即可設定條件規則。
         </Typography>
       );
     }
 
     return (
-      <>
+      <div style={FIELD_SETTINGS_FORM_STYLE}>
         {CONDITION_RULE_CONFIGS.map((config) =>
           renderConditionRule(field, config, conditionFieldOptions),
         )}
-      </>
+      </div>
     );
   }
 
+  /**
+   * One 「何時…」 group: an always / when-matched choice and, for the latter,
+   * a 「當 [欄位][判斷方式][值]」 row per rule. Several rows are joined with
+   * `&&`, so all of them must hold.
+   */
   function renderConditionRule(
     field: FormFieldDefinition,
     config: ConditionRuleConfig,
     conditionFieldOptions: readonly FormFieldDefinition[],
   ): ReactElement {
     const expression = field[config.target];
-    const parsedRule = expression ? parseConditionRule(expression) : null;
-    const parsedConditionField = conditionFieldOptions.find(
-      (conditionField) => conditionField.fieldKey === parsedRule?.fieldKey,
+    const rules = expression ? parseConditionRules(expression) : null;
+    const enabled = Boolean(expression);
+    const unsupportedRule =
+      enabled &&
+      (!rules ||
+        rules.some(
+          (rule) =>
+            !conditionFieldOptions.some(
+              (conditionField) => conditionField.fieldKey === rule.fieldKey,
+            ),
+        ));
+    const modeOptions = [
+      { id: CONDITION_MODE_ALWAYS, name: config.alwaysLabel },
+      { id: CONDITION_MODE_CONDITIONAL, name: config.conditionalLabel },
+    ];
+    const defaultRule = readDefaultConditionRule(conditionFieldOptions);
+
+    return (
+      <div key={config.target} style={CONDITION_GROUP_STYLE}>
+        <Typography component="h3" variant="label-primary">
+          {config.label}
+        </Typography>
+        <Select
+          clearable={false}
+          fullWidth
+          inputProps={{ 'aria-label': config.label }}
+          onChange={(option): void =>
+            updateSelectedConditionRule(
+              config.target,
+              option?.id === CONDITION_MODE_CONDITIONAL
+                ? buildConditionRules(field, conditionFieldOptions, [
+                    defaultRule,
+                  ])
+                : undefined,
+            )
+          }
+          options={modeOptions}
+          value={readSelectOption(
+            modeOptions,
+            enabled ? CONDITION_MODE_CONDITIONAL : CONDITION_MODE_ALWAYS,
+          )}
+        />
+        {enabled ? (
+          unsupportedRule || !rules ? (
+            <div style={CONDITION_RULES_BOX_STYLE}>
+              <Typography color="text-warning" variant="body">
+                這個規則不是目前 UI 支援的格式。重新選擇條件後會取代既有規則。
+              </Typography>
+              <div>
+                <Button
+                  onClick={(): void =>
+                    updateSelectedConditionRule(
+                      config.target,
+                      buildConditionRules(field, conditionFieldOptions, [
+                        defaultRule,
+                      ]),
+                    )
+                  }
+                  size="sub"
+                  type="button"
+                  variant="base-secondary"
+                >
+                  改用條件列
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div style={CONDITION_RULES_BOX_STYLE}>
+              {rules.map((rule, index) =>
+                renderConditionRuleRow(
+                  field,
+                  config,
+                  conditionFieldOptions,
+                  rules,
+                  rule,
+                  index,
+                ),
+              )}
+              <div>
+                <Button
+                  icon={PlusIcon}
+                  iconType="leading"
+                  onClick={(): void =>
+                    updateSelectedConditionRule(
+                      config.target,
+                      buildConditionRules(field, conditionFieldOptions, [
+                        ...rules,
+                        defaultRule,
+                      ]),
+                    )
+                  }
+                  size="sub"
+                  type="button"
+                  variant="base-text-link"
+                >
+                  再加一個條件
+                </Button>
+              </div>
+              {rules.length > 1 ? (
+                <Typography color="text-neutral" variant="caption">
+                  全部符合才成立（AND）。
+                </Typography>
+              ) : null}
+            </div>
+          )
+        ) : null}
+      </div>
     );
+  }
+
+  function renderConditionRuleRow(
+    field: FormFieldDefinition,
+    config: ConditionRuleConfig,
+    conditionFieldOptions: readonly FormFieldDefinition[],
+    rules: readonly ParsedConditionRule[],
+    rule: ParsedConditionRule,
+    index: number,
+  ): ReactElement {
     const selectedConditionField =
-      parsedConditionField ?? conditionFieldOptions[0];
+      conditionFieldOptions.find(
+        (conditionField) => conditionField.fieldKey === rule.fieldKey,
+      ) ?? conditionFieldOptions[0];
     const conditionFieldSelectOptions = conditionFieldOptions.map(
       readFieldAsConditionSelectOption,
     );
     const conditionOperatorOptions = readConditionOperatorOptions(
       selectedConditionField,
     );
-    const selectedOperator =
-      parsedRule &&
-      conditionOperatorOptions.some(
-        (option) => option.id === parsedRule.operator,
-      )
-        ? parsedRule.operator
-        : readDefaultConditionOperator(selectedConditionField);
-    const selectedValue =
-      parsedRule?.value ?? readDefaultConditionValue(selectedConditionField);
-    const enabled = Boolean(expression);
-    const unsupportedRule = enabled && (!parsedRule || !parsedConditionField);
+    const selectedOperator = conditionOperatorOptions.some(
+      (option) => option.id === rule.operator,
+    )
+      ? rule.operator
+      : readDefaultConditionOperator(selectedConditionField);
+    const replaceRule = (nextRule: ParsedConditionRule): void =>
+      updateSelectedConditionRule(
+        config.target,
+        buildConditionRules(
+          field,
+          conditionFieldOptions,
+          rules.map((current, ruleIndex) =>
+            ruleIndex === index ? nextRule : current,
+          ),
+        ),
+      );
 
-    return renderSettingsFormRow(
-      config.label,
-      config.name,
-      <div style={CONDITION_RULE_CONTROL_STYLE}>
-        <Toggle
-          checked={enabled}
-          label={enabled ? '已啟用' : '不啟用'}
-          onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-            updateSelectedConditionRule(
-              config.target,
-              event.target.checked
-                ? buildConditionExpression(
-                    selectedConditionField,
-                    readDefaultConditionOperator(selectedConditionField),
-                    readDefaultConditionValue(selectedConditionField),
-                  )
-                : undefined,
-            )
-          }
-          size="sub"
-          supportingText={config.supportingText}
-        />
-        {enabled ? (
-          unsupportedRule ? (
-            <Typography color="text-warning" variant="body">
-              這個規則不是目前 UI 支援的格式。重新選擇條件後會取代既有規則。
-            </Typography>
-          ) : (
-            <div style={CONDITION_RULE_GRID_STYLE}>
-              <Select
-                clearable={false}
-                onChange={(option): void => {
-                  const nextField =
-                    conditionFieldOptions.find(
-                      (conditionField) =>
-                        conditionField.fieldKey === option?.id,
-                    ) ?? selectedConditionField;
+    return (
+      <div
+        data-condition-rule={`${config.target}-${index}`}
+        key={`${config.target}-${index}`}
+        style={COMPACT_STACK_STYLE}
+      >
+        <div style={CONDITION_RULE_ROW_STYLE}>
+          <Typography color="text-neutral" variant="caption">
+            當
+          </Typography>
+          <Select
+            clearable={false}
+            fullWidth
+            inputProps={{
+              'aria-label': `${config.label}的條件欄位 ${index + 1}`,
+            }}
+            onChange={(option): void => {
+              const nextField =
+                conditionFieldOptions.find(
+                  (conditionField) => conditionField.fieldKey === option?.id,
+                ) ?? selectedConditionField;
 
-                  updateSelectedConditionRule(
-                    config.target,
-                    buildConditionExpression(
-                      nextField,
-                      readDefaultConditionOperator(nextField),
-                      readDefaultConditionValue(nextField),
-                    ),
-                  );
-                }}
-                options={conditionFieldSelectOptions}
-                placeholder="選擇欄位"
-                value={readSelectOption(
-                  conditionFieldSelectOptions,
-                  selectedConditionField.fieldKey,
-                )}
-              />
-              <Select
-                clearable={false}
-                onChange={(option): void =>
-                  updateSelectedConditionRule(
-                    config.target,
-                    buildConditionExpression(
-                      selectedConditionField,
-                      readConditionOperatorOption(option?.id) ??
-                        selectedOperator,
-                      selectedValue,
-                    ),
-                  )
-                }
-                options={[...conditionOperatorOptions]}
-                placeholder="判斷方式"
-                value={readSelectOption(
-                  conditionOperatorOptions,
-                  selectedOperator,
-                )}
-              />
-              {renderConditionValueControl(
-                selectedConditionField,
-                selectedValue,
-                (nextValue): void =>
-                  updateSelectedConditionRule(
-                    config.target,
-                    buildConditionExpression(
-                      selectedConditionField,
-                      selectedOperator,
-                      nextValue,
-                    ),
+              replaceRule({
+                fieldKey: nextField.fieldKey,
+                operator: readDefaultConditionOperator(nextField),
+                value: readDefaultConditionValue(nextField),
+              });
+            }}
+            options={conditionFieldSelectOptions}
+            placeholder="選擇欄位"
+            value={readSelectOption(
+              conditionFieldSelectOptions,
+              selectedConditionField.fieldKey,
+            )}
+          />
+          {rules.length > 1 ? (
+            <Button
+              icon={TrashIcon}
+              iconType="icon-only"
+              onClick={(): void =>
+                updateSelectedConditionRule(
+                  config.target,
+                  buildConditionRules(
+                    field,
+                    conditionFieldOptions,
+                    rules.filter((_, ruleIndex) => ruleIndex !== index),
                   ),
-              )}
-            </div>
-          )
-        ) : null}
-      </div>,
-      true,
+                )
+              }
+              size="sub"
+              type="button"
+              variant="destructive-ghost"
+            >
+              移除條件
+            </Button>
+          ) : (
+            <span />
+          )}
+        </div>
+        <Select
+          clearable={false}
+          fullWidth
+          inputProps={{
+            'aria-label': `${config.label}的判斷方式 ${index + 1}`,
+          }}
+          onChange={(option): void =>
+            replaceRule({
+              ...rule,
+              operator:
+                readConditionOperatorOption(option?.id) ?? selectedOperator,
+            })
+          }
+          options={[...conditionOperatorOptions]}
+          placeholder="判斷方式"
+          value={readSelectOption(conditionOperatorOptions, selectedOperator)}
+        />
+        {renderConditionValueControl(
+          selectedConditionField,
+          rule.value,
+          (nextValue): void =>
+            replaceRule({
+              ...rule,
+              operator: selectedOperator,
+              value: nextValue,
+            }),
+        )}
+      </div>
+    );
+  }
+
+  /** The first condition field with its default operator and value. */
+  function readDefaultConditionRule(
+    conditionFieldOptions: readonly FormFieldDefinition[],
+  ): ParsedConditionRule {
+    const first = conditionFieldOptions[0];
+
+    return first
+      ? {
+          fieldKey: first.fieldKey,
+          operator: readDefaultConditionOperator(first),
+          value: readDefaultConditionValue(first),
+        }
+      : { fieldKey: '', operator: 'equals', value: '' };
+  }
+
+  function buildConditionRules(
+    _field: FormFieldDefinition,
+    conditionFieldOptions: readonly FormFieldDefinition[],
+    rules: readonly ParsedConditionRule[],
+  ): string | undefined {
+    return joinConditionClauses(
+      rules.flatMap((rule) => {
+        const conditionField = conditionFieldOptions.find(
+          (candidate) => candidate.fieldKey === rule.fieldKey,
+        );
+
+        return conditionField
+          ? [
+              buildConditionExpression(
+                conditionField,
+                rule.operator,
+                rule.value,
+              ),
+            ]
+          : [];
+      }),
     );
   }
 
@@ -3785,6 +4515,7 @@ export function FormBuilderView({
   function renderFieldOptionsTable(
     field: FormStaticOptionFieldDefinition,
     commit: FieldCommit<FormStaticOptionFieldDefinition>,
+    onUseDataSource: (() => void) | undefined,
   ): ReactElement {
     const optionRows: FieldOptionRow[] = field.options.map((option, index) => ({
       index,
@@ -3858,10 +4589,30 @@ export function FormBuilderView({
           actions={optionActions}
           columns={optionColumns}
           dataSource={optionRows}
+          draggable={{
+            enabled: true,
+            onDragEnd: (_rows, dragOptions): void =>
+              commit({
+                ...field,
+                options: moveItemByIndex(
+                  field.options,
+                  dragOptions.fromIndex,
+                  dragOptions.toIndex,
+                ),
+              }),
+          }}
           showHeader
           size="sub"
         />
         <div style={OPTION_ACTIONS_STYLE}>
+          <Button
+            disabled={!onUseDataSource}
+            onClick={onUseDataSource}
+            type="button"
+            variant="base-text-link"
+          >
+            改用資料來源
+          </Button>
           <Button
             icon={PlusIcon}
             iconType="leading"
@@ -3879,35 +4630,6 @@ export function FormBuilderView({
             新增選項
           </Button>
         </div>
-      </div>
-    );
-  }
-
-  function renderFieldBlock(
-    field: FormFieldDefinition,
-    draggableProvided: DraggableProvided,
-    isDragging: boolean,
-  ): ReactElement {
-    return (
-      <div
-        {...draggableProvided.draggableProps}
-        data-form-builder-field-key={field.fieldKey}
-        ref={draggableProvided.innerRef}
-        style={{
-          ...FIELD_BLOCK_STYLE,
-          ...(isDragging ? FIELD_BLOCK_DRAGGING_STYLE : null),
-          ...draggableProvided.draggableProps.style,
-        }}
-      >
-        <BaseCard
-          style={
-            field.fieldKey === selectedField?.fieldKey
-              ? FIELD_BLOCK_SELECTED_CARD_STYLE
-              : undefined
-          }
-        >
-          {renderFieldBlockContent(field, draggableProvided, isDragging)}
-        </BaseCard>
       </div>
     );
   }
@@ -3946,94 +4668,6 @@ export function FormBuilderView({
             {control}
           </BPMFormField>
         </div>
-      </div>
-    );
-  }
-
-  function renderFieldBlockContent(
-    field: FormFieldDefinition,
-    draggableProvided: DraggableProvided,
-    isDragging: boolean,
-  ): ReactElement {
-    return (
-      <div
-        {...(draggableProvided.dragHandleProps ?? {})}
-        aria-label="選取或拖曳排序欄位"
-        onClick={(): void => setSelectedFieldKey(field.fieldKey)}
-        style={FIELD_BLOCK_ROW_STYLE}
-        title="點擊選取，拖曳排序"
-      >
-        <span
-          aria-label="拖曳排序"
-          role="img"
-          style={DRAG_HANDLE_STYLE}
-          title="拖曳排序"
-        >
-          <Icon icon={DotDragVerticalIcon} size={20} />
-        </span>
-        <div style={FIELD_BLOCK_TEXT_STYLE}>
-          <Typography component="span" ellipsis variant="label-primary">
-            {field.label}
-            {field.required ? (
-              <sup aria-label="必填" style={REQUIRED_ASTERISK_STYLE}>
-                *
-              </sup>
-            ) : null}
-          </Typography>
-          <Typography
-            color="text-neutral"
-            component="span"
-            ellipsis
-            variant="caption"
-          >
-            {readFieldTypeLabel(field.type)} ·
-            {field.required ? ' 必填' : ' 選填'} ·{field.fieldKey}
-            {field.hidden ? ' · 只存不顯示' : null}
-          </Typography>
-        </div>
-        <div
-          onClick={(event: MouseEvent<HTMLDivElement>): void =>
-            event.stopPropagation()
-          }
-          style={FIELD_BLOCK_ACTIONS_STYLE}
-        >
-          <div style={FIELD_BLOCK_REQUIRED_STYLE}>
-            <Toggle
-              checked={Boolean(field.required)}
-              disabled={isDragging || field.hidden === true}
-              label="必填"
-              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                updateFieldRequired(field.fieldKey, event.target.checked)
-              }
-            />
-          </div>
-          <Button
-            disabled={isDragging}
-            icon={TrashIcon}
-            iconType="icon-only"
-            onClick={(): void => handleRemoveField(field.fieldKey)}
-            variant="destructive-ghost"
-          >
-            移除欄位
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  function renderPreviewTab(): ReactElement {
-    return (
-      <div style={STACK_STYLE}>
-        <Typography component="h2" variant="h3">
-          填寫預覽
-        </Typography>
-        <FormRenderer
-          dataSourceContext={{ kind: 'preview' }}
-          onChange={updatePreviewValues}
-          schema={schema}
-          uiSchema={uiSchema}
-          value={previewValues}
-        />
       </div>
     );
   }
@@ -4475,7 +5109,7 @@ function convertTableColumnType(
  */
 function removeFieldKey(
   field: FormFieldDefinition,
-  key: 'displayAs' | 'filterable' | 'hidden',
+  key: 'displayAs' | 'filterable' | 'hidden' | 'requiredErrorMessage',
 ): FormFieldDefinition {
   return Object.fromEntries(
     Object.entries(field).filter(([entryKey]) => entryKey !== key),
@@ -4649,4 +5283,121 @@ function moveItemByIndex<TItem>(
     sourceItem,
     ...remainingItems.slice(destinationIndex),
   ];
+}
+
+function insertAt<TItem>(
+  items: readonly TItem[],
+  index: number,
+  item: TItem,
+): TItem[] {
+  return [...items.slice(0, index), item, ...items.slice(index)];
+}
+
+/** A key for a duplicated field: `<key>Copy`, then `<key>Copy2`, … */
+function readNextCopyFieldKey(
+  existingKeys: readonly string[],
+  fieldKey: string,
+  attempt = 1,
+): string {
+  const candidate = `${fieldKey}Copy${attempt > 1 ? attempt : ''}`;
+
+  return existingKeys.includes(candidate)
+    ? readNextCopyFieldKey(existingKeys, fieldKey, attempt + 1)
+    : candidate;
+}
+
+function readViewMode(value: string): BuilderViewMode {
+  return value === 'desktop' || value === 'mobile' ? value : 'design';
+}
+
+function readFieldWidthOption(value: string): FieldWidth {
+  return value === 'THIRD' || value === 'HALF' ? value : 'FULL';
+}
+
+/** Width of a canvas card in a row of `FULL` / `HALF` / `THIRD` slots. */
+function readFieldWidthStyle(width: FieldWidth): CSSProperties {
+  const slots: Readonly<Record<FieldWidth, number>> = {
+    FULL: 1,
+    HALF: 2,
+    THIRD: 3,
+  };
+  const count = slots[width];
+
+  return {
+    width:
+      count === 1
+        ? '100%'
+        : `calc((100% - ${CANVAS_GAP * (count - 1)}px) / ${count})`,
+  };
+}
+
+/** What the control would show empty, drawn as text on the canvas card. */
+function readFieldPreviewText(field: FormFieldDefinition): string {
+  if (field.placeholder) {
+    return field.placeholder;
+  }
+
+  switch (field.type) {
+    case 'select':
+    case 'autocomplete':
+      return '請選擇 ▾';
+    case 'radio':
+      return '○ 單選';
+    case 'checkbox':
+      return '☐ 複選';
+    case 'boolean':
+      return '開關';
+    case 'date':
+      return 'YYYY/MM/DD';
+    case 'datetime':
+      return 'YYYY/MM/DD HH:mm';
+    case 'number':
+    case 'money':
+      return '0';
+    case 'member':
+      return '選擇人員';
+    case 'org_unit':
+      return '選擇組織';
+    case 'file_upload':
+      return typeof field.maxFiles === 'number'
+        ? `拖曳檔案或點擊上傳（最多 ${field.maxFiles} 個）`
+        : '拖曳檔案或點擊上傳';
+    case 'table':
+      return `表格（${field.columns.length} 欄）`;
+    default:
+      return '';
+  }
+}
+
+/** The one-line summary under the properties header, e.g. 必填 · 3 個選項 · 一律顯示. */
+function readFieldSummary(
+  field: FormFieldDefinition,
+  fields: readonly FormFieldDefinition[],
+): string {
+  const parts: readonly string[] = [
+    field.hidden ? '只存資料' : field.required ? '必填' : '選填',
+    ...(isFormStaticOptionFieldDefinition(field)
+      ? [`${field.options.length} 個選項`]
+      : isFormDataSourceFieldDefinition(field)
+        ? ['動態選項']
+        : []),
+    ...(isNumberFieldDefinition(field) && typeof field.minimum === 'number'
+      ? [`最小 ${field.minimum}`]
+      : []),
+    ...(isNumberFieldDefinition(field) && typeof field.maximum === 'number'
+      ? [`最大 ${field.maximum}`]
+      : []),
+    ...(isTextFieldDefinition(field) && typeof field.maxLength === 'number'
+      ? [`最多 ${field.maxLength} 字`]
+      : []),
+    ...(field.type === 'file_upload' && typeof field.maxFiles === 'number'
+      ? [`最多 ${field.maxFiles} 個檔案`]
+      : []),
+    ...(isTableFieldDefinition(field) ? [`${field.columns.length} 欄`] : []),
+    field.visibleWhen
+      ? `${describeFormCondition(field.visibleWhen, fields)} 時顯示`
+      : '一律顯示',
+  ];
+
+  return parts.join(' · ');
 }
