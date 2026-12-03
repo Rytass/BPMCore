@@ -68,6 +68,9 @@
       "@rytass/bpm-core-client/organization": [
         "./libs/bpm-core-client/src/lib/organization/index.ts"
       ],
+      "@rytass/bpm-core-client/ai-conversation": [
+        "./libs/bpm-core-client/src/lib/ai-conversation/index.ts"
+      ],
       "@rytass/bpm-core-client/form": [
         "./libs/bpm-core-client/src/lib/form/index.ts"
       ],

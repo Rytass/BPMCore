@@ -35,6 +35,9 @@
   "types": "./src/index.d.ts",
   "typesVersions": {
     "*": {
+      "ai-conversation": [
+        "./src/lib/ai-conversation/index.d.ts"
+      ],
       "form": [
         "./src/lib/form/index.d.ts"
       ],
@@ -58,6 +61,10 @@
     "./organization": {
       "types": "./src/lib/organization/index.d.ts",
       "default": "./src/lib/organization/index.js"
+    },
+    "./ai-conversation": {
+      "types": "./src/lib/ai-conversation/index.d.ts",
+      "default": "./src/lib/ai-conversation/index.js"
     },
     "./form": {
       "types": "./src/lib/form/index.d.ts",

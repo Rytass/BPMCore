@@ -24,7 +24,9 @@ describe('ActivityLogAdvanceFailedIndex0000000033000', (): void => {
     expect(statements[0]).toContain(
       'CREATE INDEX IF NOT EXISTS "IDX_activity_logs_advance_failed"',
     );
-    expect(statements[0]).toContain('ON "activity_logs" ("instance_id", "seq")');
+    expect(statements[0]).toContain(
+      'ON "activity_logs" ("instance_id", "seq")',
+    );
     expect(statements[0]).toContain(`WHERE "event_type" = 'ADVANCE_FAILED'`);
   });
 
@@ -48,16 +50,13 @@ describe('ActivityLogAdvanceFailedIndex0000000033000', (): void => {
     );
   });
 
-  it('is registered last, after the form data GIN index', (): void => {
+  it('is registered after the form data GIN index', (): void => {
     const names = BPM_CORE_MIGRATIONS.map(
       (registered): string => registered.name,
     );
 
-    expect(names.indexOf('ActivityLogAdvanceFailedIndex0000000033000')).toBe(
-      names.length - 1,
-    );
-    expect(names.indexOf('ApprovalInstanceFormDataGin0000000031000')).toBeLessThan(
-      names.length - 1,
-    );
+    expect(
+      names.indexOf('ApprovalInstanceFormDataGin0000000031000'),
+    ).toBeLessThan(names.indexOf('ActivityLogAdvanceFailedIndex0000000033000'));
   });
 });

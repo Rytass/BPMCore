@@ -16,6 +16,7 @@ import {
 import { BPMAuthModuleOptions } from '../bpm-auth/bpm-auth.options';
 import { BPMBusinessCalendar } from '../calendar/business-calendar.token';
 import { CalendarModule } from '../calendar/calendar.module';
+import { BPMAiConversationModule } from '../ai-conversation/ai-conversation.module';
 import { DelegationModule } from '../delegation/delegation.module';
 import { ExpressionFunctionModule } from '../expression-function/expression-function.module';
 import type { BPMExpressionFunction } from '../expression-function/expression-function.types';
@@ -417,6 +418,7 @@ function createBPMFeatureModules(wiring: BPMRootWiring): BPMModuleImport[] {
     } satisfies FormDataSourceModuleOptions),
     TemplateModule,
     DelegationModule,
+    BPMAiConversationModule,
     NotificationModule,
     SignatureModule.forRootAsync({ inject, useFactory }),
     workflowEngineModule,
