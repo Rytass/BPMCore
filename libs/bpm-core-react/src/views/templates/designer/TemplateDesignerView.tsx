@@ -3809,7 +3809,21 @@ export function TemplateDesignerView({
     const pendingPublishIssue = publishIssue;
     const messages = [
       ...(blockingIssue
-        ? [{ key: 'blocking', severity: 'error' as const, text: blockingIssue }]
+        ? [
+            {
+              key: 'blocking',
+              // An initiator choice not finished yet is not an error until
+              // publish is refused; autosave simply waits for it.
+              severity:
+                !workflowIssue && !publishRefused
+                  ? ('info' as const)
+                  : ('error' as const),
+              text:
+                !workflowIssue && !publishRefused
+                  ? `尚未完成：${blockingIssue}完成後會自動儲存。`
+                  : blockingIssue,
+            },
+          ]
         : []),
       ...(!blockingIssue && pendingPublishIssue
         ? [
