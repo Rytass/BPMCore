@@ -6,6 +6,7 @@ import type {
   PositionRecord,
 } from '@rytass/bpm-core-client/organization';
 import type {
+  ApprovalTemplateRecord,
   ApprovalTemplateVersionRecord,
   TemplateDesignerRecord,
 } from '@rytass/bpm-core-client/template';
@@ -23,6 +24,8 @@ import {
   readAssistantContextLine,
   readFieldAccessOverview,
   readFieldAccessPreview,
+  readPublishedTemplateList,
+  readPublishedTemplateReference,
   readRequiredStringArg,
   readVersionComparison,
   readVersionList,
@@ -379,5 +382,77 @@ describe('buildWorkspaceScreenContext', (): void => {
     expect(context.inspectorTab).toBeNull();
     expect(context.overlay).toBeNull();
     expect(context.lastDryRun).toBeNull();
+  });
+});
+
+describe('reference templates', (): void => {
+  const template = (
+    id: string,
+    over: Record<string, unknown> = {},
+  ): ApprovalTemplateRecord =>
+    ({
+      category: null,
+      categoryDetail: { name: '人資' },
+      currentVersionId: 'v',
+      description: null,
+      hostManaged: false,
+      id,
+      isActive: true,
+      name: `模板 ${id}`,
+      ...over,
+    }) as unknown as ApprovalTemplateRecord;
+
+  it('lists only published, active, designer-made templates but the open one', (): void => {
+    const list = readPublishedTemplateList(
+      [
+        template('a'),
+        template('draft-only', { currentVersionId: null }),
+        template('off', { isActive: false }),
+        template('host', { hostManaged: true }),
+        template('self'),
+      ],
+      'self',
+    );
+
+    expect(list).toEqual([
+      { category: '人資', description: null, id: 'a', name: '模板 a' },
+    ]);
+  });
+
+  it('reads the published structure, not the draft', (): void => {
+    const published = {
+      formDefinitionVersionId: 'fv',
+      id: 'v1',
+      status: 'PUBLISHED',
+      version: 2,
+      workflowDefinition: flow(),
+    };
+    const draft = { ...published, id: 'v2', status: 'DRAFT', version: 3 };
+    const record = {
+      formVersionIndex: [{ id: 'fv', schema: FORM }],
+      template: { currentVersionId: 'v1', description: '請假', name: '請假申請' },
+      versions: [draft, published],
+    } as unknown as TemplateDesignerRecord;
+
+    expect(readPublishedTemplateReference(record)).toEqual({
+      description: '請假',
+      fields: [
+        { fieldKey: 'reason', label: '事由', required: true, type: 'text' },
+        { fieldKey: 'amount', label: '金額', required: false, type: 'number' },
+      ],
+      name: '請假申請',
+      stages: [{ label: '主管簽核', type: 'userTask' }],
+      version: 2,
+    });
+  });
+
+  it('is null without a published version', (): void => {
+    expect(
+      readPublishedTemplateReference({
+        formVersionIndex: [],
+        template: { currentVersionId: null },
+        versions: [],
+      } as unknown as TemplateDesignerRecord),
+    ).toBeNull();
   });
 });

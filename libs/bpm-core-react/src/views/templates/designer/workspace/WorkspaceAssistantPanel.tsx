@@ -85,6 +85,11 @@ import {
   resolveReplyLinks,
 } from './assistant-reply-parsers';
 import { formatHistorySubtitle, groupHistory } from './assistant-history';
+import {
+  hideStarterId,
+  readHiddenStarterIds,
+  readSessionStarterStorage,
+} from './assistant-hidden-starters';
 
 export type AssistantPanelMode = 'float' | 'pinned' | 'full';
 
@@ -96,6 +101,14 @@ export interface AssistantQuickOption {
   /** Why it is suggested (依據). */
   readonly basis: string;
   readonly consequence: 'view' | 'draft' | 'confirm';
+  /** Replaces the default consequence badge text. */
+  readonly consequenceText?: string;
+  /** The card's second line, in place of 「建議依據：…」. */
+  readonly detail?: string;
+  /** Shows 不要再建議這類; the choice is kept for the browser session. */
+  readonly dismissible?: boolean;
+  /** The card's title, in place of the prompt that is sent. */
+  readonly label?: string;
 }
 
 /** A destination a decline reply can offer (`前往：<label>`). */
@@ -161,6 +174,14 @@ export interface WorkspaceAssistantPanelProps<TCheckpoint> {
    * Renaming the selected node changes the label, not the context.
    */
   readonly contextKey?: string;
+  /**
+   * The text of the chip above the composer; defaults to `contextLabel`. It
+   * may carry details that change as the user works (counts, the selected
+   * field) because it takes no part in telling one context from another.
+   */
+  readonly contextChip?: string;
+  /** A template with no field and no approval stage yet. */
+  readonly isNewTemplate?: boolean;
   /** The caption above the conversation; defaults to `contextLabel`. */
   readonly contextLine?: string;
   /** Destinations a decline reply may offer as buttons. */
@@ -222,6 +243,18 @@ interface ArchivedVersion {
   readonly prompt: string | null;
   readonly steps: readonly TurnStep[];
   readonly text: string;
+}
+
+/**
+ * What an archived reply left in the draft, kept in memory only (a saved
+ * conversation does not carry snapshots), so 改用這一版 can put it back.
+ */
+interface ArchivedState<TCheckpoint> {
+  /** The content as that reply left it. */
+  readonly after: TCheckpoint;
+  /** The content before the turn: the same for every version of a turn. */
+  readonly checkpoint: TCheckpoint;
+  readonly touched: readonly string[];
 }
 
 interface PendingConfirmation {
@@ -506,7 +539,15 @@ const HISTORY_ROW_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-tight)',
   gridTemplateColumns: 'minmax(0, 1fr) auto',
-  padding: 'var(--mzn-spacing-padding-vertical-tight) 0',
+  borderRadius: 'var(--mzn-radius-base)',
+  padding:
+    'var(--mzn-spacing-padding-vertical-tight) var(--mzn-spacing-padding-horizontal-base)',
+};
+
+/** The conversation that is open, marked in the history list. */
+const HISTORY_ROW_OPEN_STYLE: CSSProperties = {
+  ...HISTORY_ROW_STYLE,
+  backgroundColor: 'var(--mzn-color-background-neutral-faint)',
 };
 
 const RESIZE_HANDLE_STYLE: CSSProperties = {
@@ -651,7 +692,9 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   onDismissAction,
   confirmFormDeletion,
   contextLabel,
+  contextChip,
   contextKey = contextLabel,
+  isNewTemplate = false,
   contextLine,
   createCheckpoint,
   captureCheckpoint,
@@ -703,6 +746,12 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     Readonly<Record<string, readonly ArchivedVersion[]>>
   >({});
   const [viewing, setViewing] = useState<Readonly<Record<string, number>>>({});
+  const [hiddenStarters, setHiddenStarters] = useState<readonly string[]>(() =>
+    readHiddenStarterIds(readSessionStarterStorage()),
+  );
+  const archivedStatesRef = useRef<
+    Readonly<Record<string, readonly (ArchivedState<TCheckpoint> | null)[]>>
+  >({});
   const [editing, setEditing] = useState<string | null>(null);
   const [userHovered, setUserHovered] = useState(false);
   const [regenPrompt, setRegenPrompt] = useState(false);
@@ -839,11 +888,12 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
               {
                 ...current[current.length - 1],
                 after:
-                  current[current.length - 1].after ??
-                  current[current.length - 1].checkpoint
+                  (current[current.length - 1].after ??
+                  current[current.length - 1].checkpoint)
                     ? overlayCheckpoint(
                         (current[current.length - 1].after ??
-                          current[current.length - 1].checkpoint) as TCheckpoint,
+                          current[current.length - 1]
+                            .checkpoint) as TCheckpoint,
                         postChange,
                         keys,
                       )
@@ -922,8 +972,8 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   }
 
   const guardedExecute: WorkspaceToolExecutor = (name, input) => {
-    const run = toolQueueRef.current.then(
-      (): Promise<WorkspaceToolOutcome> => runGuardedTool(name, input),
+    const run = toolQueueRef.current.then((): Promise<WorkspaceToolOutcome> =>
+      runGuardedTool(name, input),
     );
 
     toolQueueRef.current = run.catch((): void => undefined);
@@ -948,6 +998,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
             id: outcome.confirmation.fieldKey,
             kind: 'delete-field',
             title: `刪除欄位「${outcome.confirmation.fieldLabel}」？`,
+            tone: 'destructive',
           },
           source: 'field',
           turnIndex: turnsRef.current.length - 1,
@@ -1291,6 +1342,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     setVoided([]);
     setQueued([]);
     setArchived({});
+    archivedStatesRef.current = {};
     setViewing({});
     setContextEvents([]);
     setOldChip(null);
@@ -1325,6 +1377,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         })),
       );
       setArchived(stored.archived ?? {});
+      archivedStatesRef.current = {};
       setViewing({});
       setVoided([]);
       setContextEvents([]);
@@ -1351,10 +1404,135 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       text: readTurnReplyText(messages, userIndex),
     };
 
+    archivedStatesRef.current = {
+      ...archivedStatesRef.current,
+      [turnIndex]: [
+        ...(archivedStatesRef.current[turnIndex] ?? []),
+        turn && turn.checkpoint !== null
+          ? {
+              after: turn.after ?? captureCheckpoint(),
+              checkpoint: turn.checkpoint,
+              touched: turn.touched ?? [],
+            }
+          : null,
+      ],
+    };
     setArchived((current) => ({
       ...current,
       [turnIndex]: [...(current[turnIndex] ?? []), version],
     }));
+  }
+
+  /**
+   * Whether 改用這一版 can put archived reply `index` of the last turn back
+   * reliably: nothing is running or waiting, the turn was never edited, its
+   * snapshots are still in memory, and the draft is exactly as the turn left
+   * it (so undoing the newer reply and redoing the older one cannot hit a
+   * change the user made in between).
+   */
+  function canUseArchivedVersion(turnIndex: number, index: number): boolean {
+    const turn = turnsRef.current[turnIndex];
+    const versions = archived[turnIndex] ?? [];
+    const state = archivedStatesRef.current[turnIndex]?.[index];
+
+    if (
+      running ||
+      pending !== null ||
+      turnIndex !== turnsRef.current.length - 1 ||
+      !turn ||
+      turn.checkpoint === null ||
+      !state ||
+      versions.some((version) => version.prompt !== null) ||
+      state.checkpoint !== turn.checkpoint
+    ) {
+      return false;
+    }
+
+    const expected = turn.undone
+      ? turn.checkpoint
+      : (turn.after ?? turn.checkpoint);
+
+    return diffCheckpoints(expected, captureCheckpoint()).length === 0;
+  }
+
+  // 改用這一版: undo the newer reply's changes (the same attribution undo as
+  // 復原), redo the older reply's, and swap the two replies so the older one
+  // is the live one and the newer one is reachable in the version switch.
+  function adoptArchivedVersion(turnIndex: number, index: number): void {
+    if (!canUseArchivedVersion(turnIndex, index)) {
+      return;
+    }
+
+    const turn = turnsRef.current[turnIndex];
+    const old = archived[turnIndex]?.[index];
+    const oldState = archivedStatesRef.current[turnIndex]?.[index];
+    const userIndex = messages
+      .map((message) => message.role)
+      .lastIndexOf('user');
+
+    if (
+      !turn ||
+      turn.checkpoint === null ||
+      !old ||
+      !oldState ||
+      userIndex < 0
+    ) {
+      return;
+    }
+
+    const latest: ArchivedVersion = {
+      prompt: null,
+      steps: turn.steps,
+      text: readTurnReplyText(messages, userIndex),
+    };
+    const latestState: ArchivedState<TCheckpoint> = {
+      after: turn.after ?? captureCheckpoint(),
+      checkpoint: turn.checkpoint,
+      touched: turn.touched ?? [],
+    };
+
+    if (!turn.undone) {
+      undoTurn(turnIndex);
+    }
+
+    const report = undoChanges(oldState.after, oldState.checkpoint);
+
+    updateTurns((current) =>
+      current.map((candidate, candidateIndex) =>
+        candidateIndex === turnIndex
+          ? {
+              after: oldState.after,
+              checkpoint: oldState.checkpoint,
+              conflicts: report.conflicts,
+              redoCheckpoint: null,
+              steps: old.steps,
+              touched: oldState.touched,
+              undone: false,
+            }
+          : candidate,
+      ),
+    );
+    archivedStatesRef.current = {
+      ...archivedStatesRef.current,
+      [turnIndex]: (archivedStatesRef.current[turnIndex] ?? []).map(
+        (state, stateIndex) => (stateIndex === index ? latestState : state),
+      ),
+    };
+    setArchived((current) => ({
+      ...current,
+      [turnIndex]: (current[turnIndex] ?? []).map((version, versionIndex) =>
+        versionIndex === index ? latest : version,
+      ),
+    }));
+    setMessages([
+      ...messages.slice(0, userIndex + 1),
+      {
+        id: `archived-${Date.now()}`,
+        parts: [{ text: old.text, type: 'text' }],
+        role: 'assistant',
+      },
+    ]);
+    setViewing({});
   }
 
   // 重新產生: undo what the last turn changed, then ask again. The old
@@ -1952,7 +2130,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           variant="base-ghost"
         />
         <Typography color="text-neutral" variant="caption">
-          {current + 1}/{total}
+          {current + 1} / {total}
         </Typography>
         <Button
           aria-label="下一個版本"
@@ -1964,9 +2142,20 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           variant="base-ghost"
         />
         {current < total - 1 ? (
-          <Typography color="text-neutral" variant="caption">
-            舊版只供查看，沒有套用到模板
-          </Typography>
+          <>
+            <Typography color="text-neutral" variant="caption">
+              舊版只供查看，沒有套用到模板
+            </Typography>
+            {canUseArchivedVersion(turnIndex, current) ? (
+              <Button
+                onClick={(): void => adoptArchivedVersion(turnIndex, current)}
+                size="minor"
+                variant="base-secondary"
+              >
+                改用這一版
+              </Button>
+            ) : null}
+          </>
         ) : null}
       </div>
     );
@@ -2249,25 +2438,70 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         <>
           {contextCaption}
           <div style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-base)' }}>
-            <Typography variant="h3">要我幫你做什麼？</Typography>
-            {quickOptions.map((option) => (
-              <BaseCard
-                actionName="照這樣做"
-                description={`依據：${option.basis}`}
-                key={option.id}
-                onActionClick={(): void => send(option.prompt)}
-                title={option.prompt}
-                type="action"
+            {isNewTemplate ? (
+              <div
+                style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-tight)' }}
               >
-                <Badge
-                  text={CONSEQUENCE_BADGE[option.consequence].text}
-                  variant={CONSEQUENCE_BADGE[option.consequence].variant}
-                />
-              </BaseCard>
-            ))}
+                <Typography variant="h3">要建什麼樣的流程？</Typography>
+                <Typography color="text-neutral" variant="body">
+                  描述誰申請、填什麼、誰簽，我幫你把表單和流程建好。
+                </Typography>
+              </div>
+            ) : (
+              <Typography variant="h3">要我幫你做什麼？</Typography>
+            )}
+            {quickOptions
+              .filter((option) => !hiddenStarters.includes(option.id))
+              .map((option) => (
+                <div
+                  key={option.id}
+                  style={{
+                    display: 'grid',
+                    gap: 'var(--mzn-spacing-gap-tight)',
+                  }}
+                >
+                  <BaseCard
+                    actionName="照這樣做"
+                    description={option.detail ?? `建議依據：${option.basis}`}
+                    onActionClick={(): void => send(option.prompt)}
+                    title={option.label ?? option.prompt}
+                    type="action"
+                  >
+                    <Badge
+                      text={
+                        option.consequenceText ??
+                        CONSEQUENCE_BADGE[option.consequence].text
+                      }
+                      variant={CONSEQUENCE_BADGE[option.consequence].variant}
+                    />
+                  </BaseCard>
+                  {option.dismissible ? (
+                    <div style={{ justifySelf: 'end' }}>
+                      <Button
+                        onClick={(): void =>
+                          setHiddenStarters(
+                            hideStarterId(
+                              readSessionStarterStorage(),
+                              option.id,
+                            ),
+                          )
+                        }
+                        size="minor"
+                        variant="base-text-link"
+                      >
+                        不要再建議這類
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
             {quickOptions.length > 0 ? (
               <Typography color="text-neutral" variant="caption">
-                建議依據目前分頁與檢查結果產生。
+                {quickOptions.every((option) =>
+                  hiddenStarters.includes(option.id),
+                )
+                  ? '這類建議已隱藏，這個瀏覽分頁內不會再出現。'
+                  : '建議依據目前分頁與檢查結果產生。'}
               </Typography>
             ) : null}
           </div>
@@ -2433,7 +2667,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                     <Button
                       onClick={(): void => void confirmPending()}
                       size="sub"
-                      variant="destructive-primary"
+                      variant={
+                        pending.confirmation.tone === 'destructive'
+                          ? 'destructive-primary'
+                          : 'base-primary'
+                      }
                     >
                       {pending.confirmation.confirmText ?? '確認'}
                     </Button>
@@ -2450,6 +2688,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                   </div>
                 </div>
               </BaseCard>
+            ) : null}
+            {pending?.confirmation.footnote ? (
+              <Typography color="text-neutral" variant="caption">
+                {pending.confirmation.footnote}
+              </Typography>
             ) : null}
             {lastReplyOptions.length > 0 ? (
               <BaseCard title="要用哪一種？">
@@ -2606,7 +2849,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                   }
                 }}
                 role="button"
-                style={HISTORY_ROW_STYLE}
+                style={
+                  item.id === conversationId
+                    ? HISTORY_ROW_OPEN_STYLE
+                    : HISTORY_ROW_STYLE
+                }
                 tabIndex={0}
               >
                 <div style={{ display: 'grid', minWidth: 0 }}>
@@ -2816,7 +3063,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                 ) : null}
                 {showChip ? (
                   <Tag
-                    label={contextLabel}
+                    label={contextChip ?? contextLabel}
                     onClose={(): void => setChipDismissedFor(contextKey)}
                     type="dismissable"
                   />

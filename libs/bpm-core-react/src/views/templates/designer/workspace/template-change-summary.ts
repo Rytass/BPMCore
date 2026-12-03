@@ -253,3 +253,52 @@ export function readTemplateContentOutline(
       .map(readNodeLabel),
   };
 }
+
+/**
+ * How much of the draft goes away when a version replaces it, counted per
+ * tab from the version-to-draft changes: 「表單 +1 欄位、流程 +2 節點」.
+ * `null` when the draft already matches the version.
+ */
+export function readDraftLossSummary(
+  changes: readonly TemplateChangeItem[],
+): string | null {
+  const count = (prefix: string): number =>
+    changes.filter((change) => change.id.startsWith(prefix)).length;
+  const part = (
+    label: string,
+    unit: string,
+    added: number,
+    changed: number,
+    removed: number,
+  ): readonly string[] => {
+    const pieces = [
+      ...(added > 0 ? [`+${added} ${unit}`] : []),
+      ...(removed > 0 ? [`-${removed} ${unit}`] : []),
+      ...(changed > 0 ? [`修改 ${changed} 個${unit}`] : []),
+    ];
+
+    return pieces.length === 0 ? [] : [`${label} ${pieces.join(' ')}`];
+  };
+  const parts = [
+    ...(changes.some((change) => change.tab === 'basics')
+      ? ['基本設定有修改']
+      : []),
+    ...part(
+      '表單',
+      '欄位',
+      count('form:add:'),
+      count('form:change:'),
+      count('form:remove:'),
+    ),
+    ...part(
+      '流程',
+      '節點',
+      count('flow:add:'),
+      count('flow:change:') + (count('flow:edges') > 0 ? 1 : 0),
+      count('flow:remove:'),
+    ),
+    ...(count('access:') > 0 ? [`欄位權限 ${count('access:')} 個關卡`] : []),
+  ];
+
+  return parts.length === 0 ? null : parts.join('、');
+}

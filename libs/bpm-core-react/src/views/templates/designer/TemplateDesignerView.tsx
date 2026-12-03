@@ -83,6 +83,7 @@ import {
   type WorkspaceTabKey,
 } from './workspace/workspace-issues';
 import {
+  readDraftLossSummary,
   readTemplateChangeSummary,
   type TemplateChangeItem,
   type TemplateContentSnapshot,
@@ -142,7 +143,11 @@ import {
   parseLaunchModeInput,
   parseLaunchPolicyInput,
   parseOpenPanelInput,
+  readAssistantContextChip,
   readAssistantContextLine,
+  readAssistantPlaceholder,
+  readPublishedTemplateList,
+  readPublishedTemplateReference,
   readFieldAccessOverview,
   readFieldAccessPreview,
   readRequiredStringArg,
@@ -322,6 +327,7 @@ import {
   dryRunApprovalWorkflow,
   forkApprovalTemplate,
   MemberProfileRecord,
+  listApprovalTemplates,
   publishApprovalTemplateVersion,
   PublishedFormVersionOption,
   readTemplateDesigner,
@@ -902,6 +908,17 @@ export interface TemplateDesignerViewProps {
    * matching the publish check of a host that accepts them.
    */
   readonly excludeNodeActorsAllowSkippableStages?: boolean;
+  /**
+   * Host pages the AI assistant may send the user to when it declines a
+   * request that belongs elsewhere (e.g. 簽核中心 for approving an
+   * application, 模板列表 for disabling a template). Each becomes a 前往
+   * button under the decline; a label that matches a workspace tab name is
+   * ignored. Default none.
+   */
+  readonly assistantLinks?: readonly {
+    readonly href: string;
+    readonly label: string;
+  }[];
 }
 
 /** Resolve a React SetStateAction against the current value (no `any`). */
@@ -913,6 +930,7 @@ function resolveSetStateAction<T>(action: SetStateAction<T>, current: T): T {
 
 export function TemplateDesignerView({
   aiAssistantAvailable = true,
+  assistantLinks = [],
   embedded = false,
   excludeNodeActorsAllowSkippableStages = false,
   formSchemaOverride,
@@ -2995,6 +3013,7 @@ export function TemplateDesignerView({
             id: `launch-policy-${Date.now()}`,
             kind: 'apply-launch-policy',
             title: '變更誰可以發起？',
+            tone: 'primary',
           },
         };
       }
@@ -3031,6 +3050,7 @@ export function TemplateDesignerView({
             id: `launch-mode-${Date.now()}`,
             kind: 'apply-launch-mode',
             title: '變更發起方式？',
+            tone: 'primary',
           },
         };
       }
@@ -3182,6 +3202,50 @@ export function TemplateDesignerView({
         );
       case 'run_dry_run':
         return runAssistantDryRun(args.formData, view);
+      case 'list_published_templates': {
+        try {
+          const templates = await listApprovalTemplates();
+
+          return view(
+            '讀取已發布模板列表',
+            readPublishedTemplateList(templates, templateId ?? null),
+          );
+        } catch (requestError: unknown) {
+          return {
+            error: readTemplateErrorMessage(requestError, language),
+            ok: false,
+          };
+        }
+      }
+      case 'read_published_template': {
+        const targetId = readRequiredStringArg(input, 'templateId');
+
+        if (!targetId.ok) {
+          return { error: targetId.error, ok: false };
+        }
+
+        if (targetId.value === templateId) {
+          return {
+            error: '這就是目前的模板，用 get_form、get_workflow_snapshot 讀。',
+            ok: false,
+          };
+        }
+
+        try {
+          const reference = readPublishedTemplateReference(
+            await readTemplateDesigner(targetId.value),
+          );
+
+          return reference === null
+            ? { error: '這個模板還沒有已發布的版本。', ok: false }
+            : view(`讀取已發布模板「${reference.name}」`, reference);
+        } catch (requestError: unknown) {
+          return {
+            error: readTemplateErrorMessage(requestError, language),
+            ok: false,
+          };
+        }
+      }
       case 'list_versions':
         return record === null
           ? { error: '模板還沒載入。', ok: false }
@@ -3219,6 +3283,17 @@ export function TemplateDesignerView({
           return { error: '找不到這個版本（先用 list_versions 查）。', ok: false };
         }
 
+        const lossSummary =
+          record === null
+            ? null
+            : readDraftLossSummary(
+                readTemplateChangeSummary(
+                  readVersionContent(record, version),
+                  draftContent,
+                ),
+              );
+        const published = publishedVersion;
+
         return {
           ok: true,
           output: {
@@ -3226,12 +3301,23 @@ export function TemplateDesignerView({
             status: 'needs_user_confirmation',
           },
           request: {
-            confirmText: '以此版本建立草稿',
-            description: `會用 v${version.version} 的表單、流程與發起設定取代目前的草稿，尚未儲存的修改會消失。`,
+            confirmText: '取代草稿',
+            details: [
+              lossSummary
+                ? `目前草稿的變更會消失：${lossSummary}`
+                : `目前草稿和 v${version.version} 相同，沒有會消失的變更`,
+              ...(published
+                ? [`v${published.version} 仍是已發布版本，不受影響`]
+                : []),
+            ],
             doneLabel: `已用 v${version.version} 取代草稿`,
+            footnote: published
+              ? `按下前可先「比較 v${version.version} 與草稿」；取代後仍可用版本紀錄找回 v${published.version}。`
+              : `按下前可先「比較 v${version.version} 與草稿」。`,
             id: version.id,
             kind: 'replace-draft-from-version',
-            title: `以 v${version.version} 建立草稿？`,
+            title: `用 v${version.version} 取代目前的草稿`,
+            tone: 'primary',
           },
         };
       }
@@ -3453,6 +3539,7 @@ export function TemplateDesignerView({
         id: `field-access-${Date.now()}`,
         kind: 'apply-field-access',
         title: `欄位權限 · ${preview.cells.length} 格變更`,
+        tone: 'primary',
       },
     };
   }
@@ -3583,6 +3670,7 @@ export function TemplateDesignerView({
         orgUnits,
         positions,
       )}可以發起`,
+      hostLinkLabels: assistantLinks.map((link) => link.label),
       now: Date.now(),
       overlay: readAssistantOverlay(),
       publishedVersion: publishedVersion?.version ?? null,
@@ -3618,22 +3706,60 @@ export function TemplateDesignerView({
 
   /** 前往：<分頁名> buttons; clicking one switches the tab in place. */
   function readAssistantLinks(): readonly { href: string; label: string }[] {
-    return readWorkspaceLinks((tab) => `#workspace-tab:${tab}`);
+    const tabLinks = readWorkspaceLinks((tab) => `#workspace-tab:${tab}`);
+
+    return [
+      ...tabLinks,
+      ...assistantLinks.filter(
+        (link) => !tabLinks.some((tabLink) => tabLink.label === link.label),
+      ),
+    ];
   }
 
-  function readAssistantPlaceholder(): string {
-    switch (workspaceTab) {
-      case 'basics':
-        return '例如：只讓財務部可以發起';
-      case 'form':
-        return '例如：加一個金額欄位，超過 10 萬要填說明';
-      case 'access':
-        return '例如：主管只能看、不能改金額';
-      case 'publish':
-        return '例如：還有什麼要處理才能發布？';
-      default:
-        return '例如：金額超過 10 萬再加一關財務長';
-    }
+  /** The new-template state: no field yet and no approval stage. */
+  function readAssistantIsBlank(): boolean {
+    return (
+      (webhookFormSchema?.fields.length ?? 0) === 0 &&
+      !workflowDefinition.nodes.some((node) => node.type === 'userTask')
+    );
+  }
+
+  function readAssistantComposerPlaceholder(): string {
+    return readAssistantPlaceholder({
+      hasSelectedField: formSelectedFieldKey !== null,
+      isBlank: readAssistantIsBlank(),
+      overlay: readAssistantOverlay(),
+      tab: workspaceTab,
+    });
+  }
+
+  /** The chip above the composer: the tab and what is picked on it. */
+  function readAssistantChip(): string {
+    const matrix = readFieldAccessOverview(
+      workflowDefinition,
+      webhookFormSchema,
+    );
+    const field = webhookFormSchema?.fields.find(
+      (candidate) => candidate.fieldKey === formSelectedFieldKey,
+    );
+
+    return readAssistantContextChip({
+      accessSize: { fields: matrix.rows.length, stages: matrix.columns.length },
+      fieldCount: webhookFormSchema?.fields.length ?? 0,
+      isNewTemplate: readAssistantIsBlank(),
+      issueCount: workspaceIssues.length,
+      launchPolicyUnset: workspaceIssues.some((issue) =>
+        issue.id.includes('initiator'),
+      ),
+      nodeCount: workflowDefinition.nodes.length,
+      overlay: readAssistantOverlay(),
+      publishedVersion: publishedVersion?.version ?? null,
+      selectedFieldLabel: field ? field.label || field.fieldKey : null,
+      selectedNodeLabel: selectedNode
+        ? selectedNode.data.label || selectedNode.id
+        : null,
+      tab: workspaceTab,
+    });
   }
 
   /** Rule-based suggestions for the open tab, shown at once on an empty panel. */
@@ -4386,11 +4512,7 @@ export function TemplateDesignerView({
           ]}
         />
         <ContentHeader
-          description={
-            assistantDoneNote
-              ? `${statusLine} · ${assistantDoneNote}`
-              : statusLine
-          }
+          description={statusLine}
           onBackClick={handleBackToTemplates}
           title={record?.template.name ?? '流程設計器'}
         >
@@ -4404,24 +4526,30 @@ export function TemplateDesignerView({
             variant="base-secondary"
           />
           {showAiAssistant ? (
-            <Button
-              aria-label={aiRunningHidden ? 'AI 助理 · 執行中' : 'AI 助理'}
-              aria-pressed={chatOpen}
-              disabled={!aiAssistantAvailable}
-              icon={
-                chatOpen || aiRunningHidden ? StarFilledIcon : StarOutlineIcon
-              }
-              iconType="icon-only"
-              onClick={(): void => setChatOpen((current) => !current)}
-              title={
-                !aiAssistantAvailable
-                  ? '尚未設定 AI 模型，請洽系統管理員'
-                  : aiRunningHidden
-                    ? 'AI 助理 · 執行中（⌘J）'
-                    : 'AI 助理（⌘J）'
-              }
-              variant="base-secondary"
-            />
+            <>
+              {assistantDoneNote ? (
+                <Badge text={assistantDoneNote} variant="dot-success" />
+              ) : null}
+              <Button
+                aria-pressed={chatOpen}
+                disabled={!aiAssistantAvailable}
+                icon={
+                  chatOpen || aiRunningHidden ? StarFilledIcon : StarOutlineIcon
+                }
+                iconType="leading"
+                onClick={(): void => setChatOpen((current) => !current)}
+                title={
+                  !aiAssistantAvailable
+                    ? '尚未設定 AI 模型，請洽系統管理員'
+                    : aiRunningHidden
+                      ? 'AI 助理 · 執行中（⌘J）'
+                      : 'AI 助理（⌘J）'
+                }
+                variant="base-secondary"
+              >
+                {aiRunningHidden ? 'AI 助理 · 執行中' : 'AI 助理'}
+              </Button>
+            </>
           ) : null}
           {showDryRun ? (
             <Button
@@ -4555,8 +4683,17 @@ export function TemplateDesignerView({
                 new Set([fieldKey]),
               )
             }
+            contextChip={readAssistantChip()}
+            isNewTemplate={
+              readAssistantIsBlank() && readAssistantOverlay() === 'none'
+            }
             contextLabel={readAssistantContextLabel()}
-            contextKey={`${workspaceTab}:${workspaceTab === 'flow' ? (selectedNode?.id ?? '') : ''}`}
+            contextKey={[
+              workspaceTab,
+              workspaceTab === 'flow' ? (selectedNode?.id ?? '') : '',
+              workspaceTab === 'form' ? (formSelectedFieldKey ?? '') : '',
+              readAssistantOverlay(),
+            ].join(':')}
             contextLine={readAssistantContextCaption()}
             captureCheckpoint={captureAssistantCheckpoint}
             createCheckpoint={createAssistantCheckpoint}
@@ -4586,19 +4723,25 @@ export function TemplateDesignerView({
             onNavigate={(link): void => {
               const tab = link.href.replace('#workspace-tab:', '');
 
-              if (isWorkspaceTabKey(tab)) {
-                changeWorkspaceTab(tab);
+              if (link.href.startsWith('#workspace-tab:')) {
+                if (isWorkspaceTabKey(tab)) {
+                  changeWorkspaceTab(tab);
+                }
+
+                return;
               }
+
+              router.push(link.href);
             }}
             onRunningChange={setAssistantRunning}
             onShowTab={changeWorkspaceTab}
             onTurnComplete={(changedCount): void => {
               if (!chatOpen && changedCount > 0) {
-                setAssistantDoneNote(`AI 完成 ${changedCount} 項`);
+                setAssistantDoneNote(`完成 ${changedCount} 項`);
               }
             }}
             open={chatOpen}
-            placeholder={readAssistantPlaceholder()}
+            placeholder={readAssistantComposerPlaceholder()}
             quickOptions={readAssistantQuickOptions()}
             onUndoableChange={setAssistantUndoable}
             overlayCheckpoint={overlayAttributionKeys}

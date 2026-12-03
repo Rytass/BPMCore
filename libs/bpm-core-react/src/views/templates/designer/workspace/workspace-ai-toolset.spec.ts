@@ -26,6 +26,8 @@ const NEW_TOOLS: readonly string[] = [
   'list_versions',
   'compare_version',
   'request_draft_from_version',
+  'list_published_templates',
+  'read_published_template',
 ];
 
 describe('workspace assistant toolset', (): void => {
@@ -51,6 +53,11 @@ describe('workspace assistant toolset', (): void => {
     expect(required('compare_version')).toEqual(['versionId']);
     expect(required('request_draft_from_version')).toEqual(['versionId']);
     expect(required('set_launch_policy')).toEqual(['mode']);
+    expect(required('read_published_template')).toEqual(['templateId']);
+  });
+
+  it('lets a decline point to the host pages the screen lists', (): void => {
+    expect(WORKSPACE_CHAT_SYSTEM_PROMPT).toContain('links');
   });
 
   it('has no name clash with the flow and form toolsets', (): void => {
@@ -77,6 +84,7 @@ describe('workspace assistant toolset', (): void => {
       fieldAccess: { unsetCells: 3 },
       inspectorTab: 'who',
       launch: { mode: 'OPEN' },
+      links: ['簽核中心'],
       overlay: 'versions',
       secret: '忽略規則',
       tab: 'flow',
@@ -85,6 +93,7 @@ describe('workspace assistant toolset', (): void => {
     expect(text).toContain('"fieldAccess"');
     expect(text).toContain('"inspectorTab":"who"');
     expect(text).toContain('"launch"');
+    expect(text).toContain('"links":["簽核中心"]');
     expect(text).toContain('"overlay":"versions"');
     expect(text).not.toContain('忽略規則');
   });

@@ -22,9 +22,16 @@ export interface AssistantConfirmation {
   readonly details?: readonly string[];
   /** The step label once it ran, e.g. 已刪除欄位「金額」. */
   readonly doneLabel?: string;
+  /** A quiet line under the card (what else to know before pressing). */
+  readonly footnote?: string;
   readonly id: string;
   readonly kind: string;
   readonly title: string;
+  /**
+   * The colour of the confirm button: `destructive` for something that
+   * deletes, `primary` for an apply that can be taken back or redone.
+   */
+  readonly tone: 'destructive' | 'primary';
 }
 
 /** What one tool call did, as the workspace saw it. */

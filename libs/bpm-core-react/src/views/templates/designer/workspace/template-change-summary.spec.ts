@@ -1,6 +1,7 @@
 import type { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
 import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import {
+  readDraftLossSummary,
   readTemplateChangeSummary,
   readTemplateContentOutline,
   type TemplateContentSnapshot,
@@ -92,5 +93,38 @@ describe('readTemplateContentOutline', () => {
         snapshot(['amount', 'reason'], [{ id: 'u1', label: '主管簽核' }]),
       ),
     ).toEqual({ fields: ['amount', 'reason'], stages: ['主管簽核'] });
+  });
+});
+
+describe('readDraftLossSummary', () => {
+  const item = (id: string, tab: 'form' | 'flow' | 'access' | 'basics') => ({
+    id,
+    tab,
+    text: id,
+  });
+
+  it('counts additions per tab', () => {
+    expect(
+      readDraftLossSummary([
+        item('form:add:a', 'form'),
+        item('flow:add:n1', 'flow'),
+        item('flow:add:n2', 'flow'),
+      ]),
+    ).toBe('表單 +1 欄位、流程 +2 節點');
+  });
+
+  it('counts removals, edits, edges and access', () => {
+    expect(
+      readDraftLossSummary([
+        item('form:remove:a', 'form'),
+        item('form:change:b', 'form'),
+        item('flow:edges', 'flow'),
+        item('access:u1', 'access'),
+      ]),
+    ).toBe('表單 -1 欄位 修改 1 個欄位、流程 修改 1 個節點、欄位權限 1 個關卡');
+  });
+
+  it('is null when the draft equals the version', () => {
+    expect(readDraftLossSummary([])).toBeNull();
   });
 });
