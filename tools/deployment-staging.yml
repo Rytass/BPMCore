@@ -88,6 +88,10 @@ spec:
             # (the assistant then shows a disabled placeholder).
             - name: BPM_AI_ASSISTANT_ENABLED
               value: 'true'
+            # OpenAI model for the assistant; without it the route uses its
+            # default (gpt-5.4-mini).
+            - name: BPM_LLM_MODEL
+              value: 'gpt-6-luna'
             # /api/chat checks the caller's session against the API's /auth/me.
             # The address comes from configuration only (never the request's
             # Host); api and client share this pod.
