@@ -2,6 +2,7 @@ import type { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
 import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import {
   readTemplateChangeSummary,
+  readTemplateContentOutline,
   type TemplateContentSnapshot,
 } from './template-change-summary';
 
@@ -67,5 +68,15 @@ describe('readTemplateChangeSummary', () => {
     const same = snapshot(['a'], [{ id: 'u1', label: '主管' }]);
 
     expect(readTemplateChangeSummary(same, same)).toEqual([]);
+  });
+});
+
+describe('readTemplateContentOutline', () => {
+  it('lists field labels and stage labels', () => {
+    expect(
+      readTemplateContentOutline(
+        snapshot(['amount', 'reason'], [{ id: 'u1', label: '主管簽核' }]),
+      ),
+    ).toEqual({ fields: ['amount', 'reason'], stages: ['主管簽核'] });
   });
 });
