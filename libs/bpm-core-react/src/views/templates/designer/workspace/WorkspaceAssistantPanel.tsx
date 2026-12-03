@@ -387,7 +387,9 @@ export function readReplyOptions(text: string): readonly string[] {
   const lines = text
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => OPTION_LINE.test(line));
+    .filter((line) => OPTION_LINE.test(line))
+    // The card shows plain text: emphasis markers would show as literal `**`.
+    .map((line) => line.replace(/\*\*|__|`/gu, ''));
 
   // A model that repeats its reply would otherwise offer each option twice.
   return [...new Set(lines)];
@@ -398,7 +400,7 @@ export function splitReplyOption(option: string): {
   readonly supportingText?: string;
   readonly text: string;
 } {
-  const match = /^(.+?)(?:[：:，]\s*|[（(])(.+?)[）)]?$/u.exec(option);
+  const match = /^(.+?)(?:[：:，]\s*|\s*——\s*|[（(])(.+?)[）)]?$/u.exec(option);
 
   return match
     ? { supportingText: match[2], text: match[1] }
