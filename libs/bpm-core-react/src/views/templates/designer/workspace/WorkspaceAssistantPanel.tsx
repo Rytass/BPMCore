@@ -238,6 +238,18 @@ interface ArchivedVersion {
   readonly text: string;
 }
 
+/**
+ * What an archived reply left in the draft, kept in memory only (a saved
+ * conversation does not carry snapshots), so 改用這一版 can put it back.
+ */
+interface ArchivedState<TCheckpoint> {
+  /** The content as that reply left it. */
+  readonly after: TCheckpoint;
+  /** The content before the turn: the same for every version of a turn. */
+  readonly checkpoint: TCheckpoint;
+  readonly touched: readonly string[];
+}
+
 interface PendingConfirmation {
   readonly confirmation: AssistantConfirmation;
   /** 'field' runs `confirmFormDeletion`, 'request' runs `confirmAction`. */
@@ -727,6 +739,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     Readonly<Record<string, readonly ArchivedVersion[]>>
   >({});
   const [viewing, setViewing] = useState<Readonly<Record<string, number>>>({});
+  const archivedStatesRef = useRef<
+    Readonly<
+      Record<string, readonly (ArchivedState<TCheckpoint> | null)[]>
+    >
+  >({});
   const [editing, setEditing] = useState<string | null>(null);
   const [userHovered, setUserHovered] = useState(false);
   const [regenPrompt, setRegenPrompt] = useState(false);
@@ -1316,6 +1333,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     setVoided([]);
     setQueued([]);
     setArchived({});
+    archivedStatesRef.current = {};
     setViewing({});
     setContextEvents([]);
     setOldChip(null);
@@ -1350,6 +1368,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         })),
       );
       setArchived(stored.archived ?? {});
+      archivedStatesRef.current = {};
       setViewing({});
       setVoided([]);
       setContextEvents([]);
@@ -1376,10 +1395,129 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       text: readTurnReplyText(messages, userIndex),
     };
 
+    archivedStatesRef.current = {
+      ...archivedStatesRef.current,
+      [turnIndex]: [
+        ...(archivedStatesRef.current[turnIndex] ?? []),
+        turn && turn.checkpoint !== null
+          ? {
+              after: turn.after ?? captureCheckpoint(),
+              checkpoint: turn.checkpoint,
+              touched: turn.touched ?? [],
+            }
+          : null,
+      ],
+    };
     setArchived((current) => ({
       ...current,
       [turnIndex]: [...(current[turnIndex] ?? []), version],
     }));
+  }
+
+  /**
+   * Whether 改用這一版 can put archived reply `index` of the last turn back
+   * reliably: nothing is running or waiting, the turn was never edited, its
+   * snapshots are still in memory, and the draft is exactly as the turn left
+   * it (so undoing the newer reply and redoing the older one cannot hit a
+   * change the user made in between).
+   */
+  function canUseArchivedVersion(turnIndex: number, index: number): boolean {
+    const turn = turnsRef.current[turnIndex];
+    const versions = archived[turnIndex] ?? [];
+    const state = archivedStatesRef.current[turnIndex]?.[index];
+
+    if (
+      running ||
+      pending !== null ||
+      turnIndex !== turnsRef.current.length - 1 ||
+      !turn ||
+      turn.checkpoint === null ||
+      !state ||
+      versions.some((version) => version.prompt !== null) ||
+      state.checkpoint !== turn.checkpoint
+    ) {
+      return false;
+    }
+
+    const expected = turn.undone
+      ? turn.checkpoint
+      : (turn.after ?? turn.checkpoint);
+
+    return diffCheckpoints(expected, captureCheckpoint()).length === 0;
+  }
+
+  // 改用這一版: undo the newer reply's changes (the same attribution undo as
+  // 復原), redo the older reply's, and swap the two replies so the older one
+  // is the live one and the newer one is reachable in the version switch.
+  function adoptArchivedVersion(turnIndex: number, index: number): void {
+    if (!canUseArchivedVersion(turnIndex, index)) {
+      return;
+    }
+
+    const turn = turnsRef.current[turnIndex];
+    const old = archived[turnIndex]?.[index];
+    const oldState = archivedStatesRef.current[turnIndex]?.[index];
+    const userIndex = messages
+      .map((message) => message.role)
+      .lastIndexOf('user');
+
+    if (!turn || turn.checkpoint === null || !old || !oldState || userIndex < 0) {
+      return;
+    }
+
+    const latest: ArchivedVersion = {
+      prompt: null,
+      steps: turn.steps,
+      text: readTurnReplyText(messages, userIndex),
+    };
+    const latestState: ArchivedState<TCheckpoint> = {
+      after: turn.after ?? captureCheckpoint(),
+      checkpoint: turn.checkpoint,
+      touched: turn.touched ?? [],
+    };
+
+    if (!turn.undone) {
+      undoTurn(turnIndex);
+    }
+
+    const report = undoChanges(oldState.after, oldState.checkpoint);
+
+    updateTurns((current) =>
+      current.map((candidate, candidateIndex) =>
+        candidateIndex === turnIndex
+          ? {
+              after: oldState.after,
+              checkpoint: oldState.checkpoint,
+              conflicts: report.conflicts,
+              redoCheckpoint: null,
+              steps: old.steps,
+              touched: oldState.touched,
+              undone: false,
+            }
+          : candidate,
+      ),
+    );
+    archivedStatesRef.current = {
+      ...archivedStatesRef.current,
+      [turnIndex]: (archivedStatesRef.current[turnIndex] ?? []).map(
+        (state, stateIndex) => (stateIndex === index ? latestState : state),
+      ),
+    };
+    setArchived((current) => ({
+      ...current,
+      [turnIndex]: (current[turnIndex] ?? []).map((version, versionIndex) =>
+        versionIndex === index ? latest : version,
+      ),
+    }));
+    setMessages([
+      ...messages.slice(0, userIndex + 1),
+      {
+        id: `archived-${Date.now()}`,
+        parts: [{ text: old.text, type: 'text' }],
+        role: 'assistant',
+      },
+    ]);
+    setViewing({});
   }
 
   // 重新產生: undo what the last turn changed, then ask again. The old
@@ -1989,9 +2127,20 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           variant="base-ghost"
         />
         {current < total - 1 ? (
-          <Typography color="text-neutral" variant="caption">
-            舊版只供查看，沒有套用到模板
-          </Typography>
+          <>
+            <Typography color="text-neutral" variant="caption">
+              舊版只供查看，沒有套用到模板
+            </Typography>
+            {canUseArchivedVersion(turnIndex, current) ? (
+              <Button
+                onClick={(): void => adoptArchivedVersion(turnIndex, current)}
+                size="minor"
+                variant="base-secondary"
+              >
+                改用這一版
+              </Button>
+            ) : null}
+          </>
         ) : null}
       </div>
     );
