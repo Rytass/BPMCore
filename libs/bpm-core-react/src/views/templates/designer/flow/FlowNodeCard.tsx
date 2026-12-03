@@ -119,11 +119,22 @@ const KIND_ROW_STYLE: CSSProperties = {
   gap: 'var(--mzn-spacing-gap-tight)',
 };
 
+// One row: the card has a fixed height (the layout reads it), so a second
+// row of chips would push the title out. A long chip is cut at the edge.
 const CHIP_ROW_STYLE: CSSProperties = {
   display: 'flex',
-  flexWrap: 'wrap',
+  flexWrap: 'nowrap',
   gap: 'var(--mzn-spacing-gap-tight)',
   minWidth: 0,
+  overflow: 'hidden',
+};
+
+const CHIP_STYLE: CSSProperties = {
+  display: 'flex',
+  flexShrink: 1,
+  minWidth: 0,
+  overflow: 'hidden',
+  whiteSpace: 'nowrap',
 };
 
 const ISSUE_BADGE_STYLE: CSSProperties = { marginInlineStart: 'auto' };
@@ -256,7 +267,9 @@ export function WorkflowNodeCard({
       </Typography>
       <div style={CHIP_ROW_STYLE}>
         {data.chips.map((chip, index) => (
-          <Tag key={`${chip}_${index}`} label={chip} readOnly size="minor" />
+          <span key={`${chip}_${index}`} style={CHIP_STYLE} title={chip}>
+            <Tag label={chip} readOnly size="minor" />
+          </span>
         ))}
       </div>
     </div>
