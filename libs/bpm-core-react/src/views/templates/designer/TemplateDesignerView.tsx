@@ -1222,6 +1222,7 @@ export function TemplateDesignerView({
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTabKey>(
     DEFAULT_WORKSPACE_TAB,
   );
+  const defaultWorkspaceTabAppliedRef = useRef(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [assistantRunning, setAssistantRunning] = useState(false);
   const [assistantPinnedWidth, setAssistantPinnedWidth] = useState(0);
@@ -1837,14 +1838,30 @@ export function TemplateDesignerView({
           workflowDefinition: nextWorkflowDefinition,
         }),
       );
-      setInitiatorPolicyModeDraft(
-        sourceVersion &&
-          !nextRecord.template.currentVersionId &&
-          !sourceVersion.initiatorPolicyCel &&
-          isEmptyDesignerWorkflowDefinition(sourceVersion.workflowDefinition)
-          ? 'NONE'
-          : null,
-      );
+      // A template never published, with nothing drawn yet, opens on 基本設定
+      // (its name and who may launch it come first); one already in use
+      // opens on the flow. A `?tab=` in the URL wins over either.
+      const isNewTemplate =
+        sourceVersion !== null &&
+        !nextRecord.template.currentVersionId &&
+        isEmptyDesignerWorkflowDefinition(sourceVersion.workflowDefinition);
+
+      if (!defaultWorkspaceTabAppliedRef.current) {
+        defaultWorkspaceTabAppliedRef.current = true;
+
+        const requestedTab = embedded
+          ? null
+          : (router.searchParams?.() ?? defaultBrowserSearchParams()).get(
+              WORKSPACE_TAB_QUERY_PARAM,
+            );
+
+        if (!isWorkspaceTabKey(requestedTab) && isNewTemplate) {
+          setWorkspaceTab('basics');
+        }
+      }
+
+      // An empty initiator policy means 所有人; a new template starts there.
+      setInitiatorPolicyModeDraft(null);
       setInitiatorPolicyDraftOverride(null);
       setInitiatorPolicyCustomDraft(false);
       setSelectedNodeId(

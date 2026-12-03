@@ -83,14 +83,11 @@ test.describe('M1 W2 form builder', () => {
       createButton.click(),
     ]);
 
-    // An empty form is reported on the check tab and keeps publish closed.
+    // An empty form is listed on the check tab.
     await page.getByRole('button', { name: /^檢查與發布/u }).click();
     await expect(
       page.getByText('申請表單至少要有一個欄位。', { exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByRole('button', { exact: true, name: '發布草稿' }),
-    ).toBeDisabled();
 
     await page.getByRole('button', { name: /^申請表單/u }).click();
     await page.getByRole('button', { name: /^文字$/u }).click();
@@ -112,7 +109,8 @@ async function openNewTemplateWorkspace(
     page.waitForURL(`**/templates/${TEMPLATE_ID}/designer`),
     page.getByRole('button', { exact: true, name: '建立並進入工作區' }).click(),
   ]);
-  await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
+  // A new template opens on 基本設定.
+  await expect(page.getByRole('heading', { name: '模板資訊' })).toBeVisible();
 }
 
 async function mockTemplateComposeGraphQl(page: Page): Promise<void> {

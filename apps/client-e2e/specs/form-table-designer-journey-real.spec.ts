@@ -89,7 +89,8 @@ test.describe('Table field designer journey', () => {
       .getByRole('button', { exact: true, name: '建立並進入工作區' })
       .click();
     await page.waitForURL(/\/templates\/[0-9a-f-]{36}\/designer$/u);
-    await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
+    // A new template opens on 基本設定.
+    await expect(page.getByRole('heading', { name: '模板資訊' })).toBeVisible();
 
     // The form is designed inline on its own tab.
     await page.getByRole('button', { name: /^申請表單/u }).click();
@@ -136,9 +137,9 @@ test.describe('Table field designer journey', () => {
     await page.getByRole('button', { name: /^簽核流程/u }).click();
     await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
 
-    // Publishing needs someone allowed to start it and one approval step.
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await pickOption(page, '所有人');
+    // Publishing needs one approval step; a new template already lets 所有人
+    // start it.
+    await expect(page.getByRole('combobox', { name: '所有人' })).toBeVisible();
     await page.getByRole('button', { name: '簽核節點' }).click();
     await expect(page.locator('.react-flow__edge')).toHaveCount(2);
 
