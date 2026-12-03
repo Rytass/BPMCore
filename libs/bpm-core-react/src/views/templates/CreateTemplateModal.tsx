@@ -2,7 +2,13 @@
 
 import type { ChangeEvent, ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Input, Modal, Select, SelectionCard, Typography } from '@mezzanine-ui/react';
+import {
+  Input,
+  Modal,
+  Select,
+  SelectionCard,
+  Typography,
+} from '@mezzanine-ui/react';
 import {
   ApprovalTemplateRecord,
   listApprovalTemplates,
@@ -19,6 +25,11 @@ export interface CreateTemplateCategoryOption {
 
 export interface CreateTemplateModalProps {
   readonly categoryOptions: readonly CreateTemplateCategoryOption[];
+  /** Opens the modal on 複製既有模板 with this template already chosen. */
+  readonly initialSource?: {
+    readonly id: string;
+    readonly name: string;
+  } | null;
   readonly onClose: () => void;
   /** Called with the new draft template's id. */
   readonly onCreated: (templateId: string) => void;
@@ -34,14 +45,17 @@ interface TemplateOption {
 
 export function CreateTemplateModal({
   categoryOptions,
+  initialSource = null,
   onClose,
   onCreated,
   open,
 }: CreateTemplateModalProps): ReactElement {
   const [name, setName] = useState('');
-  const [category, setCategory] = useState<CreateTemplateCategoryOption | null>(
-    null,
-  );
+  // `undefined` = untouched: defaults to the first category, or 未分類 when
+  // there is none. `null` = the user cleared it.
+  const [category, setCategory] = useState<
+    CreateTemplateCategoryOption | null | undefined
+  >(undefined);
   const [source, setSource] = useState<CreateSource>('blank');
   const [sourceTemplate, setSourceTemplate] = useState<TemplateOption | null>(
     null,
@@ -58,9 +72,9 @@ export function CreateTemplateModal({
     }
 
     setName('');
-    setCategory(null);
-    setSource('blank');
-    setSourceTemplate(null);
+    setCategory(undefined);
+    setSource(initialSource ? 'copy' : 'blank');
+    setSourceTemplate(initialSource);
     setError(null);
     void listApprovalTemplates()
       .then((templates): void => {
@@ -71,6 +85,8 @@ export function CreateTemplateModal({
       });
   }, [open]);
 
+  const selectedCategory =
+    category === undefined ? (categoryOptions[0] ?? null) : category;
   const trimmedName = name.trim();
   const canSubmit =
     trimmedName.length > 0 && (source === 'blank' || sourceTemplate !== null);
@@ -85,9 +101,10 @@ export function CreateTemplateModal({
 
     try {
       const templateId = await createTemplateDraft({
-        categoryId: category?.categoryId ?? null,
+        categoryId: selectedCategory?.categoryId ?? null,
         name: trimmedName,
-        sourceTemplateId: source === 'copy' ? (sourceTemplate?.id ?? null) : null,
+        sourceTemplateId:
+          source === 'copy' ? (sourceTemplate?.id ?? null) : null,
       });
 
       onCreated(templateId);
@@ -119,30 +136,32 @@ export function CreateTemplateModal({
       title="建立模板"
     >
       <div className={styles.templateModalFields}>
-        <BPMFormField label="模板名稱" name="createTemplateName" required>
-          <Input
-            fullWidth
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              setName(event.target.value)
-            }
-            placeholder="例如：加班申請"
-            value={name}
-            variant="base"
-          />
-        </BPMFormField>
-        <BPMFormField label="分類" name="createTemplateCategory">
-          <Select
-            clearable
-            fullWidth
-            onChange={(option): void =>
-              setCategory(readCategory(option, categoryOptions))
-            }
-            onClear={(): void => setCategory(null)}
-            options={[...categoryOptions]}
-            placeholder="未分類"
-            value={category}
-          />
-        </BPMFormField>
+        <div className={styles.createNameCategoryRow}>
+          <BPMFormField label="模板名稱" name="createTemplateName" required>
+            <Input
+              fullWidth
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                setName(event.target.value)
+              }
+              placeholder="例如：加班申請"
+              value={name}
+              variant="base"
+            />
+          </BPMFormField>
+          <BPMFormField label="分類" name="createTemplateCategory">
+            <Select
+              clearable
+              fullWidth
+              onChange={(option): void =>
+                setCategory(readCategory(option, categoryOptions))
+              }
+              onClear={(): void => setCategory(null)}
+              options={[...categoryOptions]}
+              placeholder="未分類"
+              value={selectedCategory}
+            />
+          </BPMFormField>
+        </div>
         <BPMFormField label="內容" name="createTemplateSource">
           <div className={styles.createSourceCards}>
             <SelectionCard
@@ -150,7 +169,7 @@ export function CreateTemplateModal({
               name="createTemplateSource"
               onChange={(): void => setSource('blank')}
               selector="radio"
-              supportingText="從空白表單與「開始 → 完成」流程開始"
+              supportingText="從空白表單與「開始 → 結束」流程開始"
               text="空白模板"
               value="blank"
             />
@@ -159,7 +178,7 @@ export function CreateTemplateModal({
               name="createTemplateSource"
               onChange={(): void => setSource('copy')}
               selector="radio"
-              supportingText="沿用表單、流程與發起設定後修改"
+              supportingText="沿用表單與流程後修改"
               text="複製既有模板"
               value="copy"
             />
