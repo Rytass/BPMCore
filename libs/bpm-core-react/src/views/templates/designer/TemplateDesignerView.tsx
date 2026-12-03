@@ -112,12 +112,35 @@ import {
   WorkspaceAssistantPanel,
   type AssistantQuickOption,
 } from './workspace/WorkspaceAssistantPanel';
-import type { WorkspaceToolOutcome } from './workspace/use-workspace-chat';
+import type {
+  AssistantConfirmation,
+  WorkspaceToolOutcome,
+} from './workspace/use-workspace-chat';
 import {
   executeFormTool,
+  executeWorkflowTool,
   FORM_TOOL_BY_NAME,
   WORKFLOW_TOOL_BY_NAME,
 } from '@rytass/bpm-core-shared';
+import type { FieldAccessPreviewCell } from './field-access-matrix/FieldAccessMatrixDrawer';
+import {
+  buildWorkspaceScreenContext,
+  parseFormViewInput,
+  parseInspectorTabInput,
+  parseLaunchModeInput,
+  parseLaunchPolicyInput,
+  parseOpenPanelInput,
+  readAssistantContextLine,
+  readFieldAccessOverview,
+  readFieldAccessPreview,
+  readRequiredStringArg,
+  readVersionComparison,
+  readVersionList,
+  readWorkspaceLinks,
+  readWorkspaceStartOptions,
+  type FormViewName,
+  type WorkspacePanelName,
+} from './workspace/workspace-ai-tools';
 import { useBPMRoutes } from '../../../lib/routes-config';
 import { useBPMLanguage } from '../../../lib/language-provider';
 import {
@@ -1179,6 +1202,23 @@ export function TemplateDesignerView({
   // those items show as errors, not as the neutral to-do they start as.
   const [publishAttempted, setPublishAttempted] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  // The assistant's view of the form builder, and a field access change it
+  // proposed that the user has not confirmed yet.
+  const [formSelectedFieldKey, setFormSelectedFieldKey] = useState<
+    string | null
+  >(null);
+  const [formViewMode, setFormViewMode] = useState<FormViewName>('design');
+  const [accessPreviewCells, setAccessPreviewCells] = useState<
+    readonly FieldAccessPreviewCell[]
+  >([]);
+  const [dryRunRanAt, setDryRunRanAt] = useState<number | null>(null);
+  // The `set_field_access_matrix` call waiting for 套用 on the matrix preview.
+  const pendingAccessInputRef = useRef<unknown>(null);
+
+  // When the latest dry run finished, for the assistant's screen context.
+  useEffect((): void => {
+    setDryRunRanAt(dryRunResult === null ? null : Date.now());
+  }, [dryRunResult]);
   const [assistantRunning, setAssistantRunning] = useState(false);
   const [assistantPinnedWidth, setAssistantPinnedWidth] = useState(0);
   const assistantStopRef = useRef<(() => void) | null>(null);
@@ -1743,28 +1783,21 @@ export function TemplateDesignerView({
     return (): void => window.removeEventListener('keydown', handleKeyDown);
   }, [embedded]);
 
-  // 「完成 N 項」 beside the AI button once a run that finished with the panel
-  // closed; the changed-node count is what the run left on the canvas.
+  // 「完成 N 項」 beside the AI button when a turn finished with the panel
+  // closed; N is the number of changes the turn made (from the panel).
   const [assistantDoneNote, setAssistantDoneNote] = useState<string | null>(
     null,
   );
-  const assistantWasRunningRef = useRef(false);
 
   useEffect((): (() => void) | void => {
-    const finished = assistantWasRunningRef.current && !assistantRunning;
-
-    assistantWasRunningRef.current = assistantRunning;
-
-    if (!finished || chatOpen || assistantChangedNodeIds.size === 0) {
+    if (assistantDoneNote === null) {
       return undefined;
     }
-
-    setAssistantDoneNote(`AI 完成 ${assistantChangedNodeIds.size} 項`);
 
     const timer = setTimeout((): void => setAssistantDoneNote(null), 8000);
 
     return (): void => clearTimeout(timer);
-  }, [assistantChangedNodeIds, assistantRunning, chatOpen]);
+  }, [assistantDoneNote]);
 
   // The open tab lives in `?tab=`, so a reload or a shared link keeps it.
   useEffect((): void => {
@@ -2615,6 +2648,10 @@ export function TemplateDesignerView({
       return runAssistantFormTool(name, input);
     }
 
+    if (name === 'set_field_access_matrix') {
+      return previewAssistantFieldAccess(input);
+    }
+
     if (WORKFLOW_TOOL_BY_NAME.has(name)) {
       const editingBefore = controller.getState().editingEdgeId;
       const result = await controller.executeTool(name, input);
@@ -2716,6 +2753,255 @@ export function TemplateDesignerView({
           issues: workspaceIssues,
           note: '發布由使用者自己按。',
         });
+      case 'open_panel': {
+        const panel = parseOpenPanelInput(input);
+
+        if (!panel.ok) {
+          return { error: panel.error, ok: false };
+        }
+
+        return openAssistantPanel(panel.value, view);
+      }
+      case 'set_launch_policy': {
+        const draft = parseLaunchPolicyInput(input, orgUnits, positions);
+
+        if (!draft.ok) {
+          return { error: draft.error, ok: false };
+        }
+
+        setInitiatorPolicyCustomDraft(false);
+        updateInitiatorPolicyDraft(draft.value);
+        changeWorkspaceTab('basics');
+
+        return {
+          changed: true,
+          label: '設定誰可以發起',
+          ok: true,
+          output: {
+            summary: `${readInitiatorPolicySummary(draft.value, orgUnits, positions)}可以發起`,
+          },
+          tab: 'basics',
+        };
+      }
+      case 'set_launch_mode': {
+        const mode = parseLaunchModeInput(input);
+
+        if (!mode.ok) {
+          return { error: mode.error, ok: false };
+        }
+
+        setLaunchMode(mode.value);
+        changeWorkspaceTab('basics');
+
+        return {
+          changed: true,
+          label: `設定發起方式：${readLaunchModeOption(mode.value).name}`,
+          ok: true,
+          output: { mode: mode.value },
+          tab: 'basics',
+        };
+      }
+      case 'request_dialect_upgrade': {
+        if (expressionDialect === 'cel-v2') {
+          return view('條件語法已是新版', { upgraded: false });
+        }
+
+        setDialectUpgradeOpen(true);
+
+        return view('開啟語法升級確認', {
+          note: '升級由使用者在確認視窗按下，你不能代按。',
+          status: 'confirmation_opened',
+        });
+      }
+      case 'select_form_field': {
+        const fieldKey = readRequiredStringArg(input, 'fieldKey');
+        const field = fieldKey.ok
+          ? webhookFormSchema?.fields.find(
+              (candidate) => candidate.fieldKey === fieldKey.value,
+            )
+          : undefined;
+
+        if (!fieldKey.ok || !field) {
+          return {
+            error: `找不到欄位：${fieldKey.ok ? fieldKey.value : '(未提供)'}`,
+            ok: false,
+          };
+        }
+
+        changeWorkspaceTab('form');
+        setFormSelectedFieldKey(field.fieldKey);
+
+        return view(`選取欄位「${field.label}」`, { ok: true }, 'form');
+      }
+      case 'set_form_view': {
+        const formView = parseFormViewInput(input);
+
+        if (!formView.ok) {
+          return { error: formView.error, ok: false };
+        }
+
+        changeWorkspaceTab('form');
+        setFormViewMode(formView.value);
+
+        return view('切換表單檢視', { view: formView.value }, 'form');
+      }
+      case 'select_edge': {
+        const edgeId = readRequiredStringArg(input, 'edgeId');
+        const edge = edgeId.ok
+          ? controller
+              .getState()
+              .definition.edges.find((candidate) => candidate.id === edgeId.value)
+          : undefined;
+
+        if (!edgeId.ok || !edge) {
+          return {
+            error: `找不到連線：${edgeId.ok ? edgeId.value : '(未提供)'}`,
+            ok: false,
+          };
+        }
+
+        changeWorkspaceTab('flow');
+        setSelectedNodeId(null);
+        setSelectedEdgeIds([edge.id]);
+
+        return view('選取連線', { ok: true }, 'flow');
+      }
+      case 'open_inspector_tab': {
+        const inspector = parseInspectorTabInput(input);
+
+        if (!inspector.ok) {
+          return { error: inspector.error, ok: false };
+        }
+
+        const selected = controller
+          .getState()
+          .definition.nodes.find(
+            (candidate) => candidate.id === controller.getState().selectedNodeId,
+          );
+
+        if (selected?.type !== 'userTask') {
+          return { error: '先選取一個簽核關卡再切換屬性分頁。', ok: false };
+        }
+
+        changeWorkspaceTab('flow');
+        setInspectorTab(inspector.value);
+
+        return view('切換屬性分頁', { tab: inspector.value }, 'flow');
+      }
+      case 'zoom_to_node': {
+        const nodeId = readRequiredStringArg(input, 'nodeId');
+        const node = nodeId.ok
+          ? controller
+              .getState()
+              .definition.nodes.find((candidate) => candidate.id === nodeId.value)
+          : undefined;
+
+        if (!nodeId.ok || !node) {
+          return {
+            error: `找不到節點：${nodeId.ok ? nodeId.value : '(未提供)'}`,
+            ok: false,
+          };
+        }
+
+        changeWorkspaceTab('flow');
+        setSelectedEdgeIds([]);
+        setSelectedNodeId(node.id);
+        await waitForFlowCanvas();
+
+        const nextViewport = readWorkflowViewport(
+          { ...controller.getState().definition, nodes: [node] },
+          flowCanvasRef.current,
+        );
+
+        if (nextViewport) {
+          setFlowViewport(nextViewport);
+        }
+
+        return view(`放大到「${node.data.label || node.id}」`, { ok: true }, 'flow');
+      }
+      case 'fit_view': {
+        changeWorkspaceTab('flow');
+        await waitForFlowCanvas();
+
+        const nextViewport = readWorkflowViewport(
+          controller.getState().definition,
+          flowCanvasRef.current,
+        );
+
+        if (nextViewport) {
+          setFlowViewport(nextViewport);
+        }
+
+        return view('縮放到整張流程', { ok: true }, 'flow');
+      }
+      case 'get_field_access':
+        return view(
+          '讀取欄位權限',
+          readFieldAccessOverview(
+            controller.getState().definition,
+            webhookFormSchema,
+            {
+              fieldKey:
+                typeof args.fieldKey === 'string' ? args.fieldKey : undefined,
+              nodeId: typeof args.nodeId === 'string' ? args.nodeId : undefined,
+            },
+          ),
+        );
+      case 'run_dry_run':
+        return runAssistantDryRun(args.formData, view);
+      case 'list_versions':
+        return record === null
+          ? { error: '模板還沒載入。', ok: false }
+          : view('讀取版本紀錄', readVersionList(record));
+      case 'compare_version': {
+        const versionId = readRequiredStringArg(input, 'versionId');
+        const version =
+          record !== null && versionId.ok
+            ? record.versions.find((candidate) => candidate.id === versionId.value)
+            : undefined;
+
+        if (record === null || !version) {
+          return { error: '找不到這個版本（先用 list_versions 查）。', ok: false };
+        }
+
+        setVersionsOpen(true);
+
+        return view(
+          `比較 v${version.version} 與草稿`,
+          readVersionComparison(
+            version,
+            readVersionContent(record, version),
+            draftContent,
+          ),
+        );
+      }
+      case 'request_draft_from_version': {
+        const versionId = readRequiredStringArg(input, 'versionId');
+        const version =
+          record !== null && versionId.ok
+            ? record.versions.find((candidate) => candidate.id === versionId.value)
+            : undefined;
+
+        if (!version) {
+          return { error: '找不到這個版本（先用 list_versions 查）。', ok: false };
+        }
+
+        return {
+          ok: true,
+          output: {
+            note: '已在畫面出確認卡，由使用者決定；你不能自己取代草稿。',
+            status: 'needs_user_confirmation',
+          },
+          request: {
+            confirmText: '以此版本建立草稿',
+            description: `會用 v${version.version} 的表單、流程與發起設定取代目前的草稿，尚未儲存的修改會消失。`,
+            doneLabel: `已用 v${version.version} 取代草稿`,
+            id: version.id,
+            kind: 'replace-draft-from-version',
+            title: `以 v${version.version} 建立草稿？`,
+          },
+        };
+      }
       case 'set_template_info': {
         if (record === null) {
           return { error: '模板還沒載入。', ok: false };
@@ -2761,53 +3047,269 @@ export function TemplateDesignerView({
     }
   }
 
+  /** Which overlay is open over the workspace, for the assistant. */
+  function readAssistantOverlay(): WorkspacePanelName {
+    return versionsOpen ? 'versions' : dryRunModalOpen ? 'dry_run' : 'none';
+  }
+
+  /** Waits a tick so a canvas that a tab switch just mounted has a size. */
+  function waitForFlowCanvas(): Promise<void> {
+    return new Promise((resolve): void => {
+      setTimeout(resolve, 60);
+    });
+  }
+
+  function openAssistantPanel(
+    panel: WorkspacePanelName,
+    view: (
+      label: string,
+      output: unknown,
+      tab?: WorkspaceTabKey | null,
+    ) => WorkspaceToolOutcome,
+  ): WorkspaceToolOutcome {
+    if (panel === 'versions') {
+      setDryRunModalOpen(false);
+      setVersionsOpen(true);
+
+      return view('打開版本紀錄', { panel });
+    }
+
+    if (panel === 'dry_run') {
+      if (!showDryRun || workflowIssue || initiatorPolicyIssue) {
+        return {
+          error: '流程還有問題，修正後才能試跑；先看「檢查與發布」。',
+          ok: false,
+        };
+      }
+
+      setVersionsOpen(false);
+      openDryRunModal();
+
+      return view('打開試跑流程', { panel });
+    }
+
+    setVersionsOpen(false);
+    setDryRunModalOpen(false);
+
+    return view('關閉面板', { panel });
+  }
+
+  /**
+   * Dry-runs the flow with sample (or the given) form data and reports the
+   * result; nothing is submitted. The result also shows on 檢查與發布.
+   */
+  async function runAssistantDryRun(
+    formDataArg: unknown,
+    view: (
+      label: string,
+      output: unknown,
+      tab?: WorkspaceTabKey | null,
+    ) => WorkspaceToolOutcome,
+  ): Promise<WorkspaceToolOutcome> {
+    if (!showDryRun) {
+      return { error: '這個環境沒有開放試跑。', ok: false };
+    }
+
+    if (workflowIssue || initiatorPolicyIssue) {
+      return {
+        error: `流程還有問題，不能試跑：${workflowIssue ?? initiatorPolicyIssue}`,
+        ok: false,
+      };
+    }
+
+    try {
+      const result = await dryRunApprovalWorkflow({
+        formData: isRecord(formDataArg)
+          ? formDataArg
+          : readDryRunSampleFormData(webhookFormSchema),
+        formSchema: webhookFormSchema ?? undefined,
+        initiatorMemberId: DRY_RUN_MEMBER_ID,
+        initiatorMetadataSnapshot: readDryRunInitiatorMetadataSnapshot(
+          DRY_RUN_MEMBER_ID,
+          memberships,
+          organizationToday,
+        ),
+        workflowDefinition: controller.getState().definition,
+      });
+
+      setDryRunResult(result);
+
+      return view(
+        result.valid ? '試跑通過' : '試跑發現問題',
+        {
+          errors: result.errors,
+          steps: result.steps.map((step) => ({
+            message: step.message,
+            node: step.nodeLabel,
+            nodeId: step.nodeId,
+          })),
+          valid: result.valid,
+        },
+        'publish',
+      );
+    } catch (requestError: unknown) {
+      return { error: readTemplateErrorMessage(requestError, language), ok: false };
+    }
+  }
+
+  /**
+   * Shows what a field access change would do as a preview on the matrix and
+   * asks for confirmation; nothing is written until the user presses 套用.
+   */
+  async function previewAssistantFieldAccess(
+    input: unknown,
+  ): Promise<WorkspaceToolOutcome> {
+    const before = controller.getState();
+    const result = await executeWorkflowTool(
+      before,
+      'set_field_access_matrix',
+      input,
+      {},
+    );
+
+    if (!result.ok) {
+      return result;
+    }
+
+    if (result.kind === 'query' || result.result.error) {
+      return {
+        error: result.kind === 'query' ? '無法預覽。' : (result.result.error ?? ''),
+        ok: false,
+      };
+    }
+
+    const preview = readFieldAccessPreview(
+      before.definition,
+      result.result.state.definition,
+      webhookFormSchema,
+    );
+
+    if (preview.cells.length === 0) {
+      return {
+        changed: false,
+        label: '欄位權限沒有需要變更的格子',
+        ok: true,
+        output: { changedCells: 0 },
+        tab: 'access',
+      };
+    }
+
+    pendingAccessInputRef.current = input;
+    setAccessPreviewCells(preview.cells);
+    changeWorkspaceTab('access');
+
+    return {
+      ok: true,
+      output: {
+        changedCells: preview.cells.length,
+        note: '預覽已顯示在欄位權限矩陣，使用者按確認後才會套用；不要重複呼叫。',
+        status: 'preview_shown',
+      },
+      request: {
+        confirmText: '套用',
+        description: '矩陣上的格子已先變成預覽狀態，確認後才會生效。',
+        details: preview.lines,
+        doneLabel: `已套用 ${preview.cells.length} 格欄位權限`,
+        id: `field-access-${Date.now()}`,
+        kind: 'apply-field-access',
+        title: `欄位權限 · ${preview.cells.length} 格變更`,
+      },
+    };
+  }
+
+  /** Runs a confirmation card (other than a field deletion) after 確認. */
+  async function confirmAssistantAction(
+    confirmation: AssistantConfirmation,
+  ): Promise<WorkspaceToolOutcome> {
+    if (confirmation.kind === 'apply-field-access') {
+      const pending = pendingAccessInputRef.current;
+
+      pendingAccessInputRef.current = null;
+      setAccessPreviewCells([]);
+
+      if (pending === null) {
+        return { error: '這個預覽已經失效，請重新提出。', ok: false };
+      }
+
+      const result = await controller.executeTool(
+        'set_field_access_matrix',
+        pending,
+      );
+
+      if (!result.ok) {
+        return result;
+      }
+
+      return {
+        changed: result.kind !== 'query' && result.result.changed,
+        label: confirmation.doneLabel ?? '已套用欄位權限',
+        ok: true,
+        output: { applied: true },
+        tab: 'access',
+      };
+    }
+
+    if (confirmation.kind === 'replace-draft-from-version') {
+      const version = record?.versions.find(
+        (candidate) => candidate.id === confirmation.id,
+      );
+
+      if (!version) {
+        return { error: '找不到這個版本。', ok: false };
+      }
+
+      replaceDraftWithVersion(version);
+      setVersionsOpen(false);
+
+      return {
+        changed: true,
+        label: confirmation.doneLabel ?? '已取代草稿',
+        ok: true,
+        output: { applied: true },
+        tab: 'flow',
+      };
+    }
+
+    return { error: '目前無法執行這項確認。', ok: false };
+  }
+
   /** What the assistant sees of the screen (sent with every message). */
   function readAssistantScreenContext(): unknown {
     const state = controller.getState();
     const form = appliedFormDraftRef.current ?? formDraftRef.current;
-    const node = state.definition.nodes.find(
-      (candidate) => candidate.id === state.selectedNodeId,
-    );
 
-    return {
-      flow: {
-        edgeCount: state.definition.edges.length,
-        nodes: state.definition.nodes.map((candidate) => ({
-          id: candidate.id,
-          label: candidate.data.label,
-          type: candidate.type,
-        })),
-      },
-      form: {
-        fields:
-          (form?.schema ?? webhookFormSchema)?.fields.map((field) => ({
-            key: field.fieldKey,
-            label: field.label,
-            required: field.required ?? false,
-            type: field.type,
-          })) ?? [],
-      },
-      issues: workspaceIssues.map((issue) => ({
-        id: issue.id,
-        message: issue.message,
-        tab: issue.tab,
-      })),
-      lastDryRun:
-        dryRunResult === null
+    return buildWorkspaceScreenContext({
+      definition: state.definition,
+      dialect: expressionDialect === 'cel-v2' ? 'cel-v2' : 'cel-legacy',
+      dryRun:
+        dryRunResult === null || dryRunRanAt === null
           ? null
-          : { errors: dryRunResult.errors, valid: dryRunResult.valid },
-      selection:
-        workspaceTab === 'flow' && node
-          ? { id: node.id, kind: 'node', label: node.data.label }
-          : null,
+          : {
+              errors: dryRunResult.errors,
+              ranAt: dryRunRanAt,
+              valid: dryRunResult.valid,
+            },
+      formSchema: (form?.schema ?? webhookFormSchema) ?? null,
+      formSelectedFieldKey,
+      formView: formViewMode,
+      hasUnsavedChanges: hasUnsavedChanges || formDraftDirty,
+      inspectorTab,
+      issues: workspaceIssues,
+      launchMode,
+      launchPolicySummary: `${readInitiatorPolicySummary(
+        initiatorPolicyDraft,
+        orgUnits,
+        positions,
+      )}可以發起`,
+      now: Date.now(),
+      overlay: readAssistantOverlay(),
+      publishedVersion: publishedVersion?.version ?? null,
+      selectedEdgeId: state.selectedEdgeIds[0] ?? null,
+      selectedNodeId: state.selectedNodeId,
+      status: draft ? 'DRAFT' : 'PUBLISHED',
       tab: workspaceTab,
-      template: {
-        hasUnsavedChanges: hasUnsavedChanges || formDraftDirty,
-        name: record?.template.name ?? null,
-        publishedVersion: publishedVersion?.version ?? null,
-        status: draft ? 'DRAFT' : 'PUBLISHED',
-      },
-    };
+      templateName: record?.template.name ?? null,
+    });
   }
 
   function readAssistantContextLabel(): string {
@@ -2816,6 +3318,25 @@ export function TemplateDesignerView({
     return workspaceTab === 'flow' && selectedNode
       ? `${tabLabel} · ${selectedNode.data.label || selectedNode.id}`
       : tabLabel;
+  }
+
+  /** 「正在看：簽核流程 · 第一關簽核」 above the conversation. */
+  function readAssistantContextCaption(): string {
+    const field = webhookFormSchema?.fields.find(
+      (candidate) => candidate.fieldKey === formSelectedFieldKey,
+    );
+
+    return readAssistantContextLine({
+      fieldLabel: field?.label ?? null,
+      nodeLabel: selectedNode?.data.label || selectedNode?.id || null,
+      overlay: readAssistantOverlay(),
+      tab: workspaceTab,
+    });
+  }
+
+  /** 前往：<分頁名> buttons; clicking one switches the tab in place. */
+  function readAssistantLinks(): readonly { href: string; label: string }[] {
+    return readWorkspaceLinks((tab) => `#workspace-tab:${tab}`);
   }
 
   function readAssistantPlaceholder(): string {
@@ -2833,52 +3354,37 @@ export function TemplateDesignerView({
     }
   }
 
-  /** Rule-based suggestions, shown at once when the panel opens. */
+  /** Rule-based suggestions for the open tab, shown at once on an empty panel. */
   function readAssistantQuickOptions(): readonly AssistantQuickOption[] {
-    const [firstIssue] = workspaceIssues;
-    const fieldCount = webhookFormSchema?.fields.length ?? 0;
-    const hasApproval = workflowDefinition.nodes.some(
-      (node) => node.type === 'userTask',
+    const matrixOverview = readFieldAccessOverview(
+      workflowDefinition,
+      webhookFormSchema,
+    );
+    const selectedField = webhookFormSchema?.fields.find(
+      (candidate) => candidate.fieldKey === formSelectedFieldKey,
     );
 
-    return [
-      ...(fieldCount === 0
-        ? [
-            {
-              basis: '申請表單還沒有欄位',
-              consequence: 'draft' as const,
-              id: 'form-empty',
-              prompt: `依「${record?.template.name ?? '這個模板'}」建立常用的申請表單欄位`,
-            },
-          ]
-        : []),
-      ...(!hasApproval
-        ? [
-            {
-              basis: '簽核流程還沒有簽核關卡',
-              consequence: 'draft' as const,
-              id: 'flow-empty',
-              prompt: '畫一個常見的簽核流程：直屬主管核准後完成',
-            },
-          ]
-        : []),
-      ...(firstIssue
-        ? [
-            {
-              basis: `檢查結果有 ${workspaceIssues.length} 項待處理`,
-              consequence: 'draft' as const,
-              id: 'fix-issue',
-              prompt: `幫我修正：${firstIssue.message}`,
-            },
-          ]
-        : []),
-      {
-        basis: '發布前看一遍',
-        consequence: 'view' as const,
-        id: 'review',
-        prompt: '幫我檢查還有什麼要處理才能發布',
-      },
-    ].slice(0, 3);
+    return readWorkspaceStartOptions({
+      accessUnsetCells: matrixOverview.unsetCells,
+      descriptionEmpty: !record?.template.description,
+      fieldCount: webhookFormSchema?.fields.length ?? 0,
+      hasApproval: workflowDefinition.nodes.some(
+        (node) => node.type === 'userTask',
+      ),
+      issues: workspaceIssues,
+      lastDryRunMinutesAgo:
+        dryRunRanAt === null
+          ? null
+          : Math.max(0, Math.round((Date.now() - dryRunRanAt) / 60_000)),
+      launchPolicyUnset: workspaceIssues.some((issue) =>
+        issue.id.includes('initiator'),
+      ),
+      overlay: readAssistantOverlay(),
+      publishedVersion: publishedVersion?.version ?? null,
+      selectedFieldLabel: selectedField?.label ?? null,
+      selectedNodeLabel: selectedNode?.data.label || selectedNode?.id || null,
+      tab: workspaceTab,
+    });
   }
 
   function changeWorkspaceTab(next: WorkspaceTabKey): void {
@@ -3759,6 +4265,7 @@ export function TemplateDesignerView({
         />
         {showAiAssistant && aiAssistantAvailable && templateId ? (
           <WorkspaceAssistantPanel<AssistantCheckpoint>
+            confirmAction={confirmAssistantAction}
             confirmFormDeletion={(fieldKey): Promise<WorkspaceToolOutcome> =>
               runAssistantFormTool(
                 'delete_form_field',
@@ -3767,6 +4274,7 @@ export function TemplateDesignerView({
               )
             }
             contextLabel={readAssistantContextLabel()}
+            contextLine={readAssistantContextCaption()}
             createCheckpoint={createAssistantCheckpoint}
             execute={executeWorkspaceTool}
             getScreenContext={readAssistantScreenContext}
@@ -3779,9 +4287,28 @@ export function TemplateDesignerView({
                 ? openDryRunModal
                 : undefined
             }
+            links={readAssistantLinks()}
+            onDismissAction={(confirmation): void => {
+              if (confirmation.kind === 'apply-field-access') {
+                pendingAccessInputRef.current = null;
+                setAccessPreviewCells([]);
+              }
+            }}
             onLayoutChange={setAssistantPinnedWidth}
+            onNavigate={(link): void => {
+              const tab = link.href.replace('#workspace-tab:', '');
+
+              if (isWorkspaceTabKey(tab)) {
+                changeWorkspaceTab(tab);
+              }
+            }}
             onRunningChange={setAssistantRunning}
             onShowTab={changeWorkspaceTab}
+            onTurnComplete={(changedCount): void => {
+              if (!chatOpen && changedCount > 0) {
+                setAssistantDoneNote(`AI 完成 ${changedCount} 項`);
+              }
+            }}
             open={chatOpen}
             placeholder={readAssistantPlaceholder()}
             quickOptions={readAssistantQuickOptions()}
@@ -3942,8 +4469,12 @@ export function TemplateDesignerView({
               }
               key={formBuilderKey}
               onChange={changeInlineFormDraft}
+              onSelectedFieldKeyChange={setFormSelectedFieldKey}
+              onViewModeChange={setFormViewMode}
+              selectedFieldKey={formSelectedFieldKey}
               templateId={templateId ?? null}
               value={formDraft}
+              viewMode={formViewMode}
             />
           )}
         </div>
@@ -3982,6 +4513,7 @@ export function TemplateDesignerView({
           onClose={(): void => undefined}
           open
           presentation="inline"
+          previewCells={accessPreviewCells}
         />
       </Section>
     );
