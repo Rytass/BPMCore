@@ -4648,10 +4648,18 @@ export function TemplateDesignerView({
   function renderPublishTab(): ReactElement {
     const dryRunAssigneeDirectory: DryRunAssigneeDirectory = {
       formFields: webhookFormSchema?.fields ?? [],
-      memberName: (memberId) =>
-        memberOptions.find(
-          (option) => option.memberId === memberId && !option.unresolved,
-        )?.displayName ?? null,
+      memberName: (memberId) => {
+        const option = memberOptions.find(
+          (candidate) => candidate.memberId === memberId,
+        );
+
+        // A member the directory does not know reads as such, not as an id.
+        return option === undefined
+          ? null
+          : option.unresolved
+            ? `未知會員（${memberId}）`
+            : option.displayName;
+      },
       nodes: workflowDefinition.nodes.map((node) => ({
         id: node.id,
         name: node.data.label || node.id,
