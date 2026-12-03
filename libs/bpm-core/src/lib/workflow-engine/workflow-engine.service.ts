@@ -15938,7 +15938,9 @@ function readDryRunStepMessage(
   }
 
   if (node.type === 'endEvent') {
-    return `流程結束：${node.data.endState ?? 'APPROVED'}`;
+    return node.data.endState === 'REJECTED'
+      ? '流程結束：駁回。'
+      : '流程結束：核准。';
   }
 
   if (isAsyncNotifyServiceTask(node)) {

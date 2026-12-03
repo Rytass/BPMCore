@@ -19709,7 +19709,7 @@ describe('WorkflowEngineService', () => {
     expect(result.steps.map((step) => [step.nodeId, step.message])).toEqual([
       ['start', '節點條件通過。'],
       ['notify', '將發送知會，此分支不會繼續往下。'],
-      ['end', '流程結束：APPROVED'],
+      ['end', '流程結束：核准。'],
     ]);
   });
 
