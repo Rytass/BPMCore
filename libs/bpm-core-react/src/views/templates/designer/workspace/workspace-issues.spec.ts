@@ -3,6 +3,7 @@ import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import {
   EMPTY_FORM_ISSUE,
   NO_APPROVAL_STEP_ISSUE,
+  countWorkspaceErrorsByTab,
   countWorkspaceIssuesByTab,
   readWorkspaceIssues,
   type WorkspaceIssueInput,
@@ -85,6 +86,28 @@ describe('readWorkspaceIssues', () => {
       access: 1,
       basics: 2,
       flow: 2,
+      form: 0,
+      publish: 0,
+    });
+  });
+
+  it('tells what is not filled in yet from what is wrong', () => {
+    const issues = readWorkspaceIssues(
+      input({
+        formSchema: { fields: [] } as unknown as FormDefinitionSchema,
+        graphIssues: ['B'],
+        templateName: '',
+        workflowDefinition: EMPTY_FLOW,
+      }),
+    );
+
+    expect(
+      issues.filter((issue) => issue.incomplete).map((issue) => issue.id),
+    ).toEqual(['template-name', 'form-empty', 'flow-no-approval']);
+    expect(countWorkspaceErrorsByTab(issues)).toEqual({
+      access: 0,
+      basics: 0,
+      flow: 1,
       form: 0,
       publish: 0,
     });
