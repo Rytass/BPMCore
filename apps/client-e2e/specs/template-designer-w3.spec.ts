@@ -1,5 +1,6 @@
 import { expect, Locator, Page, Route, test } from '@playwright/test';
 import { authenticateApiMember } from './_helpers/auth';
+import { saveDraftNow } from './_helpers/designer';
 
 interface GraphQlPayload {
   readonly query: string;
@@ -146,8 +147,7 @@ test.describe('M1 W3 template designer', () => {
       page.getByRole('combobox', { name: '重新送出後回到退回節點' }),
     ).toBeVisible();
 
-    await page.getByRole('button', { name: '儲存草稿' }).click();
-    await page.getByRole('button', { name: '發布草稿' }).click();
+    await page.getByRole('button', { name: /^發布 v\d+$/u }).click();
     // The header names the template's own published version.
     await expect(page.getByText(/已發布 v1/u)).toBeVisible();
 
@@ -171,13 +171,13 @@ test.describe('M1 W3 template designer', () => {
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
     await expect(page.locator('.react-flow__edge')).toHaveCount(2);
-    await page.getByRole('button', { name: '保存並發布' }).click();
+    await page.getByRole('button', { name: /^發布 v\d+$/u }).click();
 
     await expect(
       page.getByText('流程至少要有一個「結束」節點。'),
     ).toBeVisible();
     await expect(
-      page.getByRole('button', { exact: true, name: '保存並發布' }),
+      page.getByRole('button', { name: /^發布 v\d+$/u }),
     ).toBeEnabled();
     expect(pageErrors).toEqual([]);
   });
@@ -209,7 +209,7 @@ test.describe('M1 W3 template designer', () => {
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
-    await page.getByRole('button', { name: '試跑流程' }).click();
+    await page.getByRole('button', { exact: true, name: '試跑' }).click();
     await page.getByRole('button', { name: '執行試跑' }).click();
 
     await expect(page.getByText('試跑通過')).toBeVisible();
@@ -271,7 +271,7 @@ test.describe('M1 W3 template designer', () => {
     // Target the toggle by name: the panel now also carries the return-comment
     // and SLA toggles, so a bare checkbox role is ambiguous.
     await page.locator('input[name="allowInitiatorSelfApproval"]').check();
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect.poll((): boolean => savedResolver !== null).toBe(true);
 
     expect(savedResolver).toMatchObject({
@@ -511,7 +511,7 @@ test.describe('M1 W3 template designer', () => {
       .click();
     await expect(page.getByText('升級層級')).toBeVisible();
 
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
 
     expect(savedData).toMatchObject({
@@ -549,7 +549,7 @@ test.describe('M1 W3 template designer', () => {
       page.locator('input[name="allowAddSigner"]'),
     ).not.toBeChecked();
 
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
 
     expect(savedData).toMatchObject({
@@ -599,7 +599,7 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '全部同意' })
       .click();
 
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
 
     expect(savedData).toMatchObject({
@@ -631,7 +631,7 @@ test.describe('M1 W3 template designer', () => {
     // rendered 單人簽核 (a read-side-only fallback) but the saved JSON kept
     // no `decisionPolicy` key at all, so the publish validator's
     // `decisionPolicy is required` check failed with no visible cause.
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
 
     expect(savedData).toMatchObject({
@@ -680,7 +680,7 @@ test.describe('M1 W3 template designer', () => {
     await expect(page.getByText('門檻百分比')).toBeVisible();
     await expect(page.getByText('門檻人數')).toHaveCount(0);
 
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
 
     expect(savedData).toMatchObject({
@@ -727,7 +727,7 @@ test.describe('M1 W3 template designer', () => {
     // floors with `Math.max(threshold, 1)`, never rejects it, so `0` would
     // leave this node permanently unable to complete.
     await thresholdInput.fill('');
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
 
     // Poll on the *value* this save is expected to produce, not on mere
     // non-nullness. Waiting for `savedData !== null` alone resolves as soon
@@ -760,7 +760,7 @@ test.describe('M1 W3 template designer', () => {
 
     // A fractional threshold is truncated rather than committed as typed.
     await thresholdInput.fill('2.5');
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
 
     await expect
       .poll((): number | undefined => readSavedQuorumThreshold(savedData))
@@ -838,7 +838,7 @@ test.describe('M1 W3 template designer', () => {
       page.getByRole('combobox', { name: '全部同意' }),
     ).toBeVisible();
 
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
 
     expect(savedData).toMatchObject({
@@ -910,7 +910,7 @@ test.describe('M1 W3 template designer', () => {
     ).toBeVisible();
     await expect(notice).toBeVisible();
 
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
 
     expect(savedData).toMatchObject({ decisionPolicy: { type: 'SINGLE' } });
@@ -1083,7 +1083,7 @@ test.describe('M1 W3 template designer', () => {
         .filter({ hasText: '依表單欄位：備援審核人' }),
     ).toBeVisible();
 
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect.poll((): boolean => savedResolver !== null).toBe(true);
 
     expect(savedResolver).toMatchObject({
@@ -1149,7 +1149,7 @@ test.describe('M1 W3 template designer', () => {
     // what publish would send, not the bound version.
     await page.getByRole('button', { name: /^申請表單/ }).click();
     await expect(page.getByText('載入中…')).toHaveCount(0);
-    await page.getByRole('button', { name: '試跑流程' }).click();
+    await page.getByRole('button', { exact: true, name: '試跑' }).click();
 
     // The Mezzanine textarea is not tied to its label, so it is found inside
     // the dry-run dialog (the only text box there).
@@ -1188,7 +1188,7 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '試跑流程' }).click();
+    await page.getByRole('button', { exact: true, name: '試跑' }).click();
     await page.getByRole('button', { name: '執行試跑' }).click();
 
     await expect(page.getByText('試跑通過')).toBeVisible();
@@ -1238,7 +1238,7 @@ test.describe('M1 W3 template designer', () => {
     // A business calendar only advances whole days, so the selector goes away.
     await expect(page.getByText('計算方式')).toHaveCount(0);
 
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
 
     expect(savedData).toMatchObject({
@@ -1268,7 +1268,7 @@ test.describe('M1 W3 template designer', () => {
     await page.getByRole('combobox', { exact: true, name: '選擇組織' }).click();
     await clickDropdownOption(page, '財務部 · FIN-TW');
     await expect(page.getByText('組織主管：財務部 · FIN-TW')).toBeVisible();
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect
       .poll((): number => savedResolvers.length)
       .toBeGreaterThanOrEqual(1);
@@ -1294,7 +1294,7 @@ test.describe('M1 W3 template designer', () => {
     await expect(
       page.getByText('職位：部門主管 · DEPARTMENT_HEAD'),
     ).toBeVisible();
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
 
     expect(savedResolvers[0]).toMatchObject({
       orgUnitId: 'org-finance',
@@ -1322,7 +1322,7 @@ test.describe('M1 W3 template designer', () => {
     await expect(
       page.getByText('組織職位：財務部 · FIN-TW / 部門主管 · DEPARTMENT_HEAD'),
     ).toBeVisible();
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
 
     expect(savedResolvers[2]).toMatchObject({
       orgUnitId: 'org-finance',
@@ -1359,7 +1359,7 @@ test.describe('M1 W3 template designer', () => {
       page.getByText('組織職位：財務部 · FIN-TW / 部門主管 · DEPARTMENT_HEAD'),
     ).toBeVisible();
     await page.getByRole('button', { name: '簽核節點' }).click();
-    await page.getByRole('button', { name: '儲存草稿' }).click();
+    await saveDraftNow(page);
     await expect
       .poll((): number => savedInitiatorPolicies.length)
       .toBeGreaterThanOrEqual(1);

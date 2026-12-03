@@ -29,9 +29,7 @@ import {
 import {
   buildDraftLaunchModeInput,
   DEFAULT_LAUNCH_MODE,
-  LAUNCH_MODE_OPTIONS,
   readLaunchMode,
-  readLaunchModeOption,
 } from './launch-mode';
 import { useWorkflowDesignerController } from './use-workflow-designer-controller';
 import { WorkflowChatDrawer } from './workflow-chat-drawer';
@@ -56,7 +54,18 @@ import {
   type TemplateChangeItem,
   type TemplateContentSnapshot,
 } from './workspace/template-change-summary';
-import { TemplateInfoSection } from './workspace/TemplateInfoSection';
+import { BasicsTab, type InitiatorChoice } from './workspace/BasicsTab';
+import { useTemplateInfoDraft } from './workspace/use-template-info-draft';
+import {
+  type InitiatorPolicyDraft,
+  type InitiatorPolicyMode,
+  readDefaultInitiatorPolicyDraft,
+  readInitiatorPolicyCel,
+  readInitiatorPolicyIssue,
+  readInitiatorPolicySummary,
+  readInitiatorPolicyUiDraft,
+} from './initiator-policy';
+import { useDraftAutosave } from './use-draft-autosave';
 import {
   TemplateChangeTable,
   WorkspaceIssueTable,
@@ -105,6 +114,7 @@ import * as dagre from 'dagre';
 import {
   AutoComplete,
   Badge,
+  Breadcrumb,
   Button,
   Icon,
   InlineMessage,
@@ -124,12 +134,12 @@ import {
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import Drawer from '@mezzanine-ui/react/Drawer';
 import {
-  CheckedIcon,
+  ClockIcon,
   DotGridIcon,
-  EyeIcon,
   FilterIcon,
   MailIcon,
-  SaveIcon,
+  StarFilledIcon,
+  StarOutlineIcon,
   TrashIcon,
   UserIcon,
   type IconDefinition,
@@ -216,7 +226,6 @@ import {
   readActivePositionIds,
   readOrgPositionPickerState,
   readOrgScopedPositions,
-  readOrgUnitScopeIds,
   useOrganizationTodayDateOnlyString,
 } from './position-scope';
 
@@ -254,7 +263,6 @@ import {
   NotifyWebhookTargetsEditor,
 } from './NotifyWebhookTargetsEditor';
 import {
-  APPROVER_RESOLVER_MODE_OPTIONS,
   MANAGER_LEVEL_OPTIONS,
   MemberSelectOption,
   NodeNameRecord,
@@ -285,8 +293,6 @@ import {
   readOrgManagerChainStartMode,
   readOrgManagerChainStartNodeIds,
   readOrgManagerChainStartPick,
-  readOrgUnitDisplayName,
-  readPositionDisplayName,
   readSelectedOrgUnitOption,
   readSelectedPositionOption,
   updateApproverResolverFallback,
@@ -336,9 +342,9 @@ import {
   readFormOrgUnitFieldChoice,
 } from './dynamic-form-resolver-options';
 import {
+  mergeWorkspaceSaveStates,
   readFormVersionLabel,
-  readTemplateHeaderDescription,
-  readTemplateVersionDescription,
+  readWorkspaceStatusLine,
 } from './designer-version-labels';
 import {
   excludeFailedMemberIds,
@@ -387,19 +393,6 @@ type ConditionFieldOption = Readonly<{
 }>;
 type ConditionValueOption = Readonly<{
   id: string;
-  name: string;
-}>;
-type InitiatorPolicyMode =
-  'ALL' | 'CUSTOM' | 'NONE' | 'ORG_UNIT' | 'ORG_UNIT_POSITION';
-type InitiatorPolicyDraft = Readonly<{
-  includeDescendants?: boolean;
-  mode: InitiatorPolicyMode;
-  orgUnitId?: string;
-  positionId?: string;
-  value: string;
-}>;
-type InitiatorPolicyModeOption = Readonly<{
-  id: InitiatorPolicyMode;
   name: string;
 }>;
 type ReturnResubmitStrategyOption = Readonly<{
@@ -451,12 +444,6 @@ const ASSISTANT_BANNER_STYLE: CSSProperties = {
   alignItems: 'center',
   display: 'flex',
   gap: 'var(--mzn-spacing-gap-base)',
-};
-
-const BASICS_PANEL_STYLE: CSSProperties = {
-  display: 'grid',
-  gap: 'var(--mzn-spacing-gap-base)',
-  maxWidth: 640,
 };
 
 const WORKSPACE_STYLE: CSSProperties = {
@@ -795,16 +782,6 @@ const CONDITION_OPERATORS_REQUIRING_VALUE: readonly WorkflowEdgeConditionOperato
     'LESS_THAN_OR_EQUALS',
     'NOT_EQUALS',
   ];
-const INITIATOR_POLICY_MODE_OPTIONS: readonly InitiatorPolicyModeOption[] = [
-  { id: 'NONE', name: '未設定' },
-  { id: 'ALL', name: '所有人' },
-  { id: 'ORG_UNIT', name: '指定組織' },
-  { id: 'ORG_UNIT_POSITION', name: '指定組織職位' },
-];
-const INITIATOR_POLICY_CUSTOM_OPTION: InitiatorPolicyModeOption = {
-  id: 'CUSTOM',
-  name: '自訂運算式',
-};
 const SERVICE_ACTION_TYPE_OPTIONS: readonly {
   readonly id: 'NOTIFY' | 'SET_FORM_FIELD';
   readonly name: string;
@@ -1152,6 +1129,12 @@ export function TemplateDesignerView({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formVersionLoading, setFormVersionLoading] = useState(false);
+  // 進階 › 表單版本: which form the template publishes with. `OWN` is the form
+  // the template was loaded with; picking another published version rebinds.
+  const [formBindingChoice, setFormBindingChoice] = useState<'OTHER' | 'OWN'>(
+    'OWN',
+  );
+  const ownFormVersionIdRef = useRef<string | null>(null);
   const [formVersionOptions, setFormVersionOptions] = useState<
     readonly FormVersionSelectOption[]
   >([]);
@@ -1259,12 +1242,16 @@ export function TemplateDesignerView({
   appliedFormDraftRef.current = appliedFormDraft;
   const [formDraftLoading, setFormDraftLoading] = useState(false);
   const [formEditChecking, setFormEditChecking] = useState(false);
+  const nextPublishVersion =
+    draft?.version ??
+    (record?.versions.reduce(
+      (highest, version) => Math.max(highest, version.version),
+      0,
+    ) ?? 0) + 1;
   const publishButtonText =
-    hasUnsavedChanges || formDraftDirty
-      ? '保存並發布'
-      : draft
-        ? '發布草稿'
-        : '已發布';
+    draft || hasUnsavedChanges || formDraftDirty
+      ? `發布 v${nextPublishVersion}`
+      : '已發布';
 
   useEffect((): void => {
     if (embedded) {
@@ -1273,23 +1260,6 @@ export function TemplateDesignerView({
       void refreshDesigner();
     }
   }, [embedded, templateId]);
-
-  useEffect((): (() => void) => {
-    function handleBeforeUnload(event: BeforeUnloadEvent): void {
-      if (!hasUnsavedChanges) {
-        return;
-      }
-
-      event.preventDefault();
-      event.returnValue = '';
-    }
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-
-    return (): void => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, [hasUnsavedChanges]);
 
   useEffect((): void => {
     void resolveWorkflowMemberOptions(workflowDefinition);
@@ -1303,8 +1273,8 @@ export function TemplateDesignerView({
 
   function handleBackToTemplates(): void {
     if (
-      hasUnsavedChanges &&
-      !window.confirm('目前有尚未儲存的流程草稿，確定要離開嗎？')
+      hasPendingSave &&
+      !window.confirm('目前有尚未儲存的變更，確定要離開嗎？')
     ) {
       return;
     }
@@ -1391,17 +1361,19 @@ export function TemplateDesignerView({
   const initiatorPolicyDraft = useMemo(
     (): InitiatorPolicyDraft =>
       initiatorPolicyCustomDraft
-        ? { mode: 'CUSTOM', value: initiatorPolicyCel ?? '' }
+        ? { mode: 'CUSTOM', orgUnitIds: [], value: initiatorPolicyCel ?? '' }
         : (initiatorPolicyDraftOverride ??
           readInitiatorPolicyUiDraft(
             initiatorPolicyCel,
             initiatorPolicyModeDraft,
+            orgUnits,
           )),
     [
       initiatorPolicyCel,
       initiatorPolicyCustomDraft,
       initiatorPolicyDraftOverride,
       initiatorPolicyModeDraft,
+      orgUnits,
     ],
   );
   const flowEdges = useMemo(
@@ -1710,6 +1682,110 @@ export function TemplateDesignerView({
     [draftContent, publishedVersion, record],
   );
 
+  // Autosave: the designer draft (flow, form, policy, launch mode) and the
+  // template info (name, category, description) each save on their own after
+  // a quiet period; the header reports the merged state.
+  const templateInfo = useTemplateInfoDraft({
+    enabled: !embedded && !loading,
+    onSaved: (template): void =>
+      setRecord((current) =>
+        current === null ? current : { ...current, template },
+      ),
+    template: record?.template ?? null,
+  });
+  const designerRevisionRef = useRef(0);
+  const designerRevision = useMemo(
+    (): number => ++designerRevisionRef.current,
+    // A new revision per edit: the snapshot covers the flow, binding, policy
+    // and launch mode, the applied copy covers the form.
+    [currentDesignerSnapshot, appliedFormDraft],
+  );
+  const designerAutosave = useDraftAutosave({
+    blockedReason: workflowIssue ?? initiatorPolicyIssue ?? null,
+    dirty: hasUnsavedChanges || formDraftDirty,
+    enabled:
+      !embedded &&
+      Boolean(templateId) &&
+      !loading &&
+      !saving &&
+      record !== null &&
+      !assistantRunning,
+    revision: designerRevision,
+    save: autosaveDesigner,
+  });
+  const workspaceSaveState = mergeWorkspaceSaveStates([
+    designerAutosave,
+    ...(templateInfo !== null ? [templateInfo.autosave] : []),
+  ]);
+  const hasPendingSave =
+    hasUnsavedChanges || formDraftDirty || Boolean(templateInfo?.dirty);
+  useEffect((): (() => void) => {
+    function handleBeforeUnload(event: BeforeUnloadEvent): void {
+      if (!hasPendingSave) {
+        return;
+      }
+
+      event.preventDefault();
+      event.returnValue = '';
+    }
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    return (): void => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [hasPendingSave]);
+
+  const autosaveFlushRef = useRef<() => Promise<void>>(async () => undefined);
+
+  autosaveFlushRef.current = async (): Promise<void> => {
+    await Promise.all([
+      designerAutosave.flush(),
+      templateInfo?.autosave.flush() ?? Promise.resolve(),
+    ]);
+  };
+
+  // ⌘S / Ctrl+S saves now instead of waiting out the quiet period.
+  useEffect((): (() => void) => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (
+        !embedded &&
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === 's'
+      ) {
+        event.preventDefault();
+        void autosaveFlushRef.current();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    return (): void => window.removeEventListener('keydown', handleKeyDown);
+  }, [embedded]);
+
+  // 「完成 N 項」 beside the AI button once a run that finished with the panel
+  // closed; the changed-node count is what the run left on the canvas.
+  const [assistantDoneNote, setAssistantDoneNote] = useState<string | null>(
+    null,
+  );
+  const assistantWasRunningRef = useRef(false);
+
+  useEffect((): (() => void) | void => {
+    const finished = assistantWasRunningRef.current && !assistantRunning;
+
+    assistantWasRunningRef.current = assistantRunning;
+
+    if (!finished || chatOpen || assistantChangedNodeIds.size === 0) {
+      return undefined;
+    }
+
+    setAssistantDoneNote(`AI 完成 ${assistantChangedNodeIds.size} 項`);
+
+    const timer = setTimeout((): void => setAssistantDoneNote(null), 8000);
+
+    return (): void => clearTimeout(timer);
+  }, [assistantChangedNodeIds, assistantRunning, chatOpen]);
+
   // The open tab lives in `?tab=`, so a reload or a shared link keeps it.
   useEffect((): void => {
     if (embedded) {
@@ -1857,6 +1933,8 @@ export function TemplateDesignerView({
       const nextInitiatorPolicyCel = sourceVersion?.initiatorPolicyCel ?? null;
       const nextLaunchMode = readLaunchMode(sourceVersion?.launchMode);
 
+      ownFormVersionIdRef.current = nextFormDefinitionVersionId;
+      setFormBindingChoice('OWN');
       setWorkflowDefinition(nextWorkflowDefinition);
       setFormDefinitionVersionId(nextFormDefinitionVersionId);
       setInitiatorPolicyCel(nextInitiatorPolicyCel);
@@ -2027,7 +2105,23 @@ export function TemplateDesignerView({
     );
   }
 
-  async function commitDesigner(publish: boolean): Promise<void> {
+  /**
+   * Saves the draft (and publishes it when `publish`). `soft` is the
+   * autosave: it keeps what the author is looking at (the selection, the open
+   * form builder, edits made while the request was out) instead of reloading
+   * the whole designer afterwards, and rethrows so the autosave can report the
+   * failure.
+   */
+  async function commitDesigner(
+    publish: boolean,
+    options: { readonly soft?: boolean } = {},
+  ): Promise<void> {
+    const soft = options.soft === true;
+    const savedWorkflowDefinition = workflowDefinition;
+    const savedInitiatorPolicyCel = initiatorPolicyCel;
+    const savedLaunchMode = launchMode;
+    const savedAppliedFormDraft = appliedFormDraft;
+
     setSaving(true);
     setError(null);
     setDefaultValueNotices([]);
@@ -2068,7 +2162,10 @@ export function TemplateDesignerView({
         setFormEditBlockedMessage(blockedMessage);
 
         if (blockedMessage !== null) {
-          changeWorkspaceTab('form');
+          if (!soft) {
+            changeWorkspaceTab('form');
+          }
+
           throw new Error(blockedMessage);
         }
       }
@@ -2095,9 +2192,19 @@ export function TemplateDesignerView({
           uiSchema: appliedFormDraft.uiSchema,
           workflowDefinition,
         });
-        setAppliedFormDraft(null);
-        setFormDraft(null);
-        await refreshDesigner();
+
+        if (soft) {
+          await applySavedDesigner({
+            appliedFormDraft: savedAppliedFormDraft,
+            initiatorPolicyCel: savedInitiatorPolicyCel,
+            launchMode: savedLaunchMode,
+            workflowDefinition: savedWorkflowDefinition,
+          });
+        } else {
+          setAppliedFormDraft(null);
+          setFormDraft(null);
+          await refreshDesigner();
+        }
       } else {
         const targetDraft =
           draft ?? (await forkApprovalTemplate(templateId as string));
@@ -2116,7 +2223,31 @@ export function TemplateDesignerView({
           await publishApprovalTemplateVersion(nextDraft.id);
         }
 
-        await refreshDesigner();
+        if (soft) {
+          setRecord((current) =>
+            current === null
+              ? current
+              : {
+                  ...current,
+                  versions: [
+                    nextDraft,
+                    ...current.versions.filter(
+                      (version) => version.id !== nextDraft.id,
+                    ),
+                  ],
+                },
+          );
+          setLoadedDesignerSnapshot(
+            JSON.stringify({
+              formDefinitionVersionId,
+              initiatorPolicyCel: savedInitiatorPolicyCel,
+              launchMode: savedLaunchMode,
+              workflowDefinition: savedWorkflowDefinition,
+            }),
+          );
+        } else {
+          await refreshDesigner();
+        }
       }
 
       // After the publish has succeeded: a warning only, it never fails it.
@@ -2132,16 +2263,70 @@ export function TemplateDesignerView({
     } catch (requestError: unknown) {
       // Shown on the page; the buttons call this fire-and-forget, so a
       // rethrow would only surface as an unhandled rejection.
-      setError(
-        readTemplateErrorMessage(requestError, language, workflowDefinition),
+      const message = readTemplateErrorMessage(
+        requestError,
+        language,
+        workflowDefinition,
       );
+
+      setError(message);
+
+      if (soft) {
+        throw new Error(message);
+      }
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleSaveDraft(): Promise<void> {
-    await commitDesigner(false);
+  /**
+   * After an autosave that also wrote a new form version: adopts the server's
+   * record and the new form binding, and marks what was saved as the baseline,
+   * without touching the selection, the open form builder or newer edits.
+   */
+  async function applySavedDesigner(saved: {
+    readonly appliedFormDraft: FormDraft | null;
+    readonly initiatorPolicyCel: string | null;
+    readonly launchMode: ApprovalTemplateLaunchMode;
+    readonly workflowDefinition: WorkflowDefinition;
+  }): Promise<void> {
+    const nextRecord = await readTemplateDesigner(templateId as string);
+    const nextDraft =
+      nextRecord.versions.find((version) => version.status === 'DRAFT') ?? null;
+    const nextFormDefinitionVersionId =
+      nextDraft?.formDefinitionVersionId ??
+      nextRecord.formVersions[0]?.id ??
+      null;
+
+    setRecord(nextRecord);
+    setDraft(nextDraft);
+    setFormVersionOptions(
+      readFormVersionSelectOptions(nextRecord.formVersions),
+    );
+    setFormDefinitionVersionId(nextFormDefinitionVersionId);
+
+    if (formBindingChoice === 'OWN') {
+      ownFormVersionIdRef.current = nextFormDefinitionVersionId;
+    }
+
+    setLoadedDesignerSnapshot(
+      JSON.stringify({
+        formDefinitionVersionId: nextFormDefinitionVersionId,
+        initiatorPolicyCel: saved.initiatorPolicyCel,
+        launchMode: saved.launchMode,
+        workflowDefinition: saved.workflowDefinition,
+      }),
+    );
+    loadedFormDraftRef.current = JSON.stringify(saved.appliedFormDraft);
+    // Only the copy that was saved is settled; a newer edit stays pending.
+    setAppliedFormDraft((current) =>
+      current === saved.appliedFormDraft ? null : current,
+    );
+  }
+
+  /** The autosave's save; see `commitDesigner`. */
+  async function autosaveDesigner(): Promise<void> {
+    await commitDesigner(false, { soft: true });
   }
 
   async function handlePublish(): Promise<void> {
@@ -3059,6 +3244,70 @@ export function TemplateDesignerView({
     setInitiatorPolicyCel(readInitiatorPolicyCel(draft, orgUnits));
   }
 
+  /** A 誰可以發起 card was picked. */
+  function chooseInitiatorPolicy(choice: InitiatorChoice): void {
+    if (choice === 'CUSTOM') {
+      setInitiatorPolicyModeDraft(null);
+      setInitiatorPolicyDraftOverride(null);
+      setInitiatorPolicyCustomDraft(true);
+
+      return;
+    }
+
+    setInitiatorPolicyCustomDraft(false);
+
+    if (choice === 'ALL') {
+      setInitiatorPolicyModeDraft(null);
+      setInitiatorPolicyDraftOverride(null);
+      setInitiatorPolicyCel(null);
+
+      return;
+    }
+
+    const base = readDefaultInitiatorPolicyDraft(choice);
+    // 指定組織 → 指定職位 keeps the first organization already picked.
+    const next: InitiatorPolicyDraft =
+      choice === 'ORG_UNIT_POSITION' && initiatorPolicyDraft.mode === 'ORG_UNIT'
+        ? { ...base, orgUnitIds: initiatorPolicyDraft.orgUnitIds.slice(0, 1) }
+        : choice === 'ORG_UNIT' &&
+            initiatorPolicyDraft.mode === 'ORG_UNIT_POSITION'
+          ? { ...base, orgUnitIds: initiatorPolicyDraft.orgUnitIds }
+          : base;
+
+    setInitiatorPolicyModeDraft(choice);
+    setInitiatorPolicyDraftOverride(next);
+    setInitiatorPolicyCel(readInitiatorPolicyCel(next, orgUnits));
+  }
+
+  /** 進階 › 改用其他已發布的表單版本: bind the picked version, reload the form. */
+  function rebindFormVersion(versionId: string | null): void {
+    if (formVersionBindingLocked || versionId === formDefinitionVersionId) {
+      return;
+    }
+
+    if (
+      formDraftDirty &&
+      !window.confirm(
+        '表單有尚未儲存的修改，改用其他表單版本會捨棄這些修改，確定嗎？',
+      )
+    ) {
+      return;
+    }
+
+    setFormDefinitionVersionId(versionId);
+    setAppliedFormDraft(null);
+    setFormDraft(null);
+    setFormEditBlockedMessage(null);
+  }
+
+  function changeFormBinding(choice: 'OTHER' | 'OWN'): void {
+    setFormBindingChoice(choice);
+
+    if (choice === 'OWN') {
+      rebindFormVersion(ownFormVersionIdRef.current);
+    }
+  }
+
   function updateSelectedNodeTriggerMode(
     triggerMode: WorkflowNodeTriggerMode,
   ): void {
@@ -3328,72 +3577,60 @@ export function TemplateDesignerView({
   );
 
   function renderPageHeader(): ReactElement {
+    const statusLine = readWorkspaceStatusLine({
+      hasPublishedVersion: Boolean(record?.template.currentVersionId),
+      hasUnpublishedChanges: Boolean(draft) || hasPendingSave,
+      publishedVersion: publishedVersion?.version ?? null,
+      saveState: workspaceSaveState,
+    });
+    const aiRunningHidden = assistantRunning && !chatOpen;
+
     return (
       <PageHeader>
-        {/* ContentHeader renders only buttons, filters and a back link
-            as children and drops anything else (a Tag included), so the
-            dialect rides on its `description` line instead. */}
+        <Breadcrumb
+          items={[
+            { href: routes.templates(), name: '簽核模板' },
+            { current: true, name: record?.template.name ?? '流程設計器' },
+          ]}
+        />
         <ContentHeader
-          description={readTemplateHeaderDescription(
-            readTemplateVersionDescription({
-              draftVersion: draft?.version ?? null,
-              hasPublishedVersion: Boolean(record?.template.currentVersionId),
-              publishedVersion:
-                record?.versions.find(
-                  (version) => version.id === record.template.currentVersionId,
-                )?.version ?? null,
-            }),
-            expressionDialect,
-          )}
+          description={
+            assistantDoneNote
+              ? `${statusLine} · ${assistantDoneNote}`
+              : statusLine
+          }
           onBackClick={handleBackToTemplates}
           title={record?.template.name ?? '流程設計器'}
         >
           <Button
+            aria-label="版本紀錄"
             disabled={loading}
+            icon={ClockIcon}
+            iconType="icon-only"
             onClick={(): void => setVersionsOpen(true)}
+            title="版本紀錄"
             variant="base-secondary"
-          >
-            版本紀錄
-          </Button>
-          {expressionDialect === 'cel-legacy' ? (
-            <Button
-              disabled={loading || saving}
-              onClick={(): void => setDialectUpgradeOpen(true)}
-              variant="base-secondary"
-            >
-              升級到 cel-v2
-            </Button>
-          ) : null}
+          />
           {showAiAssistant ? (
             <Button
+              aria-label={aiRunningHidden ? 'AI 助理 · 執行中' : 'AI 助理'}
+              aria-pressed={chatOpen}
               disabled={!aiAssistantAvailable}
+              icon={
+                chatOpen || aiRunningHidden ? StarFilledIcon : StarOutlineIcon
+              }
+              iconType="icon-only"
               onClick={(): void => setChatOpen((current) => !current)}
               title={
-                aiAssistantAvailable
-                  ? 'AI 助理（⌘J）'
-                  : '尚未設定 AI 模型，請洽系統管理員'
+                !aiAssistantAvailable
+                  ? '尚未設定 AI 模型，請洽系統管理員'
+                  : aiRunningHidden
+                    ? 'AI 助理 · 執行中（⌘J）'
+                    : 'AI 助理（⌘J）'
               }
-              variant={chatOpen ? 'base-primary' : 'base-secondary'}
-            >
-              {!aiAssistantAvailable
-                ? 'AI 助理（未設定）'
-                : assistantRunning && !chatOpen
-                  ? 'AI 助理 · 執行中'
-                  : 'AI 助理'}
-            </Button>
+              variant="base-secondary"
+            />
           ) : null}
-          <Button
-            aria-label="儲存草稿"
-            disabled={
-              saving || Boolean(workflowIssue) || Boolean(initiatorPolicyIssue)
-            }
-            icon={SaveIcon}
-            iconType="icon-only"
-            onClick={(): void => void handleSaveDraft()}
-            variant="base-secondary"
-          >
-            儲存草稿
-          </Button>
           {showDryRun ? (
             <Button
               disabled={
@@ -3401,12 +3638,10 @@ export function TemplateDesignerView({
                 Boolean(workflowIssue) ||
                 Boolean(initiatorPolicyIssue)
               }
-              icon={EyeIcon}
-              iconType="leading"
               onClick={openDryRunModal}
               variant="base-secondary"
             >
-              試跑流程
+              試跑
             </Button>
           ) : null}
           <Button
@@ -3417,8 +3652,6 @@ export function TemplateDesignerView({
               Boolean(initiatorPolicyIssue) ||
               Boolean(publishIssue)
             }
-            icon={CheckedIcon}
-            iconType="leading"
             onClick={(): void => {
               // Not filled in yet: say what is missing instead of a disabled
               // button that gives no reason.
@@ -3629,41 +3862,41 @@ export function TemplateDesignerView({
 
   function renderBasicsTab(): ReactElement {
     return (
-      <>
-        {record !== null ? (
-          <TemplateInfoSection
-            onSaved={(template): void =>
-              setRecord((current) =>
-                current === null ? current : { ...current, template },
-              )
-            }
-            template={record.template}
-          />
-        ) : null}
-        <Section contentHeader={<ContentHeader title="誰可以發起" />}>
-          <div style={BASICS_PANEL_STYLE}>{renderStartEventPanel()}</div>
-        </Section>
-        <Section contentHeader={<ContentHeader title="運算式語法" />}>
-          <div style={FORM_STACK_STYLE}>
-            <Typography color="text-neutral" variant="body">
-              {expressionDialect === 'cel-legacy'
-                ? '這個模板還在用舊版運算式語法（cel-legacy）。升級後條件與欄位運算式改用 cel-v2。'
-                : '使用 cel-v2 運算式語法。'}
-            </Typography>
-            {expressionDialect === 'cel-legacy' ? (
-              <div>
-                <Button
-                  disabled={loading || saving}
-                  onClick={(): void => setDialectUpgradeOpen(true)}
-                  variant="base-secondary"
-                >
-                  升級到 cel-v2
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        </Section>
-      </>
+      <BasicsTab
+        advanced={{
+          dialect: expressionDialect,
+          disabled: loading || saving,
+          formBinding: formBindingChoice,
+          formVersionLoading,
+          formVersionLocked: formVersionBindingLocked,
+          formVersionOptions: visibleFormVersionOptions,
+          onFormBindingChange: changeFormBinding,
+          onFormVersionChange: (option): void =>
+            rebindFormVersion(option?.id ?? null),
+          onFormVersionSearch: (searchText): void => {
+            void handleSearchFormVersions(searchText);
+          },
+          onUpgradeDialect: (): void => setDialectUpgradeOpen(true),
+          selectedFormVersion: selectedFormVersionOption,
+        }}
+        info={templateInfo}
+        initiator={{
+          cel: initiatorPolicyCel,
+          dialect: expressionDialect,
+          draft: initiatorPolicyDraft,
+          formDefinitionVersionId,
+          memberships,
+          onCelChange: setInitiatorPolicyCel,
+          onChange: updateInitiatorPolicyDraft,
+          onChoose: chooseInitiatorPolicy,
+          orgUnits,
+          positions,
+          today: organizationToday,
+        }}
+        launchMode={launchMode}
+        onLaunchModeChange={setLaunchMode}
+        template={record?.template ?? null}
+      />
     );
   }
 
@@ -3674,7 +3907,7 @@ export function TemplateDesignerView({
           <ContentHeader
             description={
               selectedFormVersionOption
-                ? `${selectedFormVersionOption.formName} · 儲存草稿時一併保存表單`
+                ? `${selectedFormVersionOption.formName} · 變更會自動儲存`
                 : '這個模板還沒有表單，新增欄位後儲存即可建立'
             }
             title="申請表單"
@@ -4124,182 +4357,28 @@ export function TemplateDesignerView({
     );
   }
 
+  /** 開始關卡 shows who may launch as a summary; it is edited in 基本設定. */
   function renderStartEventPanel(): ReactElement {
-    const policyModeOptions = [
-      ...INITIATOR_POLICY_MODE_OPTIONS,
-      INITIATOR_POLICY_CUSTOM_OPTION,
-    ];
-    const selectedInitiatorOrgUnit =
-      initiatorPolicyDraft.mode === 'ORG_UNIT' ||
-      initiatorPolicyDraft.mode === 'ORG_UNIT_POSITION'
-        ? readSelectedOrgUnitOption(
-            orgUnits,
-            initiatorPolicyDraft.orgUnitId ?? '',
-          )
-        : null;
-    const selectedInitiatorPosition =
-      initiatorPolicyDraft.mode === 'ORG_UNIT_POSITION'
-        ? readSelectedPositionOption(
-            positions,
-            initiatorPolicyDraft.positionId ?? '',
-          )
-        : null;
-    const initiatorScopedPositions =
-      initiatorPolicyDraft.mode === 'ORG_UNIT_POSITION'
-        ? readOrgScopedPositions({
-            date: organizationToday,
-            includeDescendants: Boolean(
-              initiatorPolicyDraft.includeDescendants,
-            ),
-            memberships,
-            orgUnitId: initiatorPolicyDraft.orgUnitId ?? '',
-            orgUnits,
-            positions,
-          })
-        : [];
-    const initiatorPositionPicker = readOrgPositionPickerState({
-      orgUnitId: initiatorPolicyDraft.orgUnitId ?? '',
-      positionId: initiatorPolicyDraft.positionId ?? '',
-      positions,
-      scopedPositions: initiatorScopedPositions,
-    });
-
     return (
-      <>
-        <BPMFormField
-          hintText={
-            initiatorPolicyDraft.mode === 'CUSTOM'
-              ? '以運算式判斷誰可以發起；切換成標準選項後會改由 UI 管理。'
-              : undefined
-          }
-          label="發起權限"
-          name="initiatorPolicyMode"
-          required
-        >
-          <Select
-            clearable={false}
-            onChange={(option): void => {
-              if (option?.id === 'CUSTOM') {
-                setInitiatorPolicyModeDraft(null);
-                setInitiatorPolicyDraftOverride(null);
-                setInitiatorPolicyCustomDraft(true);
-
-                return;
-              }
-
-              setInitiatorPolicyCustomDraft(false);
-              const mode = readInitiatorPolicyMode(option?.id ?? null);
-              const draft = readDefaultInitiatorPolicyDraft(mode);
-
-              setInitiatorPolicyModeDraft(mode === 'ALL' ? null : mode);
-              setInitiatorPolicyDraftOverride(mode === 'ALL' ? null : draft);
-              setInitiatorPolicyCel(readInitiatorPolicyCel(draft, orgUnits));
-            }}
-            options={policyModeOptions}
-            placeholder="選擇誰可以發起"
-            value={readSelectOption(
-              policyModeOptions,
-              initiatorPolicyDraft.mode,
-            )}
-          />
-        </BPMFormField>
-        <BPMFormField
-          hintText={readLaunchModeOption(launchMode).description}
-          label="發起方式"
-          name="launchMode"
-          required
-        >
-          <Select
-            clearable={false}
-            onChange={(option): void => {
-              setLaunchMode(readLaunchMode(option?.id ?? null));
-            }}
-            options={[...LAUNCH_MODE_OPTIONS]}
-            placeholder="選擇發起方式"
-            value={readSelectOption(LAUNCH_MODE_OPTIONS, launchMode)}
-          />
-        </BPMFormField>
-        {initiatorPolicyDraft.mode === 'CUSTOM' ? (
-          <ExpressionField
-            dialect={expressionDialect}
-            formDefinitionVersionId={formDefinitionVersionId}
-            hintText="可讀 subject（發起人的組織、職位）；空白代表所有人都能發起。"
-            label="發起權限運算式"
-            name="initiatorPolicyCel"
-            onChange={(value): void =>
-              setInitiatorPolicyCel(value.trim() ? value : null)
-            }
-            usagePoint="INITIATOR_POLICY"
-            value={initiatorPolicyCel ?? ''}
-          />
-        ) : null}
-        {initiatorPolicyDraft.mode === 'ORG_UNIT' ||
-        initiatorPolicyDraft.mode === 'ORG_UNIT_POSITION' ? (
-          <BPMFormField label="組織" name="initiatorOrgUnitId" required>
-            <OrgUnitPicker
-              name="initiatorOrgUnitId"
-              onChange={(option): void =>
-                updateInitiatorPolicyDraft({
-                  ...initiatorPolicyDraft,
-                  orgUnitId: option?.id ?? '',
-                  positionId: '',
-                  value: option?.id ?? '',
-                })
-              }
-              orgUnits={orgUnits}
-              placeholder="選擇組織"
-              value={selectedInitiatorOrgUnit}
-            />
-          </BPMFormField>
-        ) : null}
-        {initiatorPolicyDraft.mode === 'ORG_UNIT' ||
-        initiatorPolicyDraft.mode === 'ORG_UNIT_POSITION' ? (
-          <BPMFormField label="包含下層" name="initiatorIncludeDescendants">
-            <Toggle
-              checked={Boolean(initiatorPolicyDraft.includeDescendants)}
-              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                updateInitiatorPolicyDraft({
-                  ...initiatorPolicyDraft,
-                  includeDescendants: event.target.checked,
-                  ...(initiatorPolicyDraft.mode === 'ORG_UNIT_POSITION'
-                    ? { positionId: '' }
-                    : {}),
-                })
-              }
-            />
-          </BPMFormField>
-        ) : null}
-        {initiatorPolicyDraft.mode === 'ORG_UNIT_POSITION' ? (
-          <BPMFormField
-            hintText={
-              initiatorPositionPicker.isInactive
-                ? ORG_POSITION_INACTIVE_HINT
-                : undefined
-            }
-            label="職位"
-            name="initiatorPositionId"
-            required
+      <div style={FORM_STACK_STYLE}>
+        <Typography color="text-neutral" variant="body">
+          誰可以發起：
+          {readInitiatorPolicySummary(
+            initiatorPolicyDraft,
+            orgUnits,
+            positions,
+          )}
+        </Typography>
+        <div>
+          <Button
+            onClick={(): void => changeWorkspaceTab('basics')}
+            size="sub"
+            variant="base-secondary"
           >
-            <PositionPicker
-              disabled={!initiatorPolicyDraft.orgUnitId?.trim()}
-              name="initiatorPositionId"
-              onChange={(option): void =>
-                updateInitiatorPolicyDraft({
-                  ...initiatorPolicyDraft,
-                  positionId: option?.id ?? '',
-                })
-              }
-              placeholder={
-                initiatorPolicyDraft.orgUnitId?.trim()
-                  ? '選擇職位'
-                  : '請先選擇組織'
-              }
-              positions={initiatorPositionPicker.options}
-              value={selectedInitiatorPosition}
-            />
-          </BPMFormField>
-        ) : null}
-      </>
+            到基本設定修改
+          </Button>
+        </div>
+      </div>
     );
   }
 
@@ -7488,192 +7567,6 @@ function readApproverFallbackModeDraft(
   }
 
   return { type: 'NONE' };
-}
-
-function readInitiatorPolicyMode(
-  value: string | null,
-): Exclude<InitiatorPolicyMode, 'CUSTOM'> {
-  if (
-    value === 'ORG_UNIT' ||
-    value === 'ORG_UNIT_POSITION' ||
-    value === 'NONE'
-  ) {
-    return value;
-  }
-
-  return 'ALL';
-}
-
-function readInitiatorPolicyDraft(
-  initiatorPolicyCel: string | null,
-): InitiatorPolicyDraft {
-  const expression = initiatorPolicyCel?.trim();
-
-  if (!expression) {
-    return { mode: 'ALL', value: '' };
-  }
-
-  const orgUnitIds = readCelStringListOperands(
-    expression,
-    /"([^"]+)" in subject\.orgUnitIds/gu,
-  );
-  const positionIds = readCelStringListOperands(
-    expression,
-    /"([^"]+)" in subject\.positionIds/gu,
-  );
-
-  if (orgUnitIds.length > 0 && positionIds.length > 0) {
-    return {
-      includeDescendants: orgUnitIds.length > 1,
-      mode: 'ORG_UNIT_POSITION',
-      orgUnitId: orgUnitIds[0],
-      positionId: positionIds[0],
-      value: orgUnitIds[0] ?? '',
-    };
-  }
-
-  if (orgUnitIds.length > 0) {
-    return {
-      includeDescendants: orgUnitIds.length > 1,
-      mode: 'ORG_UNIT',
-      orgUnitId: orgUnitIds[0],
-      value: orgUnitIds[0] ?? '',
-    };
-  }
-
-  return { mode: 'CUSTOM', value: expression };
-}
-
-function readInitiatorPolicyUiDraft(
-  initiatorPolicyCel: string | null,
-  modeDraft: Exclude<InitiatorPolicyMode, 'CUSTOM'> | null,
-): InitiatorPolicyDraft {
-  const persistedDraft = readInitiatorPolicyDraft(initiatorPolicyCel);
-
-  if (!modeDraft || modeDraft === 'ALL' || modeDraft === 'NONE') {
-    return modeDraft === 'ALL' || modeDraft === 'NONE'
-      ? { mode: modeDraft, value: '' }
-      : persistedDraft;
-  }
-
-  return persistedDraft.mode === modeDraft
-    ? persistedDraft
-    : readDefaultInitiatorPolicyDraft(modeDraft);
-}
-
-function readInitiatorPolicyIssue(
-  policyDraft: InitiatorPolicyDraft,
-): string | null {
-  if (policyDraft.mode === 'NONE') {
-    return '發起權限需要選擇誰可以發起。';
-  }
-
-  if (
-    (policyDraft.mode === 'ORG_UNIT' ||
-      policyDraft.mode === 'ORG_UNIT_POSITION') &&
-    !policyDraft.orgUnitId?.trim()
-  ) {
-    return '指定組織發起時，需要選擇組織。';
-  }
-
-  if (
-    policyDraft.mode === 'ORG_UNIT_POSITION' &&
-    !policyDraft.positionId?.trim()
-  ) {
-    return '指定組織職位發起時，需要選擇職位。';
-  }
-
-  return null;
-}
-
-function readCelStringListOperands(
-  expression: string,
-  pattern: RegExp,
-): readonly string[] {
-  return [...expression.matchAll(pattern)]
-    .map((match) => match[1])
-    .filter((value): value is string => Boolean(value));
-}
-
-function readInitiatorPolicyCel(
-  draft: InitiatorPolicyDraft,
-  orgUnits: readonly OrgUnitRecord[],
-): string | null {
-  if (draft.mode === 'ALL' || draft.mode === 'NONE') {
-    return null;
-  }
-
-  const orgUnitId = draft.orgUnitId?.trim() ?? '';
-
-  if (!orgUnitId) {
-    return null;
-  }
-
-  const orgUnitIds = readOrgUnitScopeIds(
-    orgUnits,
-    orgUnitId,
-    Boolean(draft.includeDescendants),
-  );
-  const orgUnitExpression = orgUnitIds
-    .map((id) => `${JSON.stringify(id)} in subject.orgUnitIds`)
-    .join(' || ');
-
-  if (draft.mode === 'ORG_UNIT') {
-    return orgUnitExpression ? `(${orgUnitExpression})` : null;
-  }
-
-  const positionId = draft.positionId?.trim() ?? '';
-
-  if (!positionId) {
-    return null;
-  }
-
-  return orgUnitExpression
-    ? `(${orgUnitExpression}) && ${JSON.stringify(positionId)} in subject.positionIds`
-    : null;
-}
-
-function readInitiatorPolicySummary(
-  policyDraft: InitiatorPolicyDraft,
-  orgUnits: readonly OrgUnitRecord[],
-  positions: readonly PositionRecord[],
-): string {
-  if (policyDraft.mode === 'NONE') {
-    return '未設定';
-  }
-
-  if (policyDraft.mode === 'ORG_UNIT') {
-    return policyDraft.orgUnitId
-      ? `組織：${readOrgUnitDisplayName(orgUnits, policyDraft.orgUnitId)}`
-      : '指定組織';
-  }
-
-  if (policyDraft.mode === 'ORG_UNIT_POSITION') {
-    return policyDraft.orgUnitId && policyDraft.positionId
-      ? `組織職位：${readOrgUnitDisplayName(
-          orgUnits,
-          policyDraft.orgUnitId,
-        )} / ${readPositionDisplayName(positions, policyDraft.positionId)}`
-      : '指定組織職位';
-  }
-
-  if (policyDraft.mode === 'CUSTOM') {
-    return '既有自訂規則';
-  }
-
-  return '所有人';
-}
-
-function readDefaultInitiatorPolicyDraft(
-  mode: Exclude<InitiatorPolicyMode, 'CUSTOM'>,
-): InitiatorPolicyDraft {
-  return {
-    includeDescendants: true,
-    mode,
-    orgUnitId: '',
-    positionId: '',
-    value: '',
-  };
 }
 
 function isWorkflowConnectionValid(
