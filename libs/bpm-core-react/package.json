@@ -226,16 +226,6 @@
         "default": "./dist/views/templates/categories/index.cjs"
       }
     },
-    "./views/templates/compose": {
-      "import": {
-        "types": "./dist/views/templates/compose/index.d.ts",
-        "default": "./dist/views/templates/compose/index.js"
-      },
-      "require": {
-        "types": "./dist/views/templates/compose/index.d.cts",
-        "default": "./dist/views/templates/compose/index.cjs"
-      }
-    },
     "./views/templates/designer": {
       "import": {
         "types": "./dist/views/templates/designer/index.d.ts",

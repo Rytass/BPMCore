@@ -1,3 +1,4 @@
+export * from './lib/ai-conversation';
 export * from './lib/attachment';
 export * from './lib/bpm';
 export * from './lib/bpm-auth';

@@ -29,7 +29,7 @@ interface MockTemplateGraphQlOptions {
   // GraphQL error, the way the host fails a batch holding an id it cannot
   // handle.
   readonly failSelectedMemberId?: string;
-  // The fields of the bound form's unpublished draft, which 編輯表單 loads.
+  // The fields of the bound form's unpublished draft, which 申請表單 loads.
   // Defaults to the bound (published) fields.
   readonly formDraftFields?: readonly Readonly<Record<string, unknown>>[];
   // Replaces the fields of the bound form's schema (the published version).
@@ -89,25 +89,31 @@ test.describe('M1 W3 template designer', () => {
 
     await page.goto('/templates');
     await page.getByRole('button', { name: '建立模板' }).click();
-    await expect(
-      page.getByRole('heading', { name: '建立模板（表單 + 流程）' }),
-    ).toBeVisible();
-    await page.getByPlaceholder('例如：請款簽核').fill('E2E 簽核模板');
-    await page.getByRole('button', { name: /^文字$/u }).click();
-    await page.getByRole('button', { name: '下一步' }).click();
-    await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
-    await page.getByRole('button', { name: '下一步' }).click();
-    await expect(
-      page.getByRole('heading', { name: 'E2E 簽核模板' }),
-    ).toBeVisible();
+    // The create modal only asks for the basics; the form and the flow are
+    // designed in the workspace it opens.
+    const createButton = page.getByRole('button', {
+      exact: true,
+      name: '建立並進入工作區',
+    });
+    await expect(createButton).toBeDisabled();
+    await page.getByPlaceholder('例如：加班申請').fill('E2E 簽核模板');
     await Promise.all([
       page.waitForURL(`**/templates/${TEMPLATE_ID}/designer`, {
         timeout: 30_000,
       }),
-      page.getByRole('button', { exact: true, name: '發佈' }).click(),
+      createButton.click(),
     ]);
 
-    await expect(page.getByText('E2E 簽核模板')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
+    await page.getByRole('button', { name: /^申請表單/u }).click();
+    await page.getByRole('button', { name: /^文字$/u }).click();
+    await expect(page.getByText('文字 1')).toBeVisible();
+    await page.getByRole('button', { name: /^簽核流程/u }).click();
+    await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
+
+    await expect(
+      page.getByRole('heading', { name: 'E2E 簽核模板' }),
+    ).toBeVisible();
     await expect(page.getByText('未設定')).toBeVisible();
     await page.getByRole('combobox', { name: '未設定' }).click();
     await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
@@ -173,7 +179,9 @@ test.describe('M1 W3 template designer', () => {
     await expect(
       page.getByText('流程至少要有一個「結束」節點。'),
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: /發布/ })).toBeEnabled();
+    await expect(
+      page.getByRole('button', { exact: true, name: '保存並發布' }),
+    ).toBeEnabled();
     expect(pageErrors).toEqual([]);
   });
 
@@ -420,9 +428,9 @@ test.describe('M1 W3 template designer', () => {
     const approverSearch = page.getByPlaceholder('搜尋姓名或信箱');
 
     await approverSearch.focus();
-    await expect.poll((): boolean => requestedSearchTexts.includes('')).toBe(
-      true,
-    );
+    await expect
+      .poll((): boolean => requestedSearchTexts.includes(''))
+      .toBe(true);
     await resolveMemberSearch(page, pendingSearches, '');
     await expect(
       page.locator('[role="option"]').filter({ hasText: '陳財務主管' }),
@@ -554,7 +562,9 @@ test.describe('M1 W3 template designer', () => {
 
     await expect(page.locator('input[name="allowReject"]')).toBeChecked();
     await expect(page.locator('input[name="allowTransfer"]')).toBeChecked();
-    await expect(page.locator('input[name="allowAddSigner"]')).not.toBeChecked();
+    await expect(
+      page.locator('input[name="allowAddSigner"]'),
+    ).not.toBeChecked();
 
     await page.getByRole('button', { name: '儲存草稿' }).click();
     await expect.poll((): boolean => savedData !== null).toBe(true);
@@ -683,10 +693,7 @@ test.describe('M1 W3 template designer', () => {
 
     // Switching to a percentage relabels the same field rather than adding one.
     await openSelectCentred(page.getByRole('combobox', { name: '人數' }));
-    await page
-      .locator('[role="option"]')
-      .filter({ hasText: '百分比' })
-      .click();
+    await page.locator('[role="option"]').filter({ hasText: '百分比' }).click();
     await expect(page.getByText('門檻百分比')).toBeVisible();
     await expect(page.getByText('門檻人數')).toHaveCount(0);
 
@@ -797,7 +804,9 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '簽核節點' })
       .click();
 
-    await expect(page.getByRole('combobox', { name: '依序簽核' })).toBeVisible();
+    await expect(
+      page.getByRole('combobox', { name: '依序簽核' }),
+    ).toBeVisible();
   });
 
   test('preserves a non-default decision policy across an approver edit', async ({
@@ -821,7 +830,9 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '簽核節點' })
       .click();
 
-    await expect(page.getByRole('combobox', { name: '全部同意' })).toBeVisible();
+    await expect(
+      page.getByRole('combobox', { name: '全部同意' }),
+    ).toBeVisible();
 
     // `applySetUserTaskApprover` (libs/shared) carries a policy across an
     // approver change and only drops one the new approver set could never
@@ -840,7 +851,9 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '陳財務主管 (chen.manager@example.internal)' })
       .click();
 
-    await expect(page.getByRole('combobox', { name: '全部同意' })).toBeVisible();
+    await expect(
+      page.getByRole('combobox', { name: '全部同意' }),
+    ).toBeVisible();
 
     await page.getByRole('button', { name: '儲存草稿' }).click();
     await expect.poll((): boolean => savedData !== null).toBe(true);
@@ -893,7 +906,9 @@ test.describe('M1 W3 template designer', () => {
       .first()
       .click();
 
-    await expect(page.getByRole('combobox', { name: '單人簽核' })).toBeVisible();
+    await expect(
+      page.getByRole('combobox', { name: '單人簽核' }),
+    ).toBeVisible();
 
     const notice = page.getByText(
       '簽核者已變更為 1 位，不足原本設定的 2 位門檻，簽核政策已重設為單人簽核，請重新設定。',
@@ -1151,11 +1166,10 @@ test.describe('M1 W3 template designer', () => {
     await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
     await page.getByRole('button', { name: '簽核節點' }).click();
 
-    // Apply the form draft without saving it: the dry run must sample what
-    // publish would send, not the bound version.
-    await page.getByRole('button', { exact: true, name: '編輯表單' }).click();
+    // The 申請表單 tab shows the form draft, unsaved: the dry run must sample
+    // what publish would send, not the bound version.
+    await page.getByRole('button', { name: /^申請表單/ }).click();
     await expect(page.getByText('載入中…')).toHaveCount(0);
-    await page.getByRole('button', { exact: true, name: '套用' }).click();
     await page.getByRole('button', { name: '試跑流程' }).click();
 
     // The Mezzanine textarea is not tied to its label, so it is found inside
@@ -1426,6 +1440,33 @@ async function mockTemplateGraphQl(
     }
 
     if (query.includes('mutation ComposeApprovalTemplateWithForm')) {
+      // Both the create modal and a save with an edited form go through
+      // compose, so it has to keep what the designer sends.
+      const composeInput = isRecord(payload.variables?.input)
+        ? payload.variables.input
+        : {};
+
+      if (typeof composeInput.workflowDefinitionJson === 'string') {
+        workflowDefinitionJson = composeInput.workflowDefinitionJson;
+      }
+
+      if (
+        composeInput.templateId !== null &&
+        composeInput.templateId !== undefined
+      ) {
+        templateInitiatorPolicyCel =
+          typeof composeInput.initiatorPolicyCel === 'string'
+            ? composeInput.initiatorPolicyCel
+            : null;
+        formDefinitionVersionId = FORM_VERSION_ID;
+      }
+
+      if (composeInput.publish === true) {
+        templateCurrentVersionId = TEMPLATE_VERSION_ID;
+        templateStatus = 'PUBLISHED';
+        templatePublishedAt = UPDATED_AT;
+      }
+
       await fulfillGraphQl(route, {
         composeApprovalTemplateWithForm: {
           formDefinition: {
@@ -1437,16 +1478,16 @@ async function mockTemplateGraphQl(
             status: 'PUBLISHED',
             version: 1,
           },
-          published: true,
+          published: templateStatus === 'PUBLISHED',
           template: {
-            currentVersionId: null,
+            currentVersionId: templateCurrentVersionId,
             id: TEMPLATE_ID,
           },
           templateVersion: readTemplateVersion({
             formDefinitionVersionId: FORM_VERSION_ID,
-            initiatorPolicyCel: null,
-            publishedAt: null,
-            status: 'DRAFT',
+            initiatorPolicyCel: templateInitiatorPolicyCel,
+            publishedAt: templatePublishedAt,
+            status: templateStatus,
             workflowDefinitionJson,
           }),
         },
@@ -2173,9 +2214,10 @@ async function resolveMemberSearch(
       return false;
     }
 
-    const body = response.request().postDataJSON() as
-      | { query?: string; variables?: { searchText?: string } }
-      | null;
+    const body = response.request().postDataJSON() as {
+      query?: string;
+      variables?: { searchText?: string };
+    } | null;
 
     return (
       Boolean(body?.query?.includes('query MemberOptions')) &&

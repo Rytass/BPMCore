@@ -9,6 +9,7 @@ import {
   ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
+  VirtualColumn,
 } from 'typeorm';
 import { ApprovalTemplateCategoryEntity } from './approval-template-category.entity';
 
@@ -119,4 +120,22 @@ export class ApprovalTemplateEntity {
   @Column('text', { name: 'created_by_member_id', nullable: true })
   @Field(() => String, { nullable: true })
   createdByMemberId!: string | null;
+
+  /**
+   * Whether the template has an unpublished draft version. Read-only: computed
+   * by a sub-select whenever the entity is loaded, never written. With
+   * `currentVersionId` it tells "published with unpublished changes" apart
+   * from "published" and "never published". Not set on an entity that was just
+   * saved and not reloaded.
+   */
+  @VirtualColumn({
+    query: (alias: string): string =>
+      `SELECT EXISTS (SELECT 1 FROM approval_template_versions draft_version WHERE draft_version.template_id = ${alias}.id AND draft_version.status = 'DRAFT')`,
+    type: 'boolean',
+  })
+  @Field({
+    description:
+      'Whether the template has an unpublished draft version. With currentVersionId: published + draft = unpublished changes; no currentVersionId = never published.',
+  })
+  hasDraftVersion!: boolean;
 }

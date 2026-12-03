@@ -25,9 +25,13 @@ import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import styles from './templates.module.scss';
 import { formatDateTime } from '../../lib/format-date-time';
-import { useRouterAdapter } from '../../lib/router-adapter';
+import {
+  defaultBrowserSearchParams,
+  useRouterAdapter,
+} from '../../lib/router-adapter';
 import { useBPMRoutes } from '../../lib/routes-config';
 import {
+  ApprovalTemplateListRecord,
   ApprovalTemplateListStatus,
   ApprovalTemplateRecord,
   ApprovalTemplateCategoryRecord,
@@ -37,6 +41,10 @@ import {
   listApprovalTemplatesPage,
 } from '@rytass/bpm-core-client/template';
 import { listLaunchableTemplates } from '@rytass/bpm-core-client/workflow';
+import { CreateTemplateModal } from './CreateTemplateModal';
+
+/** Query flag that opens the create modal; the removed `/templates/compose` route redirects here. */
+export const CREATE_TEMPLATE_QUERY_PARAM = 'create';
 
 const TEMPLATE_PAGE_SIZE_OPTIONS = [10, 20, 50];
 const TEMPLATE_STATUS_TABS: readonly {
@@ -45,6 +53,7 @@ const TEMPLATE_STATUS_TABS: readonly {
 }[] = [
   { key: 'ALL', label: '全部' },
   { key: 'PUBLISHED', label: '已發布' },
+  { key: 'UNPUBLISHED_CHANGES', label: '有未發布變更' },
   { key: 'DRAFT', label: '草稿' },
 ];
 
@@ -70,9 +79,9 @@ type TemplateRow = Readonly<
 export function TemplatesView(): ReactElement {
   const router = useRouterAdapter();
   const routes = useBPMRoutes();
-  const [templates, setTemplates] = useState<readonly ApprovalTemplateRecord[]>(
-    [],
-  );
+  const [templates, setTemplates] = useState<
+    readonly ApprovalTemplateListRecord[]
+  >([]);
   const [categoryFilter, setCategoryFilter] = useState<TemplateCategoryOption>(
     UNCATEGORIZED_TEMPLATE_FILTER_OPTION,
   );
@@ -92,7 +101,19 @@ export function TemplatesView(): ReactElement {
   const [templateTotalCount, setTemplateTotalCount] = useState(0);
   const [activationPendingTemplateId, setActivationPendingTemplateId] =
     useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const refreshRequestIdRef = useRef(0);
+
+  useEffect((): void => {
+    const searchParams = router.searchParams
+      ? router.searchParams()
+      : defaultBrowserSearchParams();
+
+    if (searchParams.get(CREATE_TEMPLATE_QUERY_PARAM) === '1') {
+      setCreateOpen(true);
+      router.replace(routes.templates());
+    }
+  }, [router, routes]);
 
   const refreshTemplates = useCallback(async (): Promise<void> => {
     const requestId = refreshRequestIdRef.current + 1;
@@ -189,7 +210,7 @@ export function TemplatesView(): ReactElement {
         ...template,
         categoryLabel: readTemplateCategoryLabel(template),
         key: template.id,
-        status: template.currentVersionId ? 'PUBLISHED' : 'DRAFT',
+        status: readTemplateListStatus(template),
         updatedAt: formatDateTime(template.updatedAt),
       })),
     [templates],
@@ -280,7 +301,7 @@ export function TemplatesView(): ReactElement {
             <Button
               icon={PlusIcon}
               iconType="leading"
-              onClick={(): void => router.push(routes.templateCompose())}
+              onClick={(): void => setCreateOpen(true)}
               variant="base-primary"
             >
               建立模板
@@ -391,8 +412,27 @@ export function TemplatesView(): ReactElement {
           </Section>
         </SectionGroup>
       </>
+      <CreateTemplateModal
+        categoryOptions={categoryOptions}
+        onClose={(): void => setCreateOpen(false)}
+        onCreated={(templateId): void => {
+          setCreateOpen(false);
+          router.push(routes.templateDesigner(templateId));
+        }}
+        open={createOpen}
+      />
     </>
   );
+}
+
+function readTemplateListStatus(
+  template: ApprovalTemplateListRecord,
+): ApprovalTemplateListStatus {
+  if (!template.currentVersionId) {
+    return 'DRAFT';
+  }
+
+  return template.hasDraftVersion ? 'UNPUBLISHED_CHANGES' : 'PUBLISHED';
 }
 
 function readErrorMessage(error: unknown): string {
@@ -400,7 +440,11 @@ function readErrorMessage(error: unknown): string {
 }
 
 function readTemplateStatusTabKey(activeKey: Key): TemplateStatusTabKey {
-  if (activeKey === 'PUBLISHED' || activeKey === 'DRAFT') {
+  if (
+    activeKey === 'PUBLISHED' ||
+    activeKey === 'UNPUBLISHED_CHANGES' ||
+    activeKey === 'DRAFT'
+  ) {
     return activeKey;
   }
 
@@ -414,6 +458,10 @@ function TemplateStatusBadge({
 }): ReactElement {
   if (status === 'PUBLISHED') {
     return <Badge size="sub" text="已發布" variant="dot-success" />;
+  }
+
+  if (status === 'UNPUBLISHED_CHANGES') {
+    return <Badge size="sub" text="有未發布變更" variant="dot-warning" />;
   }
 
   return <Badge size="sub" text="草稿" variant="dot-inactive" />;

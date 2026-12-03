@@ -1,4 +1,7 @@
-import { FormDefinitionSchema, FormUiSchema } from '@rytass/bpm-core-shared/form';
+import {
+  FormDefinitionSchema,
+  FormUiSchema,
+} from '@rytass/bpm-core-shared/form';
 import { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
 import { requestGraphQl } from '../graphql-client';
 
@@ -17,7 +20,9 @@ export interface ApprovalTemplateRecord {
 }
 
 export type ApprovalTemplateLaunchMode = 'HOST_ONLY' | 'OPEN';
-export type ApprovalTemplateListStatus = 'DRAFT' | 'PUBLISHED';
+/** `UNPUBLISHED_CHANGES`: published and also has an unpublished draft. */
+export type ApprovalTemplateListStatus =
+  'DRAFT' | 'PUBLISHED' | 'UNPUBLISHED_CHANGES';
 export type ApprovalTemplateActivationStatus = 'ACTIVE' | 'ALL' | 'INACTIVE';
 export type ApprovalTemplateCategoryStatus = 'ACTIVE' | 'ALL' | 'INACTIVE';
 
@@ -102,14 +107,36 @@ export interface WorkflowDryRunResultRecord {
   readonly valid: boolean;
 }
 
+/**
+ * Every form version on the system, any status, keyed for lookup: the
+ * template's own form may be a draft that {@link PublishedFormVersionOption}
+ * leaves out.
+ */
+export interface FormVersionIndexEntry {
+  readonly formDefinitionId: string;
+  readonly formName: string;
+  readonly id: string;
+  readonly schema: FormDefinitionSchema;
+  readonly status: FormDefinitionVersionRecord['status'];
+  readonly version: number;
+}
+
 export interface TemplateDesignerRecord {
+  /** Every form version, drafts included (see {@link FormVersionIndexEntry}). */
+  readonly formVersionIndex: readonly FormVersionIndexEntry[];
   readonly formVersions: readonly PublishedFormVersionOption[];
   readonly template: ApprovalTemplateRecord;
   readonly versions: readonly ApprovalTemplateVersionRecord[];
 }
 
+/** A row of the paginated template list. */
+export interface ApprovalTemplateListRecord extends ApprovalTemplateRecord {
+  /** Whether an unpublished draft version exists. */
+  readonly hasDraftVersion: boolean;
+}
+
 export interface ApprovalTemplatesPage {
-  readonly templates: readonly ApprovalTemplateRecord[];
+  readonly templates: readonly ApprovalTemplateListRecord[];
   readonly totalCount: number;
 }
 
@@ -122,8 +149,9 @@ interface ApprovalTemplatesQueryData {
   readonly approvalTemplates: readonly ApprovalTemplateRecord[];
 }
 
-interface ApprovalTemplatesPageQueryData extends ApprovalTemplatesQueryData {
+interface ApprovalTemplatesPageQueryData {
   readonly approvalTemplateCount: number;
+  readonly approvalTemplates: readonly ApprovalTemplateListRecord[];
 }
 
 interface ApprovalTemplateByKeyQueryData {
@@ -137,6 +165,10 @@ interface ApprovalTemplateCategoriesPageQueryData {
 
 interface CreateApprovalTemplateMutationData {
   readonly createApprovalTemplate: Pick<ApprovalTemplateRecord, 'id'>;
+}
+
+interface UpdateApprovalTemplateMutationData {
+  readonly updateApprovalTemplate: ApprovalTemplateRecord;
 }
 
 interface ActivateApprovalTemplateMutationData {
@@ -311,6 +343,7 @@ export async function listApprovalTemplatesPage({
         }
         currentVersionId
         description
+        hasDraftVersion
         hostManaged
         id
         isActive
@@ -448,6 +481,47 @@ export async function createApprovalTemplate({
   );
 
   return data.createApprovalTemplate.id;
+}
+
+/**
+ * Updates the template's own metadata. `categoryId` is three-state on the
+ * server; this client always sends it, so `null` detaches the category.
+ */
+export async function updateApprovalTemplate({
+  categoryId,
+  description,
+  id,
+  name,
+}: {
+  readonly categoryId: string | null;
+  readonly description: string | null;
+  readonly id: string;
+  readonly name: string;
+}): Promise<ApprovalTemplateRecord> {
+  const data = await requestGraphQl<UpdateApprovalTemplateMutationData>(
+    `mutation UpdateApprovalTemplate($input: UpdateApprovalTemplateInput!) {
+      updateApprovalTemplate(input: $input) {
+        category
+        categoryId
+        categoryDetail {
+          id
+          isActive
+          name
+        }
+        currentVersionId
+        description
+        hostManaged
+        id
+        isActive
+        key
+        name
+        updatedAt
+      }
+    }`,
+    { input: { categoryId, description, id, name } },
+  );
+
+  return data.updateApprovalTemplate;
 }
 
 export async function activateApprovalTemplate(id: string): Promise<boolean> {
@@ -603,6 +677,16 @@ export async function readTemplateDesigner(
   );
 
   return {
+    formVersionIndex: data.formDefinitions.flatMap((definition, index) =>
+      formVersionLists[index].map((version) => ({
+        formDefinitionId: definition.id,
+        formName: definition.name,
+        id: version.id,
+        schema: version.schema,
+        status: version.status,
+        version: version.version,
+      })),
+    ),
     formVersions: data.formDefinitions.flatMap((definition, index) =>
       formVersionLists[index]
         .filter((version) => version.status === 'PUBLISHED')
@@ -918,8 +1002,9 @@ export async function composeApprovalTemplateWithForm({
   readonly uiSchema: FormUiSchema;
   readonly workflowDefinition: WorkflowDefinition;
 }): Promise<ComposeApprovalTemplateWithFormResult> {
-  const data = await requestGraphQl<ComposeApprovalTemplateWithFormMutationData>(
-    `mutation ComposeApprovalTemplateWithForm($input: ComposeApprovalTemplateWithFormInput!) {
+  const data =
+    await requestGraphQl<ComposeApprovalTemplateWithFormMutationData>(
+      `mutation ComposeApprovalTemplateWithForm($input: ComposeApprovalTemplateWithFormInput!) {
       composeApprovalTemplateWithForm(input: $input) {
         formDefinition {
           currentVersionId
@@ -951,30 +1036,30 @@ export async function composeApprovalTemplateWithForm({
         }
       }
     }`,
-    {
-      input: {
-        category,
-        categoryId,
-        formDefinitionId,
-        formDescription,
-        formName,
-        initiatorPolicyCel,
-        ...(launchMode === undefined ? {} : { launchMode }),
-        notificationConfigJson: notificationConfig
-          ? JSON.stringify(notificationConfig)
-          : null,
-        publish,
-        schemaJson: JSON.stringify(schema),
-        slaDefaultsJson: slaDefaults ? JSON.stringify(slaDefaults) : null,
-        templateDescription,
-        templateId,
-        ...(templateKey === undefined ? {} : { templateKey }),
-        templateName,
-        uiSchemaJson: JSON.stringify(uiSchema),
-        workflowDefinitionJson: JSON.stringify(workflowDefinition),
+      {
+        input: {
+          category,
+          categoryId,
+          formDefinitionId,
+          formDescription,
+          formName,
+          initiatorPolicyCel,
+          ...(launchMode === undefined ? {} : { launchMode }),
+          notificationConfigJson: notificationConfig
+            ? JSON.stringify(notificationConfig)
+            : null,
+          publish,
+          schemaJson: JSON.stringify(schema),
+          slaDefaultsJson: slaDefaults ? JSON.stringify(slaDefaults) : null,
+          templateDescription,
+          templateId,
+          ...(templateKey === undefined ? {} : { templateKey }),
+          templateName,
+          uiSchemaJson: JSON.stringify(uiSchema),
+          workflowDefinitionJson: JSON.stringify(workflowDefinition),
+        },
       },
-    },
-  );
+    );
   const result = data.composeApprovalTemplateWithForm;
 
   return {

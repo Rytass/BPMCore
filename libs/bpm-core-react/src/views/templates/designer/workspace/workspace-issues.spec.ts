@@ -1,0 +1,92 @@
+import type { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
+import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
+import {
+  EMPTY_FORM_ISSUE,
+  NO_APPROVAL_STEP_ISSUE,
+  countWorkspaceIssuesByTab,
+  readWorkspaceIssues,
+  type WorkspaceIssueInput,
+} from './workspace-issues';
+
+const EMPTY_FLOW = {
+  edges: [],
+  nodes: [
+    {
+      data: { label: '開始' },
+      id: 'start',
+      position: { x: 0, y: 0 },
+      type: 'startEvent',
+    },
+  ],
+} as unknown as WorkflowDefinition;
+
+const APPROVAL_FLOW = {
+  edges: [],
+  nodes: [
+    {
+      data: { label: '主管' },
+      id: 'u1',
+      position: { x: 0, y: 0 },
+      type: 'userTask',
+    },
+  ],
+} as unknown as WorkflowDefinition;
+
+const ONE_FIELD_FORM = {
+  fields: [{ fieldKey: 'reason', label: '事由', type: 'text' }],
+} as unknown as FormDefinitionSchema;
+
+function input(overrides: Partial<WorkspaceIssueInput>): WorkspaceIssueInput {
+  return {
+    fieldAccessIssues: [],
+    formEditIssue: null,
+    formSchema: ONE_FIELD_FORM,
+    graphIssues: [],
+    initiatorPolicyIssue: null,
+    templateName: '請款',
+    webhookIssues: [],
+    workflowDefinition: APPROVAL_FLOW,
+    workflowIssue: null,
+    ...overrides,
+  };
+}
+
+describe('readWorkspaceIssues', () => {
+  it('reports nothing for a complete template', () => {
+    expect(readWorkspaceIssues(input({}))).toEqual([]);
+  });
+
+  it('gates publish on a form field and an approval step', () => {
+    const issues = readWorkspaceIssues(
+      input({ formSchema: null, workflowDefinition: EMPTY_FLOW }),
+    );
+
+    expect(issues.map((issue) => [issue.tab, issue.message])).toEqual([
+      ['form', EMPTY_FORM_ISSUE],
+      ['flow', NO_APPROVAL_STEP_ISSUE],
+    ]);
+  });
+
+  it('places every rule on the tab that fixes it and counts per tab', () => {
+    const issues = readWorkspaceIssues(
+      input({
+        fieldAccessIssues: [{ fieldKeys: ['reason'], message: 'A' }],
+        graphIssues: ['B', 'C'],
+        initiatorPolicyIssue: 'D',
+        templateName: ' ',
+      }),
+    );
+
+    expect(issues.find((issue) => issue.tab === 'access')?.target).toEqual({
+      fieldKey: 'reason',
+      kind: 'field',
+    });
+    expect(countWorkspaceIssuesByTab(issues)).toEqual({
+      access: 1,
+      basics: 2,
+      flow: 2,
+      form: 0,
+      publish: 0,
+    });
+  });
+});

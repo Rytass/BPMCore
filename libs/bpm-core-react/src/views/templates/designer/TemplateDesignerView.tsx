@@ -13,7 +13,10 @@ import {
   useState,
 } from 'react';
 import { formatMemberLabel } from '../../../lib/format-member-label';
-import { useRouterAdapter } from '../../../lib/router-adapter';
+import {
+  defaultBrowserSearchParams,
+  useRouterAdapter,
+} from '../../../lib/router-adapter';
 import {
   readFieldAccessMatrix,
   type WorkflowDirectory,
@@ -36,6 +39,42 @@ import { FieldAccessMatrixDrawer } from './field-access-matrix/FieldAccessMatrix
 import { FieldAccessNodeSection } from './field-access-matrix/FieldAccessNodeSection';
 import { readFieldAccessNodeTag } from './field-access-matrix/field-access-copy';
 import { FormBuilderView } from '../../forms/builder/FormBuilderView';
+import {
+  DEFAULT_WORKSPACE_TAB,
+  WORKSPACE_TAB_QUERY_PARAM,
+  WORKSPACE_TABS,
+  countWorkspaceIssuesByTab,
+  isWorkspaceTabKey,
+  readWorkspaceTabLabel,
+  readWorkspaceIssues,
+  type WorkspaceIssue,
+  type WorkspaceTabKey,
+} from './workspace/workspace-issues';
+import {
+  readTemplateChangeSummary,
+  type TemplateChangeItem,
+  type TemplateContentSnapshot,
+} from './workspace/template-change-summary';
+import { TemplateInfoSection } from './workspace/TemplateInfoSection';
+import {
+  TemplateChangeTable,
+  WorkspaceIssueTable,
+} from './workspace/WorkspaceReviewTables';
+import {
+  TemplateVersionsDrawer,
+  readVersionContent,
+} from './workspace/TemplateVersionsDrawer';
+import { readWorkspaceToolLabel } from './workspace/workspace-ai-toolset';
+import {
+  WorkspaceAssistantPanel,
+  type AssistantQuickOption,
+} from './workspace/WorkspaceAssistantPanel';
+import type { WorkspaceToolOutcome } from './workspace/use-workspace-chat';
+import {
+  executeFormTool,
+  FORM_TOOL_BY_NAME,
+  WORKFLOW_TOOL_BY_NAME,
+} from '@rytass/bpm-core-shared';
 import { useBPMRoutes } from '../../../lib/routes-config';
 import { useBPMLanguage } from '../../../lib/language-provider';
 import {
@@ -73,6 +112,8 @@ import {
   Section,
   SectionGroup,
   Select,
+  Tab,
+  TabItem,
   Tag,
   Textarea,
   Toggle,
@@ -196,6 +237,7 @@ import {
   publishApprovalTemplateVersion,
   PublishedFormVersionOption,
   readTemplateDesigner,
+  updateApprovalTemplate,
   readWorkflowLintMessage,
   resolveMemberOptions,
   listWorkflowWebhookEndpoints,
@@ -383,6 +425,35 @@ type WorkflowConnectionCandidate = Readonly<{
   target?: string | null;
   targetHandle?: string | null;
 }>;
+
+const WORKSPACE_PAGE_STYLE: CSSProperties = {
+  // The pinned assistant's width is added as padding; it must not widen the page.
+  boxSizing: 'border-box',
+  display: 'flex',
+  flexDirection: 'column',
+  rowGap: 'var(--mzn-spacing-gap-calm)',
+  width: '100%',
+};
+
+const WORKSPACE_BODY_STYLE: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  paddingBlockEnd: 'var(--mzn-spacing-padding-vertical-spacious)',
+  paddingInline: 'var(--mzn-spacing-padding-horizontal-spacious)',
+  rowGap: 'var(--mzn-spacing-gap-calm)',
+};
+
+const ASSISTANT_BANNER_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  gap: 'var(--mzn-spacing-gap-base)',
+};
+
+const BASICS_PANEL_STYLE: CSSProperties = {
+  display: 'grid',
+  gap: 'var(--mzn-spacing-gap-base)',
+  maxWidth: 640,
+};
 
 const WORKSPACE_STYLE: CSSProperties = {
   display: 'grid',
@@ -829,7 +900,9 @@ export interface TemplateDesignerViewProps {
   /**
    * In embedded mode: called whenever the 發起方式 changes.
    */
-  readonly onLaunchModeChange?: (launchMode: ApprovalTemplateLaunchMode) => void;
+  readonly onLaunchModeChange?: (
+    launchMode: ApprovalTemplateLaunchMode,
+  ) => void;
   /**
    * In embedded mode: called whenever the workflow definition changes so the
    * host can persist the current canvas state.
@@ -1086,7 +1159,12 @@ export function TemplateDesignerView({
         launchMode,
         workflowDefinition,
       }),
-    [formDefinitionVersionId, initiatorPolicyCel, launchMode, workflowDefinition],
+    [
+      formDefinitionVersionId,
+      initiatorPolicyCel,
+      launchMode,
+      workflowDefinition,
+    ],
   );
   const hasUnsavedChanges =
     Boolean(loadedDesignerSnapshot) &&
@@ -1141,6 +1219,22 @@ export function TemplateDesignerView({
   const [webhookCatalogState, setWebhookCatalogState] =
     useState<NotifyWebhookCatalogState>('loading');
   const [chatOpen, setChatOpen] = useState(false);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTabKey>(
+    DEFAULT_WORKSPACE_TAB,
+  );
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [assistantRunning, setAssistantRunning] = useState(false);
+  const [assistantPinnedWidth, setAssistantPinnedWidth] = useState(0);
+  const assistantStopRef = useRef<(() => void) | null>(null);
+  // Remounts the inline form builder whenever its value is replaced from
+  // outside (a load, a save, an assistant edit), since it keeps its own copy.
+  const [formBuilderKey, setFormBuilderKey] = useState(0);
+  // The form as loaded, to tell a real edit from the builder's mount echo.
+  const loadedFormDraftRef = useRef<string | null>(null);
+  // The latest form copies, for assistant tool calls that run back to back
+  // before React re-renders.
+  const formDraftRef = useRef<FormDraft | null>(null);
+  const appliedFormDraftRef = useRef<FormDraft | null>(null);
   const [formEditOpen, setFormEditOpen] = useState(false);
   const [formDraft, setFormDraft] = useState<FormDraft | null>(null);
   // The form edit last applied from the drawer and not saved yet. `formDraft`
@@ -1150,6 +1244,9 @@ export function TemplateDesignerView({
     null,
   );
   const formDraftDirty = appliedFormDraft !== null;
+
+  formDraftRef.current = formDraft;
+  appliedFormDraftRef.current = appliedFormDraft;
   const [formDraftLoading, setFormDraftLoading] = useState(false);
   const [formEditChecking, setFormEditChecking] = useState(false);
   const publishButtonText =
@@ -1315,8 +1412,24 @@ export function TemplateDesignerView({
       readSelectOption(
         readFormVersionSelectOptions(record?.formVersions ?? []),
         formDefinitionVersionId,
+      ) ??
+      // A form version that was never published (a new template's own form)
+      // is not among the published options; the index still knows it.
+      readSelectOption(
+        readFormVersionSelectOptions(
+          (record?.formVersionIndex ?? []).map((entry) => ({
+            ...entry,
+            label: readFormVersionLabel(entry.formName, entry.version),
+          })),
+        ),
+        formDefinitionVersionId,
       ),
-    [formDefinitionVersionId, formVersionOptions, record?.formVersions],
+    [
+      formDefinitionVersionId,
+      formVersionOptions,
+      record?.formVersionIndex,
+      record?.formVersions,
+    ],
   );
   const visibleFormVersionOptions = useMemo(
     (): readonly FormVersionSelectOption[] =>
@@ -1482,6 +1595,144 @@ export function TemplateDesignerView({
     (): string | null => readInitiatorPolicyIssue(initiatorPolicyDraft),
     [initiatorPolicyDraft],
   );
+  // The workspace's full issue list: every rule, not only the first one the
+  // publish button reports, each placed on the tab that fixes it.
+  const workspaceIssues = useMemo(
+    (): readonly WorkspaceIssue[] =>
+      readWorkspaceIssues({
+        fieldAccessIssues: readFieldAccessMatrix(
+          workflowDefinition,
+          webhookFormSchema,
+        ).issues.map((issue) => ({
+          fieldKeys: issue.fieldKeys,
+          message: readWorkflowLintMessage(
+            issue.message,
+            workflowDefinition,
+            language,
+          ),
+        })),
+        formEditIssue: formEditBlockedMessage,
+        formSchema: webhookFormSchema,
+        graphIssues: [
+          ...readNodeActorGraphIssues(workflowDefinition),
+          ...readExcludeNodeActorsGraphIssues(
+            workflowDefinition,
+            excludeNodeActorsAllowSkippableStages,
+          ),
+          ...readChainContinuationGraphIssues(workflowDefinition),
+        ],
+        initiatorPolicyIssue,
+        templateName: record?.template.name ?? '',
+        webhookIssues:
+          webhookCatalogState === 'ready'
+            ? readNotifyWebhookDesignerIssues({
+                definition: workflowDefinition,
+                endpoints: webhookCatalog,
+                formFields: webhookFormSchema?.fields ?? [],
+              })
+            : [],
+        workflowDefinition,
+        workflowIssue,
+      }),
+    [
+      excludeNodeActorsAllowSkippableStages,
+      formEditBlockedMessage,
+      initiatorPolicyIssue,
+      language,
+      record?.template.name,
+      webhookCatalog,
+      webhookCatalogState,
+      webhookFormSchema,
+      workflowDefinition,
+      workflowIssue,
+    ],
+  );
+  // Publish needs a form with a field and a flow with an approval step,
+  // besides every rule the publish lint runs.
+  const workspacePublishGateIssue = embedded
+    ? null
+    : (workspaceIssues.find(
+        (issue) => issue.id === 'form-empty' || issue.id === 'flow-no-approval',
+      )?.message ?? null);
+  const draftContent = useMemo(
+    (): TemplateContentSnapshot => ({
+      formSchema: webhookFormSchema,
+      initiatorPolicyCel,
+      launchMode,
+      workflowDefinition,
+    }),
+    [initiatorPolicyCel, launchMode, webhookFormSchema, workflowDefinition],
+  );
+  const publishedVersion =
+    record?.versions.find(
+      (version) => version.id === record.template.currentVersionId,
+    ) ?? null;
+  const changeSummary = useMemo(
+    (): readonly TemplateChangeItem[] =>
+      readTemplateChangeSummary(
+        record !== null && publishedVersion !== null
+          ? readVersionContent(record, publishedVersion)
+          : null,
+        draftContent,
+      ),
+    [draftContent, publishedVersion, record],
+  );
+
+  // The open tab lives in `?tab=`, so a reload or a shared link keeps it.
+  useEffect((): void => {
+    if (embedded) {
+      return;
+    }
+
+    const requested = (
+      router.searchParams?.() ?? defaultBrowserSearchParams()
+    ).get(WORKSPACE_TAB_QUERY_PARAM);
+
+    if (isWorkspaceTabKey(requested)) {
+      setWorkspaceTab(requested);
+    }
+    // Read once on mount; later changes come from the tabs themselves.
+  }, []);
+
+  // ⌘J / Ctrl+J opens and closes the assistant.
+  useEffect((): (() => void) => {
+    const toggle = (event: KeyboardEvent): void => {
+      if (
+        !embedded &&
+        showAiAssistant &&
+        aiAssistantAvailable &&
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === 'j'
+      ) {
+        event.preventDefault();
+        setChatOpen((current) => !current);
+      }
+    };
+
+    window.addEventListener('keydown', toggle);
+
+    return (): void => window.removeEventListener('keydown', toggle);
+  }, [aiAssistantAvailable, embedded, showAiAssistant]);
+
+  // The workspace edits the template's own form inline, so it loads it as
+  // soon as the template is known (and again after a save resets it).
+  useEffect((): void => {
+    if (
+      !embedded &&
+      !loading &&
+      record !== null &&
+      formDraft === null &&
+      !formDraftLoading
+    ) {
+      void loadFormDraft();
+    }
+  }, [
+    embedded,
+    formDraft,
+    loading,
+    record,
+    selectedFormVersionOption?.formDefinitionId,
+  ]);
 
   // Embedded mode: propagate workflow / initiatorPolicy changes to the host.
   useEffect((): void => {
@@ -1743,7 +1994,9 @@ export function TemplateDesignerView({
     try {
       const validationIssue = readDesignerWorkflowIssue(workflowDefinition);
       const policyIssue = readInitiatorPolicyIssue(initiatorPolicyDraft);
-      const blockingPublishIssue = publish ? publishIssue : null;
+      const blockingPublishIssue = publish
+        ? (publishIssue ?? workspacePublishGateIssue)
+        : null;
 
       if (validationIssue || policyIssue || blockingPublishIssue) {
         const issue =
@@ -1754,6 +2007,22 @@ export function TemplateDesignerView({
 
         setError(issue);
         throw new Error(issue);
+      }
+
+      if (appliedFormDraft !== null && !embedded) {
+        // The inline builder applies every edit at once, so the check the
+        // drawer ran on 套用 runs here: an expression must not lose a field.
+        const blockedMessage = await readFormEditBlockedMessage(
+          effectiveFormSchema?.fields.map((field) => field.fieldKey) ?? [],
+          appliedFormDraft.schema.fields.map((field) => field.fieldKey),
+        );
+
+        setFormEditBlockedMessage(blockedMessage);
+
+        if (blockedMessage !== null) {
+          changeWorkspaceTab('form');
+          throw new Error(blockedMessage);
+        }
       }
 
       if (appliedFormDraft !== null) {
@@ -1890,14 +2159,23 @@ export function TemplateDesignerView({
       return;
     }
 
+    await loadFormDraft();
+  }
+
+  /** Loads the bound form's working copy into `formDraft`. */
+  async function loadFormDraft(): Promise<void> {
     const boundFormDefinitionId =
       selectedFormVersionOption?.formDefinitionId ?? null;
 
     if (!boundFormDefinitionId) {
-      setFormDraft({
+      const emptyDraft = {
         schema: FORM_EDIT_EMPTY_SCHEMA,
         uiSchema: FORM_EDIT_EMPTY_UI_SCHEMA,
-      });
+      };
+
+      loadedFormDraftRef.current = JSON.stringify(emptyDraft);
+      setFormDraft(emptyDraft);
+      setFormBuilderKey((current) => current + 1);
 
       return;
     }
@@ -1914,10 +2192,14 @@ export function TemplateDesignerView({
         builderRecord.versions[0] ??
         null;
 
-      setFormDraft({
+      const loadedDraft = {
         schema: draftVersion?.schema ?? FORM_EDIT_EMPTY_SCHEMA,
         uiSchema: draftVersion?.uiSchema ?? FORM_EDIT_EMPTY_UI_SCHEMA,
-      });
+      };
+
+      loadedFormDraftRef.current = JSON.stringify(loadedDraft);
+      setFormDraft(loadedDraft);
+      setFormBuilderKey((current) => current + 1);
     } catch (requestError: unknown) {
       setError(readTemplateErrorMessage(requestError, language));
     } finally {
@@ -1937,6 +2219,462 @@ export function TemplateDesignerView({
     setFormEditOpen(false);
   }
 
+  /** Why a form edit may not drop these fields yet, or `null` when it may. */
+  async function readFormEditBlockedMessage(
+    beforeFieldKeys: readonly string[],
+    afterFieldKeys: readonly string[],
+  ): Promise<string | null> {
+    const check = await checkFormEditExpressionFields(
+      beforeFieldKeys,
+      afterFieldKeys,
+      resolveExpressionFieldReferences,
+    );
+
+    if (check.kind === 'blocked') {
+      return `運算式還在讀取這些欄位，不能改名或刪除：${check.fields
+        .map((entry) => entry.fieldKey)
+        .join('、')}。請先修改引用它們的運算式。`;
+    }
+
+    if (check.kind === 'unverified') {
+      return `無法確認運算式是否還在讀取這些欄位：${check.fieldKeys.join(
+        '、',
+      )}。為避免運算式讀不到欄位，暫不套用改名或刪除，請稍後再試。`;
+    }
+
+    return null;
+  }
+
+  /**
+   * The inline builder's edits apply at once (it also reports its value when
+   * it mounts); saving checks them.
+   */
+  function changeInlineFormDraft(next: FormDraft): void {
+    setFormDraft(next);
+
+    // Unchanged only while it is what was loaded and that is still the bound
+    // version: a form draft the bound version lacks is what the tab shows,
+    // so it is what save, dry run and publish must use too.
+    if (
+      JSON.stringify(next) === loadedFormDraftRef.current &&
+      JSON.stringify(next.schema) ===
+        JSON.stringify(effectiveFormSchema ?? FORM_EDIT_EMPTY_SCHEMA)
+    ) {
+      setAppliedFormDraft(null);
+      controller.replaceState((current) => ({
+        ...current,
+        formSchema: effectiveFormSchema,
+      }));
+
+      return;
+    }
+
+    setAppliedFormDraft(next);
+    setFormEditBlockedMessage(null);
+    controller.replaceState((current) => ({
+      ...current,
+      formSchema: next.schema,
+    }));
+  }
+
+  /** What the assistant restores for 復原這次變更. */
+  interface AssistantCheckpoint {
+    readonly appliedFormDraft: FormDraft | null;
+    readonly designer: ReturnType<typeof controller.getState>;
+    readonly formDraft: FormDraft | null;
+  }
+
+  function createAssistantCheckpoint(): AssistantCheckpoint {
+    return {
+      appliedFormDraft: appliedFormDraftRef.current,
+      designer: controller.getState(),
+      formDraft: formDraftRef.current,
+    };
+  }
+
+  function restoreAssistantCheckpoint(checkpoint: AssistantCheckpoint): void {
+    controller.replaceState(() => checkpoint.designer);
+    formDraftRef.current = checkpoint.formDraft;
+    appliedFormDraftRef.current = checkpoint.appliedFormDraft;
+    setFormDraft(checkpoint.formDraft);
+    setAppliedFormDraft(checkpoint.appliedFormDraft);
+    setFormBuilderKey((current) => current + 1);
+  }
+
+  /** An assistant form edit: applied like a user's, and the builder remounts. */
+  function applyAssistantFormDraft(next: FormDraft): void {
+    formDraftRef.current = next;
+    appliedFormDraftRef.current = next;
+    setFormDraft(next);
+    setAppliedFormDraft(next);
+    setFormBuilderKey((current) => current + 1);
+    controller.replaceState((current) => ({
+      ...current,
+      formSchema: next.schema,
+    }));
+  }
+
+  async function runAssistantFormTool(
+    name: string,
+    input: unknown,
+    confirmedDeletions?: ReadonlySet<string>,
+  ): Promise<WorkspaceToolOutcome> {
+    const state = appliedFormDraftRef.current ??
+      formDraftRef.current ?? {
+        schema: FORM_EDIT_EMPTY_SCHEMA,
+        uiSchema: FORM_EDIT_EMPTY_UI_SCHEMA,
+      };
+    const result = await executeFormTool(state, name, input, {
+      confirmedDeletions,
+      workflowDefinition: controller.getState().definition,
+    });
+
+    if (!result.ok) {
+      return result;
+    }
+
+    if (result.kind === 'confirmation') {
+      return {
+        confirmation: result.confirmation,
+        ok: true,
+        output: {
+          status: 'needs_user_confirmation',
+          ...result.confirmation,
+        },
+      };
+    }
+
+    if (result.kind === 'query') {
+      return {
+        changed: false,
+        label: readWorkspaceToolLabel(name),
+        ok: true,
+        output: result.data,
+        tab: null,
+      };
+    }
+
+    if (result.result.changed) {
+      applyAssistantFormDraft(result.result.state);
+      // Show what changed, whether or not the model asks for the tab.
+      changeWorkspaceTab('form');
+    }
+
+    return {
+      changed: result.result.changed,
+      label: readWorkspaceToolLabel(name, input),
+      ok: true,
+      output: result.snapshot,
+      tab: 'form',
+    };
+  }
+
+  /** Runs one assistant tool call against the workspace. */
+  async function executeWorkspaceTool(
+    name: string,
+    input: unknown,
+  ): Promise<WorkspaceToolOutcome> {
+    const args: Readonly<Record<string, unknown>> =
+      typeof input === 'object' && input !== null
+        ? (input as Readonly<Record<string, unknown>>)
+        : {};
+
+    if (FORM_TOOL_BY_NAME.has(name)) {
+      return runAssistantFormTool(name, input);
+    }
+
+    if (WORKFLOW_TOOL_BY_NAME.has(name)) {
+      const result = await controller.executeTool(name, input);
+
+      if (!result.ok) {
+        return result;
+      }
+
+      const changed = result.kind !== 'query' && result.result.changed;
+
+      const tab: WorkspaceTabKey | null = changed
+        ? name.includes('field_access') || name.includes('field_permissions')
+          ? 'access'
+          : name === 'set_initiator_policy_cel'
+            ? 'basics'
+            : 'flow'
+        : null;
+
+      if (tab !== null) {
+        changeWorkspaceTab(tab);
+      }
+
+      return {
+        changed,
+        label: readWorkspaceToolLabel(name, input),
+        ok: true,
+        output: result.kind === 'query' ? result.data : result.snapshot,
+        tab,
+      };
+    }
+
+    const view = (
+      label: string,
+      output: unknown,
+      tab: WorkspaceTabKey | null = null,
+    ): WorkspaceToolOutcome => ({
+      changed: false,
+      label,
+      ok: true,
+      output,
+      tab,
+    });
+
+    switch (name) {
+      case 'get_screen_context':
+        return view('讀取目前畫面', readAssistantScreenContext());
+      case 'list_issues':
+        return view('讀取待修正問題', workspaceIssues);
+      case 'get_change_summary':
+        return view('讀取這次變更', changeSummary);
+      case 'switch_tab': {
+        if (!isWorkspaceTabKey(args.tab)) {
+          return { error: `沒有這個分頁：${String(args.tab)}`, ok: false };
+        }
+
+        changeWorkspaceTab(args.tab);
+
+        return view(`切到「${readWorkspaceTabLabel(args.tab)}」`, { ok: true });
+      }
+      case 'select_node': {
+        const node = controller
+          .getState()
+          .definition.nodes.find((candidate) => candidate.id === args.nodeId);
+
+        if (!node) {
+          return { error: `找不到節點：${String(args.nodeId)}`, ok: false };
+        }
+
+        changeWorkspaceTab('flow');
+        setSelectedEdgeIds([]);
+        setSelectedNodeId(node.id);
+
+        return view(`選取「${node.data.label || node.id}」`, { ok: true });
+      }
+      case 'focus_issue': {
+        const issue = workspaceIssues.find(
+          (candidate) => candidate.id === args.issueId,
+        );
+
+        if (!issue) {
+          return { error: `找不到問題：${String(args.issueId)}`, ok: false };
+        }
+
+        goToWorkspaceIssue(issue);
+
+        return view(`帶到「${readWorkspaceTabLabel(issue.tab)}」`, issue);
+      }
+      case 'prepare_publish':
+        changeWorkspaceTab('publish');
+
+        return view('切到「檢查與發布」', {
+          issues: workspaceIssues,
+          note: '發布由使用者自己按。',
+        });
+      case 'set_template_info': {
+        if (record === null) {
+          return { error: '模板還沒載入。', ok: false };
+        }
+
+        const name =
+          typeof args.name === 'string' && args.name.trim()
+            ? args.name.trim()
+            : record.template.name;
+        const description =
+          typeof args.description === 'string'
+            ? args.description.trim() || null
+            : record.template.description;
+
+        try {
+          const template = await updateApprovalTemplate({
+            categoryId: record.template.categoryId,
+            description,
+            id: record.template.id,
+            name,
+          });
+
+          setRecord((current) =>
+            current === null ? current : { ...current, template },
+          );
+
+          return {
+            changed: false,
+            label: '修改模板資訊（已儲存）',
+            ok: true,
+            output: { description: template.description, name: template.name },
+            tab: 'basics',
+          };
+        } catch (requestError: unknown) {
+          return {
+            error: readTemplateErrorMessage(requestError, language),
+            ok: false,
+          };
+        }
+      }
+      default:
+        return { error: `未知的工具：${name}`, ok: false };
+    }
+  }
+
+  /** What the assistant sees of the screen (sent with every message). */
+  function readAssistantScreenContext(): unknown {
+    const state = controller.getState();
+    const form = appliedFormDraftRef.current ?? formDraftRef.current;
+    const node = state.definition.nodes.find(
+      (candidate) => candidate.id === state.selectedNodeId,
+    );
+
+    return {
+      flow: {
+        edgeCount: state.definition.edges.length,
+        nodes: state.definition.nodes.map((candidate) => ({
+          id: candidate.id,
+          label: candidate.data.label,
+          type: candidate.type,
+        })),
+      },
+      form: {
+        fields:
+          (form?.schema ?? webhookFormSchema)?.fields.map((field) => ({
+            key: field.fieldKey,
+            label: field.label,
+            required: field.required ?? false,
+            type: field.type,
+          })) ?? [],
+      },
+      issues: workspaceIssues.map((issue) => ({
+        id: issue.id,
+        message: issue.message,
+        tab: issue.tab,
+      })),
+      lastDryRun:
+        dryRunResult === null
+          ? null
+          : { errors: dryRunResult.errors, valid: dryRunResult.valid },
+      selection:
+        workspaceTab === 'flow' && node
+          ? { id: node.id, kind: 'node', label: node.data.label }
+          : null,
+      tab: workspaceTab,
+      template: {
+        hasUnsavedChanges: hasUnsavedChanges || formDraftDirty,
+        name: record?.template.name ?? null,
+        publishedVersion: publishedVersion?.version ?? null,
+        status: draft ? 'DRAFT' : 'PUBLISHED',
+      },
+    };
+  }
+
+  function readAssistantContextLabel(): string {
+    const tabLabel = readWorkspaceTabLabel(workspaceTab);
+
+    return workspaceTab === 'flow' && selectedNode
+      ? `${tabLabel} · ${selectedNode.data.label || selectedNode.id}`
+      : tabLabel;
+  }
+
+  function readAssistantPlaceholder(): string {
+    switch (workspaceTab) {
+      case 'basics':
+        return '例如：只讓財務部可以發起';
+      case 'form':
+        return '例如：加一個金額欄位，超過 10 萬要填說明';
+      case 'access':
+        return '例如：主管只能看、不能改金額';
+      case 'publish':
+        return '例如：還有什麼要處理才能發布？';
+      default:
+        return '例如：金額超過 10 萬再加一關財務長';
+    }
+  }
+
+  /** Rule-based suggestions, shown at once when the panel opens. */
+  function readAssistantQuickOptions(): readonly AssistantQuickOption[] {
+    const [firstIssue] = workspaceIssues;
+    const fieldCount = webhookFormSchema?.fields.length ?? 0;
+    const hasApproval = workflowDefinition.nodes.some(
+      (node) => node.type === 'userTask',
+    );
+
+    return [
+      ...(fieldCount === 0
+        ? [
+            {
+              basis: '申請表單還沒有欄位',
+              consequence: 'draft' as const,
+              id: 'form-empty',
+              prompt: `依「${record?.template.name ?? '這個模板'}」建立常用的申請表單欄位`,
+            },
+          ]
+        : []),
+      ...(!hasApproval
+        ? [
+            {
+              basis: '簽核流程還沒有簽核關卡',
+              consequence: 'draft' as const,
+              id: 'flow-empty',
+              prompt: '畫一個常見的簽核流程：直屬主管核准後完成',
+            },
+          ]
+        : []),
+      ...(firstIssue
+        ? [
+            {
+              basis: `檢查結果有 ${workspaceIssues.length} 項待處理`,
+              consequence: 'draft' as const,
+              id: 'fix-issue',
+              prompt: `幫我修正：${firstIssue.message}`,
+            },
+          ]
+        : []),
+      {
+        basis: '發布前看一遍',
+        consequence: 'view' as const,
+        id: 'review',
+        prompt: '幫我檢查還有什麼要處理才能發布',
+      },
+    ].slice(0, 3);
+  }
+
+  function changeWorkspaceTab(next: WorkspaceTabKey): void {
+    setWorkspaceTab(next);
+
+    const params = new URLSearchParams(
+      router.searchParams?.() ?? defaultBrowserSearchParams(),
+    );
+
+    params.set(WORKSPACE_TAB_QUERY_PARAM, next);
+    router.replace(`${router.pathname ?? ''}?${params.toString()}`);
+  }
+
+  function goToWorkspaceIssue(issue: WorkspaceIssue): void {
+    changeWorkspaceTab(issue.tab);
+  }
+
+  /** 版本紀錄 → 用這版取代草稿: the workspace takes that version's content. */
+  function replaceDraftWithVersion(
+    version: ApprovalTemplateVersionRecord,
+  ): void {
+    setWorkflowDefinition(
+      normalizeDesignerWorkflowDefinition(version.workflowDefinition),
+    );
+    setFormDefinitionVersionId(version.formDefinitionVersionId);
+    setInitiatorPolicyCel(version.initiatorPolicyCel);
+    setLaunchMode(readLaunchMode(version.launchMode));
+    setInitiatorPolicyDraftOverride(null);
+    setInitiatorPolicyModeDraft(null);
+    setSelectedEdgeIds([]);
+    setSelectedNodeId(null);
+    setAppliedFormDraft(null);
+    setFormDraft(null);
+    setFormEditBlockedMessage(null);
+  }
+
   async function applyFormEdit(): Promise<void> {
     if (formDraft === null) {
       setFormEditOpen(false);
@@ -1949,28 +2687,13 @@ export function TemplateDesignerView({
     setFormEditChecking(true);
 
     try {
-      const check = await checkFormEditExpressionFields(
+      const blockedMessage = await readFormEditBlockedMessage(
         webhookFormSchema?.fields.map((field) => field.fieldKey) ?? [],
         nextDraft.schema.fields.map((field) => field.fieldKey),
-        resolveExpressionFieldReferences,
       );
 
-      if (check.kind === 'blocked') {
-        setFormEditBlockedMessage(
-          `運算式還在讀取這些欄位，不能改名或刪除：${check.fields
-            .map((entry) => entry.fieldKey)
-            .join('、')}。請先修改引用它們的運算式。`,
-        );
-
-        return;
-      }
-
-      if (check.kind === 'unverified') {
-        setFormEditBlockedMessage(
-          `無法確認運算式是否還在讀取這些欄位：${check.fieldKeys.join(
-            '、',
-          )}。為避免運算式讀不到欄位，暫不套用改名或刪除，請稍後再試。`,
-        );
+      if (blockedMessage !== null) {
+        setFormEditBlockedMessage(blockedMessage);
 
         return;
       }
@@ -2311,95 +3034,13 @@ export function TemplateDesignerView({
     controller.dispatch({ type: 'autoLayout' });
   }
 
+  if (!embedded) {
+    return renderWorkspace();
+  }
+
   return (
     <>
       <style>{SIDE_PANEL_GLOBAL_STYLE}</style>
-      {!embedded ? (
-        <PageHeader>
-          {/* ContentHeader renders only buttons, filters and a back link
-                as children and drops anything else (a Tag included), so the
-                dialect rides on its `description` line instead. */}
-          <ContentHeader
-            description={readTemplateHeaderDescription(
-              readTemplateVersionDescription({
-                draftVersion: draft?.version ?? null,
-                hasPublishedVersion: Boolean(record?.template.currentVersionId),
-                publishedVersion:
-                  record?.versions.find(
-                    (version) =>
-                      version.id === record.template.currentVersionId,
-                  )?.version ?? null,
-              }),
-              expressionDialect,
-            )}
-            onBackClick={handleBackToTemplates}
-            title={record?.template.name ?? '流程設計器'}
-          >
-            {expressionDialect === 'cel-legacy' ? (
-              <Button
-                disabled={loading || saving}
-                onClick={(): void => setDialectUpgradeOpen(true)}
-                variant="base-secondary"
-              >
-                升級到 cel-v2
-              </Button>
-            ) : null}
-            {showAiAssistant ? (
-              <Button
-                disabled={!aiAssistantAvailable}
-                onClick={(): void => setChatOpen((current) => !current)}
-                variant={chatOpen ? 'base-primary' : 'base-secondary'}
-              >
-                {aiAssistantAvailable ? 'AI 助理' : 'AI 助理（未設定）'}
-              </Button>
-            ) : null}
-            <Button
-              aria-label="儲存草稿"
-              disabled={
-                saving ||
-                Boolean(workflowIssue) ||
-                Boolean(initiatorPolicyIssue)
-              }
-              icon={SaveIcon}
-              iconType="icon-only"
-              onClick={(): void => void handleSaveDraft()}
-              variant="base-secondary"
-            >
-              儲存草稿
-            </Button>
-            {showDryRun ? (
-              <Button
-                disabled={
-                  loading ||
-                  Boolean(workflowIssue) ||
-                  Boolean(initiatorPolicyIssue)
-                }
-                icon={EyeIcon}
-                iconType="leading"
-                onClick={openDryRunModal}
-                variant="base-secondary"
-              >
-                試跑流程
-              </Button>
-            ) : null}
-            <Button
-              disabled={
-                saving ||
-                (!draft && !hasUnsavedChanges && !formDraftDirty) ||
-                Boolean(workflowIssue) ||
-                Boolean(initiatorPolicyIssue) ||
-                Boolean(publishIssue)
-              }
-              icon={CheckedIcon}
-              iconType="leading"
-              onClick={(): void => void handlePublish()}
-              variant="base-primary"
-            >
-              {publishButtonText}
-            </Button>
-          </ContentHeader>
-        </PageHeader>
-      ) : null}
 
       <SectionGroup>
         <Section>
@@ -2413,17 +3054,15 @@ export function TemplateDesignerView({
                 {error}
               </Typography>
             ) : null}
-            {defaultValueNotices.map(
-              (notice): ReactElement => (
-                <Typography
-                  color="text-warning"
-                  key={`${notice.fieldKey}:${notice.status}`}
-                  variant="body"
-                >
-                  {readPublishDefaultValueNoticeMessage(notice)}
-                </Typography>
-              ),
-            )}
+            {defaultValueNotices.map((notice): ReactElement => (
+              <Typography
+                color="text-warning"
+                key={`${notice.fieldKey}:${notice.status}`}
+                variant="body"
+              >
+                {readPublishDefaultValueNoticeMessage(notice)}
+              </Typography>
+            ))}
             {/* Scoped to its node, and dropped as soon as that node carries
                   a policy again — the assistant can set one through the
                   toolset without going through `updateUserTaskDecisionPolicy`,
@@ -2515,147 +3154,7 @@ export function TemplateDesignerView({
                 </BPMFormField>
               </div>
             ) : null}
-            <div style={TWO_COLUMN_STYLE}>
-              <div ref={flowCanvasRef} style={FLOW_CANVAS_STYLE}>
-                <ReactFlow
-                  connectionMode={ConnectionMode.Strict}
-                  edges={flowEdges}
-                  fitView
-                  isValidConnection={(connection): boolean =>
-                    isWorkflowConnectionValid(
-                      connection,
-                      workflowDefinition.nodes,
-                    )
-                  }
-                  nodeTypes={nodeTypes}
-                  nodes={flowNodes}
-                  deleteKeyCode={null}
-                  multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
-                  onConnect={handleConnect}
-                  onEdgeClick={handleEdgeClick}
-                  onNodeClick={(_, node): void => {
-                    setSelectedNodeId(node.id);
-                    setSelectedEdgeIds([]);
-                  }}
-                  onNodesChange={handleNodeChanges}
-                  onPaneClick={(): void => {
-                    setSelectedNodeId(null);
-                    setSelectedEdgeIds([]);
-                  }}
-                  onViewportChange={setFlowViewport}
-                  viewport={flowViewport}
-                >
-                  <Background />
-                  <style>{FLOW_CANVAS_GLOBAL_STYLE}</style>
-                  <Controls>
-                    {hasDeletableSelection ? (
-                      <ControlButton
-                        aria-label="刪除選取項目"
-                        className="workflow-selection-delete-control"
-                        onClick={removeSelectedWorkflowElements}
-                        style={SELECTION_DELETE_CONTROL_BUTTON_STYLE}
-                        title="刪除選取項目"
-                      >
-                        <span style={SELECTION_DELETE_CONTROL_ICON_STYLE}>
-                          <Icon color="error" icon={TrashIcon} size={16} />
-                        </span>
-                      </ControlButton>
-                    ) : null}
-                  </Controls>
-                  <AutoLayoutPanel onApplyAutoLayout={applyAutoLayout} />
-                  <MiniMap />
-                </ReactFlow>
-              </div>
-              <div className={SIDE_PANEL_CLASS_NAME} style={PANEL_STYLE}>
-                <Typography component="h2" variant="h3">
-                  流程工具
-                </Typography>
-                {embedded && showAiAssistant ? (
-                  <div style={TOOL_GROUP_STYLE}>
-                    <Typography color="text-neutral" variant="caption">
-                      AI 協助
-                    </Typography>
-                    <div style={BUTTON_ROW_STYLE}>
-                      <Button
-                        disabled={!aiAssistantAvailable}
-                        onClick={(): void => setChatOpen((current) => !current)}
-                        size="sub"
-                        variant={chatOpen ? 'base-primary' : 'base-secondary'}
-                      >
-                        {aiAssistantAvailable ? 'AI 助理' : 'AI 助理（未設定）'}
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-                <div style={TOOL_GROUP_STYLE}>
-                  <Typography color="text-neutral" variant="caption">
-                    動作節點
-                  </Typography>
-                  <div style={BUTTON_ROW_STYLE}>
-                    {ACTION_NODE_PALETTE.map((item) => (
-                      <Button
-                        icon={item.icon}
-                        iconType="leading"
-                        key={item.type}
-                        onClick={(): void => addWorkflowNode(item.type)}
-                        size="sub"
-                        variant="base-secondary"
-                      >
-                        {item.label}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-                <div style={TOOL_GROUP_STYLE}>
-                  <Typography color="text-neutral" variant="caption">
-                    流程控制
-                  </Typography>
-                  <div style={BUTTON_ROW_STYLE}>
-                    {FLOW_CONTROL_PALETTE.map((item) => (
-                      <Button
-                        icon={item.icon}
-                        iconType="leading"
-                        key={item.type}
-                        onClick={(): void => addWorkflowNode(item.type)}
-                        size="sub"
-                        variant="base-secondary"
-                      >
-                        {item.label}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-                <div style={TOOL_GROUP_STYLE}>
-                  <Typography color="text-neutral" variant="caption">
-                    表單欄位
-                  </Typography>
-                  <div style={BUTTON_ROW_STYLE}>
-                    <Button
-                      disabled={webhookFormSchema === null}
-                      onClick={(): void => setFieldAccessMatrixOpen(true)}
-                      size="sub"
-                      title={
-                        webhookFormSchema === null
-                          ? FIELD_ACCESS_NO_FORM_REASON
-                          : undefined
-                      }
-                      variant="base-secondary"
-                    >
-                      欄位總覽
-                    </Button>
-                  </div>
-                </div>
-                {selectedEdges.length > 1
-                  ? renderSelectedEdgesPanel(selectedEdges)
-                  : null}
-                {selectedEdges.length === 1 && selectedEdge
-                  ? renderEdgePanel(selectedEdge)
-                  : null}
-                {selectedEdges.length === 0 && selectedNode
-                  ? renderNodePanel(selectedNode)
-                  : null}
-              </div>
-            </div>
+            {renderFlowEditor()}
           </div>
         </Section>
       </SectionGroup>
@@ -2759,6 +3258,607 @@ export function TemplateDesignerView({
       ) : null}
     </>
   );
+
+  function renderPageHeader(): ReactElement {
+    return (
+      <PageHeader>
+        {/* ContentHeader renders only buttons, filters and a back link
+            as children and drops anything else (a Tag included), so the
+            dialect rides on its `description` line instead. */}
+        <ContentHeader
+          description={readTemplateHeaderDescription(
+            readTemplateVersionDescription({
+              draftVersion: draft?.version ?? null,
+              hasPublishedVersion: Boolean(record?.template.currentVersionId),
+              publishedVersion:
+                record?.versions.find(
+                  (version) => version.id === record.template.currentVersionId,
+                )?.version ?? null,
+            }),
+            expressionDialect,
+          )}
+          onBackClick={handleBackToTemplates}
+          title={record?.template.name ?? '流程設計器'}
+        >
+          <Button
+            disabled={loading}
+            onClick={(): void => setVersionsOpen(true)}
+            variant="base-secondary"
+          >
+            版本紀錄
+          </Button>
+          {expressionDialect === 'cel-legacy' ? (
+            <Button
+              disabled={loading || saving}
+              onClick={(): void => setDialectUpgradeOpen(true)}
+              variant="base-secondary"
+            >
+              升級到 cel-v2
+            </Button>
+          ) : null}
+          {showAiAssistant ? (
+            <Button
+              disabled={!aiAssistantAvailable}
+              onClick={(): void => setChatOpen((current) => !current)}
+              title={
+                aiAssistantAvailable
+                  ? 'AI 助理（⌘J）'
+                  : '尚未設定 AI 模型，請洽系統管理員'
+              }
+              variant={chatOpen ? 'base-primary' : 'base-secondary'}
+            >
+              {!aiAssistantAvailable
+                ? 'AI 助理（未設定）'
+                : assistantRunning && !chatOpen
+                  ? 'AI 助理 · 執行中'
+                  : 'AI 助理'}
+            </Button>
+          ) : null}
+          <Button
+            aria-label="儲存草稿"
+            disabled={
+              saving || Boolean(workflowIssue) || Boolean(initiatorPolicyIssue)
+            }
+            icon={SaveIcon}
+            iconType="icon-only"
+            onClick={(): void => void handleSaveDraft()}
+            variant="base-secondary"
+          >
+            儲存草稿
+          </Button>
+          {showDryRun ? (
+            <Button
+              disabled={
+                loading ||
+                Boolean(workflowIssue) ||
+                Boolean(initiatorPolicyIssue)
+              }
+              icon={EyeIcon}
+              iconType="leading"
+              onClick={openDryRunModal}
+              variant="base-secondary"
+            >
+              試跑流程
+            </Button>
+          ) : null}
+          <Button
+            disabled={
+              saving ||
+              (!draft && !hasUnsavedChanges && !formDraftDirty) ||
+              Boolean(workflowIssue) ||
+              Boolean(initiatorPolicyIssue) ||
+              Boolean(publishIssue) ||
+              Boolean(workspacePublishGateIssue)
+            }
+            icon={CheckedIcon}
+            iconType="leading"
+            onClick={(): void => void handlePublish()}
+            variant="base-primary"
+          >
+            {publishButtonText}
+          </Button>
+        </ContentHeader>
+      </PageHeader>
+    );
+  }
+
+  function renderWorkspace(): ReactElement {
+    const issueCounts = countWorkspaceIssuesByTab(workspaceIssues);
+
+    return (
+      <div
+        style={{
+          ...WORKSPACE_PAGE_STYLE,
+          paddingInlineEnd: assistantPinnedWidth || undefined,
+        }}
+      >
+        <style>{SIDE_PANEL_GLOBAL_STYLE}</style>
+        {renderPageHeader()}
+        <Tab
+          activeKey={workspaceTab}
+          onChange={(key): void => {
+            if (isWorkspaceTabKey(key)) {
+              changeWorkspaceTab(key);
+            }
+          }}
+        >
+          {WORKSPACE_TABS.map((tab) => (
+            <TabItem
+              badgeCount={issueCounts[tab.key] || undefined}
+              error={issueCounts[tab.key] > 0}
+              key={tab.key}
+            >
+              {tab.label}
+            </TabItem>
+          ))}
+        </Tab>
+        <div style={WORKSPACE_BODY_STYLE}>
+          {assistantRunning ? (
+            <div style={ASSISTANT_BANNER_STYLE}>
+              <InlineMessage content="AI 正在編輯…" severity="info" />
+              <Button
+                onClick={(): void => assistantStopRef.current?.()}
+                size="sub"
+                variant="base-secondary"
+              >
+                停止
+              </Button>
+            </div>
+          ) : null}
+          {renderWorkspaceMessages()}
+          {workspaceTab === 'basics' ? renderBasicsTab() : null}
+          {workspaceTab === 'form' ? renderFormTab() : null}
+          {workspaceTab === 'flow' ? (
+            <Section>{renderFlowEditor()}</Section>
+          ) : null}
+          {workspaceTab === 'access' ? renderAccessTab() : null}
+          {workspaceTab === 'publish' ? renderPublishTab() : null}
+        </div>
+        {renderEdgeSettingsModal(editingEdge)}
+        {showDryRun ? renderDryRunModal() : null}
+        <DialectUpgradeModal
+          draft={{
+            formDefinitionVersionId,
+            initiatorPolicyCel,
+            workflowDefinition,
+          }}
+          onCancel={(): void => setDialectUpgradeOpen(false)}
+          onConfirm={(): void => {
+            setDialectUpgradeOpen(false);
+            updateWorkflowDefinitionDirectly((definition) => ({
+              ...definition,
+              expressionDialect: 'cel-v2',
+            }));
+          }}
+          open={dialectUpgradeOpen}
+        />
+        <FieldAccessMatrixDrawer
+          definition={workflowDefinition}
+          expressionReferences={expressionFieldReferences}
+          formSchema={webhookFormSchema}
+          language={language}
+          onApply={(entries): string | null =>
+            controller.dispatch({ entries, type: 'setFieldAccessMatrix' }).error
+          }
+          onClose={(): void => setFieldAccessMatrixOpen(false)}
+          open={fieldAccessMatrixOpen}
+        />
+        {showAiAssistant && aiAssistantAvailable && templateId ? (
+          <WorkspaceAssistantPanel<AssistantCheckpoint>
+            confirmFormDeletion={(fieldKey): Promise<WorkspaceToolOutcome> =>
+              runAssistantFormTool(
+                'delete_form_field',
+                { fieldKey },
+                new Set([fieldKey]),
+              )
+            }
+            contextLabel={readAssistantContextLabel()}
+            createCheckpoint={createAssistantCheckpoint}
+            execute={executeWorkspaceTool}
+            getScreenContext={readAssistantScreenContext}
+            onClose={(): void => setChatOpen(false)}
+            onLayoutChange={setAssistantPinnedWidth}
+            onRunningChange={setAssistantRunning}
+            onShowTab={changeWorkspaceTab}
+            open={chatOpen}
+            placeholder={readAssistantPlaceholder()}
+            quickOptions={readAssistantQuickOptions()}
+            restoreCheckpoint={restoreAssistantCheckpoint}
+            stopRef={assistantStopRef}
+            templateId={templateId}
+          />
+        ) : null}
+        <TemplateVersionsDrawer
+          draftContent={draftContent}
+          onClose={(): void => setVersionsOpen(false)}
+          onReplaceDraft={replaceDraftWithVersion}
+          open={versionsOpen}
+          record={record}
+        />
+      </div>
+    );
+  }
+
+  function renderWorkspaceMessages(): ReactElement | null {
+    // Why save or publish is disabled, said once above every tab.
+    const blockingIssue = workflowIssue ?? initiatorPolicyIssue;
+    const pendingPublishIssue = publishIssue ?? workspacePublishGateIssue;
+    const messages = [
+      ...(blockingIssue
+        ? [{ key: 'blocking', severity: 'error' as const, text: blockingIssue }]
+        : []),
+      ...(!blockingIssue && pendingPublishIssue
+        ? [
+            {
+              key: 'publish',
+              severity: 'warning' as const,
+              text: `發布前需修正：${pendingPublishIssue}`,
+            },
+          ]
+        : []),
+      ...(error
+        ? [{ key: 'error', severity: 'error' as const, text: error }]
+        : []),
+      ...defaultValueNotices.map((notice) => ({
+        key: `${notice.fieldKey}:${notice.status}`,
+        severity: 'warning' as const,
+        text: readPublishDefaultValueNoticeMessage(notice),
+      })),
+      ...(policyNotice &&
+      policyNotice.nodeId === selectedNode?.id &&
+      selectedNode.type === 'userTask' &&
+      (selectedNode.data.decisionPolicy?.type ?? 'SINGLE') ===
+        policyNotice.policyType
+        ? [
+            {
+              key: 'policy',
+              severity: 'warning' as const,
+              text: policyNotice.message,
+            },
+          ]
+        : []),
+    ];
+
+    if (messages.length === 0) {
+      return null;
+    }
+
+    return (
+      <div style={FORM_STACK_STYLE}>
+        {messages.map((message): ReactElement => (
+          <InlineMessage
+            content={message.text}
+            key={message.key}
+            severity={message.severity}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  function renderBasicsTab(): ReactElement {
+    return (
+      <>
+        {record !== null ? (
+          <TemplateInfoSection
+            onSaved={(template): void =>
+              setRecord((current) =>
+                current === null ? current : { ...current, template },
+              )
+            }
+            template={record.template}
+          />
+        ) : null}
+        <Section contentHeader={<ContentHeader title="誰可以發起" />}>
+          <div style={BASICS_PANEL_STYLE}>{renderStartEventPanel()}</div>
+        </Section>
+        <Section contentHeader={<ContentHeader title="運算式語法" />}>
+          <div style={FORM_STACK_STYLE}>
+            <Typography color="text-neutral" variant="body">
+              {expressionDialect === 'cel-legacy'
+                ? '這個模板還在用舊版運算式語法（cel-legacy）。升級後條件與欄位運算式改用 cel-v2。'
+                : '使用 cel-v2 運算式語法。'}
+            </Typography>
+            {expressionDialect === 'cel-legacy' ? (
+              <div>
+                <Button
+                  disabled={loading || saving}
+                  onClick={(): void => setDialectUpgradeOpen(true)}
+                  variant="base-secondary"
+                >
+                  升級到 cel-v2
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </Section>
+      </>
+    );
+  }
+
+  function renderFormTab(): ReactElement {
+    return (
+      <Section
+        contentHeader={
+          <ContentHeader
+            description={
+              selectedFormVersionOption
+                ? `${selectedFormVersionOption.formName} · 儲存草稿時一併保存表單`
+                : '這個模板還沒有表單，新增欄位後儲存即可建立'
+            }
+            title="申請表單"
+          />
+        }
+      >
+        <div style={FORM_STACK_STYLE}>
+          {formEditBlockedMessage ? (
+            <InlineMessage content={formEditBlockedMessage} severity="error" />
+          ) : null}
+          {formDraftLoading || formDraft === null ? (
+            <Typography color="text-neutral" variant="body">
+              載入中…
+            </Typography>
+          ) : (
+            <FormBuilderView
+              formDefinitionId={
+                selectedFormVersionOption?.formDefinitionId ?? null
+              }
+              key={formBuilderKey}
+              onChange={changeInlineFormDraft}
+              templateId={templateId ?? null}
+              value={formDraft}
+            />
+          )}
+        </div>
+      </Section>
+    );
+  }
+
+  function renderAccessTab(): ReactElement {
+    if (webhookFormSchema === null) {
+      return (
+        <Section>
+          <Typography color="text-neutral" variant="body">
+            {FIELD_ACCESS_NO_FORM_REASON}
+          </Typography>
+        </Section>
+      );
+    }
+
+    return (
+      <Section
+        contentHeader={
+          <ContentHeader
+            description="每個簽核關卡看得到、能填哪些欄位"
+            title="欄位權限"
+          />
+        }
+      >
+        <FieldAccessMatrixDrawer
+          definition={workflowDefinition}
+          expressionReferences={expressionFieldReferences}
+          formSchema={webhookFormSchema}
+          language={language}
+          onApply={(entries): string | null =>
+            controller.dispatch({ entries, type: 'setFieldAccessMatrix' }).error
+          }
+          onClose={(): void => undefined}
+          open
+          presentation="inline"
+        />
+      </Section>
+    );
+  }
+
+  function renderPublishTab(): ReactElement {
+    return (
+      <>
+        <Section
+          contentHeader={
+            <ContentHeader
+              description="發布前要全部處理完"
+              title={`檢查結果 · ${workspaceIssues.length} 項`}
+            />
+          }
+        >
+          <WorkspaceIssueTable
+            issues={workspaceIssues}
+            onGo={goToWorkspaceIssue}
+          />
+        </Section>
+        <Section
+          contentHeader={
+            <ContentHeader
+              description={
+                publishedVersion
+                  ? `和已發布的 v${publishedVersion.version} 比較`
+                  : '尚未發布過，以下都是新內容'
+              }
+              title={`這次變更 · ${changeSummary.length} 項`}
+            />
+          }
+        >
+          <TemplateChangeTable
+            emptyText="和已發布版本沒有差異。"
+            items={changeSummary}
+          />
+        </Section>
+        {showDryRun ? (
+          <Section
+            contentHeader={
+              <ContentHeader
+                description={`使用 ${DRY_RUN_MEMBER_ID} 與範例表單資料模擬目前流程，不會建立案件`}
+                title="試跑"
+              >
+                <Button
+                  disabled={
+                    loading ||
+                    Boolean(workflowIssue) ||
+                    Boolean(initiatorPolicyIssue)
+                  }
+                  onClick={openDryRunModal}
+                  variant="base-secondary"
+                >
+                  開始試跑
+                </Button>
+              </ContentHeader>
+            }
+          >
+            <Typography color="text-neutral" variant="body">
+              {dryRunResult === null
+                ? '還沒有試跑結果。'
+                : dryRunResult.valid
+                  ? `上次試跑通過，共經過 ${dryRunResult.steps.length} 個節點。`
+                  : `上次試跑失敗：${dryRunResult.errors.join('、')}`}
+            </Typography>
+          </Section>
+        ) : null}
+      </>
+    );
+  }
+
+  function renderFlowEditor(): ReactElement {
+    return (
+      <div style={TWO_COLUMN_STYLE}>
+        <div ref={flowCanvasRef} style={FLOW_CANVAS_STYLE}>
+          <ReactFlow
+            connectionMode={ConnectionMode.Strict}
+            edges={flowEdges}
+            fitView
+            isValidConnection={(connection): boolean =>
+              isWorkflowConnectionValid(connection, workflowDefinition.nodes)
+            }
+            nodeTypes={nodeTypes}
+            nodes={flowNodes}
+            deleteKeyCode={null}
+            multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
+            onConnect={handleConnect}
+            onEdgeClick={handleEdgeClick}
+            onNodeClick={(_, node): void => {
+              setSelectedNodeId(node.id);
+              setSelectedEdgeIds([]);
+            }}
+            onNodesChange={handleNodeChanges}
+            onPaneClick={(): void => {
+              setSelectedNodeId(null);
+              setSelectedEdgeIds([]);
+            }}
+            onViewportChange={setFlowViewport}
+            viewport={flowViewport}
+          >
+            <Background />
+            <style>{FLOW_CANVAS_GLOBAL_STYLE}</style>
+            <Controls>
+              {hasDeletableSelection ? (
+                <ControlButton
+                  aria-label="刪除選取項目"
+                  className="workflow-selection-delete-control"
+                  onClick={removeSelectedWorkflowElements}
+                  style={SELECTION_DELETE_CONTROL_BUTTON_STYLE}
+                  title="刪除選取項目"
+                >
+                  <span style={SELECTION_DELETE_CONTROL_ICON_STYLE}>
+                    <Icon color="error" icon={TrashIcon} size={16} />
+                  </span>
+                </ControlButton>
+              ) : null}
+            </Controls>
+            <AutoLayoutPanel onApplyAutoLayout={applyAutoLayout} />
+            <MiniMap />
+          </ReactFlow>
+        </div>
+        <div className={SIDE_PANEL_CLASS_NAME} style={PANEL_STYLE}>
+          <Typography component="h2" variant="h3">
+            流程工具
+          </Typography>
+          {embedded && showAiAssistant ? (
+            <div style={TOOL_GROUP_STYLE}>
+              <Typography color="text-neutral" variant="caption">
+                AI 協助
+              </Typography>
+              <div style={BUTTON_ROW_STYLE}>
+                <Button
+                  disabled={!aiAssistantAvailable}
+                  onClick={(): void => setChatOpen((current) => !current)}
+                  size="sub"
+                  variant={chatOpen ? 'base-primary' : 'base-secondary'}
+                >
+                  {aiAssistantAvailable ? 'AI 助理' : 'AI 助理（未設定）'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          <div style={TOOL_GROUP_STYLE}>
+            <Typography color="text-neutral" variant="caption">
+              動作節點
+            </Typography>
+            <div style={BUTTON_ROW_STYLE}>
+              {ACTION_NODE_PALETTE.map((item) => (
+                <Button
+                  icon={item.icon}
+                  iconType="leading"
+                  key={item.type}
+                  onClick={(): void => addWorkflowNode(item.type)}
+                  size="sub"
+                  variant="base-secondary"
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <div style={TOOL_GROUP_STYLE}>
+            <Typography color="text-neutral" variant="caption">
+              流程控制
+            </Typography>
+            <div style={BUTTON_ROW_STYLE}>
+              {FLOW_CONTROL_PALETTE.map((item) => (
+                <Button
+                  icon={item.icon}
+                  iconType="leading"
+                  key={item.type}
+                  onClick={(): void => addWorkflowNode(item.type)}
+                  size="sub"
+                  variant="base-secondary"
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <div style={TOOL_GROUP_STYLE}>
+            <Typography color="text-neutral" variant="caption">
+              表單欄位
+            </Typography>
+            <div style={BUTTON_ROW_STYLE}>
+              <Button
+                disabled={webhookFormSchema === null}
+                onClick={(): void => setFieldAccessMatrixOpen(true)}
+                size="sub"
+                title={
+                  webhookFormSchema === null
+                    ? FIELD_ACCESS_NO_FORM_REASON
+                    : undefined
+                }
+                variant="base-secondary"
+              >
+                欄位總覽
+              </Button>
+            </div>
+          </div>
+          {selectedEdges.length > 1
+            ? renderSelectedEdgesPanel(selectedEdges)
+            : null}
+          {selectedEdges.length === 1 && selectedEdge
+            ? renderEdgePanel(selectedEdge)
+            : null}
+          {selectedEdges.length === 0 && selectedNode
+            ? renderNodePanel(selectedNode)
+            : null}
+        </div>
+      </div>
+    );
+  }
 
   function renderDryRunModal(): ReactElement {
     const dryRunAssigneeDirectory: DryRunAssigneeDirectory = {
@@ -4552,7 +5652,9 @@ export function TemplateDesignerView({
             }}
             onChange={(event: ChangeEvent<HTMLInputElement>): void =>
               updateUserTaskExcludeNodeActors(
-                event.target.checked ? DEFAULT_EXCLUDE_NODE_ACTORS_CONFIG : null,
+                event.target.checked
+                  ? DEFAULT_EXCLUDE_NODE_ACTORS_CONFIG
+                  : null,
               )
             }
           />

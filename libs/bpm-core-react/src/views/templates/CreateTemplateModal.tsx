@@ -1,0 +1,221 @@
+'use client';
+
+import type { ChangeEvent, ReactElement } from 'react';
+import { useEffect, useState } from 'react';
+import { Input, Modal, Select, SelectionCard, Typography } from '@mezzanine-ui/react';
+import {
+  ApprovalTemplateRecord,
+  listApprovalTemplates,
+} from '@rytass/bpm-core-client/template';
+import { BPMFormField } from '../../components/bpm-form-field';
+import { createTemplateDraft } from './create-template-draft';
+import styles from './templates.module.scss';
+
+export interface CreateTemplateCategoryOption {
+  readonly categoryId: string | null;
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface CreateTemplateModalProps {
+  readonly categoryOptions: readonly CreateTemplateCategoryOption[];
+  readonly onClose: () => void;
+  /** Called with the new draft template's id. */
+  readonly onCreated: (templateId: string) => void;
+  readonly open: boolean;
+}
+
+type CreateSource = 'blank' | 'copy';
+
+interface TemplateOption {
+  readonly id: string;
+  readonly name: string;
+}
+
+export function CreateTemplateModal({
+  categoryOptions,
+  onClose,
+  onCreated,
+  open,
+}: CreateTemplateModalProps): ReactElement {
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState<CreateTemplateCategoryOption | null>(
+    null,
+  );
+  const [source, setSource] = useState<CreateSource>('blank');
+  const [sourceTemplate, setSourceTemplate] = useState<TemplateOption | null>(
+    null,
+  );
+  const [templateOptions, setTemplateOptions] = useState<
+    readonly TemplateOption[]
+  >([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect((): void => {
+    if (!open) {
+      return;
+    }
+
+    setName('');
+    setCategory(null);
+    setSource('blank');
+    setSourceTemplate(null);
+    setError(null);
+    void listApprovalTemplates()
+      .then((templates): void => {
+        setTemplateOptions(templates.map(readTemplateOption));
+      })
+      .catch((): void => {
+        setTemplateOptions([]);
+      });
+  }, [open]);
+
+  const trimmedName = name.trim();
+  const canSubmit =
+    trimmedName.length > 0 && (source === 'blank' || sourceTemplate !== null);
+
+  const submit = async (): Promise<void> => {
+    if (!canSubmit) {
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+
+    try {
+      const templateId = await createTemplateDraft({
+        categoryId: category?.categoryId ?? null,
+        name: trimmedName,
+        sourceTemplateId: source === 'copy' ? (sourceTemplate?.id ?? null) : null,
+      });
+
+      onCreated(templateId);
+    } catch (requestError: unknown) {
+      setError(
+        requestError instanceof Error ? requestError.message : '建立失敗',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      cancelText="取消"
+      confirmButtonProps={{ disabled: !canSubmit }}
+      confirmText="建立並進入工作區"
+      loading={saving}
+      modalType="standard"
+      onCancel={onClose}
+      onClose={onClose}
+      onConfirm={(): void => {
+        void submit();
+      }}
+      open={open}
+      showModalFooter
+      showModalHeader
+      size="regular"
+      title="建立模板"
+    >
+      <div className={styles.templateModalFields}>
+        <BPMFormField label="模板名稱" name="createTemplateName" required>
+          <Input
+            fullWidth
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              setName(event.target.value)
+            }
+            placeholder="例如：加班申請"
+            value={name}
+            variant="base"
+          />
+        </BPMFormField>
+        <BPMFormField label="分類" name="createTemplateCategory">
+          <Select
+            clearable
+            fullWidth
+            onChange={(option): void =>
+              setCategory(readCategory(option, categoryOptions))
+            }
+            onClear={(): void => setCategory(null)}
+            options={[...categoryOptions]}
+            placeholder="未分類"
+            value={category}
+          />
+        </BPMFormField>
+        <BPMFormField label="內容" name="createTemplateSource">
+          <div className={styles.createSourceCards}>
+            <SelectionCard
+              checked={source === 'blank'}
+              name="createTemplateSource"
+              onChange={(): void => setSource('blank')}
+              selector="radio"
+              supportingText="從空白表單與「開始 → 完成」流程開始"
+              text="空白模板"
+              value="blank"
+            />
+            <SelectionCard
+              checked={source === 'copy'}
+              name="createTemplateSource"
+              onChange={(): void => setSource('copy')}
+              selector="radio"
+              supportingText="沿用表單、流程與發起設定後修改"
+              text="複製既有模板"
+              value="copy"
+            />
+          </div>
+        </BPMFormField>
+        {source === 'copy' ? (
+          <BPMFormField label="來源模板" name="createTemplateSourceId" required>
+            <Select
+              clearable={false}
+              fullWidth
+              onChange={(option): void =>
+                setSourceTemplate(readTemplate(option, templateOptions))
+              }
+              options={[...templateOptions]}
+              placeholder="選擇要複製的模板"
+              value={sourceTemplate}
+            />
+          </BPMFormField>
+        ) : null}
+        {error ? (
+          <Typography color="text-error" variant="body">
+            {error}
+          </Typography>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}
+
+function readTemplateOption(template: ApprovalTemplateRecord): TemplateOption {
+  return { id: template.id, name: template.name };
+}
+
+function readOptionId(value: unknown): string | null {
+  return typeof value === 'object' &&
+    value !== null &&
+    'id' in value &&
+    typeof value.id === 'string'
+    ? value.id
+    : null;
+}
+
+function readCategory(
+  value: unknown,
+  options: readonly CreateTemplateCategoryOption[],
+): CreateTemplateCategoryOption | null {
+  const id = readOptionId(value);
+
+  return options.find((option) => option.id === id) ?? null;
+}
+
+function readTemplate(
+  value: unknown,
+  options: readonly TemplateOption[],
+): TemplateOption | null {
+  const id = readOptionId(value);
+
+  return options.find((option) => option.id === id) ?? null;
+}

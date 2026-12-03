@@ -155,6 +155,37 @@ describe('TemplateService', () => {
     );
   });
 
+  it('narrows published templates to those with a draft for UNPUBLISHED_CHANGES', async (): Promise<void> => {
+    const find = jest.fn((): Promise<readonly ApprovalTemplateEntity[]> =>
+      Promise.resolve([]),
+    );
+    const service = new TemplateService(
+      { find } as unknown as Repository<ApprovalTemplateEntity>,
+      createRepository<ApprovalTemplateCategoryEntity>(),
+      createRepository<ApprovalTemplateVersionEntity>(),
+      createRepository<FormDefinitionVersionEntity>(),
+      new ConditionService(),
+      {} as unknown as FormService,
+      createTemplateModuleRef(),
+    );
+
+    await service.listApprovalTemplates({
+      status: ApprovalTemplateListStatusEnum.UNPUBLISHED_CHANGES,
+    });
+
+    const where = (
+      find.mock.calls[0] as unknown as [
+        { readonly where: Record<string, { readonly _type: string; readonly _getSql?: (alias: string) => string }> },
+      ]
+    )[0].where;
+
+    expect(where.currentVersionId._type).toBe('not');
+    expect(where.id._type).toBe('raw');
+    expect(where.id._getSql?.('t.id')).toBe(
+      "t.id IN (SELECT draft_version.template_id FROM approval_template_versions draft_version WHERE draft_version.status = 'DRAFT')",
+    );
+  });
+
   it('pushes search text into server-side template filters', async (): Promise<void> => {
     const find = jest.fn((): Promise<readonly ApprovalTemplateEntity[]> =>
       Promise.resolve([]),
