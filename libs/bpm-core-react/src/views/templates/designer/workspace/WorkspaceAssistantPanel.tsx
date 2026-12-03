@@ -156,6 +156,11 @@ export interface WorkspaceAssistantPanelProps<TCheckpoint> {
   readonly getScreenContext: () => unknown;
   /** What the composer chip names (current tab and selection). */
   readonly contextLabel: string;
+  /**
+   * Which tab and object are in view, by id; defaults to `contextLabel`.
+   * Renaming the selected node changes the label, not the context.
+   */
+  readonly contextKey?: string;
   /** The caption above the conversation; defaults to `contextLabel`. */
   readonly contextLine?: string;
   /** Destinations a decline reply may offer as buttons. */
@@ -646,6 +651,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   onDismissAction,
   confirmFormDeletion,
   contextLabel,
+  contextKey = contextLabel,
   contextLine,
   createCheckpoint,
   captureCheckpoint,
@@ -1062,15 +1068,18 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   // The user moved to another tab or selection: say so in the conversation,
   // so a suggestion made before it is not mistaken for one about this page.
   const previousContextRef = useRef(contextLabel);
+  const previousContextKeyRef = useRef(contextKey);
 
   useEffect((): void => {
     const previous = previousContextRef.current;
-
-    if (previous === contextLabel) {
-      return;
-    }
+    const sameContext = previousContextKeyRef.current === contextKey;
 
     previousContextRef.current = contextLabel;
+    previousContextKeyRef.current = contextKey;
+
+    if (previous === contextLabel || sameContext) {
+      return;
+    }
 
     // The assistant itself switches tabs while it works.
     const caption = running
@@ -1084,7 +1093,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       ]);
       setOldChip(previous);
     }
-  }, [contextLabel, messages.length, running]);
+  }, [contextKey, contextLabel, messages.length, running]);
 
   // Set as soon as a turn starts, before `status` catches up, so a second
   // click in the same moment (a double click on an option card) queues
@@ -1649,7 +1658,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   const lastNextStep = lastAssistantText
     ? readReplyNextStep(lastAssistantText)
     : null;
-  const showChip = chipDismissedFor !== contextLabel;
+  const showChip = chipDismissedFor !== contextKey;
   const stale = contextEvents.some(
     (event) => event.afterMessageCount >= messages.length,
   );
@@ -2808,7 +2817,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                 {showChip ? (
                   <Tag
                     label={contextLabel}
-                    onClose={(): void => setChipDismissedFor(contextLabel)}
+                    onClose={(): void => setChipDismissedFor(contextKey)}
                     type="dismissable"
                   />
                 ) : null}

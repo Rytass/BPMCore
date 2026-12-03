@@ -4552,6 +4552,7 @@ export function TemplateDesignerView({
               )
             }
             contextLabel={readAssistantContextLabel()}
+            contextKey={`${workspaceTab}:${workspaceTab === 'flow' ? (selectedNode?.id ?? '') : ''}`}
             contextLine={readAssistantContextCaption()}
             captureCheckpoint={captureAssistantCheckpoint}
             createCheckpoint={createAssistantCheckpoint}
