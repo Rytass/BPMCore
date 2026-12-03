@@ -934,6 +934,17 @@ export interface FormBuilderViewProps {
    */
   readonly formDefinitionId?: string | null;
   readonly templateId?: string | null;
+
+  /**
+   * The field selected in the builder. Optional: the host (the template
+   * workspace's AI assistant) mirrors it to select a field for the user and to
+   * read what the user selected. Uncontrolled when omitted.
+   */
+  readonly selectedFieldKey?: string | null;
+  readonly onSelectedFieldKeyChange?: (fieldKey: string | null) => void;
+  /** The canvas view (設計／桌機預覽／手機預覽), mirrored like the selection. */
+  readonly viewMode?: 'design' | 'desktop' | 'mobile';
+  readonly onViewModeChange?: (viewMode: 'design' | 'desktop' | 'mobile') => void;
 }
 
 const PRE_LINE_STYLE: CSSProperties = { whiteSpace: 'pre-line' };
@@ -944,8 +955,12 @@ const FILTERABLE_WARNING =
 export function FormBuilderView({
   formDefinitionId,
   onChange,
+  onSelectedFieldKeyChange,
+  onViewModeChange,
+  selectedFieldKey: selectedFieldKeyProp,
   templateId,
   value,
+  viewMode: viewModeProp,
 }: FormBuilderViewProps): ReactElement {
   const initialSchema = value?.schema ?? EMPTY_SCHEMA;
   const initialUiSchema = value?.uiSchema ?? EMPTY_UI_SCHEMA;
@@ -1019,10 +1034,32 @@ export function FormBuilderView({
       new Map(filterableIssues.map((issue) => [issue.path, issue.message])),
     [filterableIssues],
   );
-  const [viewMode, setViewMode] = useState<BuilderViewMode>('design');
+  const [viewMode, setViewMode] = useState<BuilderViewMode>(
+    viewModeProp ?? 'design',
+  );
   const [settingsTab, setSettingsTab] = useState<SettingsTabKey>('content');
   const [jsonOpen, setJsonOpen] = useState(false);
-  const [selectedFieldKey, setSelectedFieldKey] = useState<string | null>(null);
+  const [selectedFieldKey, setSelectedFieldKey] = useState<string | null>(
+    selectedFieldKeyProp ?? null,
+  );
+
+  // Mirror the host's selection and view in, and report ours out.
+  useEffect((): void => {
+    if (selectedFieldKeyProp !== undefined) {
+      setSelectedFieldKey(selectedFieldKeyProp);
+    }
+  }, [selectedFieldKeyProp]);
+  useEffect((): void => {
+    if (viewModeProp !== undefined) {
+      setViewMode(viewModeProp);
+    }
+  }, [viewModeProp]);
+  useEffect((): void => {
+    onSelectedFieldKeyChange?.(selectedFieldKey);
+  }, [onSelectedFieldKeyChange, selectedFieldKey]);
+  useEffect((): void => {
+    onViewModeChange?.(viewMode);
+  }, [onViewModeChange, viewMode]);
   const [dataSourceCatalog, setDataSourceCatalog] = useState<
     readonly FormDataSourceDescriptorRecord[]
   >([]);
