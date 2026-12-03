@@ -2384,7 +2384,15 @@ export function TemplateDesignerView({
     }
 
     if (WORKFLOW_TOOL_BY_NAME.has(name)) {
+      const editingBefore = controller.getState().editingEdgeId;
       const result = await controller.executeTool(name, input);
+
+      // Some commands open an editor for the user who ran them (a new
+      // branch opens 條件設定). For the assistant that dialog would cover
+      // the canvas mid-turn, so the editor state is put back.
+      if (controller.getState().editingEdgeId !== editingBefore) {
+        setEditingEdgeId(editingBefore);
+      }
 
       if (!result.ok) {
         return result;
