@@ -416,8 +416,12 @@ const SETTINGS_PANE_TRAILING_SPACE = 260;
 
 const SETTINGS_PANE_STYLE: CSSProperties = {
   display: 'grid',
+  alignContent: 'start',
   flex: '0 0 360px',
   gap: 'var(--mzn-spacing-gap-base)',
+  // One track no wider than the pane, or a horizontal field label pushes the
+  // whole settings form past the viewport edge.
+  gridTemplateColumns: 'minmax(0, 1fr)',
   minWidth: 0,
   paddingBottom: SETTINGS_PANE_TRAILING_SPACE,
 };
@@ -620,6 +624,7 @@ const CONDITION_RULE_ROW_STYLE: CSSProperties = {
 const FIELD_SETTINGS_FORM_STYLE: CSSProperties = {
   display: 'grid',
   gap: 14,
+  gridTemplateColumns: 'minmax(0, 1fr)',
 };
 
 // `auto-fit` alone spread these settings across six columns on a wide screen,
