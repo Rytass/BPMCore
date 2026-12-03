@@ -35,22 +35,9 @@ const INSERT_OPTIONS: readonly {
   { icon: FilterIcon, id: 'exclusiveGateway', name: '條件分流' },
 ];
 
-const LABEL_ROW_STYLE: CSSProperties = {
-  alignItems: 'center',
-  display: 'flex',
-  gap: 'var(--mzn-spacing-gap-tight)',
+const PLUS_STYLE: CSSProperties = {
   pointerEvents: 'all',
   position: 'absolute',
-};
-
-const CONDITION_TEXT_STYLE: CSSProperties = {
-  background: 'var(--mzn-color-background-base)',
-  border: '1px solid',
-  borderRadius: 'var(--mzn-radius-base)',
-  fontSize: 12,
-  fontWeight: 600,
-  padding: '2px 8px',
-  whiteSpace: 'nowrap',
 };
 
 /**
@@ -60,7 +47,10 @@ const CONDITION_TEXT_STYLE: CSSProperties = {
 export function WorkflowEdgeLine({
   id,
   label,
+  labelBgBorderRadius,
+  labelBgPadding,
   labelBgStyle,
+  labelShowBg,
   labelStyle,
   markerEnd,
   selected,
@@ -81,26 +71,36 @@ export function WorkflowEdgeLine({
     targetX,
     targetY,
   });
-  const tone = String(labelStyle?.fill ?? 'var(--mzn-color-text-neutral)');
-  const border = String(labelBgStyle?.stroke ?? 'var(--mzn-color-border-neutral)');
+  // The condition text sits on the midpoint; with one present the 「＋」 moves
+  // up the first straight run so the two never overlap.
+  const plusX = label ? sourceX + (targetX - sourceX) * 0.2 : labelX;
+  const plusY = label ? sourceY : labelY;
 
   return (
     <>
-      <BaseEdge id={id} markerEnd={markerEnd} path={path} style={style} />
-      <EdgeLabelRenderer>
-        <div
-          className="nodrag nopan"
-          style={{
-            ...LABEL_ROW_STYLE,
-            transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-          }}
-        >
-          {label ? (
-            <span style={{ ...CONDITION_TEXT_STYLE, borderColor: border, color: tone }}>
-              {label}
-            </span>
-          ) : null}
-          {onInsert ? (
+      <BaseEdge
+        id={id}
+        label={label}
+        labelBgBorderRadius={labelBgBorderRadius}
+        labelBgPadding={labelBgPadding}
+        labelBgStyle={labelBgStyle}
+        labelShowBg={labelShowBg}
+        labelStyle={labelStyle}
+        labelX={labelX}
+        labelY={labelY}
+        markerEnd={markerEnd}
+        path={path}
+        style={style}
+      />
+      {onInsert ? (
+        <EdgeLabelRenderer>
+          <div
+            className="nodrag nopan"
+            style={{
+              ...PLUS_STYLE,
+              transform: `translate(-50%, -50%) translate(${plusX}px, ${plusY}px)`,
+            }}
+          >
             <Dropdown
               onSelect={(option): void =>
                 onInsert(id, option.id as FlowInsertNodeType)
@@ -118,9 +118,9 @@ export function WorkflowEdgeLine({
                 在此插入關卡
               </Button>
             </Dropdown>
-          ) : null}
-        </div>
-      </EdgeLabelRenderer>
+          </div>
+        </EdgeLabelRenderer>
+      ) : null}
     </>
   );
 }

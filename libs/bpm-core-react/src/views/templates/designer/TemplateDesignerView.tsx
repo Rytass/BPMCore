@@ -1278,6 +1278,11 @@ export function TemplateDesignerView({
       null,
     [selectedNodeId, workflowDefinition.nodes],
   );
+  // Each node opens on its first inspector tab, with no exception editor open.
+  useEffect((): void => {
+    setInspectorTab('who');
+    setExceptionModal(null);
+  }, [selectedNodeId]);
   const selectedNodeCanDelete = selectedNode
     ? isWorkflowNodeRemovable(selectedNode)
     : false;
