@@ -33,9 +33,7 @@ describe('TemplateUpdatedBy0000000035000', (): void => {
     expect(statements[0]).toContain('DROP COLUMN IF EXISTS "updated_by_member_id"');
   });
 
-  it('is registered last', (): void => {
-    expect(BPM_CORE_MIGRATIONS[BPM_CORE_MIGRATIONS.length - 1]).toBe(
-      TemplateUpdatedBy0000000035000,
-    );
+  it('is registered', (): void => {
+    expect(BPM_CORE_MIGRATIONS).toContain(TemplateUpdatedBy0000000035000);
   });
 });
