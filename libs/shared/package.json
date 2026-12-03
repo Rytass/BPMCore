@@ -54,6 +54,15 @@
       ],
       "workflow-toolset": [
         "./src/lib/workflow-toolset.d.ts"
+      ],
+      "form-command": [
+        "./src/lib/form-command.d.ts"
+      ],
+      "form-references": [
+        "./src/lib/form-references.d.ts"
+      ],
+      "form-toolset": [
+        "./src/lib/form-toolset.d.ts"
       ]
     }
   },
@@ -90,6 +99,18 @@
     "./workflow-toolset": {
       "types": "./src/lib/workflow-toolset.d.ts",
       "default": "./src/lib/workflow-toolset.js"
+    },
+    "./form-command": {
+      "types": "./src/lib/form-command.d.ts",
+      "default": "./src/lib/form-command.js"
+    },
+    "./form-references": {
+      "types": "./src/lib/form-references.d.ts",
+      "default": "./src/lib/form-references.js"
+    },
+    "./form-toolset": {
+      "types": "./src/lib/form-toolset.d.ts",
+      "default": "./src/lib/form-toolset.js"
     }
   },
   "dependencies": {

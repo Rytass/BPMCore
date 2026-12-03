@@ -13,3 +13,6 @@ export * from './lib/workflow';
 export * from './lib/workflow-graph';
 export * from './lib/workflow-command';
 export * from './lib/workflow-toolset';
+export * from './lib/form-command';
+export * from './lib/form-references';
+export * from './lib/form-toolset';

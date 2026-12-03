@@ -89,6 +89,15 @@
       "@bpm/shared/workflow-toolset": [
         "./libs/shared/src/lib/workflow-toolset.ts"
       ],
+      "@bpm/shared/form-command": [
+        "./libs/shared/src/lib/form-command.ts"
+      ],
+      "@bpm/shared/form-references": [
+        "./libs/shared/src/lib/form-references.ts"
+      ],
+      "@bpm/shared/form-toolset": [
+        "./libs/shared/src/lib/form-toolset.ts"
+      ],
       "@rytass/bpm-core-shared": ["./libs/shared/src/index.ts"],
       "@rytass/bpm-core-shared/condition": [
         "./libs/shared/src/lib/condition.ts"
@@ -104,6 +113,15 @@
       ],
       "@rytass/bpm-core-shared/workflow-toolset": [
         "./libs/shared/src/lib/workflow-toolset.ts"
+      ],
+      "@rytass/bpm-core-shared/form-command": [
+        "./libs/shared/src/lib/form-command.ts"
+      ],
+      "@rytass/bpm-core-shared/form-references": [
+        "./libs/shared/src/lib/form-references.ts"
+      ],
+      "@rytass/bpm-core-shared/form-toolset": [
+        "./libs/shared/src/lib/form-toolset.ts"
       ],
       "@rytass/bpm-core-react": ["./libs/bpm-core-react/src/index.ts"],
       "@rytass/bpm-core-react/next": [
