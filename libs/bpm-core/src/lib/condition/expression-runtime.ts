@@ -166,6 +166,11 @@ export class ExpressionRuntime {
     }
 
     const startedAt = performance.now();
+    // `vm` can interrupt up to about a millisecond before its timeout. An
+    // interrupted evaluation used its whole slot, so it is charged the full
+    // timeout: charging the shorter measured time could leave a remainder of
+    // one millisecond or more, and the next evaluation would then still run.
+    let interrupted = false;
 
     try {
       const raw = runWithinTimeBudget(
@@ -185,11 +190,16 @@ export class ExpressionRuntime {
         request.expression,
       );
 
+      interrupted = mapped.code === 'EXPRESSION_BUDGET_EXCEEDED';
       this.logFailure(mapped, dialect, startedAt);
 
       throw mapped;
     } finally {
-      request.budget.record(performance.now() - startedAt);
+      const elapsedMs = performance.now() - startedAt;
+
+      request.budget.record(
+        interrupted ? Math.max(elapsedMs, timeoutMs) : elapsedMs,
+      );
     }
   }
 
