@@ -2055,7 +2055,13 @@ export function TemplateDesignerView({
   async function resolveWorkflowMemberOptions(
     definition: WorkflowDefinition,
   ): Promise<void> {
-    const memberIds = readWorkflowDirectMemberIds(definition);
+    // The dry run's default applicant is named on 檢查與發布 too.
+    const memberIds = [
+      ...new Set([
+        ...readWorkflowDirectMemberIds(definition),
+        DRY_RUN_MEMBER_ID,
+      ]),
+    ];
     // An unresolved placeholder counts as missing, not as cached. It carries
     // the member id, so a plain presence check treats a failed fetch as a hit
     // and never asks again — the "未知會員" sentinel would then survive every
@@ -4601,8 +4607,17 @@ export function TemplateDesignerView({
                     )}`,
                   ]
                 : []),
-              ...(step.edgeLabel ? [`走「${step.edgeLabel}」`] : []),
-              ...(step.edgeReason ? [step.edgeReason] : []),
+              // An unlabelled edge comes back as its id, and an unconditional
+              // one only says so: neither tells the author anything.
+              ...(step.edgeLabel &&
+              !workflowDefinition.edges.some(
+                (edge) => edge.id === step.edgeLabel,
+              )
+                ? [`走「${step.edgeLabel}」`]
+                : []),
+              ...(step.edgeReason && step.edgeReason !== '無條件路徑。'
+                ? [step.edgeReason]
+                : []),
               ...(step.entryCondition
                 ? [
                     `進入條件${
@@ -4620,7 +4635,10 @@ export function TemplateDesignerView({
                   ).map(
                     (webhookLabel) => `將送出 Webhook：${webhookLabel.label}`,
                   )),
-            ].join(' · '),
+            ]
+              .map((part) => part.replace(/。$/u, ''))
+              .filter((part) => part !== '')
+              .join(' · '),
             id: step.id,
             state:
               step.status === 'SKIPPED'
@@ -4650,15 +4668,16 @@ export function TemplateDesignerView({
                 failure: dryRunError,
                 focusSignal: dryRunFocusSignal,
                 formSchema: webhookFormSchema,
-                initialInitiator: {
+                initialInitiator: memberOptions.find(
+                  (option) =>
+                    option.memberId === DRY_RUN_MEMBER_ID &&
+                    !option.unresolved,
+                ) ?? {
                   displayName: DRY_RUN_MEMBER_ID,
                   email: '',
                   id: DRY_RUN_MEMBER_ID,
                   memberId: DRY_RUN_MEMBER_ID,
-                  name:
-                    memberOptions.find(
-                      (option) => option.memberId === DRY_RUN_MEMBER_ID,
-                    )?.name ?? DRY_RUN_MEMBER_ID,
+                  name: DRY_RUN_MEMBER_ID,
                 },
                 onRun: handleDryRun,
                 running: dryRunRunning,

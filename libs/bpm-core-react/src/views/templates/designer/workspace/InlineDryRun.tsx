@@ -86,6 +86,14 @@ export function InlineDryRun({
 }: InlineDryRunProps): ReactElement {
   const [initiator, setInitiator] =
     useState<MemberSelectOption>(initialInitiator);
+
+  // The default applicant's name arrives after the first render; follow it
+  // until the author picks someone else.
+  useEffect((): void => {
+    setInitiator((current) =>
+      current.id === initialInitiator.id ? initialInitiator : current,
+    );
+  }, [initialInitiator.id, initialInitiator.name]);
   const [candidates, setCandidates] = useState<readonly MemberSelectOption[]>(
     [],
   );
