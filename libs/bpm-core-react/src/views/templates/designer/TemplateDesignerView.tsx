@@ -3664,7 +3664,11 @@ export function TemplateDesignerView({
       overlay: readAssistantOverlay(),
       publishedVersion: publishedVersion?.version ?? null,
       selectedFieldLabel: selectedField?.label ?? null,
-      selectedNodeLabel: selectedNode?.data.label || selectedNode?.id || null,
+      // Only an approval stage has approvers, SLA and return settings.
+      selectedNodeLabel:
+        selectedNode?.type === 'userTask'
+          ? selectedNode.data.label || selectedNode.id
+          : null,
       tab: workspaceTab,
     });
   }
