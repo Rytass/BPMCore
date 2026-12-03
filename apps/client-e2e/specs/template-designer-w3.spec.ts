@@ -217,13 +217,11 @@ test.describe('M1 W3 template designer', () => {
     await page.getByRole('button', { name: '執行試跑' }).click();
 
     await expect(page.getByText('試跑通過')).toBeVisible();
-    await expect(page.getByText('來源線段：其他情況')).toBeVisible();
+    await expect(page.getByText('走「其他情況」')).toBeVisible();
     await expect(
       page.getByText('其他條件不符合時採用預設路徑。'),
     ).toBeVisible();
-    await expect(
-      page.getByText('進入條件：符合 · form.amount > 0'),
-    ).toBeVisible();
+    await expect(page.getByText('進入條件符合：form.amount > 0')).toBeVisible();
   });
 
   test('configures initiator manager fallback behavior on an approval node', async ({
@@ -676,9 +674,7 @@ test.describe('M1 W3 template designer', () => {
       .click();
 
     await openInspectorTab(page, '通過方式');
-    await page
-      .getByRole('radio', { name: /達到門檻/u })
-      .check({ force: true });
+    await page.getByRole('radio', { name: /達到門檻/u }).check({ force: true });
 
     // Threshold controls reveal progressively, matching the SLA panel.
     await expect(page.getByText('門檻計算方式')).toBeVisible();
@@ -1165,26 +1161,16 @@ test.describe('M1 W3 template designer', () => {
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await addStage(page, '簽核關卡');
 
-    // The 申請表單 tab shows the form draft, unsaved: the dry run must sample
+    // The 申請表單 tab shows the form draft, unsaved: the dry run must use
     // what publish would send, not the bound version.
     await page.getByRole('button', { name: /^申請表單/ }).click();
     await expect(page.getByText('載入中…')).toHaveCount(0);
     await page.getByRole('button', { exact: true, name: '試跑' }).click();
 
-    // The Mezzanine textarea is not tied to its label, so it is found inside
-    // the dry-run dialog (the only text box there).
-    const sampleJson = page
-      .getByRole('dialog')
-      .filter({ hasText: '表單資料 JSON' })
-      .getByRole('textbox');
-
-    // A member field is sampled with a placeholder, not free text and not the
-    // dry-run initiator, so a 依表單欄位指定 node resolves to someone other
-    // than the applicant, as a real submission would.
-    await expect(sampleJson).toHaveValue(/"owner": "formMember:owner"/u);
-    await expect(sampleJson).toHaveValue(/"backup": "formMember:backup"/u);
-    // The member field only the applied draft has is sampled too.
-    await expect(sampleJson).toHaveValue(/"reviewer": "formMember:reviewer"/u);
+    // The inline dry run renders the draft form (applied edits included), so
+    // a field only the unsaved draft has is there to fill in.
+    await expect(page.getByText('複核人')).toBeVisible();
+    await expect(page.getByText('負責人')).toBeVisible();
   });
 
   test('names the dry run assignees instead of printing internal ids', async ({
@@ -1212,7 +1198,7 @@ test.describe('M1 W3 template designer', () => {
     await page.getByRole('button', { name: '執行試跑' }).click();
 
     await expect(page.getByText('試跑通過')).toBeVisible();
-    await expect(page.getByText('處理者：林總經理')).toBeVisible();
+    await expect(page.getByText('簽核人：林總經理')).toBeVisible();
     await expect(
       page.getByText('職位：部門主管（送出時依當下人員決定）'),
     ).toBeVisible();
