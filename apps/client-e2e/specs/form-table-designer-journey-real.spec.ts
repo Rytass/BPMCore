@@ -135,12 +135,13 @@ test.describe('Table field designer journey', () => {
     await setOpenColumnKey(page, 'quantity');
 
     await page.getByRole('button', { name: /^簽核流程/u }).click();
-    await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '新增關卡' })).toBeVisible();
 
     // Publishing needs one approval step; a new template already lets 所有人
     // start it.
     await expect(page.getByRole('combobox', { name: '所有人' })).toBeVisible();
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await page.getByRole('button', { name: '新增關卡' }).click();
+    await page.getByRole('option', { name: '簽核關卡' }).click();
     await expect(page.locator('.react-flow__edge')).toHaveCount(2);
 
     await page.getByRole('button', { exact: true, name: '保存並發布' }).click();
