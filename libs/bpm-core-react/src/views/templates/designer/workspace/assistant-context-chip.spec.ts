@@ -44,9 +44,9 @@ describe('readAssistantContextChip', (): void => {
   it('names the selected node, or counts nodes, on the flow tab', (): void => {
     const flow = { ...base, nodeCount: 6, tab: 'flow' as const };
 
-    expect(readAssistantContextChip({ ...flow, selectedNodeLabel: '主管簽核' })).toBe(
-      '簽核流程 · 主管簽核',
-    );
+    expect(
+      readAssistantContextChip({ ...flow, selectedNodeLabel: '主管簽核' }),
+    ).toBe('簽核流程 · 主管簽核');
     expect(readAssistantContextChip(flow)).toBe('簽核流程 · 6 個節點');
   });
 
@@ -87,7 +87,9 @@ describe('readAssistantPlaceholder', (): void => {
   };
 
   it('follows the tab', (): void => {
-    expect(readAssistantPlaceholder(input)).toBe('問這個模板的事，或交代一件事…');
+    expect(readAssistantPlaceholder(input)).toBe(
+      '問這個模板的事，或交代一件事…',
+    );
     expect(readAssistantPlaceholder({ ...input, tab: 'basics' })).toBe(
       '問這頁的事，或交代一件事…',
     );
@@ -101,7 +103,11 @@ describe('readAssistantPlaceholder', (): void => {
 
   it('asks about the field when one is selected', (): void => {
     expect(
-      readAssistantPlaceholder({ ...input, hasSelectedField: true, tab: 'form' }),
+      readAssistantPlaceholder({
+        ...input,
+        hasSelectedField: true,
+        tab: 'form',
+      }),
     ).toBe('問這個欄位，或交代一件事…');
   });
 
@@ -110,7 +116,11 @@ describe('readAssistantPlaceholder', (): void => {
       '描述這個流程…',
     );
     expect(
-      readAssistantPlaceholder({ ...input, isBlank: true, overlay: 'versions' }),
+      readAssistantPlaceholder({
+        ...input,
+        isBlank: true,
+        overlay: 'versions',
+      }),
     ).toBe('問版本的事…');
   });
 });

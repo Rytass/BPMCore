@@ -31,7 +31,10 @@ describe('hidden starters', (): void => {
     hideStarterId(storage, 'flow-branch');
     hideStarterId(storage, 'flow-review');
 
-    expect(readHiddenStarterIds(storage)).toEqual(['flow-branch', 'flow-review']);
+    expect(readHiddenStarterIds(storage)).toEqual([
+      'flow-branch',
+      'flow-review',
+    ]);
   });
 
   it('survives unusable storage', (): void => {
