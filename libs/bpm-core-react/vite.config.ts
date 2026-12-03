@@ -40,7 +40,6 @@ const PLANNED_ENTRIES: Readonly<Record<string, string>> = {
   'views/instances/new/index': 'src/views/instances/new/index.ts',
   'views/templates/index': 'src/views/templates/index.ts',
   'views/templates/categories/index': 'src/views/templates/categories/index.ts',
-  'views/templates/compose/index': 'src/views/templates/compose/index.ts',
   'views/templates/designer/index': 'src/views/templates/designer/index.ts',
   'views/templates/versions/index': 'src/views/templates/versions/index.ts',
   'views/forms/builder/index': 'src/views/forms/builder/index.ts',

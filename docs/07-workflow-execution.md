@@ -873,8 +873,8 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
 
   **host 可放寬**：`BPMRootModule` 設 `excludeNodeActorsAllowSkippableStages: true` 時，不套用第一條，可能被跳過的
   來源關也能發布（被跳過時不排除任何人，見上方「誰算那一關的簽核者」）。代價是職責分離變鬆：上一輪簽過被跳過
-  關卡的人，這一輪可以簽本節點。預設不開，所以升級後行為不變。開啟的 host 要把同值傳給 `TemplateDesignerView`／
-  `TemplateComposeWizardView` 的 `excludeNodeActorsAllowSkippableStages`（頁面 shim 讀
+  關卡的人，這一輪可以簽本節點。預設不開，所以升級後行為不變。開啟的 host 要把同值傳給 `TemplateDesignerView`
+  的 `excludeNodeActorsAllowSkippableStages`（頁面 shim 讀
   `BPM_EXCLUDE_NODE_ACTORS_ALLOW_SKIPPABLE_STAGES=true`）。只有發布時讀這個選項，已發布的範本不會重新檢查。
   shared 的 `readExcludeNodeActorsIssues` 本身也預設嚴格（第四個參數 `allowSkippableStages: true` 才放寬），
   所以只把 shared 升到新版、引擎仍是舊版時，舊引擎的發布檢查照樣擋下它讀錯的範本。

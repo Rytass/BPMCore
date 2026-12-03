@@ -107,7 +107,7 @@ testing/          測試輔助，不屬於對外 API
 /settings/notifications               通知偏好設定
 /templates                            模板列表（IT）
   /templates/categories               模板類別
-  /templates/compose                  表單 + 流程建立 wizard
+  /templates/compose                  轉址到 /templates?create=1（精靈已移除）
   /templates/[id]/designer            流程設計器（React Flow）
   /templates/[id]/versions            版本管理
 /instances/new?templateId=xxx         發起新簽核

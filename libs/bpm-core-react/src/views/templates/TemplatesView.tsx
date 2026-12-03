@@ -25,7 +25,10 @@ import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import styles from './templates.module.scss';
 import { formatDateTime } from '../../lib/format-date-time';
-import { useRouterAdapter } from '../../lib/router-adapter';
+import {
+  defaultBrowserSearchParams,
+  useRouterAdapter,
+} from '../../lib/router-adapter';
 import { useBPMRoutes } from '../../lib/routes-config';
 import {
   ApprovalTemplateListStatus,
@@ -37,6 +40,10 @@ import {
   listApprovalTemplatesPage,
 } from '@rytass/bpm-core-client/template';
 import { listLaunchableTemplates } from '@rytass/bpm-core-client/workflow';
+import { CreateTemplateModal } from './CreateTemplateModal';
+
+/** Query flag that opens the create modal; the removed `/templates/compose` route redirects here. */
+export const CREATE_TEMPLATE_QUERY_PARAM = 'create';
 
 const TEMPLATE_PAGE_SIZE_OPTIONS = [10, 20, 50];
 const TEMPLATE_STATUS_TABS: readonly {
@@ -92,7 +99,19 @@ export function TemplatesView(): ReactElement {
   const [templateTotalCount, setTemplateTotalCount] = useState(0);
   const [activationPendingTemplateId, setActivationPendingTemplateId] =
     useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const refreshRequestIdRef = useRef(0);
+
+  useEffect((): void => {
+    const searchParams = router.searchParams
+      ? router.searchParams()
+      : defaultBrowserSearchParams();
+
+    if (searchParams.get(CREATE_TEMPLATE_QUERY_PARAM) === '1') {
+      setCreateOpen(true);
+      router.replace(routes.templates());
+    }
+  }, [router, routes]);
 
   const refreshTemplates = useCallback(async (): Promise<void> => {
     const requestId = refreshRequestIdRef.current + 1;
@@ -280,7 +299,7 @@ export function TemplatesView(): ReactElement {
             <Button
               icon={PlusIcon}
               iconType="leading"
-              onClick={(): void => router.push(routes.templateCompose())}
+              onClick={(): void => setCreateOpen(true)}
               variant="base-primary"
             >
               建立模板
@@ -391,6 +410,15 @@ export function TemplatesView(): ReactElement {
           </Section>
         </SectionGroup>
       </>
+      <CreateTemplateModal
+        categoryOptions={categoryOptions}
+        onClose={(): void => setCreateOpen(false)}
+        onCreated={(templateId): void => {
+          setCreateOpen(false);
+          router.push(routes.templateDesigner(templateId));
+        }}
+        open={createOpen}
+      />
     </>
   );
 }

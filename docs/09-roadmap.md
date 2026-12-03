@@ -71,7 +71,7 @@
 
 **Frontend**
 
-- [x] `/templates/compose` 表單 + 流程建立 wizard（取代 standalone `/forms` 入口）
+- [x] `/templates/compose` 表單 + 流程建立 wizard（取代 standalone `/forms` 入口；後續已移除，改由列表建立 Modal 建草稿後進工作區）
 - [x] Wizard 內嵌表單設計器（`FormBuilderView`）
   - 拖拉欄位（基本 6–8 種：text / number / date / select / radio / checkbox / file_upload / textarea）
   - 屬性面板（標籤、必填、預設值）

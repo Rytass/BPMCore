@@ -116,9 +116,8 @@ export interface BPMRootRuntimeOptions
    * Defaults to `false`: publish refuses such a stage, the rule every release
    * before this option applied, so upgrading changes nothing until a host
    * opts in. A host that turns it on passes the same value to the template
-   * designer and the compose wizard (`excludeNodeActorsAllowSkippableStages`
-   * on `TemplateDesignerView` / `TemplateComposeWizardView`), so they offer
-   * the stages publish accepts.
+   * designer (`excludeNodeActorsAllowSkippableStages` on
+   * `TemplateDesignerView`), so it offers the stages publish accepts.
    *
    * Only publish reads it; templates already published are not re-checked.
    */

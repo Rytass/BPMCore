@@ -17,3 +17,9 @@
   display: grid;
   gap: 16px;
 }
+
+.createSourceCards {
+  display: grid;
+  gap: var(--mzn-spacing-gap-base);
+  width: 100%;
+}

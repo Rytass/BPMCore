@@ -109,8 +109,7 @@ environment variables. Set them in the host's `.env.local` or deployment config.
 - `BPM_EXCLUDE_NODE_ACTORS_ALLOW_SKIPPABLE_STAGES=true`: set it only when the API
   host sets `BPMRootModule` `excludeNodeActorsAllowSkippableStages: true`. The
   不可與前面關卡同一人 picker then also offers stages that can be skipped,
-  matching that host's publish check. Off by default. The compose wizard page
-  reads it too.
+  matching that host's publish check. Off by default.
 
 For direct control, `TemplateDesignerView` accepts `showAiAssistant`,
 `aiAssistantAvailable`, and `showDryRun` props.
@@ -303,7 +302,7 @@ function createPrefixedRoutes(prefix: string): BPMRoutes {
       ? `${trim}/instances/new?templateId=${encodeURIComponent(templateId)}`
       : `${trim}/instances/new`,
     templates:             () => `${trim}/templates`,
-    templateCompose:       () => `${trim}/templates/compose`,
+    templateCompose:       () => `${trim}/templates?create=1`, // deprecated
     templateDesigner:   (id) => `${trim}/templates/${id}/designer`,
     templateVersions:   (id) => `${trim}/templates/${id}/versions`,
     templateCategories:    () => `${trim}/templates/categories`,

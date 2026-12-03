@@ -70,9 +70,10 @@ export interface BPMRoutes {
   /** Template index. */
   templates(): string;
   /**
-   * Unified "form + flow" creation wizard. Designs a form and an approval
-   * flow together, then publishes both atomically. This is the only place
-   * forms are designed — there is no separate standalone form builder page.
+   * @deprecated The compose wizard was removed; templates are created from
+   * the template list's 建立模板 modal. Defaults to the list with
+   * `?create=1`, which opens that modal. Kept so existing route overrides
+   * still type-check.
    */
   templateCompose(): string;
   /** Template designer (xyflow canvas). */
@@ -119,7 +120,7 @@ export function createDefaultBPMRoutes(): BPMRoutes {
         : '/instances/new',
 
     templates: () => '/templates',
-    templateCompose: () => '/templates/compose',
+    templateCompose: () => '/templates?create=1',
     templateDesigner: (templateId) => `/templates/${templateId}/designer`,
     templateVersions: (templateId) => `/templates/${templateId}/versions`,
     templateCategories: () => '/templates/categories',
