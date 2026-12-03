@@ -85,6 +85,11 @@ import {
   resolveReplyLinks,
 } from './assistant-reply-parsers';
 import { formatHistorySubtitle, groupHistory } from './assistant-history';
+import {
+  hideStarterId,
+  readHiddenStarterIds,
+  readSessionStarterStorage,
+} from './assistant-hidden-starters';
 
 export type AssistantPanelMode = 'float' | 'pinned' | 'full';
 
@@ -100,6 +105,8 @@ export interface AssistantQuickOption {
   readonly consequenceText?: string;
   /** The card's second line, in place of 「建議依據：…」. */
   readonly detail?: string;
+  /** Shows 不要再建議這類; the choice is kept for the browser session. */
+  readonly dismissible?: boolean;
   /** The card's title, in place of the prompt that is sent. */
   readonly label?: string;
 }
@@ -739,6 +746,9 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     Readonly<Record<string, readonly ArchivedVersion[]>>
   >({});
   const [viewing, setViewing] = useState<Readonly<Record<string, number>>>({});
+  const [hiddenStarters, setHiddenStarters] = useState<readonly string[]>(() =>
+    readHiddenStarterIds(readSessionStarterStorage()),
+  );
   const archivedStatesRef = useRef<
     Readonly<
       Record<string, readonly (ArchivedState<TCheckpoint> | null)[]>
@@ -2433,27 +2443,58 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
             ) : (
               <Typography variant="h3">要我幫你做什麼？</Typography>
             )}
-            {quickOptions.map((option) => (
-              <BaseCard
-                actionName="照這樣做"
-                description={option.detail ?? `建議依據：${option.basis}`}
-                key={option.id}
-                onActionClick={(): void => send(option.prompt)}
-                title={option.label ?? option.prompt}
-                type="action"
-              >
-                <Badge
-                  text={
-                    option.consequenceText ??
-                    CONSEQUENCE_BADGE[option.consequence].text
-                  }
-                  variant={CONSEQUENCE_BADGE[option.consequence].variant}
-                />
-              </BaseCard>
-            ))}
+            {quickOptions
+              .filter((option) => !hiddenStarters.includes(option.id))
+              .map((option) => (
+                <div
+                  key={option.id}
+                  style={{
+                    display: 'grid',
+                    gap: 'var(--mzn-spacing-gap-tight)',
+                  }}
+                >
+                  <BaseCard
+                    actionName="照這樣做"
+                    description={option.detail ?? `建議依據：${option.basis}`}
+                    onActionClick={(): void => send(option.prompt)}
+                    title={option.label ?? option.prompt}
+                    type="action"
+                  >
+                    <Badge
+                      text={
+                        option.consequenceText ??
+                        CONSEQUENCE_BADGE[option.consequence].text
+                      }
+                      variant={CONSEQUENCE_BADGE[option.consequence].variant}
+                    />
+                  </BaseCard>
+                  {option.dismissible ? (
+                    <div style={{ justifySelf: 'end' }}>
+                      <Button
+                        onClick={(): void =>
+                          setHiddenStarters(
+                            hideStarterId(
+                              readSessionStarterStorage(),
+                              option.id,
+                            ),
+                          )
+                        }
+                        size="minor"
+                        variant="base-text-link"
+                      >
+                        不要再建議這類
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
             {quickOptions.length > 0 ? (
               <Typography color="text-neutral" variant="caption">
-                建議依據目前分頁與檢查結果產生。
+                {quickOptions.every((option) =>
+                  hiddenStarters.includes(option.id),
+                )
+                  ? '這類建議已隱藏，這個瀏覽分頁內不會再出現。'
+                  : '建議依據目前分頁與檢查結果產生。'}
               </Typography>
             ) : null}
           </div>

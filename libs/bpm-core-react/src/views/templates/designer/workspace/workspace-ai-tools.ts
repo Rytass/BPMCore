@@ -823,7 +823,9 @@ export function readWorkspaceStartOptions(
           '幫我檢查這個流程還有什麼問題',
           '發布前看一遍',
         ),
-      ].slice(0, 3);
+      ]
+        .slice(0, 3)
+        .map((flowOption) => ({ ...flowOption, dismissible: true }));
   }
 }
 
