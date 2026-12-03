@@ -165,6 +165,7 @@ import '@xyflow/react/dist/style.css';
 import * as dagre from 'dagre';
 import { readDryRunSampleFormData } from './dry-run-sample-data';
 import { hasOverlappingFlowNodes } from './flow/flow-node-overlap';
+import { isHorizontalFlowLayout } from './flow/flow-orientation';
 import {
   Accordion,
   AutoComplete,
@@ -499,6 +500,8 @@ const TWO_COLUMN_STYLE: CSSProperties = {
   gap: 16,
   gridTemplateColumns: 'minmax(0, 1fr) 400px',
 };
+
+const FLOW_FIT_VIEW_OPTIONS = { maxZoom: 1, padding: 0.2 } as const;
 
 const FLOW_CANVAS_STYLE: CSSProperties = {
   border: '1px solid var(--mzn-color-border-neutral)',
@@ -970,7 +973,9 @@ export function TemplateDesignerView({
     initialState: {
       definition:
         embedded && initialWorkflowDefinition != null
-          ? normalizeDesignerWorkflowDefinition(initialWorkflowDefinition)
+          ? relayoutLegacyWorkflowDefinition(
+              normalizeDesignerWorkflowDefinition(initialWorkflowDefinition),
+            )
           : readFallbackWorkflowDefinition(),
       editingEdgeId: null,
       formDefinitionVersionId: null,
@@ -1178,6 +1183,29 @@ export function TemplateDesignerView({
     DEFAULT_WORKSPACE_TAB,
   );
   const defaultWorkspaceTabAppliedRef = useRef(false);
+  // Bumped when a load finishes so the canvas fits the whole flow once the
+  // (possibly re-laid-out) nodes are in place.
+  const [flowFitRequest, setFlowFitRequest] = useState(0);
+
+  // Fit the whole flow whenever the 簽核流程 tab is entered or a load lands.
+  useEffect(() => {
+    if (workspaceTab !== 'flow') {
+      return undefined;
+    }
+
+    const timer = setTimeout((): void => {
+      const nextViewport = readWorkflowViewport(
+        controller.getState().definition,
+        flowCanvasRef.current,
+      );
+
+      if (nextViewport) {
+        setFlowViewport(nextViewport);
+      }
+    }, 60);
+
+    return (): void => clearTimeout(timer);
+  }, [workspaceTab, flowFitRequest]);
   // 發布 was pressed while something was still not filled in: from then on
   // those items show as errors, not as the neutral to-do they start as.
   const [publishAttempted, setPublishAttempted] = useState(false);
@@ -1922,13 +1950,11 @@ export function TemplateDesignerView({
       const normalizedWorkflowDefinition = normalizeDesignerWorkflowDefinition(
         sourceVersion?.workflowDefinition ?? readFallbackWorkflowDefinition(),
       );
-      // Positions saved for the older, smaller cards make the new ones cover
-      // each other; lay those drafts out again rather than show a pile.
-      const nextWorkflowDefinition = hasOverlappingFlowNodes(
+      // Positions saved for the older, smaller cards, or for the old
+      // left-to-right canvas, are laid out again rather than shown as is.
+      const nextWorkflowDefinition = relayoutLegacyWorkflowDefinition(
         normalizedWorkflowDefinition,
-      )
-        ? layoutWorkflowDefinition(normalizedWorkflowDefinition)
-        : normalizedWorkflowDefinition;
+      );
       const nextFormDefinitionVersionId =
         sourceVersion?.formDefinitionVersionId ??
         nextRecord.formVersions[0]?.id ??
@@ -1939,6 +1965,7 @@ export function TemplateDesignerView({
       ownFormVersionIdRef.current = nextFormDefinitionVersionId;
       setFormBindingChoice('OWN');
       setWorkflowDefinition(nextWorkflowDefinition);
+      setFlowFitRequest((request) => request + 1);
       setFormDefinitionVersionId(nextFormDefinitionVersionId);
       setInitiatorPolicyCel(nextInitiatorPolicyCel);
       setLaunchMode(nextLaunchMode);
@@ -3495,7 +3522,9 @@ export function TemplateDesignerView({
     version: ApprovalTemplateVersionRecord,
   ): void {
     setWorkflowDefinition(
-      normalizeDesignerWorkflowDefinition(version.workflowDefinition),
+      relayoutLegacyWorkflowDefinition(
+        normalizeDesignerWorkflowDefinition(version.workflowDefinition),
+      ),
     );
     setFormDefinitionVersionId(version.formDefinitionVersionId);
     setInitiatorPolicyCel(version.initiatorPolicyCel);
@@ -4730,6 +4759,7 @@ export function TemplateDesignerView({
               edges={flowEdges}
               edgeTypes={edgeTypes}
               fitView
+              fitViewOptions={FLOW_FIT_VIEW_OPTIONS}
               isValidConnection={(connection): boolean =>
                 isWorkflowConnectionValid(connection, workflowDefinition.nodes)
               }
@@ -7727,8 +7757,8 @@ function readFlowNode(
     initialWidth: dimensions.width,
     position: node.position,
     selected,
-    sourcePosition: Position.Right,
-    targetPosition: Position.Left,
+    sourcePosition: Position.Bottom,
+    targetPosition: Position.Top,
     type: node.type,
     width: dimensions.width,
   };
@@ -7748,19 +7778,19 @@ function readFlowNodeHandles(node: WorkflowNode): FlowNodeHandle[] {
 }
 
 function readTargetFlowNodeHandle({
-  height,
+  width,
 }: Readonly<{ height: number; width: number }>): FlowNodeHandle {
   const handleSize = 9;
-  const centeredHandleY = height / 2 - handleSize / 2;
+  const centeredHandleX = width / 2 - handleSize / 2;
 
   return {
     height: handleSize,
     id: WORKFLOW_INPUT_HANDLE_ID,
-    position: Position.Left,
+    position: Position.Top,
     type: 'target',
     width: handleSize,
-    x: -handleSize / 2,
-    y: centeredHandleY,
+    x: centeredHandleX,
+    y: -handleSize / 2,
   };
 }
 
@@ -7769,16 +7799,16 @@ function readSourceFlowNodeHandle({
   width,
 }: Readonly<{ height: number; width: number }>): FlowNodeHandle {
   const handleSize = 9;
-  const centeredHandleY = height / 2 - handleSize / 2;
+  const centeredHandleX = width / 2 - handleSize / 2;
 
   return {
     height: handleSize,
     id: WORKFLOW_OUTPUT_HANDLE_ID,
-    position: Position.Right,
+    position: Position.Bottom,
     type: 'source',
     width: handleSize,
-    x: width - handleSize / 2,
-    y: centeredHandleY,
+    x: centeredHandleX,
+    y: height - handleSize / 2,
   };
 }
 
@@ -7997,13 +8027,13 @@ function readFallbackWorkflowDefinition(): WorkflowDefinition {
       {
         data: { label: '開始' },
         id: 'start',
-        position: { x: 80, y: 160 },
+        position: { x: 80, y: 40 },
         type: 'startEvent',
       },
       {
         data: { endState: 'APPROVED', label: '完成', triggerMode: 'AND' },
         id: 'end',
-        position: { x: 560, y: 160 },
+        position: { x: 140, y: 240 },
         type: 'endEvent',
       },
     ],
@@ -8021,12 +8051,26 @@ function isEmptyDesignerWorkflowDefinition(
   );
 }
 
+/**
+ * Saved flows are re-laid out once when they carry positions that no longer
+ * fit the cards (overlapping) or the old left-to-right canvas direction.
+ * Anything else keeps the user's own positions.
+ */
+function relayoutLegacyWorkflowDefinition(
+  definition: WorkflowDefinition,
+): WorkflowDefinition {
+  return hasOverlappingFlowNodes(definition) ||
+    isHorizontalFlowLayout(definition)
+    ? layoutWorkflowDefinition(definition)
+    : definition;
+}
+
 function layoutWorkflowDefinition(
   definition: WorkflowDefinition,
 ): WorkflowDefinition {
   const graph = new dagre.graphlib.Graph();
   graph.setDefaultEdgeLabel(() => ({}));
-  graph.setGraph({ rankdir: 'LR', ranksep: 120 });
+  graph.setGraph({ nodesep: 56, rankdir: 'TB', ranksep: 96 });
   definition.nodes.forEach((node): void => {
     graph.setNode(node.id, readFlowNodeDimensions(node));
   });

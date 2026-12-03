@@ -72,9 +72,9 @@ export function WorkflowEdgeLine({
     targetY,
   });
   // The condition text sits on the midpoint; with one present the 「＋」 moves
-  // up the first straight run so the two never overlap.
-  const plusX = label ? sourceX + (targetX - sourceX) * 0.2 : labelX;
-  const plusY = label ? sourceY : labelY;
+  // up the first straight (downward) run so the two never overlap.
+  const plusX = label ? sourceX : labelX;
+  const plusY = label ? sourceY + (targetY - sourceY) * 0.25 : labelY;
 
   return (
     <>
