@@ -548,6 +548,7 @@ async function verifyAdminAndWorkspaceRoutes(page: Page): Promise<void> {
   await page
     .getByPlaceholder('關鍵字：搜尋模板名稱、分類或描述')
     .fill('供應商請款');
+  await page.getByRole('button', { exact: true, name: '查詢' }).click();
   const templateSearchResult = await templateSearchResponse;
   const templateSearchPayload = (await templateSearchResult.json()) as unknown;
   const templateSearchData = isRecord(templateSearchPayload)
