@@ -17,21 +17,22 @@ import {
   Badge,
   BaseCard,
   Button,
+  Icon,
   InlineMessage,
   Input,
   Modal,
   SelectionCard,
-  Step,
-  Stepper,
   Tag,
   Textarea,
   Typography,
 } from '@mezzanine-ui/react';
 import {
+  CheckedFilledIcon,
   ChevronDownIcon,
   CloseIcon,
   CopyIcon,
   EditIcon,
+  ErrorFilledIcon,
   MaximizeIcon,
   MinimizeIcon,
   PinFilledIcon,
@@ -40,6 +41,7 @@ import {
   RefreshCwIcon,
   SearchHistoryIcon,
   ShortTailArrowUpIcon,
+  SpinnerIcon,
   TrashIcon,
 } from '@mezzanine-ui/icons';
 import type { FormToolConfirmation } from '@rytass/bpm-core-shared';
@@ -89,6 +91,8 @@ export interface WorkspaceAssistantPanelProps<TCheckpoint> {
   /** What the composer chip names (current tab and selection). */
   readonly contextLabel: string;
   readonly onClose: () => void;
+  /** Opens 試跑流程; omitted while the flow cannot be dry-run. */
+  readonly onDryRun?: () => void;
   /** Reports the width the workspace must yield (0 unless pinned). */
   readonly onLayoutChange: (pinnedWidth: number) => void;
   readonly onRunningChange: (running: boolean) => void;
@@ -163,9 +167,35 @@ const OPTION_LINE = /^[a-e][.)．、]\s*\S/u;
 export function readReplyWithoutOptions(text: string): string {
   return text
     .split('\n')
-    .filter((line) => !OPTION_LINE.test(line.trim()))
+    .filter(
+      (line) =>
+        !OPTION_LINE.test(line.trim()) && !NEXT_STEP_LINE.test(line.trim()),
+    )
     .join('\n')
     .replace(/\n{3,}/gu, '\n\n')
+    .trim();
+}
+
+const NEXT_STEP_LINE = /^下一步[：:]\s*(.+?)(?:\s*[｜|]\s*(.+))?$/u;
+
+/** The `下一步：… ｜ …` line a reply may end with, offered as a card. */
+export function readReplyNextStep(
+  text: string,
+): { readonly reason?: string; readonly title: string } | null {
+  const match = text
+    .split('\n')
+    .map((line) => NEXT_STEP_LINE.exec(line.trim()))
+    .find((candidate) => candidate !== null);
+
+  return match ? { reason: match[2], title: match[1] } : null;
+}
+
+/** A reply without its `下一步：` line, which shows as a card. */
+export function readReplyWithoutNextStep(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => !NEXT_STEP_LINE.test(line.trim()))
+    .join('\n')
     .trim();
 }
 
@@ -217,8 +247,8 @@ function readHistoryGroup(updatedAt: string, now: Date): string {
 
 const SHELL_BASE_STYLE: CSSProperties = {
   background: 'var(--mzn-color-background-base)',
-  border: '1px solid var(--mzn-color-border-neutral)',
-  boxShadow: 'var(--mzn-shadow-floating, 0 8px 24px rgba(0, 0, 0, 0.12))',
+  border: '1px solid var(--mzn-color-border-neutral-faint)',
+  boxShadow: 'var(--mzn-effect-shadow-drawer)',
   display: 'flex',
   flexDirection: 'column',
   position: 'fixed',
@@ -227,11 +257,14 @@ const SHELL_BASE_STYLE: CSSProperties = {
 
 const HEADER_STYLE: CSSProperties = {
   alignItems: 'center',
-  borderBottom: '1px solid var(--mzn-color-border-neutral)',
+  borderBottom: '1px solid var(--mzn-color-border-neutral-faint)',
+  boxSizing: 'border-box',
   display: 'flex',
-  gap: 'var(--mzn-spacing-gap-tight)',
+  flexShrink: 0,
+  gap: 'var(--mzn-spacing-gap-tiny)',
+  height: 48,
   padding:
-    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
+    '0 var(--mzn-spacing-padding-horizontal-base) 0 var(--mzn-spacing-padding-horizontal-spacious)',
 };
 
 const TITLE_STYLE: CSSProperties = {
@@ -242,24 +275,26 @@ const TITLE_STYLE: CSSProperties = {
   whiteSpace: 'nowrap',
 };
 
+// A grid, not a flex column: BaseCard stretches as a direct flex child.
 const BODY_STYLE: CSSProperties = {
-  display: 'flex',
+  alignContent: 'start',
+  display: 'grid',
   flex: 1,
-  flexDirection: 'column',
-  gap: 'var(--mzn-spacing-gap-calm)',
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  gap: 'var(--mzn-spacing-gap-comfort)',
   minHeight: 0,
   overflowY: 'auto',
   padding:
-    'var(--mzn-spacing-padding-vertical-spacious) var(--mzn-spacing-padding-horizontal-base)',
+    'var(--mzn-spacing-padding-vertical-spacious) var(--mzn-spacing-padding-horizontal-open)',
   position: 'relative',
 };
 
 const COMPOSER_STYLE: CSSProperties = {
-  borderTop: '1px solid var(--mzn-color-border-neutral)',
   display: 'grid',
-  gap: 'var(--mzn-spacing-gap-tight)',
+  flexShrink: 0,
+  gap: 'var(--mzn-spacing-gap-slim)',
   padding:
-    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
+    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-comfort) var(--mzn-spacing-padding-vertical-comfort)',
 };
 
 const ROW_STYLE: CSSProperties = {
@@ -275,12 +310,11 @@ const BETWEEN_STYLE: CSSProperties = {
 };
 
 const USER_BUBBLE_STYLE: CSSProperties = {
-  alignSelf: 'flex-end',
+  justifySelf: 'end',
   background: 'var(--mzn-color-background-neutral-faint)',
-  borderRadius: 8,
-  maxWidth: '85%',
+  borderRadius: '14px 14px 4px 14px',
   padding:
-    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
+    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-comfort)',
   whiteSpace: 'pre-wrap',
 };
 
@@ -294,7 +328,25 @@ const OPTION_LIST_STYLE: CSSProperties = {
 
 const TURN_SUMMARY_STYLE: CSSProperties = {
   display: 'grid',
+  gap: 'var(--mzn-spacing-gap-calm)',
+};
+
+/** A turn's steps: a bordered checklist, one line per tool call. */
+const STEP_LIST_STYLE: CSSProperties = {
+  border: '1px solid var(--mzn-color-border-neutral-faint)',
+  borderRadius: 'var(--mzn-radius-roomy)',
+  display: 'grid',
+  gap: 'var(--mzn-spacing-gap-tiny)',
+  padding:
+    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-cozy)',
+};
+
+const STEP_ROW_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'grid',
   gap: 'var(--mzn-spacing-gap-base)',
+  gridTemplateColumns: '16px minmax(0, 1fr) auto',
+  minHeight: 26,
 };
 
 const RESIZE_HANDLE_STYLE: CSSProperties = {
@@ -355,9 +407,10 @@ function readShellStyle(
 
   return {
     ...SHELL_BASE_STYLE,
-    borderRadius: 12,
-    bottom: 16,
-    right: 16,
+    borderBottom: 'none',
+    borderRight: 'none',
+    bottom: 0,
+    right: 0,
     top: PANEL_TOP,
     width: FLOAT_WIDTH,
   };
@@ -376,6 +429,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   execute,
   getScreenContext,
   onClose,
+  onDryRun,
   onLayoutChange,
   onRunningChange,
   onShowTab,
@@ -532,9 +586,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   const startTurn = useCallback(
     (text: string): void => {
       startingRef.current = true;
+      const checkpoint = createCheckpoint();
+
       updateTurns((current) => [
         ...current,
-        { checkpoint: createCheckpoint(), steps: [], undone: false },
+        { checkpoint, steps: [], undone: false },
       ]);
       setPending(null);
       void sendMessage({ text });
@@ -828,6 +884,10 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     !running && lastMessage?.role === 'assistant'
       ? readReplyOptions(readMessageText(lastMessage))
       : [];
+  const lastNextStep =
+    !running && lastMessage?.role === 'assistant'
+      ? readReplyNextStep(readMessageText(lastMessage))
+      : null;
   const showChip = chipDismissedFor !== contextLabel;
   const title =
     messages.length === 0 ? 'AI 助理' : readConversationTitle(messages);
@@ -861,51 +921,80 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
 
     return (
       <div style={TURN_SUMMARY_STYLE}>
-        {turn.undone ? null : (
-          <Stepper
-            currentStep={shownSteps.length}
-            orientation="vertical"
-            type="number"
-          >
-            {[
-              ...shownSteps.map((step): ReactElement => (
-                <Step
-                  description={
-                    step.tab ? readWorkspaceTabLabel(step.tab) : undefined
-                  }
-                  error={!step.ok}
-                  key={step.id}
-                  onClick={
-                    step.tab
-                      ? (): void => onShowTab(step.tab as WorkspaceTabKey)
-                      : undefined
-                  }
-                  title={step.label}
+        {turn.undone ||
+        shownSteps.length + (runningNow ? 1 : 0) === 0 ? null : (
+          <div style={STEP_LIST_STYLE}>
+            <Typography variant="label-primary-highlight">
+              {runningNow ? '執行中' : `已執行 ${shownSteps.length} 個動作`}
+            </Typography>
+            {shownSteps.map((step): ReactElement => (
+              <div key={step.id} style={STEP_ROW_STYLE}>
+                <Icon
+                  color={step.ok ? 'success' : 'error'}
+                  icon={step.ok ? CheckedFilledIcon : ErrorFilledIcon}
+                  size={14}
                 />
-              )),
-              ...(runningNow
-                ? [
-                    <Step
-                      key="running"
-                      title={slow ? '還在處理，內容較多時會久一點…' : '處理中…'}
-                    />,
-                  ]
-                : []),
-            ]}
-          </Stepper>
+                <Typography ellipsis title={step.label} variant="body">
+                  {step.label}
+                </Typography>
+                {step.tab ? (
+                  <Button
+                    onClick={(): void => onShowTab(step.tab as WorkspaceTabKey)}
+                    size="minor"
+                    variant="base-text-link"
+                  >
+                    {readWorkspaceTabLabel(step.tab)}
+                  </Button>
+                ) : (
+                  <span />
+                )}
+              </div>
+            ))}
+            {runningNow ? (
+              <div style={STEP_ROW_STYLE}>
+                <Icon color="brand" icon={SpinnerIcon} size={14} spin />
+                <Typography color="text-neutral" variant="body">
+                  {slow ? '還在處理，內容較多時會久一點…' : '處理中…'}
+                </Typography>
+                <span />
+              </div>
+            ) : null}
+          </div>
         )}
         {runningNow ? null : turn.undone ? (
           <BaseCard readOnly title="這次變更已復原" />
-        ) : changes.length > 0 && turn.checkpoint !== null ? (
-          <BaseCard
-            actionName="復原這次變更"
-            description="畫面上的修改可一次還原"
-            onActionClick={(): void => undoTurn(turnIndex)}
-            title={`這次變更 · ${changes.length} 項`}
-            type="action"
-          />
         ) : changes.length > 0 ? (
-          <BaseCard readOnly title={`這次變更 · ${changes.length} 項`} />
+          <BaseCard
+            description={
+              changes.some((step) => step.tab === 'flow')
+                ? '畫布上以虛線框標出 AI 改過的節點'
+                : undefined
+            }
+            title={`這次變更 · ${changes.length} 項`}
+          >
+            {turn.checkpoint !== null || (isLast && onDryRun) ? (
+              <div style={ROW_STYLE}>
+                {turn.checkpoint !== null ? (
+                  <Button
+                    onClick={(): void => undoTurn(turnIndex)}
+                    size="sub"
+                    variant="base-secondary"
+                  >
+                    復原這次變更
+                  </Button>
+                ) : null}
+                {isLast && onDryRun ? (
+                  <Button
+                    onClick={onDryRun}
+                    size="sub"
+                    variant="base-secondary"
+                  >
+                    試跑
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </BaseCard>
         ) : null}
         {!runningNow && failed.length > 0 && !turn.undone ? (
           <>
@@ -940,7 +1029,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         <div
           key={message.id}
           style={{
-            alignSelf: 'flex-end',
+            justifySelf: 'end',
             display: 'grid',
             gap: 4,
             maxWidth: '85%',
@@ -971,7 +1060,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     const text =
       isLast && lastReplyOptions.length > 0
         ? readReplyWithoutOptions(fullText)
-        : fullText;
+        : readReplyWithoutNextStep(fullText);
 
     return (
       <div key={message.id} style={{ display: 'grid', gap: 4 }}>
@@ -1119,6 +1208,20 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
             </Typography>
           </div>
         ) : null}
+        {lastNextStep !== null ? (
+          <BaseCard
+            actionName="照做"
+            description={lastNextStep.reason}
+            onActionClick={(): void => send(lastNextStep.title)}
+            title={`建議下一步：${lastNextStep.title}`}
+            type="action"
+          >
+            <Badge
+              text={CONSEQUENCE_BADGE.draft.text}
+              variant={CONSEQUENCE_BADGE.draft.variant}
+            />
+          </BaseCard>
+        ) : null}
         {error ? (
           <InlineMessage
             content="助理沒有回應，請稍後再試。"
@@ -1239,7 +1342,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           <div onPointerDown={startResize} style={RESIZE_HANDLE_STYLE} />
         ) : null}
         <div style={HEADER_STYLE}>
-          <Typography style={TITLE_STYLE} variant="h3">
+          <Typography style={TITLE_STYLE} variant="label-primary-highlight">
             {view === 'history' ? '對話紀錄' : title}
           </Typography>
           <Button

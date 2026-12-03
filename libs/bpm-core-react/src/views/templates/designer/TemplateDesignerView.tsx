@@ -104,6 +104,7 @@ import '@xyflow/react/dist/style.css';
 import * as dagre from 'dagre';
 import {
   AutoComplete,
+  Badge,
   Button,
   Icon,
   InlineMessage,
@@ -356,6 +357,8 @@ import {
 } from './publish-default-value-check';
 
 type FlowNodeData = Readonly<{
+  /** Changed by the assistant's latest turn: outlined, with an AI tag. */
+  aiChanged: boolean;
   approverLines: readonly string[] | null;
   approverSummary: string | null;
   fieldAccessTag: string | null;
@@ -1207,6 +1210,8 @@ export function TemplateDesignerView({
   orgUnitsRef.current = orgUnits;
   positionsRef.current = positions;
   const [dryRunModalOpen, setDryRunModalOpen] = useState(false);
+  const [assistantBaselineNodes, setAssistantBaselineNodes] =
+    useState<ReadonlyMap<string, string> | null>(null);
   const [dialectUpgradeOpen, setDialectUpgradeOpen] = useState(false);
   const [fieldAccessMatrixOpen, setFieldAccessMatrixOpen] = useState(false);
   const [dryRunRunning, setDryRunRunning] = useState(false);
@@ -1564,6 +1569,24 @@ export function TemplateDesignerView({
     nodeActorPublishIssue ??
     excludeNodeActorsPublishIssue ??
     chainContinuationPublishIssue;
+  // What the assistant's latest turn changed on the canvas, against the
+  // nodes as they stood when that turn began. Positions are left out: an
+  // auto-layout moves every node without changing what it does.
+  const assistantChangedNodeIds = useMemo((): ReadonlySet<string> => {
+    if (assistantBaselineNodes === null) {
+      return new Set();
+    }
+
+    return new Set(
+      workflowDefinition.nodes
+        .filter(
+          (node) =>
+            assistantBaselineNodes.get(node.id) !==
+            readAssistantNodeSignature(node),
+        )
+        .map((node) => node.id),
+    );
+  }, [assistantBaselineNodes, workflowDefinition.nodes]);
   const flowNodes = useMemo((): FlowNode[] => {
     // Stage names for the 依前面關卡的簽核者 cards, instead of a count.
     const nodeNames = workflowDefinition.nodes.map((candidate) => ({
@@ -1581,9 +1604,11 @@ export function TemplateDesignerView({
         initiatorPolicyDraft,
         webhookFormSchema,
         nodeNames,
+        assistantChangedNodeIds.has(node.id),
       ),
     );
   }, [
+    assistantChangedNodeIds,
     initiatorPolicyDraft,
     memberOptions,
     orgUnits,
@@ -2308,6 +2333,17 @@ export function TemplateDesignerView({
   }
 
   function createAssistantCheckpoint(): AssistantCheckpoint {
+    setAssistantBaselineNodes(
+      new Map(
+        controller
+          .getState()
+          .definition.nodes.map((node) => [
+            node.id,
+            readAssistantNodeSignature(node),
+          ]),
+      ),
+    );
+
     return {
       appliedFormDraft: appliedFormDraftRef.current,
       designer: controller.getState(),
@@ -2316,6 +2352,7 @@ export function TemplateDesignerView({
   }
 
   function restoreAssistantCheckpoint(checkpoint: AssistantCheckpoint): void {
+    setAssistantBaselineNodes(null);
     controller.replaceState(() => checkpoint.designer);
     formDraftRef.current = checkpoint.formDraft;
     appliedFormDraftRef.current = checkpoint.appliedFormDraft;
@@ -3501,7 +3538,15 @@ export function TemplateDesignerView({
             createCheckpoint={createAssistantCheckpoint}
             execute={executeWorkspaceTool}
             getScreenContext={readAssistantScreenContext}
-            onClose={(): void => setChatOpen(false)}
+            onClose={(): void => {
+              setChatOpen(false);
+              setAssistantBaselineNodes(null);
+            }}
+            onDryRun={
+              showDryRun && !workflowIssue && !initiatorPolicyIssue
+                ? openDryRunModal
+                : undefined
+            }
             onLayoutChange={setAssistantPinnedWidth}
             onRunningChange={setAssistantRunning}
             onShowTab={changeWorkspaceTab}
@@ -6668,7 +6713,16 @@ function WorkflowNodeCard({
   const nodeStyle = readWorkflowNodeCardStyle(type, selected);
 
   return (
-    <div style={nodeStyle}>
+    <div
+      style={
+        data.aiChanged ? { ...nodeStyle, ...AI_CHANGED_NODE_STYLE } : nodeStyle
+      }
+    >
+      {data.aiChanged ? (
+        <span style={AI_CHANGED_TAG_STYLE}>
+          <Badge text="AI" variant="dot-info" />
+        </span>
+      ) : null}
       {renderWorkflowNodeHandles(data)}
       <div style={NODE_PRIMARY_LABELS_STYLE}>
         {primaryLabels.map((primaryLabel, index) => (
@@ -6721,6 +6775,28 @@ function readWorkflowNodeSecondaryLabel(data: FlowNodeData): string {
   }
 
   return NODE_TYPE_LABELS[data.nodeKind];
+}
+
+/** The assistant's latest changes on the canvas: a dashed brand outline. */
+const AI_CHANGED_NODE_STYLE: CSSProperties = {
+  outline: '2px dashed var(--mzn-color-border-brand)',
+  outlineOffset: 3,
+  position: 'relative',
+};
+
+const AI_CHANGED_TAG_STYLE: CSSProperties = {
+  background: 'var(--mzn-color-background-base)',
+  borderRadius: 'var(--mzn-radius-full)',
+  lineHeight: 1,
+  padding: '0 var(--mzn-spacing-padding-horizontal-tiny)',
+  position: 'absolute',
+  right: -6,
+  top: -12,
+};
+
+/** What a node does, without where it sits. */
+function readAssistantNodeSignature(node: WorkflowNode): string {
+  return JSON.stringify({ data: node.data, type: node.type });
 }
 
 function readWorkflowNodeCardStyle(
@@ -6816,11 +6892,13 @@ function readFlowNode(
   initiatorPolicyDraft: InitiatorPolicyDraft,
   formSchema: FormDefinitionSchema | null,
   nodes: readonly NodeNameRecord[],
+  aiChanged: boolean,
 ): FlowNode {
   const dimensions = readWorkflowNodeDimensions(node);
 
   return {
     data: {
+      aiChanged,
       approverLines: readNodeApproverLines(
         node,
         memberOptions,

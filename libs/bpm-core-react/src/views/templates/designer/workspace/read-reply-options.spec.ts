@@ -2,7 +2,9 @@
  * @jest-environment node
  */
 import {
+  readReplyNextStep,
   readReplyOptions,
+  readReplyWithoutNextStep,
   readReplyWithoutOptions,
   splitReplyOption,
 } from './WorkspaceAssistantPanel';
@@ -51,5 +53,30 @@ describe('splitReplyOption', (): void => {
       text: 'c. 兩位一起簽',
     });
     expect(splitReplyOption('d. 維持現狀')).toEqual({ text: 'd. 維持現狀' });
+  });
+});
+
+describe('readReplyNextStep', (): void => {
+  const reply = [
+    '已加入「部門主管簽核」。',
+    '',
+    '下一步：幫「部門主管簽核」設 2 天逾時｜和「主管簽核」一致',
+  ].join('\n');
+
+  it('reads the suggested next step and its reason', (): void => {
+    expect(readReplyNextStep(reply)).toEqual({
+      reason: '和「主管簽核」一致',
+      title: '幫「部門主管簽核」設 2 天逾時',
+    });
+    expect(readReplyNextStep('下一步: 試跑一次')).toEqual({
+      reason: undefined,
+      title: '試跑一次',
+    });
+    expect(readReplyNextStep('已完成。')).toBeNull();
+  });
+
+  it('leaves the line out of the reply text', (): void => {
+    expect(readReplyWithoutNextStep(reply)).toBe('已加入「部門主管簽核」。');
+    expect(readReplyWithoutOptions(reply)).toBe('已加入「部門主管簽核」。');
   });
 });
