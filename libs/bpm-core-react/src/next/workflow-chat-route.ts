@@ -431,21 +431,29 @@ export function createWorkflowChatPOST(
       return read.response;
     }
 
+    const modelMessages = await convertToModelMessages([...read.messages]);
+    const screenContext = formatScreenContextForModel(read.screenContext);
+    const lastUserIndex = modelMessages
+      .map((message) => message.role)
+      .lastIndexOf('user');
+    // The screen context comes from the client: it goes in as a user-role
+    // message just before the latest prompt, never into the system prompt.
+    const messagesWithContext =
+      screenContext === null || lastUserIndex < 0
+        ? modelMessages
+        : [
+            ...modelMessages.slice(0, lastUserIndex),
+            { content: screenContext, role: 'user' as const },
+            ...modelMessages.slice(lastUserIndex),
+          ];
     const result = streamText({
       maxOutputTokens:
         options.maxOutputTokens ?? DEFAULT_WORKFLOW_CHAT_MAX_OUTPUT_TOKENS,
-      messages: await convertToModelMessages([...read.messages]),
+      messages: messagesWithContext,
       model: resolveModel(
         options.model ?? process.env.BPM_LLM_MODEL ?? DEFAULT_MODEL,
       ),
-      // The screen context comes from the client, so it is appended as data
-      // after the route's own prompt and can never replace it.
-      system: [
-        options.system ?? WORKSPACE_CHAT_SYSTEM_PROMPT,
-        formatScreenContextForModel(read.screenContext),
-      ]
-        .filter((part): part is string => part !== null)
-        .join('\n\n'),
+      system: options.system ?? WORKSPACE_CHAT_SYSTEM_PROMPT,
       tools,
     });
 
