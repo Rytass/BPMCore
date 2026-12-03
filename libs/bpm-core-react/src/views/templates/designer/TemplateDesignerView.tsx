@@ -4492,11 +4492,7 @@ export function TemplateDesignerView({
           ]}
         />
         <ContentHeader
-          description={
-            assistantDoneNote
-              ? `${statusLine} · ${assistantDoneNote}`
-              : statusLine
-          }
+          description={statusLine}
           onBackClick={handleBackToTemplates}
           title={record?.template.name ?? '流程設計器'}
         >
@@ -4510,24 +4506,30 @@ export function TemplateDesignerView({
             variant="base-secondary"
           />
           {showAiAssistant ? (
-            <Button
-              aria-label={aiRunningHidden ? 'AI 助理 · 執行中' : 'AI 助理'}
-              aria-pressed={chatOpen}
-              disabled={!aiAssistantAvailable}
-              icon={
-                chatOpen || aiRunningHidden ? StarFilledIcon : StarOutlineIcon
-              }
-              iconType="icon-only"
-              onClick={(): void => setChatOpen((current) => !current)}
-              title={
-                !aiAssistantAvailable
-                  ? '尚未設定 AI 模型，請洽系統管理員'
-                  : aiRunningHidden
-                    ? 'AI 助理 · 執行中（⌘J）'
-                    : 'AI 助理（⌘J）'
-              }
-              variant="base-secondary"
-            />
+            <>
+              {assistantDoneNote ? (
+                <Badge text={assistantDoneNote} variant="dot-success" />
+              ) : null}
+              <Button
+                aria-pressed={chatOpen}
+                disabled={!aiAssistantAvailable}
+                icon={
+                  chatOpen || aiRunningHidden ? StarFilledIcon : StarOutlineIcon
+                }
+                iconType="leading"
+                onClick={(): void => setChatOpen((current) => !current)}
+                title={
+                  !aiAssistantAvailable
+                    ? '尚未設定 AI 模型，請洽系統管理員'
+                    : aiRunningHidden
+                      ? 'AI 助理 · 執行中（⌘J）'
+                      : 'AI 助理（⌘J）'
+                }
+                variant="base-secondary"
+              >
+                {aiRunningHidden ? 'AI 助理 · 執行中' : 'AI 助理'}
+              </Button>
+            </>
           ) : null}
           {showDryRun ? (
             <Button
@@ -4709,7 +4711,7 @@ export function TemplateDesignerView({
             onShowTab={changeWorkspaceTab}
             onTurnComplete={(changedCount): void => {
               if (!chatOpen && changedCount > 0) {
-                setAssistantDoneNote(`AI 完成 ${changedCount} 項`);
+                setAssistantDoneNote(`完成 ${changedCount} 項`);
               }
             }}
             open={chatOpen}
