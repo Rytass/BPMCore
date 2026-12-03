@@ -1,3 +1,22 @@
+## 0.25.6 (2026-12-03)
+
+### 🚀 Features
+
+- add members by position in the add-signer dialog ([7b2699e6](https://github.com/Rytass/BPMCore/commit/7b2699e6))
+- **bpm-core-react:** add members from an org unit in the add-signer dialog ([c991d088](https://github.com/Rytass/BPMCore/commit/c991d088))
+- **workflow-engine:** list ad-hoc target candidates by org unit or position ([de849f16](https://github.com/Rytass/BPMCore/commit/de849f16))
+
+### 🩹 Fixes
+
+- **instance-detail:** count a bulk add against the list it merges into ([bdd02819](https://github.com/Rytass/BPMCore/commit/bdd02819))
+- **instance-detail:** say everyone is listed when a bulk add adds nobody ([fe485579](https://github.com/Rytass/BPMCore/commit/fe485579))
+- keep the LIKE escape helper internal and tidy the add-signer lookup ([e08ee3d8](https://github.com/Rytass/BPMCore/commit/e08ee3d8))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.25.5 (2026-12-02)
 
 ### 🩹 Fixes
