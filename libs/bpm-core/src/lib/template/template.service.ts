@@ -163,6 +163,27 @@ interface ListApprovalTemplateCategoriesOptions {
   readonly status?: ApprovalTemplateCategoryStatusEnum;
 }
 
+export const RELEASE_NOTE_MAX_LENGTH = 500;
+
+/** Trims a release note; blank becomes null, over-long is refused. */
+export function normalizeReleaseNote(
+  note: string | undefined | null,
+): string | null {
+  const trimmed = note?.trim() ?? '';
+
+  if (trimmed.length === 0) {
+    return null;
+  }
+
+  if (trimmed.length > RELEASE_NOTE_MAX_LENGTH) {
+    throw new BadRequestException(
+      `Release note must be at most ${RELEASE_NOTE_MAX_LENGTH} characters`,
+    );
+  }
+
+  return trimmed;
+}
+
 interface PublishedVersionResult {
   readonly previousVersionId: string | null;
   readonly template: ApprovalTemplateEntity;
@@ -943,11 +964,14 @@ export class TemplateService {
     versionId: string,
     publishedByMemberId?: string,
     manager?: EntityManager,
+    releaseNote?: string,
   ): Promise<ApprovalTemplateVersionEntity> {
+    const normalizedReleaseNote = normalizeReleaseNote(releaseNote);
     const published = await this.publishVersion(
       versionId,
       publishedByMemberId,
       manager,
+      normalizedReleaseNote,
     );
 
     await this.notifyTemplateObserver({
@@ -972,6 +996,7 @@ export class TemplateService {
     versionId: string,
     publishedByMemberId?: string,
     manager?: EntityManager,
+    releaseNote: string | null = null,
   ): Promise<PublishedVersionResult> {
     const version = await this.getTemplateVersionOrThrow(versionId, manager);
 
@@ -1024,6 +1049,7 @@ export class TemplateService {
         lockedVersion,
         publishedByMemberId,
         formSchema,
+        releaseNote,
       );
     };
 
@@ -1052,6 +1078,7 @@ export class TemplateService {
     version: ApprovalTemplateVersionEntity,
     publishedByMemberId: string | undefined,
     formSchema: FormDefinitionSchema,
+    releaseNote: string | null = null,
   ): Promise<PublishedVersionResult> {
     const templateRepository = manager.getRepository(ApprovalTemplateEntity);
     const versionRepository = manager.getRepository(
@@ -1107,6 +1134,7 @@ export class TemplateService {
       archivedAt: null,
       publishedAt: new Date(),
       publishedByMemberId: publishedByMemberId ?? null,
+      releaseNote,
       status: ApprovalTemplateVersionStatusEnum.PUBLISHED,
     });
     const saved = await versionRepository.save(published);

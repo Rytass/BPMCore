@@ -230,3 +230,22 @@ function readAccessChanges(
       text: `修改「${readNodeLabel(node)}」的欄位權限`,
     }));
 }
+
+export interface TemplateContentOutline {
+  /** One line per form field: its label (or key). */
+  readonly fields: readonly string[];
+  /** One line per flow stage, start and end events left out. */
+  readonly stages: readonly string[];
+}
+
+/** A read-only outline of what a version holds, for viewing it. */
+export function readTemplateContentOutline(
+  content: TemplateContentSnapshot,
+): TemplateContentOutline {
+  return {
+    fields: (content.formSchema?.fields ?? []).map(readFieldLabel),
+    stages: content.workflowDefinition.nodes
+      .filter((node) => node.type !== 'startEvent' && node.type !== 'endEvent')
+      .map(readNodeLabel),
+  };
+}
