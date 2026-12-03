@@ -337,13 +337,13 @@ const SHELL_BASE_STYLE: CSSProperties = {
 };
 
 /** Keeps the content column at FULL_WIDTH in the full-screen mode. */
-function readInlinePadding(
-  mode: AssistantPanelMode,
-  base: string,
-): string | undefined {
+// Always a value: an `undefined` longhand next to a `padding` shorthand makes
+// React drop that side, which left the float and pinned panels with no inline
+// padding at all.
+function readInlinePadding(mode: AssistantPanelMode, base: string): string {
   return mode === 'full'
     ? `max(${base}, calc((100% - ${FULL_WIDTH}px) / 2))`
-    : undefined;
+    : base;
 }
 
 const HEADER_STYLE: CSSProperties = {
