@@ -146,6 +146,7 @@ import {
 } from '@rytass/bpm-core-client/workflow';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import { BPMFormField } from '../../../components/bpm-form-field';
+import { AI_CHANGED_STYLE, AiChangedTag } from '../../ai-changed-mark';
 import { FormRenderer } from '../renderer/FormRendererView';
 import { JsonCodeEditor } from './json-code-editor';
 
@@ -945,6 +946,11 @@ export interface FormBuilderViewProps {
   /** The canvas view (設計／桌機預覽／手機預覽), mirrored like the selection. */
   readonly viewMode?: 'design' | 'desktop' | 'mobile';
   readonly onViewModeChange?: (viewMode: 'design' | 'desktop' | 'mobile') => void;
+  /**
+   * Field keys the assistant's latest turn added or changed: the design
+   * canvas outlines them with an AI tag, like the flow canvas does for nodes.
+   */
+  readonly aiChangedFieldKeys?: ReadonlySet<string>;
 }
 
 const PRE_LINE_STYLE: CSSProperties = { whiteSpace: 'pre-line' };
@@ -958,6 +964,7 @@ export function FormBuilderView({
   onSelectedFieldKeyChange,
   onViewModeChange,
   selectedFieldKey: selectedFieldKeyProp,
+  aiChangedFieldKeys,
   templateId,
   value,
   viewMode: viewModeProp,
@@ -2160,11 +2167,15 @@ export function FormBuilderView({
           ...FIELD_CARD_STYLE,
           ...readFieldWidthStyle(width),
           ...(selected ? FIELD_CARD_SELECTED_STYLE : null),
+          ...(aiChangedFieldKeys?.has(field.fieldKey)
+            ? AI_CHANGED_STYLE
+            : null),
           ...(isDragging ? FIELD_CARD_DRAGGING_STYLE : null),
           ...draggableProvided.draggableProps.style,
         }}
         title="點擊選取，拖曳排序"
       >
+        {aiChangedFieldKeys?.has(field.fieldKey) ? <AiChangedTag /> : null}
         <div style={FIELD_CARD_TITLE_STYLE}>
           <Typography component="span" variant="label-primary">
             {field.label}

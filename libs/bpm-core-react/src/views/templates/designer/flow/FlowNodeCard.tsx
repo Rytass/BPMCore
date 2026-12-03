@@ -4,6 +4,7 @@ import { Badge, Icon, Tag, Typography } from '@mezzanine-ui/react';
 import { FilterIcon, MailIcon, UserIcon } from '@mezzanine-ui/icons';
 import type { WorkflowNode } from '@rytass/bpm-core-shared/workflow';
 import { readFlowNodeKindLabel } from './flow-node-model';
+import { AI_CHANGED_STYLE, AiChangedTag } from '../../../ai-changed-mark';
 
 export const WORKFLOW_INPUT_HANDLE_ID = 'input';
 export const WORKFLOW_OUTPUT_HANDLE_ID = 'output';
@@ -110,21 +111,7 @@ const ISSUE_STYLE: CSSProperties = {
 };
 
 /** The assistant's latest changes on the canvas: a dashed brand outline. */
-export const AI_CHANGED_NODE_STYLE: CSSProperties = {
-  outline: '2px dashed var(--mzn-color-border-brand)',
-  outlineOffset: 3,
-  position: 'relative',
-};
-
-const AI_CHANGED_TAG_STYLE: CSSProperties = {
-  background: 'var(--mzn-color-background-base)',
-  borderRadius: 'var(--mzn-radius-full)',
-  lineHeight: 1,
-  padding: '0 var(--mzn-spacing-padding-horizontal-tiny)',
-  position: 'absolute',
-  right: -6,
-  top: -12,
-};
+export const AI_CHANGED_NODE_STYLE: CSSProperties = AI_CHANGED_STYLE;
 
 const KIND_ROW_STYLE: CSSProperties = {
   alignItems: 'center',
@@ -208,11 +195,7 @@ export function WorkflowNodeCard({
   selected,
 }: NodeProps<FlowNode>): ReactElement {
   const style = readCardStyle(data, selected);
-  const aiTag = data.aiChanged ? (
-    <span style={AI_CHANGED_TAG_STYLE}>
-      <Badge text="AI" variant="dot-info" />
-    </span>
-  ) : null;
+  const aiTag = data.aiChanged ? <AiChangedTag /> : null;
 
   if (data.nodeKind === 'startEvent' || data.nodeKind === 'endEvent') {
     return (

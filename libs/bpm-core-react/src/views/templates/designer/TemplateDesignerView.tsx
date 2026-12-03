@@ -1172,6 +1172,12 @@ export function TemplateDesignerView({
   const [releaseNote, setReleaseNote] = useState('');
   const [assistantBaselineNodes, setAssistantBaselineNodes] =
     useState<ReadonlyMap<string, string> | null>(null);
+  // Field and field-permission signatures as the assistant's latest turn
+  // found them, for the AI marks on the form and 欄位權限 tabs.
+  const [assistantBaselineFields, setAssistantBaselineFields] =
+    useState<ReadonlyMap<string, string> | null>(null);
+  const [assistantBaselineAccess, setAssistantBaselineAccess] =
+    useState<ReadonlyMap<string, string> | null>(null);
   const [dialectUpgradeOpen, setDialectUpgradeOpen] = useState(false);
   const [fieldAccessMatrixOpen, setFieldAccessMatrixOpen] = useState(false);
   const [dryRunRunning, setDryRunRunning] = useState(false);
@@ -1583,6 +1589,34 @@ export function TemplateDesignerView({
         .map((node) => node.id),
     );
   }, [assistantBaselineNodes, workflowDefinition.nodes]);
+  const assistantChangedFieldKeys = useMemo(
+    (): ReadonlySet<string> =>
+      assistantBaselineFields === null || formDraft === null
+        ? new Set()
+        : new Set(
+            formDraft.schema.fields
+              .filter(
+                (field) =>
+                  assistantBaselineFields.get(field.fieldKey) !==
+                  JSON.stringify(field),
+              )
+              .map((field) => field.fieldKey),
+          ),
+    [assistantBaselineFields, formDraft],
+  );
+  const assistantChangedAccessCells = useMemo((): ReadonlySet<string> => {
+    if (assistantBaselineAccess === null) {
+      return new Set();
+    }
+
+    const current = readAssistantAccessSignatures(workflowDefinition.nodes);
+
+    return new Set(
+      [...new Set([...assistantBaselineAccess.keys(), ...current.keys()])].filter(
+        (key) => assistantBaselineAccess.get(key) !== current.get(key),
+      ),
+    );
+  }, [assistantBaselineAccess, workflowDefinition.nodes]);
   const flowNodes = useMemo((): FlowNode[] => {
     // Stage names for the 依前面關卡的簽核者 cards, instead of a count.
     const nodeNames = workflowDefinition.nodes.map((candidate) => ({
@@ -2603,6 +2637,22 @@ export function TemplateDesignerView({
       ),
     );
 
+    const baselineForm = appliedFormDraftRef.current ?? formDraftRef.current;
+
+    setAssistantBaselineFields(
+      baselineForm === null
+        ? null
+        : new Map(
+            baselineForm.schema.fields.map((field) => [
+              field.fieldKey,
+              JSON.stringify(field),
+            ]),
+          ),
+    );
+    setAssistantBaselineAccess(
+      readAssistantAccessSignatures(controller.getState().definition.nodes),
+    );
+
     return {
       appliedFormDraft: appliedFormDraftRef.current,
       designer: controller.getState(),
@@ -2612,6 +2662,8 @@ export function TemplateDesignerView({
 
   function restoreAssistantCheckpoint(checkpoint: AssistantCheckpoint): void {
     setAssistantBaselineNodes(null);
+    setAssistantBaselineFields(null);
+    setAssistantBaselineAccess(null);
     controller.replaceState(() => checkpoint.designer);
     formDraftRef.current = checkpoint.formDraft;
     appliedFormDraftRef.current = checkpoint.appliedFormDraft;
@@ -4407,6 +4459,8 @@ export function TemplateDesignerView({
             onClose={(): void => {
               setChatOpen(false);
               setAssistantBaselineNodes(null);
+              setAssistantBaselineFields(null);
+              setAssistantBaselineAccess(null);
             }}
             onDryRun={
               showDryRun && !workflowIssue && !initiatorPolicyIssue
@@ -4590,6 +4644,7 @@ export function TemplateDesignerView({
             </Typography>
           ) : (
             <FormBuilderView
+              aiChangedFieldKeys={assistantChangedFieldKeys}
               formDefinitionId={
                 selectedFormVersionOption?.formDefinitionId ?? null
               }
@@ -4629,6 +4684,7 @@ export function TemplateDesignerView({
         }
       >
         <FieldAccessMatrixDrawer
+          aiChangedCells={assistantChangedAccessCells}
           definition={workflowDefinition}
           expressionReferences={expressionFieldReferences}
           formSchema={webhookFormSchema}
@@ -7720,6 +7776,22 @@ export function TemplateDesignerView({
 }
 
 /** What a node does, without where it sits. */
+/** Per `nodeId\0fieldKey`, the stored field-permission entry as JSON. */
+function readAssistantAccessSignatures(
+  nodes: readonly WorkflowNode[],
+): ReadonlyMap<string, string> {
+  return new Map(
+    nodes.flatMap((node) =>
+      node.type === 'userTask'
+        ? (node.data.fieldAccess ?? []).map(
+            (entry) =>
+              [`${node.id}\u0000${entry.fieldKey}`, JSON.stringify(entry)] as const,
+          )
+        : [],
+    ),
+  );
+}
+
 function readAssistantNodeSignature(node: WorkflowNode): string {
   return JSON.stringify({ data: node.data, type: node.type });
 }
