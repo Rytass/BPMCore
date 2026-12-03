@@ -34,6 +34,12 @@ export interface WorkspaceIssue {
   readonly id: string;
   /** `true`: the draft cannot even be saved until it is fixed. */
   readonly blocksSave: boolean;
+  /**
+   * `true`: something not filled in yet (no name, no field, no approval step),
+   * the normal state of a new template. Shown neutrally until a publish is
+   * attempted; everything else is an error.
+   */
+  readonly incomplete: boolean;
   readonly message: string;
   readonly tab: WorkspaceTabKey;
   readonly target: WorkspaceIssueTarget | null;
@@ -71,9 +77,11 @@ export function readWorkspaceIssues(
     id: string,
     tab: WorkspaceTabKey,
     message: string | null,
-    blocksSave = false,
+    { blocksSave = false, incomplete = false } = {},
   ): readonly WorkspaceIssue[] =>
-    message === null ? [] : [{ blocksSave, id, message, tab, target: null }];
+    message === null
+      ? []
+      : [{ blocksSave, id, incomplete, message, tab, target: null }];
   const hasApprovalStep = input.workflowDefinition.nodes.some(
     (node) => node.type === 'userTask',
   );
@@ -83,23 +91,29 @@ export function readWorkspaceIssues(
       'template-name',
       'basics',
       input.templateName.trim() ? null : EMPTY_TEMPLATE_NAME_ISSUE,
+      { incomplete: true },
     ),
-    ...single('initiator-policy', 'basics', input.initiatorPolicyIssue, true),
+    ...single('initiator-policy', 'basics', input.initiatorPolicyIssue, {
+      blocksSave: true,
+    }),
     ...single(
       'form-empty',
       'form',
       (input.formSchema?.fields.length ?? 0) > 0 ? null : EMPTY_FORM_ISSUE,
+      { incomplete: true },
     ),
     ...single('form-edit', 'form', input.formEditIssue),
-    ...single('workflow', 'flow', input.workflowIssue, true),
+    ...single('workflow', 'flow', input.workflowIssue, { blocksSave: true }),
     ...single(
       'flow-no-approval',
       'flow',
       hasApprovalStep ? null : NO_APPROVAL_STEP_ISSUE,
+      { incomplete: true },
     ),
     ...input.webhookIssues.map((message, index): WorkspaceIssue => ({
       blocksSave: false,
       id: `webhook-${index}`,
+      incomplete: false,
       message,
       tab: 'flow',
       target: null,
@@ -107,6 +121,7 @@ export function readWorkspaceIssues(
     ...input.graphIssues.map((message, index): WorkspaceIssue => ({
       blocksSave: false,
       id: `graph-${index}`,
+      incomplete: false,
       message,
       tab: 'flow',
       target: null,
@@ -114,6 +129,7 @@ export function readWorkspaceIssues(
     ...input.fieldAccessIssues.map((issue, index): WorkspaceIssue => ({
       blocksSave: false,
       id: `field-access-${index}`,
+      incomplete: false,
       message: issue.message,
       tab: 'access',
       target:
@@ -126,6 +142,19 @@ export function readWorkspaceIssues(
 
 /** Issue count per tab, for the tab badges. */
 export function countWorkspaceIssuesByTab(
+  issues: readonly WorkspaceIssue[],
+): Readonly<Record<WorkspaceTabKey, number>> {
+  return countByTab(issues);
+}
+
+/** Per tab, the issues that are errors rather than things not filled in yet. */
+export function countWorkspaceErrorsByTab(
+  issues: readonly WorkspaceIssue[],
+): Readonly<Record<WorkspaceTabKey, number>> {
+  return countByTab(issues.filter((issue) => !issue.incomplete));
+}
+
+function countByTab(
   issues: readonly WorkspaceIssue[],
 ): Readonly<Record<WorkspaceTabKey, number>> {
   return WORKSPACE_TABS.reduce(

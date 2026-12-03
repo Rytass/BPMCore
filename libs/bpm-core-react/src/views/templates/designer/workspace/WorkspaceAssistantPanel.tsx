@@ -12,13 +12,17 @@ import {
   useRef,
   useState,
 } from 'react';
-import { getToolName, isToolUIPart, type UIMessage } from 'ai';
+import type { UIMessage } from 'ai';
 import {
   Badge,
+  BaseCard,
   Button,
   InlineMessage,
   Input,
   Modal,
+  SelectionCard,
+  Step,
+  Stepper,
   Tag,
   Textarea,
   Typography,
@@ -35,6 +39,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   SearchHistoryIcon,
+  ShortTailArrowUpIcon,
   TrashIcon,
 } from '@mezzanine-ui/icons';
 import type { FormToolConfirmation } from '@rytass/bpm-core-shared';
@@ -152,15 +157,39 @@ function readMessageText(message: UIMessage): string {
     .join('');
 }
 
-/** `a. …` / `b) …` lines at the end of a reply, offered as buttons. */
+const OPTION_LINE = /^[a-e][.)．、]\s*\S/u;
+
+/** A reply without its option lines, which show as cards below it. */
+export function readReplyWithoutOptions(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => !OPTION_LINE.test(line.trim()))
+    .join('\n')
+    .replace(/\n{3,}/gu, '\n\n')
+    .trim();
+}
+
+/** `a. …` / `b) …` lines at the end of a reply, offered as cards. */
 export function readReplyOptions(text: string): readonly string[] {
   const lines = text
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => /^[a-e][.)．、]\s*\S/u.test(line));
+    .filter((line) => OPTION_LINE.test(line));
 
   // A model that repeats its reply would otherwise offer each option twice.
   return [...new Set(lines)];
+}
+
+/** `a. 部門主管：依申請人所屬部門找主管` → title and supporting text. */
+export function splitReplyOption(option: string): {
+  readonly supportingText?: string;
+  readonly text: string;
+} {
+  const match = /^(.+?)(?:[：:，]\s*|[（(])(.+?)[）)]?$/u.exec(option);
+
+  return match
+    ? { supportingText: match[2], text: match[1] }
+    : { text: option };
 }
 
 function readConversationTitle(messages: readonly UIMessage[]): string {
@@ -257,18 +286,15 @@ const USER_BUBBLE_STYLE: CSSProperties = {
 
 const ASSISTANT_TEXT_STYLE: CSSProperties = { whiteSpace: 'pre-wrap' };
 
-const CARD_STYLE: CSSProperties = {
-  border: '1px solid var(--mzn-color-border-neutral)',
-  borderRadius: 8,
+const OPTION_LIST_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-tight)',
-  padding:
-    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
+  gridTemplateColumns: 'minmax(0, 1fr)',
 };
 
-const STEP_LIST_STYLE: CSSProperties = {
+const TURN_SUMMARY_STYLE: CSSProperties = {
   display: 'grid',
-  gap: 4,
+  gap: 'var(--mzn-spacing-gap-base)',
 };
 
 const RESIZE_HANDLE_STYLE: CSSProperties = {
@@ -491,8 +517,21 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     return (): void => window.clearTimeout(timer);
   }, [running]);
 
+  // Set as soon as a turn starts, before `status` catches up, so a second
+  // click in the same moment (a double click on an option card) queues
+  // instead of opening a second turn for one message.
+  const startingRef = useRef(false);
+
+  useEffect((): void => {
+    // Submitted, streaming or failed: the turn has left the starting gate.
+    if (status !== 'ready') {
+      startingRef.current = false;
+    }
+  }, [status]);
+
   const startTurn = useCallback(
     (text: string): void => {
+      startingRef.current = true;
       updateTurns((current) => [
         ...current,
         { checkpoint: createCheckpoint(), steps: [], undone: false },
@@ -592,7 +631,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     setDraftText('');
     setAtBottom(true);
 
-    if (running) {
+    if (running || startingRef.current) {
       setQueued((current) => [...current, trimmed]);
 
       return;
@@ -803,10 +842,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
 
     const changes = turn.steps.filter((step) => step.changed && step.ok);
     const failed = turn.steps.filter((step) => !step.ok);
+    const runningNow = isLast && running;
 
     // A turn that only read the screen has nothing to report once it ends.
     if (
-      !(isLast && running) &&
+      !runningNow &&
       changes.length === 0 &&
       failed.length === 0 &&
       !turn.undone
@@ -814,92 +854,80 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       return null;
     }
 
+    // While running every step shows; afterwards only what changed or failed.
+    const shownSteps = runningNow
+      ? turn.steps
+      : turn.steps.filter((step) => step.changed || !step.ok);
+
     return (
-      <div style={CARD_STYLE}>
-        {isLast && running ? (
-          <div style={STEP_LIST_STYLE}>
-            {turn.steps.map((step) => (
-              <Badge
-                key={step.id}
-                text={`${step.tab ? `${readWorkspaceTabLabel(step.tab)} · ` : ''}${step.label}`}
-                variant={step.ok ? 'dot-success' : 'dot-error'}
-              />
-            ))}
-            <Badge
-              text={slow ? '還在處理，內容較多時會久一點…' : '處理中…'}
-              variant="dot-info"
-            />
-          </div>
-        ) : (
-          <>
-            <div style={BETWEEN_STYLE}>
-              <Typography variant="label-primary-highlight">
-                {turn.undone
-                  ? '這次變更已復原'
-                  : `這次變更 · ${changes.length} 項`}
-              </Typography>
-              {changes.length > 0 &&
-              !turn.undone &&
-              turn.checkpoint !== null ? (
-                <Button
-                  onClick={(): void => undoTurn(turnIndex)}
-                  size="sub"
-                  variant="base-text-link"
-                >
-                  復原這次變更
-                </Button>
-              ) : null}
-            </div>
-            {turn.undone
-              ? null
-              : changes.map((step) => (
-                  <div key={step.id} style={BETWEEN_STYLE}>
-                    <Typography variant="body">{step.label}</Typography>
-                    {step.tab ? (
-                      <Button
-                        onClick={(): void =>
-                          onShowTab(step.tab as WorkspaceTabKey)
-                        }
-                        size="sub"
-                        variant="base-text-link"
-                      >
-                        查看
-                      </Button>
-                    ) : null}
-                  </div>
-                ))}
-            {failed.length > 0 && !turn.undone ? (
-              <>
-                <InlineMessage
-                  content={`有 ${failed.length} 個步驟沒有完成，已完成的保留著。`}
-                  severity="warning"
+      <div style={TURN_SUMMARY_STYLE}>
+        {turn.undone ? null : (
+          <Stepper
+            currentStep={shownSteps.length}
+            orientation="vertical"
+            type="number"
+          >
+            {[
+              ...shownSteps.map((step): ReactElement => (
+                <Step
+                  description={
+                    step.tab ? readWorkspaceTabLabel(step.tab) : undefined
+                  }
+                  error={!step.ok}
+                  key={step.id}
+                  onClick={
+                    step.tab
+                      ? (): void => onShowTab(step.tab as WorkspaceTabKey)
+                      : undefined
+                  }
+                  title={step.label}
                 />
-                {failed.map((step) => (
-                  <Typography
-                    color="text-error"
-                    key={step.id}
-                    variant="caption"
-                  >
-                    {step.label}
-                  </Typography>
-                ))}
-                {isLast ? (
-                  <div style={ROW_STYLE}>
-                    <Button
-                      onClick={(): void =>
-                        send(`請重試剩下沒完成的 ${failed.length} 項。`)
-                      }
-                      size="sub"
-                      variant="base-secondary"
-                    >
-                      重試剩下的 {failed.length} 項
-                    </Button>
-                  </div>
-                ) : null}
-              </>
+              )),
+              ...(runningNow
+                ? [
+                    <Step
+                      key="running"
+                      title={slow ? '還在處理，內容較多時會久一點…' : '處理中…'}
+                    />,
+                  ]
+                : []),
+            ]}
+          </Stepper>
+        )}
+        {runningNow ? null : turn.undone ? (
+          <BaseCard readOnly title="這次變更已復原" />
+        ) : changes.length > 0 && turn.checkpoint !== null ? (
+          <BaseCard
+            actionName="復原這次變更"
+            description="畫面上的修改可一次還原"
+            onActionClick={(): void => undoTurn(turnIndex)}
+            title={`這次變更 · ${changes.length} 項`}
+            type="action"
+          />
+        ) : changes.length > 0 ? (
+          <BaseCard readOnly title={`這次變更 · ${changes.length} 項`} />
+        ) : null}
+        {!runningNow && failed.length > 0 && !turn.undone ? (
+          <>
+            <InlineMessage
+              content={`有 ${failed.length} 個步驟沒有完成，已完成的保留著。`}
+              severity="warning"
+            />
+            {isLast ? (
+              <div style={ROW_STYLE}>
+                <Button
+                  onClick={(): void =>
+                    send(`請重試剩下沒完成的 ${failed.length} 項。`)
+                  }
+                  size="sub"
+                  variant="base-secondary"
+                >
+                  重試剩下的 {failed.length} 項
+                </Button>
+              </div>
             ) : null}
           </>
-        )}
+        ) : null}
       </div>
     );
   }
@@ -937,31 +965,19 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       );
     }
 
-    const text = readMessageText(message);
-    const toolCount = message.parts.filter(
-      (part) => part.type === 'dynamic-tool' || isToolUIPart(part),
-    ).length;
     const isLast = index === messages.length - 1;
+    const fullText = readMessageText(message);
+    // The last reply's options show as cards, so their lines are not repeated.
+    const text =
+      isLast && lastReplyOptions.length > 0
+        ? readReplyWithoutOptions(fullText)
+        : fullText;
 
     return (
       <div key={message.id} style={{ display: 'grid', gap: 4 }}>
         {text ? (
           <Typography style={ASSISTANT_TEXT_STYLE} variant="body">
             {text}
-          </Typography>
-        ) : null}
-        {toolCount > 0 && !text ? (
-          <Typography color="text-neutral" variant="caption">
-            {message.parts
-              .filter(
-                (part) => part.type === 'dynamic-tool' || isToolUIPart(part),
-              )
-              .map((part) =>
-                readWorkspaceToolLabel(
-                  getToolName(part as Parameters<typeof getToolName>[0]),
-                ),
-              )
-              .join('、')}
           </Typography>
         ) : null}
         {text && !(isLast && running) ? (
@@ -1001,27 +1017,19 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         <div style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-base)' }}>
           <Typography variant="h3">要我幫你做什麼？</Typography>
           {quickOptions.map((option) => (
-            <div key={option.id} style={CARD_STYLE}>
-              <Typography variant="label-primary-highlight">
-                {option.prompt}
-              </Typography>
-              <Typography color="text-neutral" variant="caption">
-                依據：{option.basis}
-              </Typography>
-              <div style={BETWEEN_STYLE}>
-                <Badge
-                  text={CONSEQUENCE_BADGE[option.consequence].text}
-                  variant={CONSEQUENCE_BADGE[option.consequence].variant}
-                />
-                <Button
-                  onClick={(): void => send(option.prompt)}
-                  size="sub"
-                  variant="base-secondary"
-                >
-                  照這樣做
-                </Button>
-              </div>
-            </div>
+            <BaseCard
+              actionName="照這樣做"
+              description={`依據：${option.basis}`}
+              key={option.id}
+              onActionClick={(): void => send(option.prompt)}
+              title={option.prompt}
+              type="action"
+            >
+              <Badge
+                text={CONSEQUENCE_BADGE[option.consequence].text}
+                variant={CONSEQUENCE_BADGE[option.consequence].variant}
+              />
+            </BaseCard>
           ))}
           {quickOptions.length > 0 ? (
             <Typography color="text-neutral" variant="caption">
@@ -1061,16 +1069,12 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           );
         })}
         {pending !== null ? (
-          <div style={CARD_STYLE}>
-            <Typography variant="label-primary-highlight">
-              刪除欄位「{pending.confirmation.fieldLabel}」？
-            </Typography>
-            <Typography color="text-neutral" variant="body">
-              這些地方還在用它：
-              {pending.confirmation.references
-                .map((reference) => reference.description)
-                .join('；')}
-            </Typography>
+          <BaseCard
+            description={`這些地方還在用它：${pending.confirmation.references
+              .map((reference) => reference.description)
+              .join('；')}`}
+            title={`刪除欄位「${pending.confirmation.fieldLabel}」？`}
+          >
             <div style={ROW_STYLE}>
               <Button
                 onClick={(): void => void confirmPending()}
@@ -1087,20 +1091,32 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                 不要刪
               </Button>
             </div>
-          </div>
+          </BaseCard>
         ) : null}
         {lastReplyOptions.length > 0 ? (
-          <div style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-tight)' }}>
-            {lastReplyOptions.map((option) => (
-              <Button
-                key={option}
-                onClick={(): void => send(option)}
-                size="sub"
-                variant="base-secondary"
-              >
-                {option}
-              </Button>
-            ))}
+          <div style={OPTION_LIST_STYLE}>
+            {lastReplyOptions.map((option) => {
+              const { supportingText, text } = splitReplyOption(option);
+
+              return (
+                <SelectionCard
+                  checked={false}
+                  key={option}
+                  name="assistant-reply-option"
+                  onChange={(): void => send(option)}
+                  selector="radio"
+                  style={{ boxSizing: 'border-box', width: '100%' }}
+                  supportingText={supportingText}
+                  supportingTextMaxWidth="100%"
+                  text={text}
+                  textMaxWidth="100%"
+                  value={option}
+                />
+              );
+            })}
+            <Typography color="text-neutral" variant="caption">
+              也可以直接在下方打字回答。
+            </Typography>
           </div>
         ) : null}
         {error ? (
@@ -1110,11 +1126,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           />
         ) : null}
         {queued.map((text, index) => (
-          <div key={`${index}:${text}`} style={CARD_STYLE}>
-            <Typography color="text-neutral" variant="caption">
-              排隊中，這一輪結束後送出
-            </Typography>
-            <Typography variant="body">{text}</Typography>
+          <BaseCard
+            description="排隊中，這一輪結束後送出"
+            key={`${index}:${text}`}
+            title={text}
+          >
             <div style={ROW_STYLE}>
               <Button
                 onClick={(): void => {
@@ -1141,7 +1157,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                 取消
               </Button>
             </div>
-          </div>
+          </BaseCard>
         ))}
       </>
     );
@@ -1343,13 +1359,14 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                 </Button>
               ) : (
                 <Button
+                  aria-label={running ? '排入' : '送出'}
                   disabled={!draftText.trim()}
+                  icon={ShortTailArrowUpIcon}
+                  iconType="icon-only"
                   onClick={(): void => send(draftText)}
                   size="sub"
                   variant="base-primary"
-                >
-                  {running ? '排入' : '送出'}
-                </Button>
+                />
               )}
             </div>
           </div>

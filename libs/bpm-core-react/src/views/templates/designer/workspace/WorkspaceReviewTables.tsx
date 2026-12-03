@@ -8,6 +8,7 @@ import { readWorkspaceTabLabel, type WorkspaceIssue } from './workspace-issues';
 
 type IssueRow = Readonly<
   Record<string, unknown> & {
+    incomplete: boolean;
     issueId: string;
     key: string;
     message: string;
@@ -17,6 +18,8 @@ type IssueRow = Readonly<
 
 export interface WorkspaceIssueTableProps {
   readonly issues: readonly WorkspaceIssue[];
+  /** A publish was refused: what is not filled in yet now shows as an error. */
+  readonly publishAttempted?: boolean;
   readonly onGo: (issue: WorkspaceIssue) => void;
 }
 
@@ -24,10 +27,12 @@ export interface WorkspaceIssueTableProps {
 export function WorkspaceIssueTable({
   issues,
   onGo,
+  publishAttempted = false,
 }: WorkspaceIssueTableProps): ReactElement {
   const rows = useMemo(
     (): IssueRow[] =>
       issues.map((issue) => ({
+        incomplete: issue.incomplete,
         issueId: issue.id,
         key: issue.id,
         message: issue.message,
@@ -41,12 +46,17 @@ export function WorkspaceIssueTable({
       {
         key: 'message',
         render: (row): ReactElement => (
-          <Badge text={row.message} variant="dot-error" />
+          <Badge
+            text={row.message}
+            variant={
+              row.incomplete && !publishAttempted ? 'dot-inactive' : 'dot-error'
+            }
+          />
         ),
-        title: '問題',
+        title: '項目',
       },
     ],
-    [],
+    [publishAttempted],
   );
   const actions = useMemo(
     (): TableActions<IssueRow> => ({

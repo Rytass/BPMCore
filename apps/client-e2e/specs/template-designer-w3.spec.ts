@@ -104,7 +104,9 @@ test.describe('M1 W3 template designer', () => {
       createButton.click(),
     ]);
 
-    await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
+    // A new template opens on 基本設定, its initiator policy already 所有人.
+    await expect(page.getByRole('heading', { name: '模板資訊' })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: '所有人' })).toBeVisible();
     await page.getByRole('button', { name: /^申請表單/u }).click();
     await page.getByRole('button', { name: /^文字$/u }).click();
     await expect(page.getByText('文字 1')).toBeVisible();
@@ -114,9 +116,6 @@ test.describe('M1 W3 template designer', () => {
     await expect(
       page.getByRole('heading', { name: 'E2E 簽核模板' }),
     ).toBeVisible();
-    await expect(page.getByText('未設定')).toBeVisible();
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
     await expect(page.getByRole('combobox', { name: '所有人' })).toBeVisible();
 
     await page.getByRole('button', { name: '簽核節點' }).click();
@@ -169,9 +168,7 @@ test.describe('M1 W3 template designer', () => {
       publishError: 'workflow must include at least one endEvent node',
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
     await expect(page.locator('.react-flow__edge')).toHaveCount(2);
     await page.getByRole('button', { name: '保存並發布' }).click();
@@ -190,9 +187,7 @@ test.describe('M1 W3 template designer', () => {
   }): Promise<void> => {
     await mockTemplateGraphQl(page);
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '條件分流' }).click();
 
     const defaultEdgeLabel = page
@@ -212,9 +207,7 @@ test.describe('M1 W3 template designer', () => {
   }): Promise<void> => {
     await mockTemplateGraphQl(page);
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
     await page.getByRole('button', { name: '試跑流程' }).click();
     await page.getByRole('button', { name: '執行試跑' }).click();
@@ -241,9 +234,7 @@ test.describe('M1 W3 template designer', () => {
       },
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
 
     // The new node already starts on 發起人主管.
@@ -300,9 +291,7 @@ test.describe('M1 W3 template designer', () => {
     await page.setViewportSize({ height: 1200, width: 1440 });
     await mockTemplateGraphQl(page);
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
 
     // The new node already starts on 發起人主管.
@@ -352,9 +341,7 @@ test.describe('M1 W3 template designer', () => {
       ],
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
     // A new node starts on 發起人主管, so switch to the member picker first.
     await switchApproverToDirectMembers(page);
@@ -419,9 +406,7 @@ test.describe('M1 W3 template designer', () => {
         }),
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
     await switchApproverToDirectMembers(page);
 
@@ -493,9 +478,7 @@ test.describe('M1 W3 template designer', () => {
       },
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
 
     // Return settings: the toggle only exists while returning is allowed.
@@ -557,7 +540,7 @@ test.describe('M1 W3 template designer', () => {
       },
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
 
     await expect(page.locator('input[name="allowReject"]')).toBeChecked();
@@ -1052,9 +1035,7 @@ test.describe('M1 W3 template designer', () => {
       },
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
 
     await page.getByRole('combobox', { name: '發起人主管' }).click();
@@ -1127,7 +1108,7 @@ test.describe('M1 W3 template designer', () => {
       ),
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
 
     await expect(
       page
@@ -1161,9 +1142,7 @@ test.describe('M1 W3 template designer', () => {
       initialFormDefinitionVersionId: FORM_VERSION_ID,
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
 
     // The 申請表單 tab shows the form draft, unsaved: the dry run must sample
@@ -1208,7 +1187,7 @@ test.describe('M1 W3 template designer', () => {
       ),
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '試跑流程' }).click();
     await page.getByRole('button', { name: '執行試跑' }).click();
 
@@ -1249,9 +1228,7 @@ test.describe('M1 W3 template designer', () => {
       },
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
     await page.locator('label[for="slaEnabled"]').click();
 
@@ -1282,9 +1259,7 @@ test.describe('M1 W3 template designer', () => {
       },
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
-    await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await page.getByRole('button', { name: '簽核節點' }).click();
 
     await page.getByRole('combobox', { name: '發起人主管' }).click();
@@ -1367,8 +1342,8 @@ test.describe('M1 W3 template designer', () => {
       },
     });
 
-    await page.goto(`/templates/${TEMPLATE_ID}/designer`);
-    await page.getByRole('combobox', { name: '未設定' }).click();
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
+    await page.getByRole('combobox', { name: '所有人' }).click();
     await page
       .locator('[role="option"]')
       .filter({ hasText: '指定組織職位' })

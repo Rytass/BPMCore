@@ -43,6 +43,7 @@ import {
   DEFAULT_WORKSPACE_TAB,
   WORKSPACE_TAB_QUERY_PARAM,
   WORKSPACE_TABS,
+  countWorkspaceErrorsByTab,
   countWorkspaceIssuesByTab,
   isWorkspaceTabKey,
   readWorkspaceTabLabel,
@@ -1222,6 +1223,10 @@ export function TemplateDesignerView({
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTabKey>(
     DEFAULT_WORKSPACE_TAB,
   );
+  const defaultWorkspaceTabAppliedRef = useRef(false);
+  // 發布 was pressed while something was still not filled in: from then on
+  // those items show as errors, not as the neutral to-do they start as.
+  const [publishAttempted, setPublishAttempted] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [assistantRunning, setAssistantRunning] = useState(false);
   const [assistantPinnedWidth, setAssistantPinnedWidth] = useState(0);
@@ -1654,6 +1659,8 @@ export function TemplateDesignerView({
     : (workspaceIssues.find(
         (issue) => issue.id === 'form-empty' || issue.id === 'flow-no-approval',
       )?.message ?? null);
+  const publishRefused =
+    publishAttempted && workspaceIssues.some((issue) => issue.incomplete);
   const draftContent = useMemo(
     (): TemplateContentSnapshot => ({
       formSchema: webhookFormSchema,
@@ -1837,14 +1844,30 @@ export function TemplateDesignerView({
           workflowDefinition: nextWorkflowDefinition,
         }),
       );
-      setInitiatorPolicyModeDraft(
-        sourceVersion &&
-          !nextRecord.template.currentVersionId &&
-          !sourceVersion.initiatorPolicyCel &&
-          isEmptyDesignerWorkflowDefinition(sourceVersion.workflowDefinition)
-          ? 'NONE'
-          : null,
-      );
+      // A template never published, with nothing drawn yet, opens on 基本設定
+      // (its name and who may launch it come first); one already in use
+      // opens on the flow. A `?tab=` in the URL wins over either.
+      const isNewTemplate =
+        sourceVersion !== null &&
+        !nextRecord.template.currentVersionId &&
+        isEmptyDesignerWorkflowDefinition(sourceVersion.workflowDefinition);
+
+      if (!defaultWorkspaceTabAppliedRef.current) {
+        defaultWorkspaceTabAppliedRef.current = true;
+
+        const requestedTab = embedded
+          ? null
+          : (router.searchParams?.() ?? defaultBrowserSearchParams()).get(
+              WORKSPACE_TAB_QUERY_PARAM,
+            );
+
+        if (!isWorkspaceTabKey(requestedTab) && isNewTemplate) {
+          setWorkspaceTab('basics');
+        }
+      }
+
+      // An empty initiator policy means 所有人; a new template starts there.
+      setInitiatorPolicyModeDraft(null);
       setInitiatorPolicyDraftOverride(null);
       setInitiatorPolicyCustomDraft(false);
       setSelectedNodeId(
@@ -3355,12 +3378,22 @@ export function TemplateDesignerView({
               (!draft && !hasUnsavedChanges && !formDraftDirty) ||
               Boolean(workflowIssue) ||
               Boolean(initiatorPolicyIssue) ||
-              Boolean(publishIssue) ||
-              Boolean(workspacePublishGateIssue)
+              Boolean(publishIssue)
             }
             icon={CheckedIcon}
             iconType="leading"
-            onClick={(): void => void handlePublish()}
+            onClick={(): void => {
+              // Not filled in yet: say what is missing instead of a disabled
+              // button that gives no reason.
+              if (workspacePublishGateIssue) {
+                setPublishAttempted(true);
+                changeWorkspaceTab('publish');
+
+                return;
+              }
+
+              void handlePublish();
+            }}
             variant="base-primary"
           >
             {publishButtonText}
@@ -3372,6 +3405,7 @@ export function TemplateDesignerView({
 
   function renderWorkspace(): ReactElement {
     const issueCounts = countWorkspaceIssuesByTab(workspaceIssues);
+    const errorCounts = countWorkspaceErrorsByTab(workspaceIssues);
 
     return (
       <div
@@ -3393,7 +3427,10 @@ export function TemplateDesignerView({
           {WORKSPACE_TABS.map((tab) => (
             <TabItem
               badgeCount={issueCounts[tab.key] || undefined}
-              error={issueCounts[tab.key] > 0}
+              error={
+                errorCounts[tab.key] > 0 ||
+                (publishRefused && issueCounts[tab.key] > 0)
+              }
               key={tab.key}
             >
               {tab.label}
@@ -3490,7 +3527,8 @@ export function TemplateDesignerView({
   function renderWorkspaceMessages(): ReactElement | null {
     // Why save or publish is disabled, said once above every tab.
     const blockingIssue = workflowIssue ?? initiatorPolicyIssue;
-    const pendingPublishIssue = publishIssue ?? workspacePublishGateIssue;
+    // Things not filled in yet are listed on 檢查與發布, not above every tab.
+    const pendingPublishIssue = publishIssue;
     const messages = [
       ...(blockingIssue
         ? [{ key: 'blocking', severity: 'error' as const, text: blockingIssue }]
@@ -3665,13 +3703,24 @@ export function TemplateDesignerView({
           contentHeader={
             <ContentHeader
               description="發布前要全部處理完"
-              title={`檢查結果 · ${workspaceIssues.length} 項`}
+              title={
+                workspaceIssues.length > 0
+                  ? `還差 ${workspaceIssues.length} 項`
+                  : '檢查結果'
+              }
             />
           }
         >
+          {publishRefused ? (
+            <InlineMessage
+              content="下列項目處理完才能發布。"
+              severity="error"
+            />
+          ) : null}
           <WorkspaceIssueTable
             issues={workspaceIssues}
             onGo={goToWorkspaceIssue}
+            publishAttempted={publishRefused}
           />
         </Section>
         <Section
