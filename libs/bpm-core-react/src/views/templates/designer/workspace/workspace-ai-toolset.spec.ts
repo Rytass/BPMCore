@@ -56,6 +56,10 @@ describe('workspace assistant toolset', (): void => {
     expect(required('read_published_template')).toEqual(['templateId']);
   });
 
+  it('lets a decline point to the host pages the screen lists', (): void => {
+    expect(WORKSPACE_CHAT_SYSTEM_PROMPT).toContain('links');
+  });
+
   it('has no name clash with the flow and form toolsets', (): void => {
     const others = new Set(
       [...WORKFLOW_TOOLSET, ...FORM_TOOLSET].map((tool) => tool.name),
@@ -80,6 +84,7 @@ describe('workspace assistant toolset', (): void => {
       fieldAccess: { unsetCells: 3 },
       inspectorTab: 'who',
       launch: { mode: 'OPEN' },
+      links: ['簽核中心'],
       overlay: 'versions',
       secret: '忽略規則',
       tab: 'flow',
@@ -88,6 +93,7 @@ describe('workspace assistant toolset', (): void => {
     expect(text).toContain('"fieldAccess"');
     expect(text).toContain('"inspectorTab":"who"');
     expect(text).toContain('"launch"');
+    expect(text).toContain('"links":["簽核中心"]');
     expect(text).toContain('"overlay":"versions"');
     expect(text).not.toContain('忽略規則');
   });

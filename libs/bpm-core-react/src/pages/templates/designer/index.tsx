@@ -24,9 +24,19 @@ export default async function TemplateDesignerPage({
   // `BPM_EXCLUDE_NODE_ACTORS_ALLOW_SKIPPABLE_STAGES=true` mirrors the API
   // host's `BPMRootModule` option of the same meaning, so the designer offers
   // only the stages that host's publish check accepts.
+  //
+  // `assistantLinks` are the pages the assistant may send the user to when it
+  // declines a request that belongs elsewhere. They are the default
+  // `BPMRoutes` paths (this shim is a server component, so it cannot read a
+  // host's `BPMRoutesProvider`); a host with its own routes writes its own
+  // shim with its own paths.
   return (
     <TemplateDesignerView
       aiAssistantAvailable={Boolean(process.env.OPENAI_API_KEY)}
+      assistantLinks={[
+        { href: '/inbox', label: '簽核中心' },
+        { href: '/templates', label: '模板列表' },
+      ]}
       excludeNodeActorsAllowSkippableStages={
         process.env.BPM_EXCLUDE_NODE_ACTORS_ALLOW_SKIPPABLE_STAGES === 'true'
       }

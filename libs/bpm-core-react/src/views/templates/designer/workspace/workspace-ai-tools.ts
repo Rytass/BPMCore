@@ -844,6 +844,8 @@ export interface ScreenContextInput {
   readonly issues: readonly WorkspaceIssue[];
   readonly launchMode: ApprovalTemplateLaunchMode;
   readonly launchPolicySummary: string;
+  /** Labels of the host pages a decline may point to (`前往：<label>`). */
+  readonly hostLinkLabels?: readonly string[];
   readonly now: number;
   readonly overlay: WorkspacePanelName;
   readonly publishedVersion: number | null;
@@ -964,6 +966,7 @@ export function buildWorkspaceScreenContext(
       mode: input.launchMode,
       policy: input.launchPolicySummary,
     },
+    links: input.hostLinkLabels ?? [],
     overlay: input.overlay === 'none' ? null : input.overlay,
     selection,
     tab: input.tab,

@@ -908,6 +908,17 @@ export interface TemplateDesignerViewProps {
    * matching the publish check of a host that accepts them.
    */
   readonly excludeNodeActorsAllowSkippableStages?: boolean;
+  /**
+   * Host pages the AI assistant may send the user to when it declines a
+   * request that belongs elsewhere (e.g. 簽核中心 for approving an
+   * application, 模板列表 for disabling a template). Each becomes a 前往
+   * button under the decline; a label that matches a workspace tab name is
+   * ignored. Default none.
+   */
+  readonly assistantLinks?: readonly {
+    readonly href: string;
+    readonly label: string;
+  }[];
 }
 
 /** Resolve a React SetStateAction against the current value (no `any`). */
@@ -919,6 +930,7 @@ function resolveSetStateAction<T>(action: SetStateAction<T>, current: T): T {
 
 export function TemplateDesignerView({
   aiAssistantAvailable = true,
+  assistantLinks = [],
   embedded = false,
   excludeNodeActorsAllowSkippableStages = false,
   formSchemaOverride,
@@ -3658,6 +3670,7 @@ export function TemplateDesignerView({
         orgUnits,
         positions,
       )}可以發起`,
+      hostLinkLabels: assistantLinks.map((link) => link.label),
       now: Date.now(),
       overlay: readAssistantOverlay(),
       publishedVersion: publishedVersion?.version ?? null,
@@ -3693,7 +3706,14 @@ export function TemplateDesignerView({
 
   /** 前往：<分頁名> buttons; clicking one switches the tab in place. */
   function readAssistantLinks(): readonly { href: string; label: string }[] {
-    return readWorkspaceLinks((tab) => `#workspace-tab:${tab}`);
+    const tabLinks = readWorkspaceLinks((tab) => `#workspace-tab:${tab}`);
+
+    return [
+      ...tabLinks,
+      ...assistantLinks.filter(
+        (link) => !tabLinks.some((tabLink) => tabLink.label === link.label),
+      ),
+    ];
   }
 
   /** The new-template state: no field yet and no approval stage. */
@@ -4703,9 +4723,15 @@ export function TemplateDesignerView({
             onNavigate={(link): void => {
               const tab = link.href.replace('#workspace-tab:', '');
 
-              if (isWorkspaceTabKey(tab)) {
-                changeWorkspaceTab(tab);
+              if (link.href.startsWith('#workspace-tab:')) {
+                if (isWorkspaceTabKey(tab)) {
+                  changeWorkspaceTab(tab);
+                }
+
+                return;
               }
+
+              router.push(link.href);
             }}
             onRunningChange={setAssistantRunning}
             onShowTab={changeWorkspaceTab}
