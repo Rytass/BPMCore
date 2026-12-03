@@ -559,13 +559,14 @@ test.describe('notify webhooks in the designer (real backend)', () => {
       ).toBeVisible();
 
       const publish = admin.getByRole('button', {
-        name: /保存並發布|發布草稿/,
+        name: /^發布 v\d+$/u,
       });
 
       await expect(publish).toBeDisabled();
-      await expect(
-        admin.getByRole('button', { name: '儲存草稿' }),
-      ).toBeEnabled();
+      // Only publishing is refused; the draft still autosaves.
+      await expect(admin.getByText(/草稿已自動儲存/u)).toBeVisible({
+        timeout: 15_000,
+      });
 
       // FIELD: a number parameter offers number fields, constants and (since
       // Phase 23 P5) an expression, but never 案件資訊, which has no number.

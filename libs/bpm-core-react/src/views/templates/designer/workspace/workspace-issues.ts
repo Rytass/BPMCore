@@ -93,8 +93,10 @@ export function readWorkspaceIssues(
       input.templateName.trim() ? null : EMPTY_TEMPLATE_NAME_ISSUE,
       { incomplete: true },
     ),
+    // Every initiator issue is a choice not made yet: grey until publish.
     ...single('initiator-policy', 'basics', input.initiatorPolicyIssue, {
       blocksSave: true,
+      incomplete: true,
     }),
     ...single(
       'form-empty',

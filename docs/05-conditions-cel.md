@@ -333,7 +333,7 @@ trim(form.vendorName) + "／" + upper(form.paymentType)
   - `previewWorkflowDialectUpgrade`：方言升級的差異檢查（§1.2）。
 - **欄位依賴**：欄位總覽矩陣標示「運算式引用 N」。改名或刪除仍被運算式讀取的欄位會被擋下，不自動改寫；
   分析尚未回來、失敗或 403 時同樣拒絕（cel-legacy 的發布 lint 不檢查欄位存在，這是它唯一的防線）。
-- **頁首**：模板的方言併在 ContentHeader 的 description，例如「草稿 v2 · 已發布 v1 · 運算式方言 cel-v2」。
+- **方言**：頁首不再顯示方言；舊版（cel-legacy）模板在「基本設定 › 進階」顯示警告與「升級運算式」。
 - **AI 助理**：可以寫運算式，但寫入前一律先經後端 lint，有 ERROR 就拒絕。工具 `get_expression_catalog`、`preview_expression`。
 
 ---

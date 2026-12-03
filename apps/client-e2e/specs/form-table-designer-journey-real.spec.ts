@@ -139,11 +139,10 @@ test.describe('Table field designer journey', () => {
 
     // Publishing needs one approval step; a new template already lets 所有人
     // start it.
-    await expect(page.getByRole('combobox', { name: '所有人' })).toBeVisible();
     await page.getByRole('button', { name: '簽核節點' }).click();
     await expect(page.locator('.react-flow__edge')).toHaveCount(2);
 
-    await page.getByRole('button', { exact: true, name: '保存並發布' }).click();
+    await page.getByRole('button', { name: /^發布 v\d+$/u }).click();
     await expect(page.getByText(/已發布 v1/u)).toBeVisible();
 
     const templateId = await readPublishedTemplateId(page, templateName);

@@ -155,7 +155,7 @@ test.describe('field access overview in the designer (real backend)', () => {
       ).toContainText('隱藏 1');
 
       const publish = admin.getByRole('button', {
-        name: /保存並發布|發布草稿/,
+        name: /^發布 v\d+$/u,
       });
 
       await expect(publish).toBeEnabled();
@@ -195,9 +195,10 @@ test.describe('field access overview in the designer (real backend)', () => {
 
       await expect(admin.getByText(/發布前需修正：.*都設為補填/)).toBeVisible();
       await expect(publish).toBeDisabled();
-      await expect(
-        admin.getByRole('button', { name: '儲存草稿' }),
-      ).toBeEnabled();
+      // Only publishing is refused; the draft still autosaves.
+      await expect(admin.getByText(/草稿已自動儲存/u)).toBeVisible({
+        timeout: 15_000,
+      });
     } finally {
       if (templateId) {
         await gql(

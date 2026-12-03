@@ -1,64 +1,110 @@
 import {
+  mergeWorkspaceSaveStates,
   readFormVersionLabel,
-  readTemplateHeaderDescription,
-  readTemplateVersionDescription,
+  readWorkspaceSaveText,
+  readWorkspaceStatusLine,
+  type WorkspaceSaveState,
 } from './designer-version-labels';
 
-describe('readTemplateVersionDescription', () => {
-  it('names the published template version when there is no draft', () => {
+const IDLE: WorkspaceSaveState = {
+  blockedReason: null,
+  savedAt: null,
+  status: 'idle',
+};
+
+describe('readWorkspaceStatusLine', () => {
+  it('shows the published version, unpublished changes and the last autosave', () => {
     expect(
-      readTemplateVersionDescription({
-        draftVersion: null,
+      readWorkspaceStatusLine({
         hasPublishedVersion: true,
-        publishedVersion: 16,
+        hasUnpublishedChanges: true,
+        publishedVersion: 3,
+        saveState: {
+          blockedReason: null,
+          savedAt: new Date(2026, 10, 12, 14, 32),
+          status: 'saved',
+        },
       }),
-    ).toBe('尚未建立草稿 · 已發布 v16');
+    ).toBe('已發布 v3 · 有未發布變更 · 草稿已自動儲存 14:32');
   });
 
-  it('shows draft and published versions together', () => {
+  it('leaves out the unpublished part when nothing differs', () => {
     expect(
-      readTemplateVersionDescription({
-        draftVersion: 17,
+      readWorkspaceStatusLine({
         hasPublishedVersion: true,
-        publishedVersion: 16,
+        hasUnpublishedChanges: false,
+        publishedVersion: 3,
+        saveState: IDLE,
       }),
-    ).toBe('草稿 v17 · 已發布 v16');
+    ).toBe('已發布 v3');
+  });
+
+  it('says 尚未發布 for a template never published', () => {
+    expect(
+      readWorkspaceStatusLine({
+        hasPublishedVersion: false,
+        hasUnpublishedChanges: true,
+        publishedVersion: null,
+        saveState: IDLE,
+      }),
+    ).toBe('尚未發布');
   });
 
   it('keeps the generic wording when the published version cannot be found', () => {
     expect(
-      readTemplateVersionDescription({
-        draftVersion: null,
+      readWorkspaceStatusLine({
         hasPublishedVersion: true,
+        hasUnpublishedChanges: false,
         publishedVersion: null,
+        saveState: IDLE,
       }),
-    ).toBe('尚未建立草稿 · 已發布版本');
+    ).toBe('已發布');
   });
+});
 
-  it('says so when nothing is published', () => {
+describe('readWorkspaceSaveText', () => {
+  it('names each state', () => {
+    expect(readWorkspaceSaveText({ ...IDLE, status: 'saving' })).toBe(
+      '儲存中…',
+    );
+    expect(readWorkspaceSaveText({ ...IDLE, status: 'error' })).toBe(
+      '自動儲存失敗',
+    );
     expect(
-      readTemplateVersionDescription({
-        draftVersion: 1,
-        hasPublishedVersion: false,
-        publishedVersion: null,
+      readWorkspaceSaveText({
+        ...IDLE,
+        blockedReason: '指定組織發起時，需要選擇組織。',
+        status: 'blocked',
       }),
-    ).toBe('草稿 v1 · 尚未發布');
+    ).toBe('有問題，暫未儲存');
+    expect(readWorkspaceSaveText({ ...IDLE, status: 'pending' })).toBeNull();
+    expect(readWorkspaceSaveText(IDLE)).toBeNull();
+  });
+});
+
+describe('mergeWorkspaceSaveStates', () => {
+  it('lets the most urgent status win and keeps the latest save time', () => {
+    const early = new Date(2026, 10, 12, 14, 0);
+    const late = new Date(2026, 10, 12, 14, 30);
+
+    expect(
+      mergeWorkspaceSaveStates([
+        { blockedReason: null, savedAt: early, status: 'saved' },
+        { blockedReason: null, savedAt: late, status: 'saved' },
+      ]),
+    ).toEqual({ blockedReason: null, savedAt: late, status: 'saved' });
+    expect(
+      mergeWorkspaceSaveStates([
+        { blockedReason: null, savedAt: late, status: 'saved' },
+        { blockedReason: null, savedAt: null, status: 'error' },
+      ]).status,
+    ).toBe('error');
+    expect(mergeWorkspaceSaveStates([]).status).toBe('idle');
   });
 });
 
 describe('readFormVersionLabel', () => {
   it('prefixes the form part', () => {
     expect(readFormVersionLabel('請款單', 1)).toBe('表單：請款單 v1');
-  });
-});
-
-describe('readTemplateHeaderDescription', () => {
-  it('appends the expression dialect to the version line', () => {
-    expect(readTemplateHeaderDescription('草稿 v2 · 已發布 v1', 'cel-v2')).toBe(
-      '草稿 v2 · 已發布 v1 · 運算式方言 cel-v2',
-    );
-    expect(
-      readTemplateHeaderDescription('尚未建立草稿 · 尚未發布', 'cel-legacy'),
-    ).toBe('尚未建立草稿 · 尚未發布 · 運算式方言 cel-legacy');
   });
 });
