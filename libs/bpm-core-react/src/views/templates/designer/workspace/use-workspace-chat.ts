@@ -10,6 +10,23 @@ import {
 import type { FormToolConfirmation } from '@rytass/bpm-core-shared';
 import type { WorkspaceTabKey } from './workspace-issues';
 
+/**
+ * A confirmation the assistant asks for before a risky change (deleting a
+ * field, replacing the draft with an older version, applying a bulk field
+ * permission preview). The workspace runs it through `confirmAction`.
+ */
+export interface AssistantConfirmation {
+  readonly confirmText?: string;
+  readonly description?: string;
+  /** Extra lines under the description (what will change). */
+  readonly details?: readonly string[];
+  /** The step label once it ran, e.g. 已刪除欄位「金額」. */
+  readonly doneLabel?: string;
+  readonly id: string;
+  readonly kind: string;
+  readonly title: string;
+}
+
 /** What one tool call did, as the workspace saw it. */
 export type WorkspaceToolOutcome =
   | {
@@ -27,6 +44,12 @@ export type WorkspaceToolOutcome =
       readonly ok: true;
       readonly confirmation: FormToolConfirmation;
       readonly output: unknown;
+    }
+  | {
+      readonly ok: true;
+      readonly output: unknown;
+      /** A confirmation other than the form-field deletion one. */
+      readonly request: AssistantConfirmation;
     }
   | { readonly ok: false; readonly error: string };
 
