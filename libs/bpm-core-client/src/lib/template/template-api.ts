@@ -17,7 +17,11 @@ export interface ApprovalTemplateRecord {
 }
 
 export type ApprovalTemplateLaunchMode = 'HOST_ONLY' | 'OPEN';
-export type ApprovalTemplateListStatus = 'DRAFT' | 'PUBLISHED';
+/** `UNPUBLISHED_CHANGES`: published and also has an unpublished draft. */
+export type ApprovalTemplateListStatus =
+  | 'DRAFT'
+  | 'PUBLISHED'
+  | 'UNPUBLISHED_CHANGES';
 export type ApprovalTemplateActivationStatus = 'ACTIVE' | 'ALL' | 'INACTIVE';
 export type ApprovalTemplateCategoryStatus = 'ACTIVE' | 'ALL' | 'INACTIVE';
 
@@ -108,8 +112,14 @@ export interface TemplateDesignerRecord {
   readonly versions: readonly ApprovalTemplateVersionRecord[];
 }
 
+/** A row of the paginated template list. */
+export interface ApprovalTemplateListRecord extends ApprovalTemplateRecord {
+  /** Whether an unpublished draft version exists. */
+  readonly hasDraftVersion: boolean;
+}
+
 export interface ApprovalTemplatesPage {
-  readonly templates: readonly ApprovalTemplateRecord[];
+  readonly templates: readonly ApprovalTemplateListRecord[];
   readonly totalCount: number;
 }
 
@@ -122,8 +132,9 @@ interface ApprovalTemplatesQueryData {
   readonly approvalTemplates: readonly ApprovalTemplateRecord[];
 }
 
-interface ApprovalTemplatesPageQueryData extends ApprovalTemplatesQueryData {
+interface ApprovalTemplatesPageQueryData {
   readonly approvalTemplateCount: number;
+  readonly approvalTemplates: readonly ApprovalTemplateListRecord[];
 }
 
 interface ApprovalTemplateByKeyQueryData {
@@ -311,6 +322,7 @@ export async function listApprovalTemplatesPage({
         }
         currentVersionId
         description
+        hasDraftVersion
         hostManaged
         id
         isActive

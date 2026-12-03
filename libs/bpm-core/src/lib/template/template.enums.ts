@@ -6,9 +6,15 @@ export enum ApprovalTemplateVersionStatusEnum {
   PUBLISHED = 'PUBLISHED',
 }
 
+/**
+ * List filter by publication state. `PUBLISHED` is every template with a
+ * published version, with or without a draft; `UNPUBLISHED_CHANGES` narrows it
+ * to those that also have a draft; `DRAFT` is a template never published.
+ */
 export enum ApprovalTemplateListStatusEnum {
   DRAFT = 'DRAFT',
   PUBLISHED = 'PUBLISHED',
+  UNPUBLISHED_CHANGES = 'UNPUBLISHED_CHANGES',
 }
 
 export enum ApprovalTemplateActivationStatusEnum {

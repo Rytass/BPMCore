@@ -31,6 +31,7 @@ import {
 } from '../../lib/router-adapter';
 import { useBPMRoutes } from '../../lib/routes-config';
 import {
+  ApprovalTemplateListRecord,
   ApprovalTemplateListStatus,
   ApprovalTemplateRecord,
   ApprovalTemplateCategoryRecord,
@@ -52,6 +53,7 @@ const TEMPLATE_STATUS_TABS: readonly {
 }[] = [
   { key: 'ALL', label: '全部' },
   { key: 'PUBLISHED', label: '已發布' },
+  { key: 'UNPUBLISHED_CHANGES', label: '有未發布變更' },
   { key: 'DRAFT', label: '草稿' },
 ];
 
@@ -77,9 +79,9 @@ type TemplateRow = Readonly<
 export function TemplatesView(): ReactElement {
   const router = useRouterAdapter();
   const routes = useBPMRoutes();
-  const [templates, setTemplates] = useState<readonly ApprovalTemplateRecord[]>(
-    [],
-  );
+  const [templates, setTemplates] = useState<
+    readonly ApprovalTemplateListRecord[]
+  >([]);
   const [categoryFilter, setCategoryFilter] = useState<TemplateCategoryOption>(
     UNCATEGORIZED_TEMPLATE_FILTER_OPTION,
   );
@@ -208,7 +210,7 @@ export function TemplatesView(): ReactElement {
         ...template,
         categoryLabel: readTemplateCategoryLabel(template),
         key: template.id,
-        status: template.currentVersionId ? 'PUBLISHED' : 'DRAFT',
+        status: readTemplateListStatus(template),
         updatedAt: formatDateTime(template.updatedAt),
       })),
     [templates],
@@ -423,12 +425,26 @@ export function TemplatesView(): ReactElement {
   );
 }
 
+function readTemplateListStatus(
+  template: ApprovalTemplateListRecord,
+): ApprovalTemplateListStatus {
+  if (!template.currentVersionId) {
+    return 'DRAFT';
+  }
+
+  return template.hasDraftVersion ? 'UNPUBLISHED_CHANGES' : 'PUBLISHED';
+}
+
 function readErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '發生未知錯誤';
 }
 
 function readTemplateStatusTabKey(activeKey: Key): TemplateStatusTabKey {
-  if (activeKey === 'PUBLISHED' || activeKey === 'DRAFT') {
+  if (
+    activeKey === 'PUBLISHED' ||
+    activeKey === 'UNPUBLISHED_CHANGES' ||
+    activeKey === 'DRAFT'
+  ) {
     return activeKey;
   }
 
@@ -442,6 +458,10 @@ function TemplateStatusBadge({
 }): ReactElement {
   if (status === 'PUBLISHED') {
     return <Badge size="sub" text="已發布" variant="dot-success" />;
+  }
+
+  if (status === 'UNPUBLISHED_CHANGES') {
+    return <Badge size="sub" text="有未發布變更" variant="dot-warning" />;
   }
 
   return <Badge size="sub" text="草稿" variant="dot-inactive" />;

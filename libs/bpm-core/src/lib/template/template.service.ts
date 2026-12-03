@@ -48,6 +48,7 @@ import {
   ILike,
   IsNull,
   Not,
+  Raw,
   Repository,
 } from 'typeorm';
 import { ConditionService } from '../condition/condition.service';
@@ -1818,7 +1819,15 @@ function createApprovalTemplateWhere(
   const publicationWhere: FindOptionsWhere<ApprovalTemplateEntity> =
     options.status === ApprovalTemplateListStatusEnum.PUBLISHED
       ? { currentVersionId: Not(IsNull()) }
-      : {};
+      : options.status === ApprovalTemplateListStatusEnum.UNPUBLISHED_CHANGES
+        ? {
+            currentVersionId: Not(IsNull()),
+            id: Raw(
+              (alias) =>
+                `${alias} IN (SELECT draft_version.template_id FROM approval_template_versions draft_version WHERE draft_version.status = 'DRAFT')`,
+            ),
+          }
+        : {};
   const baseWhere: FindOptionsWhere<ApprovalTemplateEntity> = {
     ...activeTemplateWhere,
     ...hostWhere,
