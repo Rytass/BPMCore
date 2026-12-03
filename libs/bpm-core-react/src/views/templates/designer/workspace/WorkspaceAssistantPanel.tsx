@@ -948,6 +948,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
             id: outcome.confirmation.fieldKey,
             kind: 'delete-field',
             title: `刪除欄位「${outcome.confirmation.fieldLabel}」？`,
+            tone: 'destructive',
           },
           source: 'field',
           turnIndex: turnsRef.current.length - 1,
@@ -2433,7 +2434,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                     <Button
                       onClick={(): void => void confirmPending()}
                       size="sub"
-                      variant="destructive-primary"
+                      variant={
+                        pending.confirmation.tone === 'destructive'
+                          ? 'destructive-primary'
+                          : 'base-primary'
+                      }
                     >
                       {pending.confirmation.confirmText ?? '確認'}
                     </Button>
@@ -2450,6 +2455,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                   </div>
                 </div>
               </BaseCard>
+            ) : null}
+            {pending?.confirmation.footnote ? (
+              <Typography color="text-neutral" variant="caption">
+                {pending.confirmation.footnote}
+              </Typography>
             ) : null}
             {lastReplyOptions.length > 0 ? (
               <BaseCard title="要用哪一種？">

@@ -83,6 +83,7 @@ import {
   type WorkspaceTabKey,
 } from './workspace/workspace-issues';
 import {
+  readDraftLossSummary,
   readTemplateChangeSummary,
   type TemplateChangeItem,
   type TemplateContentSnapshot,
@@ -2995,6 +2996,7 @@ export function TemplateDesignerView({
             id: `launch-policy-${Date.now()}`,
             kind: 'apply-launch-policy',
             title: '變更誰可以發起？',
+            tone: 'primary',
           },
         };
       }
@@ -3031,6 +3033,7 @@ export function TemplateDesignerView({
             id: `launch-mode-${Date.now()}`,
             kind: 'apply-launch-mode',
             title: '變更發起方式？',
+            tone: 'primary',
           },
         };
       }
@@ -3219,6 +3222,17 @@ export function TemplateDesignerView({
           return { error: '找不到這個版本（先用 list_versions 查）。', ok: false };
         }
 
+        const lossSummary =
+          record === null
+            ? null
+            : readDraftLossSummary(
+                readTemplateChangeSummary(
+                  readVersionContent(record, version),
+                  draftContent,
+                ),
+              );
+        const published = publishedVersion;
+
         return {
           ok: true,
           output: {
@@ -3226,12 +3240,23 @@ export function TemplateDesignerView({
             status: 'needs_user_confirmation',
           },
           request: {
-            confirmText: '以此版本建立草稿',
-            description: `會用 v${version.version} 的表單、流程與發起設定取代目前的草稿，尚未儲存的修改會消失。`,
+            confirmText: '取代草稿',
+            details: [
+              lossSummary
+                ? `目前草稿的變更會消失：${lossSummary}`
+                : `目前草稿和 v${version.version} 相同，沒有會消失的變更`,
+              ...(published
+                ? [`v${published.version} 仍是已發布版本，不受影響`]
+                : []),
+            ],
             doneLabel: `已用 v${version.version} 取代草稿`,
+            footnote: published
+              ? `按下前可先「比較 v${version.version} 與草稿」；取代後仍可用版本紀錄找回 v${published.version}。`
+              : `按下前可先「比較 v${version.version} 與草稿」。`,
             id: version.id,
             kind: 'replace-draft-from-version',
-            title: `以 v${version.version} 建立草稿？`,
+            title: `用 v${version.version} 取代目前的草稿`,
+            tone: 'primary',
           },
         };
       }
@@ -3453,6 +3478,7 @@ export function TemplateDesignerView({
         id: `field-access-${Date.now()}`,
         kind: 'apply-field-access',
         title: `欄位權限 · ${preview.cells.length} 格變更`,
+        tone: 'primary',
       },
     };
   }
