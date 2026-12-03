@@ -80,13 +80,19 @@ test.describe('Table field designer journey', () => {
     page,
   }): Promise<void> => {
     await authenticateApiMember(page, 'member-001');
-    await page.goto('/templates/compose');
-    await expect(
-      page.getByRole('heading', { name: '建立模板（表單 + 流程）' }),
-    ).toBeVisible();
+    await page.goto('/templates');
 
     const templateName = `表格動態選項 E2E ${Date.now()}`;
-    await page.getByPlaceholder('例如：請款簽核').fill(templateName);
+    await page.getByRole('button', { name: '建立模板' }).click();
+    await page.getByPlaceholder('例如：加班申請').fill(templateName);
+    await page
+      .getByRole('button', { exact: true, name: '建立並進入工作區' })
+      .click();
+    await page.waitForURL(/\/templates\/[0-9a-f-]{36}\/designer$/u);
+    await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
+
+    // The form is designed inline on its own tab.
+    await page.getByRole('button', { name: /^申請表單/u }).click();
 
     // A scalar field first: the case title takes the first non-table field.
     await page.getByRole('button', { name: /^文字$/u }).click();
@@ -127,34 +133,17 @@ test.describe('Table field designer journey', () => {
     await setColumnType(page, 2, '數字');
     await setOpenColumnKey(page, 'quantity');
 
-    await page.getByRole('button', { name: '下一步' }).click();
+    await page.getByRole('button', { name: /^簽核流程/u }).click();
     await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
 
-    // A graph with no path to an end event cannot be published.
-    const source = page.locator(
-      '.react-flow__node[data-id="start"] .react-flow__handle.source',
-    );
-    const target = page.locator(
-      '.react-flow__node[data-id="end"] .react-flow__handle.target',
-    );
-    const from = await source.boundingBox();
-    const to = await target.boundingBox();
+    // Publishing needs someone allowed to start it and one approval step.
+    await page.getByRole('combobox', { name: '未設定' }).click();
+    await pickOption(page, '所有人');
+    await page.getByRole('button', { name: '簽核節點' }).click();
+    await expect(page.locator('.react-flow__edge')).toHaveCount(2);
 
-    if (!from || !to) {
-      throw new Error('The start and end nodes did not render their handles.');
-    }
-
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(from.x + 40, from.y + 10, { steps: 8 });
-    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, {
-      steps: 12,
-    });
-    await page.mouse.up();
-    await expect(page.locator('.react-flow__edge')).toHaveCount(1);
-
-    await page.getByRole('button', { name: '下一步' }).click();
-    await page.getByRole('button', { name: '發佈' }).click();
+    await page.getByRole('button', { exact: true, name: '保存並發布' }).click();
+    await expect(page.getByText(/已發布 v1/u)).toBeVisible();
 
     const templateId = await readPublishedTemplateId(page, templateName);
 

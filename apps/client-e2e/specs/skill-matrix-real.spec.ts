@@ -516,11 +516,13 @@ async function verifyAdminAndWorkspaceRoutes(page: Page): Promise<void> {
     }),
   );
 
+  // The compose wizard is gone: its route lands on the template list with the
+  // create modal already open.
   await page.goto('/templates/compose');
-  await expect(
-    page.getByRole('heading', { name: '建立模板（表單 + 流程）' }),
-  ).toBeVisible();
-  await expect(page.getByText('表單設計')).toBeVisible();
+  await expect(page).toHaveURL(/\/templates(\?|$)/u);
+  await expect(page.getByPlaceholder('例如：加班申請')).toBeVisible();
+  await page.getByRole('button', { exact: true, name: '取消' }).click();
+  await expect(page.getByPlaceholder('例如：加班申請')).toHaveCount(0);
 
   await page.goto('/templates/categories');
   await expect(

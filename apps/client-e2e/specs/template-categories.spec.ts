@@ -61,19 +61,10 @@ test.describe('approval template categories', () => {
     await expect(page.getByText('財務簽核')).toBeVisible();
 
     await page.getByRole('button', { name: '建立模板' }).click();
-    await expect(
-      page.getByRole('heading', { name: '建立模板（表單 + 流程）' }),
-    ).toBeVisible();
-    await page.getByPlaceholder('例如：請款簽核').fill('人資簽核流程');
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.getByPlaceholder('例如：加班申請').fill('人資簽核流程');
     await page.getByRole('combobox', { name: '未分類' }).click();
     await page.locator('[role="option"]').filter({ hasText: '人資' }).click();
-    await page.getByRole('button', { name: /^文字$/u }).click();
-    await page.getByRole('button', { name: '下一步' }).click();
-    await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
-    await page.getByRole('button', { name: '下一步' }).click();
-    await expect(
-      page.getByRole('heading', { name: '人資簽核流程' }),
-    ).toBeVisible();
 
     const composeRequest = page.waitForRequest((request): boolean => {
       const payload = request.postDataJSON() as unknown;
@@ -86,7 +77,9 @@ test.describe('approval template categories', () => {
     });
     await Promise.all([
       page.waitForURL(`**/templates/${CREATED_TEMPLATE_ID}/designer`),
-      page.getByRole('button', { exact: true, name: '發佈' }).click(),
+      page
+        .getByRole('button', { exact: true, name: '建立並進入工作區' })
+        .click(),
     ]);
 
     const requestPayload = (await composeRequest).postDataJSON() as unknown;
@@ -95,6 +88,7 @@ test.describe('approval template categories', () => {
       : {};
     expect(input.categoryId).toBe('category-hr');
     expect(input.templateName).toBe('人資簽核流程');
+    expect(input.publish).toBe(false);
   });
 });
 
