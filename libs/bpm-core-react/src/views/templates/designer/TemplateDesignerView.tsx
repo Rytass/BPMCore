@@ -143,7 +143,11 @@ import {
   parseLaunchModeInput,
   parseLaunchPolicyInput,
   parseOpenPanelInput,
+  readAssistantContextChip,
   readAssistantContextLine,
+  readAssistantPlaceholder,
+  readPublishedTemplateList,
+  readPublishedTemplateReference,
   readFieldAccessOverview,
   readFieldAccessPreview,
   readRequiredStringArg,
@@ -323,6 +327,7 @@ import {
   dryRunApprovalWorkflow,
   forkApprovalTemplate,
   MemberProfileRecord,
+  listApprovalTemplates,
   publishApprovalTemplateVersion,
   PublishedFormVersionOption,
   readTemplateDesigner,
@@ -3185,6 +3190,50 @@ export function TemplateDesignerView({
         );
       case 'run_dry_run':
         return runAssistantDryRun(args.formData, view);
+      case 'list_published_templates': {
+        try {
+          const templates = await listApprovalTemplates();
+
+          return view(
+            '讀取已發布模板列表',
+            readPublishedTemplateList(templates, templateId ?? null),
+          );
+        } catch (requestError: unknown) {
+          return {
+            error: readTemplateErrorMessage(requestError, language),
+            ok: false,
+          };
+        }
+      }
+      case 'read_published_template': {
+        const targetId = readRequiredStringArg(input, 'templateId');
+
+        if (!targetId.ok) {
+          return { error: targetId.error, ok: false };
+        }
+
+        if (targetId.value === templateId) {
+          return {
+            error: '這就是目前的模板，用 get_form、get_workflow_snapshot 讀。',
+            ok: false,
+          };
+        }
+
+        try {
+          const reference = readPublishedTemplateReference(
+            await readTemplateDesigner(targetId.value),
+          );
+
+          return reference === null
+            ? { error: '這個模板還沒有已發布的版本。', ok: false }
+            : view(`讀取已發布模板「${reference.name}」`, reference);
+        } catch (requestError: unknown) {
+          return {
+            error: readTemplateErrorMessage(requestError, language),
+            ok: false,
+          };
+        }
+      }
       case 'list_versions':
         return record === null
           ? { error: '模板還沒載入。', ok: false }
@@ -3647,19 +3696,50 @@ export function TemplateDesignerView({
     return readWorkspaceLinks((tab) => `#workspace-tab:${tab}`);
   }
 
-  function readAssistantPlaceholder(): string {
-    switch (workspaceTab) {
-      case 'basics':
-        return '例如：只讓財務部可以發起';
-      case 'form':
-        return '例如：加一個金額欄位，超過 10 萬要填說明';
-      case 'access':
-        return '例如：主管只能看、不能改金額';
-      case 'publish':
-        return '例如：還有什麼要處理才能發布？';
-      default:
-        return '例如：金額超過 10 萬再加一關財務長';
-    }
+  /** The new-template state: no field yet and no approval stage. */
+  function readAssistantIsBlank(): boolean {
+    return (
+      (webhookFormSchema?.fields.length ?? 0) === 0 &&
+      !workflowDefinition.nodes.some((node) => node.type === 'userTask')
+    );
+  }
+
+  function readAssistantComposerPlaceholder(): string {
+    return readAssistantPlaceholder({
+      hasSelectedField: formSelectedFieldKey !== null,
+      isBlank: readAssistantIsBlank(),
+      overlay: readAssistantOverlay(),
+      tab: workspaceTab,
+    });
+  }
+
+  /** The chip above the composer: the tab and what is picked on it. */
+  function readAssistantChip(): string {
+    const matrix = readFieldAccessOverview(
+      workflowDefinition,
+      webhookFormSchema,
+    );
+    const field = webhookFormSchema?.fields.find(
+      (candidate) => candidate.fieldKey === formSelectedFieldKey,
+    );
+
+    return readAssistantContextChip({
+      accessSize: { fields: matrix.rows.length, stages: matrix.columns.length },
+      fieldCount: webhookFormSchema?.fields.length ?? 0,
+      isNewTemplate: readAssistantIsBlank(),
+      issueCount: workspaceIssues.length,
+      launchPolicyUnset: workspaceIssues.some((issue) =>
+        issue.id.includes('initiator'),
+      ),
+      nodeCount: workflowDefinition.nodes.length,
+      overlay: readAssistantOverlay(),
+      publishedVersion: publishedVersion?.version ?? null,
+      selectedFieldLabel: field ? field.label || field.fieldKey : null,
+      selectedNodeLabel: selectedNode
+        ? selectedNode.data.label || selectedNode.id
+        : null,
+      tab: workspaceTab,
+    });
   }
 
   /** Rule-based suggestions for the open tab, shown at once on an empty panel. */
@@ -4581,8 +4661,17 @@ export function TemplateDesignerView({
                 new Set([fieldKey]),
               )
             }
+            contextChip={readAssistantChip()}
+            isNewTemplate={
+              readAssistantIsBlank() && readAssistantOverlay() === 'none'
+            }
             contextLabel={readAssistantContextLabel()}
-            contextKey={`${workspaceTab}:${workspaceTab === 'flow' ? (selectedNode?.id ?? '') : ''}`}
+            contextKey={[
+              workspaceTab,
+              workspaceTab === 'flow' ? (selectedNode?.id ?? '') : '',
+              workspaceTab === 'form' ? (formSelectedFieldKey ?? '') : '',
+              readAssistantOverlay(),
+            ].join(':')}
             contextLine={readAssistantContextCaption()}
             captureCheckpoint={captureAssistantCheckpoint}
             createCheckpoint={createAssistantCheckpoint}
@@ -4624,7 +4713,7 @@ export function TemplateDesignerView({
               }
             }}
             open={chatOpen}
-            placeholder={readAssistantPlaceholder()}
+            placeholder={readAssistantComposerPlaceholder()}
             quickOptions={readAssistantQuickOptions()}
             onUndoableChange={setAssistantUndoable}
             overlayCheckpoint={overlayAttributionKeys}

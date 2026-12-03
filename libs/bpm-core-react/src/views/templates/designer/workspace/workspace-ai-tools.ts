@@ -4,6 +4,7 @@ import type {
 } from '@rytass/bpm-core-client/organization';
 import type {
   ApprovalTemplateLaunchMode,
+  ApprovalTemplateRecord,
   ApprovalTemplateVersionRecord,
   TemplateDesignerRecord,
 } from '@rytass/bpm-core-client/template';
@@ -284,6 +285,95 @@ export function readFieldAccessOverview(
   };
 }
 
+/** One row of `list_published_templates`. */
+export interface PublishedTemplateSummary {
+  readonly category: string | null;
+  readonly description: string | null;
+  readonly id: string;
+  readonly name: string;
+}
+
+/** The most templates `list_published_templates` hands the model. */
+export const PUBLISHED_TEMPLATE_LIST_LIMIT = 30;
+
+/**
+ * The templates the assistant may look at for reference: published, active
+ * and made in the designer (not host-managed), other than the one open.
+ */
+export function readPublishedTemplateList(
+  templates: readonly ApprovalTemplateRecord[],
+  currentTemplateId: string | null,
+): readonly PublishedTemplateSummary[] {
+  return templates
+    .filter(
+      (template) =>
+        template.currentVersionId !== null &&
+        template.isActive &&
+        !template.hostManaged &&
+        template.id !== currentTemplateId,
+    )
+    .slice(0, PUBLISHED_TEMPLATE_LIST_LIMIT)
+    .map((template) => ({
+      category: template.categoryDetail?.name ?? template.category,
+      description: template.description,
+      id: template.id,
+      name: template.name,
+    }));
+}
+
+/** What `read_published_template` returns: structure only, no settings. */
+export interface PublishedTemplateReference {
+  readonly description: string | null;
+  readonly fields: readonly {
+    readonly fieldKey: string;
+    readonly label: string;
+    readonly required: boolean;
+    readonly type: string;
+  }[];
+  readonly name: string;
+  readonly stages: readonly { readonly label: string; readonly type: string }[];
+  readonly version: number;
+}
+
+/**
+ * The structure of a template's published version (never its draft): the
+ * form fields and the stages between start and end. `null` when it has no
+ * published version.
+ */
+export function readPublishedTemplateReference(
+  record: TemplateDesignerRecord,
+): PublishedTemplateReference | null {
+  const version = record.versions.find(
+    (candidate) =>
+      candidate.id === record.template.currentVersionId &&
+      candidate.status === 'PUBLISHED',
+  );
+
+  if (!version) {
+    return null;
+  }
+
+  const schema =
+    record.formVersionIndex.find(
+      (formVersion) => formVersion.id === version.formDefinitionVersionId,
+    )?.schema ?? null;
+
+  return {
+    description: record.template.description,
+    fields: (schema?.fields ?? []).map((field) => ({
+      fieldKey: field.fieldKey,
+      label: field.label,
+      required: field.required,
+      type: field.type,
+    })),
+    name: record.template.name,
+    stages: version.workflowDefinition.nodes
+      .filter((node) => node.type !== 'startEvent' && node.type !== 'endEvent')
+      .map((node) => ({ label: node.data.label || node.id, type: node.type })),
+    version: version.version,
+  };
+}
+
 /** One row of `list_versions`. */
 export interface WorkspaceVersionSummary {
   readonly id: string;
@@ -362,6 +452,99 @@ export function readAssistantContextLine(input: {
   return subject ? `正在看：${tabLabel} · ${subject}` : `正在看：${tabLabel}`;
 }
 
+/** What the composer's context chip reads out of the workspace. */
+export interface AssistantContextChipInput {
+  readonly accessSize: { readonly fields: number; readonly stages: number };
+  readonly fieldCount: number;
+  readonly isNewTemplate: boolean;
+  readonly issueCount: number;
+  readonly launchPolicyUnset: boolean;
+  readonly nodeCount: number;
+  readonly overlay: WorkspacePanelName;
+  readonly publishedVersion: number | null;
+  readonly selectedFieldLabel: string | null;
+  readonly selectedNodeLabel: string | null;
+  readonly tab: WorkspaceTabKey;
+}
+
+/**
+ * The chip above the composer: the tab plus what the assistant is looking at
+ * there (the selected field, the node count, the open issues, the matrix
+ * size). Display only; which context the conversation is in is decided by
+ * ids elsewhere, so this text may follow what the user types.
+ */
+export function readAssistantContextChip(
+  input: AssistantContextChipInput,
+): string {
+  if (input.overlay === 'versions') {
+    return input.publishedVersion === null
+      ? '版本紀錄'
+      : `版本紀錄 · v${input.publishedVersion}`;
+  }
+
+  const tabLabel = readWorkspaceTabLabel(input.tab);
+
+  switch (input.tab) {
+    case 'basics':
+      return input.isNewTemplate
+        ? `${tabLabel} · 新模板`
+        : input.launchPolicyUnset
+          ? `${tabLabel} · 發起權限未設定`
+          : tabLabel;
+    case 'form':
+      return input.selectedFieldLabel
+        ? `${tabLabel} · 已選：${input.selectedFieldLabel}`
+        : input.fieldCount > 0
+          ? `${tabLabel} · ${input.fieldCount} 個欄位`
+          : tabLabel;
+    case 'access':
+      return input.accessSize.fields > 0 && input.accessSize.stages > 0
+        ? `${tabLabel} · ${input.accessSize.fields} × ${input.accessSize.stages}`
+        : tabLabel;
+    case 'publish':
+      return input.issueCount > 0
+        ? `${tabLabel} · ${input.issueCount} 個問題`
+        : tabLabel;
+    default:
+      return input.selectedNodeLabel
+        ? `${tabLabel} · ${input.selectedNodeLabel}`
+        : input.nodeCount > 0
+          ? `${tabLabel} · ${input.nodeCount} 個節點`
+          : tabLabel;
+  }
+}
+
+/** The composer's hint for the open tab, in the wording of the design. */
+export function readAssistantPlaceholder(input: {
+  readonly hasSelectedField: boolean;
+  readonly isBlank: boolean;
+  readonly overlay: WorkspacePanelName;
+  readonly tab: WorkspaceTabKey;
+}): string {
+  if (input.overlay === 'versions') {
+    return '問版本的事…';
+  }
+
+  if (input.isBlank) {
+    return '描述這個流程…';
+  }
+
+  switch (input.tab) {
+    case 'basics':
+      return '問這頁的事，或交代一件事…';
+    case 'form':
+      return input.hasSelectedField
+        ? '問這個欄位，或交代一件事…'
+        : '問這張表單，或交代一件事…';
+    case 'access':
+      return '想怎麼設，直接說…';
+    case 'publish':
+      return '問這頁的事…';
+    default:
+      return '問這個模板的事，或交代一件事…';
+  }
+}
+
 /** The inputs the start options are computed from. */
 export interface StartOptionInput {
   readonly accessUnsetCells: number;
@@ -382,6 +565,12 @@ export interface StartOptionInput {
 export interface StartOption {
   readonly basis: string;
   readonly consequence: 'confirm' | 'draft' | 'view';
+  /** Replaces the default consequence badge text. */
+  readonly consequenceText?: string;
+  /** The card's second line, in place of 「建議依據：…」. */
+  readonly detail?: string;
+  /** The card's title, in place of the prompt that is sent. */
+  readonly label?: string;
   readonly id: string;
   readonly prompt: string;
 }
@@ -428,26 +617,40 @@ export function readWorkspaceStartOptions(
 
   if (isBlank) {
     return [
-      option(
-        'blank-oneline',
-        'confirm',
-        '我想從一句話建立流程，例如：出差申請，主管簽，超過 3 萬加財務',
-        '先列出計畫，你同意才動手',
-      ),
-      option(
-        'blank-similar',
-        'confirm',
-        '依常見的公司慣例，列出計畫建立這個模板的欄位與關卡',
-        '先列出計畫，你同意才動手',
-      ),
+      {
+        ...option(
+          'blank-oneline',
+          'confirm',
+          '我想從一句話建立流程，例如：出差申請，主管簽，超過 3 萬加財務',
+          '先列出計畫，你同意才動手',
+        ),
+        consequenceText: '先列出計畫，你同意才動手',
+        detail: '例：「出差申請，主管簽，超過 3 萬加財務」',
+        label: '從一句話建立',
+      },
+      {
+        ...option(
+          'blank-similar',
+          'confirm',
+          '參考其他已發布的模板：先列出有哪些，再挑適合的，列出計畫建立這個模板的欄位與關卡',
+          '先列出計畫，你同意才動手',
+        ),
+        consequenceText: '先列出計畫，你同意才動手',
+        detail: '從已發布的模板沿用欄位與關卡',
+        label: '參考其他模板',
+      },
       ...(input.launchPolicyUnset
         ? [
-            option(
-              'blank-launch',
-              'draft',
-              '先設定誰可以發起',
-              '目前沒有設定，發布會被擋',
-            ),
+            {
+              ...option(
+                'blank-launch',
+                'draft',
+                '先設定誰可以發起',
+                '目前沒有設定，發布會被擋',
+              ),
+              detail: '目前沒有設定，發布會被擋',
+              label: '先設定誰可以發起',
+            },
           ]
         : []),
     ];

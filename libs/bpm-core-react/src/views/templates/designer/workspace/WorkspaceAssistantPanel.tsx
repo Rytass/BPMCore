@@ -96,6 +96,12 @@ export interface AssistantQuickOption {
   /** Why it is suggested (依據). */
   readonly basis: string;
   readonly consequence: 'view' | 'draft' | 'confirm';
+  /** Replaces the default consequence badge text. */
+  readonly consequenceText?: string;
+  /** The card's second line, in place of 「建議依據：…」. */
+  readonly detail?: string;
+  /** The card's title, in place of the prompt that is sent. */
+  readonly label?: string;
 }
 
 /** A destination a decline reply can offer (`前往：<label>`). */
@@ -161,6 +167,14 @@ export interface WorkspaceAssistantPanelProps<TCheckpoint> {
    * Renaming the selected node changes the label, not the context.
    */
   readonly contextKey?: string;
+  /**
+   * The text of the chip above the composer; defaults to `contextLabel`. It
+   * may carry details that change as the user works (counts, the selected
+   * field) because it takes no part in telling one context from another.
+   */
+  readonly contextChip?: string;
+  /** A template with no field and no approval stage yet. */
+  readonly isNewTemplate?: boolean;
   /** The caption above the conversation; defaults to `contextLabel`. */
   readonly contextLine?: string;
   /** Destinations a decline reply may offer as buttons. */
@@ -651,7 +665,9 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   onDismissAction,
   confirmFormDeletion,
   contextLabel,
+  contextChip,
   contextKey = contextLabel,
+  isNewTemplate = false,
   contextLine,
   createCheckpoint,
   captureCheckpoint,
@@ -2250,18 +2266,30 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         <>
           {contextCaption}
           <div style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-base)' }}>
-            <Typography variant="h3">要我幫你做什麼？</Typography>
+            {isNewTemplate ? (
+              <div style={{ display: 'grid', gap: 'var(--mzn-spacing-gap-tight)' }}>
+                <Typography variant="h3">要建什麼樣的流程？</Typography>
+                <Typography color="text-neutral" variant="body">
+                  描述誰申請、填什麼、誰簽，我幫你把表單和流程建好。
+                </Typography>
+              </div>
+            ) : (
+              <Typography variant="h3">要我幫你做什麼？</Typography>
+            )}
             {quickOptions.map((option) => (
               <BaseCard
                 actionName="照這樣做"
-                description={`依據：${option.basis}`}
+                description={option.detail ?? `建議依據：${option.basis}`}
                 key={option.id}
                 onActionClick={(): void => send(option.prompt)}
-                title={option.prompt}
+                title={option.label ?? option.prompt}
                 type="action"
               >
                 <Badge
-                  text={CONSEQUENCE_BADGE[option.consequence].text}
+                  text={
+                    option.consequenceText ??
+                    CONSEQUENCE_BADGE[option.consequence].text
+                  }
                   variant={CONSEQUENCE_BADGE[option.consequence].variant}
                 />
               </BaseCard>
@@ -2826,7 +2854,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                 ) : null}
                 {showChip ? (
                   <Tag
-                    label={contextLabel}
+                    label={contextChip ?? contextLabel}
                     onClose={(): void => setChipDismissedFor(contextKey)}
                     type="dismissable"
                   />
