@@ -218,9 +218,7 @@ test.describe('M1 W3 template designer', () => {
 
     await expect(page.getByText('試跑通過')).toBeVisible();
     await expect(page.getByText('走「其他情況」')).toBeVisible();
-    await expect(
-      page.getByText('其他條件不符合時採用預設路徑。'),
-    ).toBeVisible();
+    await expect(page.getByText('其他條件不符合時採用預設路徑')).toBeVisible();
     await expect(page.getByText('進入條件符合：form.amount > 0')).toBeVisible();
   });
 
@@ -1169,8 +1167,9 @@ test.describe('M1 W3 template designer', () => {
 
     // The inline dry run renders the draft form (applied edits included), so
     // a field only the unsaved draft has is there to fill in.
-    await expect(page.getByText('複核人')).toBeVisible();
-    await expect(page.getByText('負責人')).toBeVisible();
+    // The version-change summary also names the new field: read the form.
+    await expect(page.locator('label', { hasText: '複核人' })).toBeVisible();
+    await expect(page.locator('label', { hasText: '負責人' })).toBeVisible();
   });
 
   test('names the dry run assignees instead of printing internal ids', async ({
