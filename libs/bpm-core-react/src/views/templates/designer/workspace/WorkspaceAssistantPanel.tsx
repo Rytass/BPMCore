@@ -100,9 +100,38 @@ export interface AssistantLink {
 
 export interface WorkspaceAssistantPanelProps<TCheckpoint> {
   readonly api?: string;
-  /** Captured when a turn starts; restored by 復原這次變更. */
+  /** Captured when a turn starts; the base of 復原這次變更. */
   readonly createCheckpoint: () => TCheckpoint;
-  readonly restoreCheckpoint: (checkpoint: TCheckpoint) => void;
+  /** Reads the content as it is now, with no side effect. */
+  readonly captureCheckpoint: () => TCheckpoint;
+  /**
+   * Undoes only what the assistant changed between `before` and `after` and
+   * the user has not changed since, and says what it left alone.
+   */
+  readonly undoChanges: (
+    before: TCheckpoint,
+    after: TCheckpoint,
+  ) => AssistantUndoReport;
+  /** Keys of the objects that differ between two checkpoints. */
+  readonly diffCheckpoints: (
+    from: TCheckpoint,
+    to: TCheckpoint,
+  ) => readonly string[];
+  /** Plain-words names of the objects behind `keys`. */
+  readonly describeChanges: (
+    keys: readonly string[],
+    checkpoints: readonly TCheckpoint[],
+  ) => readonly string[];
+  /** `checkpoint` with only the objects named by `keys` taken from `source`. */
+  readonly overlayCheckpoint: (
+    checkpoint: TCheckpoint,
+    source: TCheckpoint,
+    keys: readonly string[],
+  ) => TCheckpoint;
+  /** Lets the parent undo the latest turn (the canvas toolbar's 復原). */
+  readonly undoRef?: { current: (() => void) | null };
+  /** Whether the latest turn can be undone now. */
+  readonly onUndoableChange?: (undoable: boolean) => void;
   /** Runs a tool call against the workspace. */
   readonly execute: WorkspaceToolExecutor;
   /** Deletes a field after the user confirmed it on the card. */
@@ -145,6 +174,13 @@ export interface WorkspaceAssistantPanelProps<TCheckpoint> {
   readonly stopRef?: { current: (() => void) | null };
 }
 
+/** What 復原 did: how many objects went back, and what it left alone. */
+export interface AssistantUndoReport {
+  /** Plain-words names of what the user changed since and was not undone. */
+  readonly conflicts: readonly string[];
+  readonly restoredCount: number;
+}
+
 interface TurnStep {
   readonly changed: boolean;
   readonly id: string;
@@ -156,9 +192,15 @@ interface TurnStep {
 }
 
 interface Turn<TCheckpoint> {
+  /** The content as the assistant last left it this turn (undo's `after`). */
+  readonly after?: TCheckpoint | null;
   readonly checkpoint: TCheckpoint | null;
-  /** What 重做 restores: the state just before the turn was undone. */
+  /** What 復原 left alone because the user changed it afterwards. */
+  readonly conflicts?: readonly string[];
+  /** What 重做 puts back: the content as the assistant left it. */
   readonly redoCheckpoint: TCheckpoint | null;
+  /** Keys of the objects the assistant changed this turn. */
+  readonly touched?: readonly string[];
   readonly steps: readonly TurnStep[];
   readonly undone: boolean;
 }
@@ -569,6 +611,13 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   contextLabel,
   contextLine,
   createCheckpoint,
+  captureCheckpoint,
+  undoChanges,
+  diffCheckpoints,
+  describeChanges,
+  overlayCheckpoint,
+  undoRef,
+  onUndoableChange,
   execute,
   getScreenContext,
   links,
@@ -582,7 +631,6 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   open,
   placeholder,
   quickOptions,
-  restoreCheckpoint,
   stopRef,
   templateId,
 }: WorkspaceAssistantPanelProps<TCheckpoint>): ReactElement | null {
@@ -709,9 +757,140 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     [updateTurns],
   );
 
+  // 已暫停: the user changed something the assistant changed this turn, so
+  // the next tool call waits for 繼續 or 停止.
+  const [yielded, setYielded] = useState<{
+    readonly labels: readonly string[];
+  } | null>(null);
+  const yieldResolveRef = useRef<
+    ((choice: 'continue' | 'stop') => void) | null
+  >(null);
+  const toolQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const chatStopRef = useRef<() => void>((): void => undefined);
+
+  const settleYield = useCallback((choice: 'continue' | 'stop'): void => {
+    const resolve = yieldResolveRef.current;
+
+    yieldResolveRef.current = null;
+    setYielded(null);
+    resolve?.(choice);
+  }, []);
+
+  // After a change the assistant made (a tool call or a confirmed card):
+  // fold only the objects it changed into the turn's `after`, so the user's
+  // own edits stay out of what 復原 undoes.
+  const recordAssistantChange = useCallback(
+    (preChange: TCheckpoint): void => {
+      const postChange = captureCheckpoint();
+      const keys = diffCheckpoints(preChange, postChange);
+
+      if (keys.length === 0) {
+        return;
+      }
+
+      updateTurns((current) =>
+        current.length === 0
+          ? current
+          : [
+              ...current.slice(0, -1),
+              {
+                ...current[current.length - 1],
+                after:
+                  current[current.length - 1].after ??
+                  current[current.length - 1].checkpoint
+                    ? overlayCheckpoint(
+                        (current[current.length - 1].after ??
+                          current[current.length - 1].checkpoint) as TCheckpoint,
+                        postChange,
+                        keys,
+                      )
+                    : null,
+                touched: [
+                  ...new Set([
+                    ...(current[current.length - 1].touched ?? []),
+                    ...keys,
+                  ]),
+                ],
+              },
+            ],
+      );
+    },
+    [captureCheckpoint, diffCheckpoints, overlayCheckpoint, updateTurns],
+  );
+
+  // Runs one tool call, after waiting out a pause if the user changed
+  // something the assistant changed earlier in this turn.
+  async function runGuardedTool(
+    name: string,
+    input: unknown,
+  ): Promise<WorkspaceToolOutcome> {
+    const turn = turnsRef.current[turnsRef.current.length - 1];
+    const touched = turn?.touched ?? [];
+
+    if (turn?.after && touched.length > 0) {
+      const userAfter = turn.after;
+      const now = captureCheckpoint();
+      const userKeys = diffCheckpoints(turn.after, now).filter((key) =>
+        touched.includes(key),
+      );
+
+      if (userKeys.length > 0) {
+        const labels = describeChanges(userKeys, [turn.after, now]);
+        const choice = await new Promise<'continue' | 'stop'>((resolve) => {
+          yieldResolveRef.current = resolve;
+          setYielded({ labels });
+        });
+
+        if (choice === 'stop') {
+          chatStopRef.current();
+
+          return {
+            error: `使用者改了「${labels.join('、')}」，並要求停止這一輪；請不要再繼續。`,
+            ok: false,
+          };
+        }
+
+        // 繼續: those objects are the user's now, not part of the undo.
+        updateTurns((current) =>
+          current.length === 0
+            ? current
+            : [
+                ...current.slice(0, -1),
+                {
+                  ...current[current.length - 1],
+                  after: turn.checkpoint
+                    ? overlayCheckpoint(userAfter, turn.checkpoint, userKeys)
+                    : userAfter,
+                  touched: touched.filter((key) => !userKeys.includes(key)),
+                },
+              ],
+        );
+      }
+    }
+
+    const preChange = captureCheckpoint();
+    const outcome = await execute(name, input);
+
+    if (outcome.ok && 'changed' in outcome && outcome.changed) {
+      recordAssistantChange(preChange);
+    }
+
+    return outcome;
+  }
+
+  const guardedExecute: WorkspaceToolExecutor = (name, input) => {
+    const run = toolQueueRef.current.then(
+      (): Promise<WorkspaceToolOutcome> => runGuardedTool(name, input),
+    );
+
+    toolQueueRef.current = run.catch((): void => undefined);
+
+    return run;
+  };
+
   const chat = useWorkspaceChat({
     api,
-    execute,
+    execute: guardedExecute,
     getScreenContext,
     onToolOutcome: (toolCallId, name, outcome): void => {
       if (outcome.ok && 'confirmation' in outcome) {
@@ -787,6 +966,15 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
     error,
   } = chat;
   const running = status === 'submitted' || status === 'streaming';
+
+  chatStopRef.current = (): void => void stop();
+
+  // A pause cannot outlive its turn (Esc, or the turn failed).
+  useEffect((): void => {
+    if (!running && yieldResolveRef.current) {
+      settleYield('stop');
+    }
+  }, [running, settleYield]);
 
   useEffect((): void => {
     onRunningChange(running);
@@ -881,7 +1069,15 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       voidPending();
       updateTurns((current) => [
         ...current,
-        { checkpoint, redoCheckpoint: null, steps: [], undone: false },
+        {
+          after: checkpoint,
+          checkpoint,
+          conflicts: [],
+          redoCheckpoint: null,
+          steps: [],
+          touched: [],
+          undone: false,
+        },
       ]);
       setViewing({});
       setRegenPrompt(false);
@@ -998,14 +1194,20 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       return;
     }
 
-    // Taken before restoring, so 重做 can put the changes back.
-    const redoCheckpoint = createCheckpoint();
+    // Only what the assistant changed and the user has not touched since
+    // goes back; 重做 puts the assistant's version back the same way.
+    const after = turn.after ?? captureCheckpoint();
+    const report = undoChanges(turn.checkpoint, after);
 
-    restoreCheckpoint(turn.checkpoint);
     updateTurns((current) =>
       current.map((candidate, candidateIndex) =>
         candidateIndex === index
-          ? { ...candidate, redoCheckpoint, undone: true }
+          ? {
+              ...candidate,
+              conflicts: report.conflicts,
+              redoCheckpoint: after,
+              undone: true,
+            }
           : candidate,
       ),
     );
@@ -1014,14 +1216,22 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   function redoTurn(index: number): void {
     const turn = turnsRef.current[index];
 
-    if (!turn || !turn.undone || turn.redoCheckpoint === null) {
+    if (
+      !turn ||
+      !turn.undone ||
+      turn.redoCheckpoint === null ||
+      turn.checkpoint === null
+    ) {
       return;
     }
 
-    restoreCheckpoint(turn.redoCheckpoint);
+    const report = undoChanges(turn.redoCheckpoint, turn.checkpoint);
+
     updateTurns((current) =>
       current.map((candidate, candidateIndex) =>
-        candidateIndex === index ? { ...candidate, undone: false } : candidate,
+        candidateIndex === index
+          ? { ...candidate, conflicts: report.conflicts, undone: false }
+          : candidate,
       ),
     );
   }
@@ -1062,6 +1272,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       updateTurns(() =>
         stored.turns.map((turn) => ({
           checkpoint: null,
+          conflicts: [],
           redoCheckpoint: null,
           steps: turn.steps,
           undone: turn.undone,
@@ -1114,9 +1325,12 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       current.map((turn, index) =>
         index === lastIndex
           ? {
+              after: turn.checkpoint,
               checkpoint: turn.checkpoint,
+              conflicts: [],
               redoCheckpoint: null,
               steps: [],
+              touched: [],
               undone: false,
             }
           : turn,
@@ -1179,6 +1393,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
 
     setPending(null);
 
+    const preChange = captureCheckpoint();
     const outcome: WorkspaceToolOutcome =
       source === 'field'
         ? await confirmFormDeletion(confirmation.id)
@@ -1187,6 +1402,10 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           : { error: '目前無法執行這項確認。', ok: false };
     const changed =
       outcome.ok && 'changed' in outcome ? outcome.changed : false;
+
+    if (changed) {
+      recordAssistantChange(preChange);
+    }
 
     recordStep({
       changed,
@@ -1249,6 +1468,81 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       void stop();
     }
   }
+
+  // The latest turn can be undone while it made changes and is not undone.
+  const lastTurnIndex = turns.length - 1;
+  const lastTurnForUndo = turns[lastTurnIndex];
+  const undoable =
+    !running &&
+    lastTurnForUndo !== undefined &&
+    lastTurnForUndo.checkpoint !== null &&
+    !lastTurnForUndo.undone &&
+    lastTurnForUndo.steps.some((step) => step.ok && step.changed);
+
+  useEffect((): void => {
+    onUndoableChange?.(undoable);
+  }, [onUndoableChange, undoable]);
+
+  // Returns whether there was a turn to undo.
+  const undoLatestRef = useRef<() => boolean>((): boolean => false);
+
+  undoLatestRef.current = (): boolean => {
+    if (!undoable) {
+      return false;
+    }
+
+    undoTurn(lastTurnIndex);
+
+    return true;
+  };
+
+  useEffect((): void => {
+    if (undoRef) {
+      undoRef.current = (): void => void undoLatestRef.current();
+    }
+  }, [undoRef]);
+
+  // ⌘Z / Ctrl+Z outside a text field undoes the whole latest turn, but only
+  // while that turn is the latest change: after the user edited, ⌘Z is theirs.
+  useEffect((): (() => void) => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.shiftKey ||
+        event.altKey ||
+        event.key.toLowerCase() !== 'z'
+      ) {
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+
+      if (
+        target &&
+        (target.isContentEditable ||
+          ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName))
+      ) {
+        return;
+      }
+
+      const turn = turnsRef.current[turnsRef.current.length - 1];
+
+      if (
+        !turn?.after ||
+        diffCheckpoints(turn.after, captureCheckpoint()).length > 0
+      ) {
+        return;
+      }
+
+      if (undoLatestRef.current()) {
+        event.preventDefault();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    return (): void => window.removeEventListener('keydown', handleKeyDown);
+  }, [captureCheckpoint, diffCheckpoints]);
 
   function focusComposer(): void {
     composerRef.current?.querySelector('textarea')?.focus();
@@ -1394,7 +1688,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         ) : null}
         {runningNow ? null : turn.undone ? (
           <BaseCard
-            description="模板已回到這一輪開始前的樣子。"
+            description={
+              turn.conflicts && turn.conflicts.length > 0
+                ? `這幾項你之後改過，沒有復原：${turn.conflicts.join('、')}`
+                : '模板已回到這一輪開始前的樣子。'
+            }
             readOnly
             title="這次變更已復原"
           >
@@ -2094,6 +2392,29 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
               </BaseCard>
             ) : null}
           </div>
+        ) : null}
+        {yielded ? (
+          <BaseCard
+            description="剩下的步驟會依你改過的內容繼續。"
+            title={`你剛改了「${yielded.labels.join('、')}」，我先停下來`}
+          >
+            <div style={ROW_STYLE}>
+              <Button
+                onClick={(): void => settleYield('continue')}
+                size="sub"
+                variant="base-primary"
+              >
+                繼續
+              </Button>
+              <Button
+                onClick={(): void => settleYield('stop')}
+                size="sub"
+                variant="base-secondary"
+              >
+                停止，保留目前的
+              </Button>
+            </div>
+          </BaseCard>
         ) : null}
         {voided.map((item, index) => (
           <div key={`${item.id}-${index}`} style={FADED_STYLE}>
