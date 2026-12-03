@@ -1,0 +1,232 @@
+import type {
+  FormDefinitionSchema,
+  FormFieldDefinition,
+} from '@rytass/bpm-core-shared/form';
+import type {
+  WorkflowDefinition,
+  WorkflowEdge,
+  WorkflowNode,
+} from '@rytass/bpm-core-shared/workflow';
+import type { WorkspaceTabKey } from './workspace-issues';
+
+/** One side of a comparison: what a version (or the draft) holds. */
+export interface TemplateContentSnapshot {
+  readonly formSchema: FormDefinitionSchema | null;
+  readonly initiatorPolicyCel: string | null;
+  readonly launchMode: string;
+  readonly workflowDefinition: WorkflowDefinition;
+}
+
+export interface TemplateChangeItem {
+  readonly id: string;
+  readonly tab: WorkspaceTabKey;
+  readonly text: string;
+}
+
+/**
+ * What changed from `before` (the published version, or any version picked
+ * in 版本紀錄) to `after` (the draft), in plain words grouped by tab. `null`
+ * before means nothing was published yet: every item is new.
+ */
+export function readTemplateChangeSummary(
+  before: TemplateContentSnapshot | null,
+  after: TemplateContentSnapshot,
+): readonly TemplateChangeItem[] {
+  return [
+    ...readBasicsChanges(before, after),
+    ...readFormChanges(before?.formSchema ?? null, after.formSchema),
+    ...readFlowChanges(
+      before?.workflowDefinition ?? null,
+      after.workflowDefinition,
+    ),
+    ...readAccessChanges(
+      before?.workflowDefinition ?? null,
+      after.workflowDefinition,
+    ),
+  ];
+}
+
+function readBasicsChanges(
+  before: TemplateContentSnapshot | null,
+  after: TemplateContentSnapshot,
+): readonly TemplateChangeItem[] {
+  if (before === null) {
+    return [];
+  }
+
+  return [
+    ...(before.initiatorPolicyCel === after.initiatorPolicyCel
+      ? []
+      : [
+          {
+            id: 'basics:initiator',
+            tab: 'basics' as const,
+            text: '修改誰可以發起',
+          },
+        ]),
+    ...(before.launchMode === after.launchMode
+      ? []
+      : [
+          { id: 'basics:launch', tab: 'basics' as const, text: '修改發起方式' },
+        ]),
+  ];
+}
+
+function readFieldLabel(field: FormFieldDefinition): string {
+  return field.label || field.fieldKey;
+}
+
+function readFormChanges(
+  before: FormDefinitionSchema | null,
+  after: FormDefinitionSchema | null,
+): readonly TemplateChangeItem[] {
+  const beforeFields = before?.fields ?? [];
+  const afterFields = after?.fields ?? [];
+  const beforeByKey = new Map(
+    beforeFields.map((field) => [field.fieldKey, field] as const),
+  );
+  const afterKeys = new Set(afterFields.map((field) => field.fieldKey));
+
+  return [
+    ...afterFields.flatMap((field): readonly TemplateChangeItem[] => {
+      const previous = beforeByKey.get(field.fieldKey);
+
+      if (previous === undefined) {
+        return [
+          {
+            id: `form:add:${field.fieldKey}`,
+            tab: 'form',
+            text: `新增欄位「${readFieldLabel(field)}」`,
+          },
+        ];
+      }
+
+      return JSON.stringify(previous) === JSON.stringify(field)
+        ? []
+        : [
+            {
+              id: `form:change:${field.fieldKey}`,
+              tab: 'form',
+              text: `修改欄位「${readFieldLabel(field)}」`,
+            },
+          ];
+    }),
+    ...beforeFields
+      .filter((field) => !afterKeys.has(field.fieldKey))
+      .map((field): TemplateChangeItem => ({
+        id: `form:remove:${field.fieldKey}`,
+        tab: 'form',
+        text: `刪除欄位「${readFieldLabel(field)}」`,
+      })),
+  ];
+}
+
+/** A node's settings without where it sits or who may fill what. */
+function readNodeSettings(node: WorkflowNode): string {
+  const data = node.data as unknown as Readonly<Record<string, unknown>>;
+  const settings = Object.fromEntries(
+    Object.entries(data).filter(
+      ([key]) => key !== 'fieldAccess' && key !== 'fieldPermissions',
+    ),
+  );
+
+  return JSON.stringify({ settings, type: node.type });
+}
+
+function readNodeLabel(node: WorkflowNode): string {
+  return node.data.label || node.id;
+}
+
+function readEdgeSettings(edge: WorkflowEdge): string {
+  return JSON.stringify({
+    data: edge.data,
+    source: edge.source,
+    target: edge.target,
+  });
+}
+
+function readFlowChanges(
+  before: WorkflowDefinition | null,
+  after: WorkflowDefinition,
+): readonly TemplateChangeItem[] {
+  const beforeNodes = new Map(
+    (before?.nodes ?? []).map((node) => [node.id, node] as const),
+  );
+  const afterNodeIds = new Set(after.nodes.map((node) => node.id));
+  const nodeItems = [
+    ...after.nodes.flatMap((node): readonly TemplateChangeItem[] => {
+      const previous = beforeNodes.get(node.id);
+
+      if (previous === undefined) {
+        return node.type === 'startEvent' || node.type === 'endEvent'
+          ? []
+          : [
+              {
+                id: `flow:add:${node.id}`,
+                tab: 'flow',
+                text: `新增「${readNodeLabel(node)}」`,
+              },
+            ];
+      }
+
+      return readNodeSettings(previous) === readNodeSettings(node)
+        ? []
+        : [
+            {
+              id: `flow:change:${node.id}`,
+              tab: 'flow',
+              text: `修改「${readNodeLabel(node)}」`,
+            },
+          ];
+    }),
+    ...(before?.nodes ?? [])
+      .filter((node) => !afterNodeIds.has(node.id))
+      .map((node): TemplateChangeItem => ({
+        id: `flow:remove:${node.id}`,
+        tab: 'flow',
+        text: `刪除「${readNodeLabel(node)}」`,
+      })),
+  ];
+  const beforeEdges = new Set((before?.edges ?? []).map(readEdgeSettings));
+  const afterEdges = new Set(after.edges.map(readEdgeSettings));
+  const edgeChanged =
+    beforeEdges.size !== afterEdges.size ||
+    [...afterEdges].some((edge) => !beforeEdges.has(edge));
+
+  return edgeChanged && before !== null
+    ? [
+        ...nodeItems,
+        { id: 'flow:edges', tab: 'flow', text: '修改關卡之間的連線或條件' },
+      ]
+    : nodeItems;
+}
+
+function readNodeFieldAccessJson(node: WorkflowNode | undefined): string {
+  const data = (node?.data ?? {}) as unknown as Readonly<
+    Record<string, unknown>
+  >;
+
+  return JSON.stringify(data.fieldAccess ?? []);
+}
+
+function readAccessChanges(
+  before: WorkflowDefinition | null,
+  after: WorkflowDefinition,
+): readonly TemplateChangeItem[] {
+  const beforeNodes = new Map(
+    (before?.nodes ?? []).map((node) => [node.id, node] as const),
+  );
+
+  return after.nodes
+    .filter((node) => node.type === 'userTask')
+    .filter(
+      (node) =>
+        readNodeFieldAccessJson(beforeNodes.get(node.id)) !==
+        readNodeFieldAccessJson(node),
+    )
+    .map((node): TemplateChangeItem => ({
+      id: `access:${node.id}`,
+      tab: 'access',
+      text: `修改「${readNodeLabel(node)}」的欄位權限`,
+    }));
+}

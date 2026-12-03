@@ -6,6 +6,7 @@ import {
 } from 'react';
 import {
   Badge,
+  Button,
   InlineMessage,
   Select,
   Table,
@@ -67,6 +68,12 @@ export interface FieldAccessMatrixDrawerProps {
   ) => string | null;
   readonly onClose: () => void;
   readonly open: boolean;
+  /**
+   * `drawer` (default): a wide Drawer with 套用／取消. `inline`: the same
+   * matrix rendered in place (the workspace's 欄位權限 tab) with 套用／還原,
+   * always open; `open` and `onClose` are then ignored.
+   */
+  readonly presentation?: 'drawer' | 'inline';
 }
 
 // A type literal, not the row interface: Table wants an index signature.
@@ -91,8 +98,7 @@ const COLUMN_FILL_OPTIONS: readonly {
   name: FIELD_ACCESS_COLUMN_FILL_LABELS[fill],
 }));
 
-const EMPTY_COLUMN_MESSAGE =
-  '逐欄補填沒有選任何欄位，請至少選一欄或改回預設。';
+const EMPTY_COLUMN_MESSAGE = '逐欄補填沒有選任何欄位，請至少選一欄或改回預設。';
 
 const BODY_STYLE: CSSProperties = {
   display: 'grid',
@@ -102,6 +108,19 @@ const BODY_STYLE: CSSProperties = {
   gridTemplateColumns: 'minmax(0, 1fr)',
   padding:
     'var(--mzn-spacing-padding-vertical-spacious) var(--mzn-spacing-padding-horizontal-spacious)',
+};
+
+const INLINE_STYLE: CSSProperties = {
+  display: 'grid',
+  gap: 12,
+  gridTemplateColumns: 'minmax(0, 1fr)',
+};
+
+const INLINE_FOOTER_STYLE: CSSProperties = {
+  display: 'flex',
+  gap: 'var(--mzn-spacing-gap-base)',
+  justifyContent: 'flex-end',
+  padding: '0 var(--mzn-spacing-padding-horizontal-spacious)',
 };
 
 const STACK_STYLE: CSSProperties = {
@@ -203,13 +222,11 @@ function readMatrixTableRows(
   return rows.flatMap((row): readonly MatrixTableRow[] => [
     { key: row.fieldKey, row },
     ...(row.cells.some((cell) => cell.choice === 'COLUMNS')
-      ? row.tableColumns.map(
-          (tableColumn): MatrixTableRow => ({
-            key: `${row.fieldKey}::${tableColumn.columnKey}`,
-            row,
-            tableColumn,
-          }),
-        )
+      ? row.tableColumns.map((tableColumn): MatrixTableRow => ({
+          key: `${row.fieldKey}::${tableColumn.columnKey}`,
+          row,
+          tableColumn,
+        }))
       : []),
   ]);
 }
@@ -339,7 +356,10 @@ function readDraftDefinition(
         }),
       );
 
-      return { ...node, data: { ...node.data, fieldAccess: [...kept, ...added] } };
+      return {
+        ...node,
+        data: { ...node.data, fieldAccess: [...kept, ...added] },
+      };
     }),
   };
 }
@@ -502,8 +522,11 @@ export function FieldAccessMatrixDrawer({
   language,
   onApply,
   onClose,
-  open,
+  open: openProp,
+  presentation = 'drawer',
 }: FieldAccessMatrixDrawerProps): ReactElement {
+  const inline = presentation === 'inline';
+  const open = inline || openProp;
   const [session, setSession] = useState<MatrixSession | null>(null);
   const [onlyRelevant, setOnlyRelevant] = useState(true);
   const [applyError, setApplyError] = useState<string | null>(null);
@@ -635,7 +658,19 @@ export function FieldAccessMatrixDrawer({
       return;
     }
 
+    if (inline) {
+      // Starts again from what was just applied.
+      setSession(null);
+
+      return;
+    }
+
     onClose();
+  }
+
+  function revert(): void {
+    setApplyError(null);
+    setSession(null);
   }
 
   const columns: TableColumn<MatrixTableRow>[] = [
@@ -800,7 +835,10 @@ export function FieldAccessMatrixDrawer({
       : [];
 
     if (
-      warnings.length + notices.length + blockers.length + emptyColumns.length ===
+      warnings.length +
+        notices.length +
+        blockers.length +
+        emptyColumns.length ===
       0
     ) {
       return <Badge text="沒有問題" variant="dot-success" />;
@@ -824,6 +862,86 @@ export function FieldAccessMatrixDrawer({
     );
   }
 
+  const body = (
+    <div style={BODY_STYLE}>
+      {/* InlineMessage keeps to one line, so each headline is short and
+          the detail goes underneath, where it can wrap. */}
+      {applyError === null ? null : (
+        <div style={STACK_STYLE}>
+          <InlineMessage
+            content="無法套用，編輯內容仍保留。"
+            severity="error"
+          />
+          <Badge text={applyError} variant="dot-error" />
+        </div>
+      )}
+      <div style={STACK_STYLE}>
+        {matrix.issues.length > 0 ? (
+          <InlineMessage
+            content={`有 ${matrix.issues.length} 個欄位設定問題，處理完才能發布。`}
+            severity="warning"
+          />
+        ) : (
+          <InlineMessage
+            content="補填由該關的簽核人在核准時填寫。"
+            severity="info"
+          />
+        )}
+        <Typography color="text-neutral" variant="caption">
+          {matrix.issues.length > 0
+            ? '問題標示在各欄位的「檢查」欄。'
+            : `申請人送出時看不到補填欄位。${FIELD_ACCESS_HIDE_NOTE}發布時還會檢查條件是否在補填前就讀取這些欄位。`}
+        </Typography>
+        {unplacedIssues.map((issue) => (
+          <Badge
+            key={issue.message}
+            text={translate(issue.message)}
+            variant="dot-warning"
+          />
+        ))}
+      </div>
+      <Toggle
+        checked={onlyRelevant}
+        inputProps={{ 'aria-label': '只看有設定或有問題的欄位' }}
+        label="只看有設定或有問題的欄位"
+        onChange={(event): void => setOnlyRelevant(event.target.checked)}
+        size="sub"
+      />
+      {collapsedCount > 0 ? (
+        <Typography color="text-neutral" variant="caption">
+          已收起 {collapsedCount} 個沒有設定也沒有問題的欄位。
+        </Typography>
+      ) : null}
+      {formSchema === null ? (
+        <Typography color="text-neutral" variant="body">
+          尚未綁定表單，沒有可設定的欄位。
+        </Typography>
+      ) : (
+        <Table
+          columns={columns}
+          dataSource={[...readMatrixTableRows(visibleRows)]}
+          fullWidth
+        />
+      )}
+    </div>
+  );
+
+  if (inline) {
+    return (
+      <div style={INLINE_STYLE}>
+        {body}
+        <div style={INLINE_FOOTER_STYLE}>
+          <Button onClick={apply} variant="base-primary">
+            套用
+          </Button>
+          <Button onClick={revert} variant="base-secondary">
+            還原
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <Drawer
       bottomGhostActionText="取消"
@@ -837,67 +955,7 @@ export function FieldAccessMatrixDrawer({
       open={open}
       size="wide"
     >
-      <div style={BODY_STYLE}>
-        {/* InlineMessage keeps to one line, so each headline is short and
-            the detail goes underneath, where it can wrap. */}
-        {applyError === null ? null : (
-          <div style={STACK_STYLE}>
-            <InlineMessage
-              content="無法套用，編輯內容仍保留。"
-              severity="error"
-            />
-            <Badge text={applyError} variant="dot-error" />
-          </div>
-        )}
-        <div style={STACK_STYLE}>
-          {matrix.issues.length > 0 ? (
-            <InlineMessage
-              content={`有 ${matrix.issues.length} 個欄位設定問題，處理完才能發布。`}
-              severity="warning"
-            />
-          ) : (
-            <InlineMessage
-              content="補填由該關的簽核人在核准時填寫。"
-              severity="info"
-            />
-          )}
-          <Typography color="text-neutral" variant="caption">
-            {matrix.issues.length > 0
-              ? '問題標示在各欄位的「檢查」欄。'
-              : `申請人送出時看不到補填欄位。${FIELD_ACCESS_HIDE_NOTE}發布時還會檢查條件是否在補填前就讀取這些欄位。`}
-          </Typography>
-          {unplacedIssues.map((issue) => (
-            <Badge
-              key={issue.message}
-              text={translate(issue.message)}
-              variant="dot-warning"
-            />
-          ))}
-        </div>
-        <Toggle
-          checked={onlyRelevant}
-          inputProps={{ 'aria-label': '只看有設定或有問題的欄位' }}
-          label="只看有設定或有問題的欄位"
-          onChange={(event): void => setOnlyRelevant(event.target.checked)}
-          size="sub"
-        />
-        {collapsedCount > 0 ? (
-          <Typography color="text-neutral" variant="caption">
-            已收起 {collapsedCount} 個沒有設定也沒有問題的欄位。
-          </Typography>
-        ) : null}
-        {formSchema === null ? (
-          <Typography color="text-neutral" variant="body">
-            尚未綁定表單，沒有可設定的欄位。
-          </Typography>
-        ) : (
-          <Table
-            columns={columns}
-            dataSource={[...readMatrixTableRows(visibleRows)]}
-            fullWidth
-          />
-        )}
-      </div>
+      {body}
     </Drawer>
   );
 }

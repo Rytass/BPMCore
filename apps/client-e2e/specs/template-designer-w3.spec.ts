@@ -29,7 +29,7 @@ interface MockTemplateGraphQlOptions {
   // GraphQL error, the way the host fails a batch holding an id it cannot
   // handle.
   readonly failSelectedMemberId?: string;
-  // The fields of the bound form's unpublished draft, which 編輯表單 loads.
+  // The fields of the bound form's unpublished draft, which 申請表單 loads.
   // Defaults to the bound (published) fields.
   readonly formDraftFields?: readonly Readonly<Record<string, unknown>>[];
   // Replaces the fields of the bound form's schema (the published version).
@@ -1151,11 +1151,10 @@ test.describe('M1 W3 template designer', () => {
     await page.locator('[role="option"]').filter({ hasText: '所有人' }).click();
     await page.getByRole('button', { name: '簽核節點' }).click();
 
-    // Apply the form draft without saving it: the dry run must sample what
-    // publish would send, not the bound version.
-    await page.getByRole('button', { exact: true, name: '編輯表單' }).click();
+    // The 申請表單 tab shows the form draft, unsaved: the dry run must sample
+    // what publish would send, not the bound version.
+    await page.getByRole('button', { name: /^申請表單/ }).click();
     await expect(page.getByText('載入中…')).toHaveCount(0);
-    await page.getByRole('button', { exact: true, name: '套用' }).click();
     await page.getByRole('button', { name: '試跑流程' }).click();
 
     // The Mezzanine textarea is not tied to its label, so it is found inside
