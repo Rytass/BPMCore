@@ -4394,7 +4394,20 @@ export function TemplateDesignerView({
         <div style={WORKSPACE_BODY_STYLE}>
           {assistantRunning ? (
             <div style={ASSISTANT_BANNER_STYLE}>
-              <InlineMessage content="AI 正在編輯…" severity="info" />
+              <InlineMessage
+                content={`AI 正在編輯「${
+                  WORKSPACE_TABS.find((tab) => tab.key === workspaceTab)
+                    ?.label ?? ''
+                }」`}
+                severity="info"
+              />
+              <Typography
+                color="text-neutral"
+                style={{ flex: 1 }}
+                variant="caption"
+              >
+                你仍可操作，動到 AI 正在改的地方時它會先停下
+              </Typography>
               <Button
                 onClick={(): void => assistantStopRef.current?.()}
                 size="sub"
