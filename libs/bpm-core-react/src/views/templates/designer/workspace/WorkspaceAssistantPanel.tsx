@@ -520,7 +520,15 @@ const HISTORY_ROW_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-tight)',
   gridTemplateColumns: 'minmax(0, 1fr) auto',
-  padding: 'var(--mzn-spacing-padding-vertical-tight) 0',
+  borderRadius: 'var(--mzn-radius-base)',
+  padding:
+    'var(--mzn-spacing-padding-vertical-tight) var(--mzn-spacing-padding-horizontal-base)',
+};
+
+/** The conversation that is open, marked in the history list. */
+const HISTORY_ROW_OPEN_STYLE: CSSProperties = {
+  ...HISTORY_ROW_STYLE,
+  backgroundColor: 'var(--mzn-color-background-neutral-faint)',
 };
 
 const RESIZE_HANDLE_STYLE: CSSProperties = {
@@ -1969,7 +1977,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           variant="base-ghost"
         />
         <Typography color="text-neutral" variant="caption">
-          {current + 1}/{total}
+          {current + 1} / {total}
         </Typography>
         <Button
           aria-label="下一個版本"
@@ -2644,7 +2652,11 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
                   }
                 }}
                 role="button"
-                style={HISTORY_ROW_STYLE}
+                style={
+                  item.id === conversationId
+                    ? HISTORY_ROW_OPEN_STYLE
+                    : HISTORY_ROW_STYLE
+                }
                 tabIndex={0}
               >
                 <div style={{ display: 'grid', minWidth: 0 }}>
