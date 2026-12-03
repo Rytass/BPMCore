@@ -4,6 +4,7 @@ import {
   EMPTY_FORM_ISSUE,
   NO_APPROVAL_STEP_ISSUE,
   countWorkspaceErrorsByTab,
+  countWorkspaceIssuesByNode,
   countWorkspaceIssuesByTab,
   readWorkspaceIssues,
   type WorkspaceIssueInput,
@@ -111,5 +112,34 @@ describe('readWorkspaceIssues', () => {
       form: 0,
       publish: 0,
     });
+  });
+});
+
+describe('issue to node mapping', () => {
+  it('attaches the node a graph issue quotes by label', () => {
+    const issues = readWorkspaceIssues(
+      input({ graphIssues: ['簽核節點「主管」：前面沒有可選的關卡。'] }),
+    );
+
+    expect(issues.find((issue) => issue.id === 'graph-0')?.nodeId).toBe('u1');
+    expect(countWorkspaceIssuesByNode(issues).get('u1')).toBe(1);
+  });
+
+  it('leaves nodeId off when the label is ambiguous or absent', () => {
+    const twin = {
+      edges: [],
+      nodes: [
+        { data: { label: '主管' }, id: 'u1', position: { x: 0, y: 0 }, type: 'userTask' },
+        { data: { label: '主管' }, id: 'u2', position: { x: 0, y: 0 }, type: 'userTask' },
+      ],
+    } as unknown as WorkflowDefinition;
+    const issues = readWorkspaceIssues(
+      input({
+        graphIssues: ['簽核節點「主管」：有問題。', '整體有問題。'],
+        workflowDefinition: twin,
+      }),
+    );
+
+    expect(issues.every((issue) => issue.nodeId === undefined)).toBe(true);
   });
 });

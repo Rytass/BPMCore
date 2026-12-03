@@ -41,8 +41,39 @@ export interface WorkspaceIssue {
    */
   readonly incomplete: boolean;
   readonly message: string;
+  /** The flow node the issue is about, when it names one (flow tab only). */
+  readonly nodeId?: string;
   readonly tab: WorkspaceTabKey;
   readonly target: WorkspaceIssueTarget | null;
+}
+
+/**
+ * The flow node a flow issue names: the lint messages quote the node's label
+ * as 「label」. Only an unambiguous label is matched, so two nodes sharing a
+ * name never light up the wrong one.
+ */
+export function readIssueNodeId(
+  message: string,
+  nodes: WorkflowDefinition['nodes'],
+): string | undefined {
+  const matches = nodes.filter(
+    (node) => node.data.label !== '' && message.includes(`「${node.data.label}」`),
+  );
+
+  return matches.length === 1 ? matches[0].id : undefined;
+}
+
+/** Per node, how many flow issues name it. */
+export function countWorkspaceIssuesByNode(
+  issues: readonly WorkspaceIssue[],
+): ReadonlyMap<string, number> {
+  return issues.reduce(
+    (counts, issue) =>
+      issue.nodeId === undefined
+        ? counts
+        : new Map([...counts, [issue.nodeId, (counts.get(issue.nodeId) ?? 0) + 1]]),
+    new Map<string, number>(),
+  );
 }
 
 export interface WorkspaceIssueInput {
@@ -103,29 +134,41 @@ export function readWorkspaceIssues(
       { incomplete: true },
     ),
     ...single('form-edit', 'form', input.formEditIssue),
-    ...single('workflow', 'flow', input.workflowIssue, { blocksSave: true }),
+    ...single('workflow', 'flow', input.workflowIssue, { blocksSave: true }).map(
+      (issue): WorkspaceIssue => withNodeId(issue, input),
+    ),
     ...single(
       'flow-no-approval',
       'flow',
       hasApprovalStep ? null : NO_APPROVAL_STEP_ISSUE,
       { incomplete: true },
     ),
-    ...input.webhookIssues.map((message, index): WorkspaceIssue => ({
-      blocksSave: false,
-      id: `webhook-${index}`,
-      incomplete: false,
-      message,
-      tab: 'flow',
-      target: null,
-    })),
-    ...input.graphIssues.map((message, index): WorkspaceIssue => ({
-      blocksSave: false,
-      id: `graph-${index}`,
-      incomplete: false,
-      message,
-      tab: 'flow',
-      target: null,
-    })),
+    ...input.webhookIssues.map((message, index): WorkspaceIssue =>
+      withNodeId(
+        {
+          blocksSave: false,
+          id: `webhook-${index}`,
+          incomplete: false,
+          message,
+          tab: 'flow',
+          target: null,
+        },
+        input,
+      ),
+    ),
+    ...input.graphIssues.map((message, index): WorkspaceIssue =>
+      withNodeId(
+        {
+          blocksSave: false,
+          id: `graph-${index}`,
+          incomplete: false,
+          message,
+          tab: 'flow',
+          target: null,
+        },
+        input,
+      ),
+    ),
     ...input.fieldAccessIssues.map((issue, index): WorkspaceIssue => ({
       blocksSave: false,
       id: `field-access-${index}`,
@@ -138,6 +181,15 @@ export function readWorkspaceIssues(
           : { fieldKey: issue.fieldKeys[0], kind: 'field' },
     })),
   ];
+}
+
+function withNodeId(
+  issue: WorkspaceIssue,
+  input: WorkspaceIssueInput,
+): WorkspaceIssue {
+  const nodeId = readIssueNodeId(issue.message, input.workflowDefinition.nodes);
+
+  return nodeId === undefined ? issue : { ...issue, nodeId };
 }
 
 /** Issue count per tab, for the tab badges. */
