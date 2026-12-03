@@ -131,9 +131,11 @@ test.describe('field access overview in the designer (real backend)', () => {
       // Nothing is set yet, so the overview opens on every field rather
       // than collapsing them all away.
       await admin.getByRole('button', { name: /^欄位權限/u }).click();
-      await expect(admin.getByText('欄位與關卡總覽')).toBeVisible();
       await expect(
-        admin.getByRole('checkbox', { name: '只看有設定或有問題的欄位' }),
+        admin.getByRole('heading', { name: '每一關的欄位顯示與補填' }),
+      ).toBeVisible();
+      await expect(
+        admin.getByRole('checkbox', { name: '只看有設定的欄位' }),
       ).not.toBeChecked();
       await expect(admin.getByText(/已收起/u)).toHaveCount(0);
 
@@ -146,9 +148,7 @@ test.describe('field access overview in the designer (real backend)', () => {
         '可見（預設）',
       );
 
-      // Nothing reaches the canvas before 套用.
-      await expect(financeCard).not.toContainText('補填');
-      await admin.getByRole('button', { name: '套用' }).click();
+      // The tab edits the draft directly; the canvas shows it on return.
       await admin.getByRole('button', { name: /^簽核流程/u }).click();
       await expect(financeCard).toContainText('補填 1');
       await expect(
@@ -182,17 +182,14 @@ test.describe('field access overview in the designer (real backend)', () => {
         nodes.find((node) => node.id === 'manager')?.data.fieldAccess,
       ).toBeUndefined();
 
-      // Two chained nodes filling one field: flagged in the overview before
-      // applying, and publishing stays blocked while saving does not.
+      // The designer reloads from the publish result; an edit made before that
+      // lands would be replaced by it.
+      await expect(admin.getByText(/已發布 v2/u)).toBeVisible();
+
+      // Two chained nodes filling one field: flagged on the page as soon as it
+      // is set, and publishing stays blocked while saving does not.
       await admin.getByRole('button', { name: /^欄位權限/u }).click();
       await chooseCell(admin, '發票號碼 在關卡 1的設定', '補填・選填');
-      await expect(
-        admin.getByText(
-          /欄位「invoiceNo」在「主管審核」與「財務審核」都設為補填/,
-        ),
-      ).toBeVisible();
-      await expect(admin.getByText('1 個欄位設定問題')).toBeVisible();
-      await admin.getByRole('button', { name: '套用' }).click();
       await admin.getByRole('button', { name: /^簽核流程/u }).click();
 
       await expect(admin.getByText(/發布前需修正：.*都設為補填/)).toBeVisible();

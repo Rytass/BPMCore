@@ -65,7 +65,10 @@ test.describe('approval template categories', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByPlaceholder('例如：加班申請').fill('人資簽核流程');
     // The category defaults to the first one (財務), so switch to 人資.
-    await page.getByRole('combobox', { name: '財務' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('combobox', { name: '財務' })
+      .click();
     await page.locator('[role="option"]').filter({ hasText: '人資' }).click();
 
     const composeRequest = page.waitForRequest((request): boolean => {

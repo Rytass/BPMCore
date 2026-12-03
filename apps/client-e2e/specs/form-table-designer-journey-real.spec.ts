@@ -38,6 +38,20 @@ function fieldSetting(page: Page, label: string): Locator {
 }
 
 /**
+ * 欄位 Key sits in the properties pane's collapsed 進階（系統整合） accordion;
+ * opens it and returns the key input.
+ */
+async function fieldKeyInput(page: Page): Promise<Locator> {
+  const accordion = page.getByRole('button', { name: '進階（系統整合）' });
+
+  if ((await accordion.getAttribute('aria-expanded')) !== 'true') {
+    await accordion.click();
+  }
+
+  return fieldSetting(page, '欄位 Key').locator('input').first();
+}
+
+/**
  * Opens a select by its chevron: the trigger's centre lands on the readonly
  * input, which does not open the menu.
  */
@@ -90,7 +104,7 @@ test.describe('Table field designer journey', () => {
       .click();
     await page.waitForURL(/\/templates\/[0-9a-f-]{36}\/designer$/u);
     // A new template opens on 基本設定.
-    await expect(page.getByRole('heading', { name: '模板資訊' })).toBeVisible();
+    await expect(page.getByText('模板資訊', { exact: true })).toBeVisible();
 
     // The form is designed inline on its own tab.
     await page.getByRole('button', { name: /^申請表單/u }).click();
@@ -98,11 +112,11 @@ test.describe('Table field designer journey', () => {
     // A scalar field first: the case title takes the first non-table field.
     await page.getByRole('button', { name: /^文字$/u }).click();
     await fieldSetting(page, '標題').locator('input').first().fill('請購事由');
-    await fieldSetting(page, '欄位 Key').locator('input').first().fill('purpose');
+    await (await fieldKeyInput(page)).fill('purpose');
 
     await page.getByRole('button', { name: /^表格$/u }).click();
     await expect(page.getByText('欄（1）')).toBeVisible();
-    await fieldSetting(page, '欄位 Key').locator('input').first().fill('items');
+    await (await fieldKeyInput(page)).fill('items');
 
     // Column 1 — plant, static options.
     await setColumnTitle(page, 0, '廠別');
@@ -110,12 +124,12 @@ test.describe('Table field designer journey', () => {
     await expect(settingField(page, '選項來源')).toBeVisible();
     await setOpenColumnKey(page, 'plant');
 
-    const openInputs = openColumnSettings(page).locator('input');
-    const inputCount = await openInputs.count();
-    await openInputs.nth(inputCount - 4).fill('台中廠 TW01');
-    await openInputs.nth(inputCount - 3).fill('TW01');
-    await openInputs.nth(inputCount - 2).fill('台北廠 TW02');
-    await openInputs.nth(inputCount - 1).fill('TW02');
+    const optionLabels = openColumnSettings(page).getByPlaceholder('例如：主管');
+    const optionValues = openColumnSettings(page).getByPlaceholder('例如：manager');
+    await optionLabels.nth(0).fill('台中廠 TW01');
+    await optionValues.nth(0).fill('TW01');
+    await optionLabels.nth(1).fill('台北廠 TW02');
+    await optionValues.nth(1).fill('TW02');
 
     // Column 2 — cost centre, resolved per row from that row's plant.
     await page.getByRole('button', { name: /^新增欄$/u }).click();
