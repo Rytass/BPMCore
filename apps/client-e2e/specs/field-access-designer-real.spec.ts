@@ -130,7 +130,7 @@ test.describe('field access overview in the designer (real backend)', () => {
 
       // Nothing is set yet, so the overview opens on every field rather
       // than collapsing them all away.
-      await admin.getByRole('button', { name: '欄位總覽' }).click();
+      await admin.getByRole('button', { name: /^欄位權限/u }).click();
       await expect(admin.getByText('欄位與關卡總覽')).toBeVisible();
       await expect(
         admin.getByRole('checkbox', { name: '只看有設定或有問題的欄位' }),
@@ -149,6 +149,7 @@ test.describe('field access overview in the designer (real backend)', () => {
       // Nothing reaches the canvas before 套用.
       await expect(financeCard).not.toContainText('補填');
       await admin.getByRole('button', { name: '套用' }).click();
+      await admin.getByRole('button', { name: /^簽核流程/u }).click();
       await expect(financeCard).toContainText('補填 1');
       await expect(
         admin.locator('.react-flow__node').filter({ hasText: '總經理核定' }),
@@ -183,7 +184,7 @@ test.describe('field access overview in the designer (real backend)', () => {
 
       // Two chained nodes filling one field: flagged in the overview before
       // applying, and publishing stays blocked while saving does not.
-      await admin.getByRole('button', { name: '欄位總覽' }).click();
+      await admin.getByRole('button', { name: /^欄位權限/u }).click();
       await chooseCell(admin, '發票號碼 在關卡 1的設定', '補填・選填');
       await expect(
         admin.getByText(
@@ -192,6 +193,7 @@ test.describe('field access overview in the designer (real backend)', () => {
       ).toBeVisible();
       await expect(admin.getByText('1 個欄位設定問題')).toBeVisible();
       await admin.getByRole('button', { name: '套用' }).click();
+      await admin.getByRole('button', { name: /^簽核流程/u }).click();
 
       await expect(admin.getByText(/發布前需修正：.*都設為補填/)).toBeVisible();
       await expect(publish).toBeDisabled();

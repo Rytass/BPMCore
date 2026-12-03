@@ -30,7 +30,7 @@ test.describe('M1 W2 form builder', () => {
     ).toBeVisible();
 
     await page.getByRole('button', { name: /^簽核流程/u }).click();
-    await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '新增關卡' })).toBeVisible();
     await page.getByRole('button', { name: /^申請表單/u }).click();
     await expect(
       page.locator('[data-form-builder-field-key]').getByText('文字 1'),

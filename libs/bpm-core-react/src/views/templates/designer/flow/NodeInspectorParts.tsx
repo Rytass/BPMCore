@@ -1,0 +1,652 @@
+import {
+  useState,
+  type ChangeEvent,
+  type CSSProperties,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import {
+  Button,
+  Checkbox,
+  Dropdown,
+  Icon,
+  Input,
+  Radio,
+  RadioGroup,
+  Select,
+  Typography,
+} from '@mezzanine-ui/react';
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  EditIcon,
+  PlusIcon,
+} from '@mezzanine-ui/icons';
+import type {
+  FormDefinitionSchema,
+  FormFieldDefinition,
+} from '@rytass/bpm-core-shared/form';
+import type {
+  DecisionPolicy,
+  WorkflowEdgeConditionOperator,
+} from '@rytass/bpm-core-shared/workflow';
+import {
+  readConditionOperatorOptionsForField,
+  readConditionValueOptions,
+  readNextConditionOperator,
+  shouldConditionOperatorUseValue,
+} from '@rytass/bpm-core-shared/workflow-graph';
+import type { ApproverSourceOption } from './approver-source-groups';
+import { readApproverSourceGroups } from './approver-source-groups';
+import {
+  composeSimpleEntryCondition,
+  parseSimpleEntryCondition,
+  readSimpleConditionFields,
+} from './entry-condition-simple';
+
+
+// InlineMessage is a single nowrap line; the node summary is a sentence that
+// must wrap inside the 400px inspector.
+const SUMMARY_STYLE: CSSProperties = {
+  background: 'var(--mzn-color-background-neutral-faint)',
+  borderRadius: 'var(--mzn-radius-base)',
+  padding:
+    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-comfort)',
+};
+const STACK_STYLE: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--mzn-spacing-gap-base)',
+  minWidth: 0,
+};
+
+const TIGHT_STACK_STYLE: CSSProperties = {
+  ...STACK_STYLE,
+  gap: 'var(--mzn-spacing-gap-tight)',
+};
+
+const ROW_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  gap: 'var(--mzn-spacing-gap-tight)',
+};
+
+const CARD_STYLE: CSSProperties = {
+  ...STACK_STYLE,
+  background: 'var(--mzn-color-background-neutral-faint)',
+  borderRadius: 'var(--mzn-radius-base)',
+  padding: 'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
+};
+
+const LIST_STYLE: CSSProperties = {
+  border: '1px solid var(--mzn-color-border-neutral)',
+  borderRadius: 'var(--mzn-radius-base)',
+};
+
+const LIST_ROW_STYLE: CSSProperties = {
+  ...ROW_STYLE,
+  borderBottom: '1px solid var(--mzn-color-border-neutral-faint)',
+  gap: 'var(--mzn-spacing-gap-base)',
+  padding: 'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
+};
+
+const GROW_STYLE: CSSProperties = { flex: 1, minWidth: 0 };
+
+/** A tinted panel that holds one source's settings under the source list. */
+export function InspectorDetailCard({
+  children,
+}: {
+  readonly children: ReactNode;
+}): ReactElement {
+  return <div style={CARD_STYLE}>{children}</div>;
+}
+
+export function InspectorSectionTitle({
+  children,
+}: {
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <Typography component="h3" variant="label-primary-highlight">
+      {children}
+    </Typography>
+  );
+}
+
+export function NodeInspectorHeader({
+  accessLink,
+  kindLabel,
+  name,
+  onDelete,
+  onDuplicate,
+  onRename,
+  summary,
+}: {
+  readonly accessLink?: Readonly<{ onOpen: () => void; text: string }>;
+  readonly kindLabel: string;
+  readonly name: string;
+  readonly onDelete?: () => void;
+  readonly onDuplicate?: () => void;
+  readonly onRename: (name: string) => void;
+  readonly summary: string;
+}): ReactElement {
+  return (
+    <div style={STACK_STYLE}>
+      <div style={ROW_STYLE}>
+        <Typography color="text-neutral" variant="caption">
+          {kindLabel}
+        </Typography>
+        <span style={GROW_STYLE} />
+        {onDuplicate ? (
+          <Button onClick={onDuplicate} size="sub" variant="base-text-link">
+            複製
+          </Button>
+        ) : null}
+        {onDelete ? (
+          <Button onClick={onDelete} size="sub" variant="destructive-text-link">
+            刪除
+          </Button>
+        ) : null}
+      </div>
+      <Input
+        aria-label="關卡名稱"
+        onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+          onRename(event.target.value)
+        }
+        value={name}
+        variant="base"
+      />
+      <div style={SUMMARY_STYLE}>
+        <Typography color="text-neutral-solid" variant="body">
+          {summary}
+        </Typography>
+      </div>
+      {accessLink ? (
+        <div style={ROW_STYLE}>
+          <Typography color="text-neutral" variant="body">
+            {accessLink.text}
+          </Typography>
+          <span style={GROW_STYLE} />
+          <Button onClick={accessLink.onOpen} size="sub" variant="base-text-link">
+            在欄位權限調整 →
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** The 簽核人／知會對象 source list: one radio list in three groups. */
+export function ApproverSourcePicker({
+  disabledHint,
+  onPick,
+  options,
+  selectedId,
+}: {
+  readonly disabledHint?: string | null;
+  readonly onPick: (id: string) => void;
+  readonly options: readonly ApproverSourceOption[];
+  readonly selectedId: string;
+}): ReactElement {
+  return (
+    <div style={TIGHT_STACK_STYLE}>
+      <RadioGroup
+        aria-label="簽核人來源"
+        onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+          onPick(event.target.value)
+        }
+        value={selectedId}
+      >
+        {readApproverSourceGroups(options).map((group) => (
+          <div key={group.label} style={TIGHT_STACK_STYLE}>
+            <Typography color="text-neutral" variant="caption">
+              {group.label}
+            </Typography>
+            {group.options.map((option) => (
+              <Radio key={option.id} value={option.id}>
+                {option.name}
+              </Radio>
+            ))}
+          </div>
+        ))}
+      </RadioGroup>
+      {disabledHint ? (
+        <Typography color="text-neutral" variant="caption">
+          {disabledHint}
+        </Typography>
+      ) : null}
+    </div>
+  );
+}
+
+const DECISION_RADIOS: readonly {
+  readonly hint?: string;
+  readonly id: string;
+  readonly name: string;
+  readonly policy: DecisionPolicy['type'];
+}[] = [
+  {
+    hint: '只有一位簽核人時也用這個',
+    id: 'ANY',
+    name: '一人同意即通過',
+    policy: 'SINGLE',
+  },
+  { id: 'PARALLEL_ALL', name: '全部同意才通過', policy: 'PARALLEL_ALL' },
+  { id: 'SEQUENTIAL', name: '依序逐一簽核', policy: 'SEQUENTIAL' },
+  { id: 'QUORUM', name: '達到門檻（人數或比例）', policy: 'QUORUM' },
+];
+
+export function readDecisionRadioId(type: DecisionPolicy['type']): string {
+  return type === 'SINGLE' || type === 'PARALLEL_ANY' ? 'ANY' : type;
+}
+
+/** The 通過方式 radios; `onPick` gets the policy type to switch to. */
+export function DecisionPolicyRadios({
+  allowedTypes,
+  onPick,
+  policyType,
+}: {
+  /** `null`: every way is offered. */
+  readonly allowedTypes: readonly DecisionPolicy['type'][] | null;
+  readonly onPick: (type: DecisionPolicy['type']) => void;
+  readonly policyType: DecisionPolicy['type'];
+}): ReactElement {
+  return (
+    <RadioGroup
+      aria-label="通過方式"
+      onChange={(event: ChangeEvent<HTMLInputElement>): void => {
+        const picked = DECISION_RADIOS.find(
+          (radio) => radio.id === event.target.value,
+        );
+
+        if (picked) {
+          onPick(picked.policy);
+        }
+      }}
+      value={readDecisionRadioId(policyType)}
+    >
+      {DECISION_RADIOS.map((radio) => (
+        <Radio
+          disabled={
+            allowedTypes !== null && !allowedTypes.includes(radio.policy)
+          }
+          hint={radio.hint}
+          key={radio.id}
+          value={radio.id}
+        >
+          {radio.name}
+        </Radio>
+      ))}
+    </RadioGroup>
+  );
+}
+
+export type ExceptionRow = Readonly<{
+  /** `null`: this source has no such setting; shown without an edit button. */
+  onEdit: (() => void) | null;
+  title: string;
+  value: string;
+  warn?: boolean;
+}>;
+
+/** 例外處理: a summary row per exception, each with an edit button. */
+export function ExceptionSummaryList({
+  rows,
+}: {
+  readonly rows: readonly ExceptionRow[];
+}): ReactElement {
+  return (
+    <div style={TIGHT_STACK_STYLE}>
+      <InspectorSectionTitle>例外處理</InspectorSectionTitle>
+      <div style={LIST_STYLE}>
+        {rows.map((row) => (
+          <div key={row.title} style={LIST_ROW_STYLE}>
+            <Typography color="text-neutral" style={GROW_STYLE} variant="body">
+              {row.title}
+            </Typography>
+            <Typography
+              color={row.warn ? 'text-warning' : 'text-neutral'}
+              variant="label-primary-highlight"
+            >
+              {row.value}
+            </Typography>
+            {row.onEdit ? (
+              <Button
+                aria-label={`編輯：${row.title}`}
+                icon={EditIcon}
+                iconType="icon-only"
+                onClick={row.onEdit}
+                size="sub"
+                variant="base-text-link"
+              >
+                編輯
+              </Button>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export type GatewayRoute = Readonly<{
+  condition: string;
+  edgeId: string;
+  isDefault: boolean;
+  targetName: string;
+}>;
+
+/** 條件分流 routes, top to bottom; the first match wins. */
+export function GatewayRouteList({
+  addTargets,
+  onAddTarget,
+  onEdit,
+  onMove,
+  routes,
+}: {
+  /** The nodes a new route can lead to. */
+  readonly addTargets: readonly Readonly<{ id: string; name: string }>[];
+  readonly onAddTarget: (targetId: string) => void;
+  readonly onEdit: (edgeId: string) => void;
+  /** `null` when the stored order cannot be changed from here. */
+  readonly onMove: ((edgeId: string, direction: -1 | 1) => void) | null;
+  readonly routes: readonly GatewayRoute[];
+}): ReactElement {
+  return (
+    <div style={STACK_STYLE}>
+      <Typography color="text-neutral" variant="body">
+        由上而下比對，第一條符合的路徑勝出。
+      </Typography>
+      {routes.length > 0 ? (
+        <div style={LIST_STYLE}>
+          {routes.map((route, index) => (
+            <div key={route.edgeId} style={LIST_ROW_STYLE}>
+              <Typography style={GROW_STYLE} variant="label-primary-highlight">
+                {route.condition}
+              </Typography>
+              <Typography color="text-neutral" variant="body">
+                → {route.targetName}
+              </Typography>
+              {route.isDefault ? (
+                <Typography color="text-neutral" variant="caption">
+                  預設
+                </Typography>
+              ) : null}
+              {onMove ? (
+                <>
+                  <Button
+                    aria-label="上移"
+                    disabled={index === 0}
+                    icon={ChevronUpIcon}
+                    iconType="icon-only"
+                    onClick={(): void => onMove(route.edgeId, -1)}
+                    size="sub"
+                    variant="base-text-link"
+                  >
+                    上移
+                  </Button>
+                  <Button
+                    aria-label="下移"
+                    disabled={index === routes.length - 1}
+                    icon={ChevronDownIcon}
+                    iconType="icon-only"
+                    onClick={(): void => onMove(route.edgeId, 1)}
+                    size="sub"
+                    variant="base-text-link"
+                  >
+                    下移
+                  </Button>
+                </>
+              ) : null}
+              <Button
+                onClick={(): void => onEdit(route.edgeId)}
+                size="sub"
+                variant="base-text-link"
+              >
+                編輯
+              </Button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <Typography color="text-neutral" variant="body">
+          還沒有路徑。
+        </Typography>
+      )}
+      <div>
+        <Dropdown
+          emptyText="沒有可以連到的關卡"
+          onSelect={(option): void => onAddTarget(option.id)}
+          options={addTargets.map((target) => ({ ...target }))}
+          placement="bottom-start"
+        >
+          <Button
+            icon={PlusIcon}
+            iconType="leading"
+            size="sub"
+            variant="base-secondary"
+          >
+            新增路徑
+          </Button>
+        </Dropdown>
+      </div>
+    </div>
+  );
+}
+
+type ConditionDraft = Readonly<{
+  fieldKey: string;
+  operator: WorkflowEdgeConditionOperator | null;
+  value: string;
+}>;
+
+function readInitialDraft(
+  schema: FormDefinitionSchema | null,
+  expression: string,
+): ConditionDraft {
+  const parsed = parseSimpleEntryCondition(schema, expression);
+
+  return parsed
+    ? { ...parsed }
+    : { fieldKey: '', operator: null, value: '' };
+}
+
+/**
+ * 進入條件: the 「當 [欄位][運算子][值]」 row while the stored condition reads
+ * as one, else the expression editor. 「改用運算式」 switches by hand; a
+ * condition the row cannot show opens as an expression and stays one.
+ */
+export function EntryConditionEditor({
+  expression,
+  formSchema,
+  onChange,
+  renderExpressionField,
+}: {
+  readonly expression: string;
+  readonly formSchema: FormDefinitionSchema | null;
+  readonly onChange: (expression: string) => void;
+  readonly renderExpressionField: () => ReactElement;
+}): ReactElement {
+  const fields = readSimpleConditionFields(formSchema);
+  const canBeSimple =
+    fields.length > 0 &&
+    (expression.trim() === '' ||
+      parseSimpleEntryCondition(formSchema, expression) !== null);
+  const [forcedExpression, setForcedExpression] = useState<boolean>(false);
+  const [draft, setDraft] = useState<ConditionDraft>(
+    readInitialDraft(formSchema, expression),
+  );
+  const asExpression = forcedExpression || !canBeSimple;
+  const field: FormFieldDefinition | null =
+    fields.find((candidate) => candidate.fieldKey === draft.fieldKey) ?? null;
+  const operatorOptions = readConditionOperatorOptionsForField(field);
+  const valueOptions = readConditionValueOptions(field);
+  const needsValue =
+    draft.operator !== null && shouldConditionOperatorUseValue(draft.operator);
+
+  function commit(next: ConditionDraft): void {
+    setDraft(next);
+
+    if (next.fieldKey === '') {
+      onChange('');
+
+      return;
+    }
+
+    const composed = composeSimpleEntryCondition(formSchema, {
+      fieldKey: next.fieldKey,
+      operator: next.operator ?? undefined,
+      value: next.value,
+    });
+
+    if (composed !== undefined) {
+      onChange(composed);
+    }
+  }
+
+  if (asExpression) {
+    return (
+      <div style={TIGHT_STACK_STYLE}>
+        {renderExpressionField()}
+        {canBeSimple ? (
+          <div>
+            <Button
+              onClick={(): void => {
+                setDraft(readInitialDraft(formSchema, expression));
+                setForcedExpression(false);
+              }}
+              size="sub"
+              variant="base-text-link"
+            >
+              改用簡易條件
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div style={TIGHT_STACK_STYLE}>
+      <Typography color="text-neutral" variant="caption">
+        不符合時略過這一關；留空代表一律執行。
+      </Typography>
+      <div style={{ ...CARD_STYLE, alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap' }}>
+        <Typography variant="body">當</Typography>
+        <Select
+          clearable
+          onChange={(option): void => {
+            const nextField =
+              fields.find((candidate) => candidate.fieldKey === option?.id) ??
+              null;
+
+            commit({
+              fieldKey: option?.id ?? '',
+              operator: readNextConditionOperator(nextField, null) ?? null,
+              value: '',
+            });
+          }}
+          options={fields.map((candidate) => ({
+            id: candidate.fieldKey,
+            name: candidate.label,
+          }))}
+          placeholder="選擇欄位"
+          value={
+            field ? { id: field.fieldKey, name: field.label } : undefined
+          }
+        />
+        {field ? (
+          <Select
+            clearable={false}
+            onChange={(option): void =>
+              commit({
+                ...draft,
+                operator:
+                  operatorOptions.find((candidate) => candidate.id === option?.id)
+                    ?.id ?? draft.operator,
+                value: '',
+              })
+            }
+            options={operatorOptions.map((candidate) => ({ ...candidate }))}
+            value={
+              operatorOptions.find((candidate) => candidate.id === draft.operator) ??
+              undefined
+            }
+          />
+        ) : null}
+        {field && needsValue ? (
+          valueOptions.length > 0 ? (
+            <Select
+              clearable={false}
+              onChange={(option): void =>
+                commit({ ...draft, value: option?.id ?? '' })
+              }
+              options={valueOptions.map((candidate) => ({ ...candidate }))}
+              placeholder="選擇值"
+              value={
+                valueOptions.find((candidate) => candidate.id === draft.value) ??
+                undefined
+              }
+            />
+          ) : (
+            <Input
+              aria-label="條件值"
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                commit({ ...draft, value: event.target.value })
+              }
+              value={draft.value}
+              variant="base"
+            />
+          )
+        ) : null}
+      </div>
+      <div>
+        <Button
+          onClick={(): void => setForcedExpression(true)}
+          size="sub"
+          variant="base-text-link"
+        >
+          改用運算式（附函式說明與試算）
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** A labelled Checkbox row for the 簽核人可以… list. */
+export function CapabilityCheckbox({
+  checked,
+  label,
+  name,
+  onChange,
+}: {
+  readonly checked: boolean;
+  readonly label: string;
+  readonly name: string;
+  readonly onChange: (checked: boolean) => void;
+}): ReactElement {
+  return (
+    <Checkbox
+      checked={checked}
+      inputProps={{ id: name, name }}
+      label={label}
+      onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+        onChange(event.target.checked)
+      }
+    />
+  );
+}
+
+/** Marks an icon-led hint line (used by the start node panel). */
+export function InspectorHintRow({
+  children,
+}: {
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <div style={ROW_STYLE}>
+      <Icon icon={EditIcon} size={14} />
+      {children}
+    </div>
+  );
+}

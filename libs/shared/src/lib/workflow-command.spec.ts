@@ -1417,3 +1417,101 @@ describe('field access commands', () => {
       }).changed,
     ).toBe(false));
 });
+
+describe('insert on an edge and duplicate', () => {
+  it('inserts a node on the given edge, splitting it', () => {
+    const state = applyWorkflowCommand(
+      initialState(),
+      { nodeType: 'userTask', type: 'addNode' },
+      deterministicEdgeIds(),
+    ).state;
+    const [edge] = state.definition.edges;
+    const result = applyWorkflowCommand(
+      state,
+      {
+        anchor: { edgeId: edge.id },
+        nodeType: 'userTask',
+        type: 'addNode',
+      },
+      deterministicEdgeIds(),
+    );
+    const inserted = result.state.definition.nodes.find(
+      (node) => node.id === 'userTask_2',
+    );
+
+    expect(result.changed).toBe(true);
+    expect(result.effects.layout).toBe(true);
+    expect(
+      result.state.definition.edges.map((e) => [e.source, e.target]),
+    ).toEqual(
+      expect.arrayContaining([
+        [edge.source, inserted?.id],
+        [inserted?.id, edge.target],
+      ]),
+    );
+  });
+
+  it('duplicates a user task with its settings after the original', () => {
+    const added = applyWorkflowCommand(
+      initialState(),
+      { nodeType: 'userTask', type: 'addNode' },
+      deterministicEdgeIds(),
+    ).state;
+    const original = added.definition.nodes.find(
+      (node) => node.type === 'userTask',
+    );
+    const result = applyWorkflowCommand(
+      added,
+      { nodeId: original?.id ?? '', type: 'duplicateNode' },
+      deterministicEdgeIds(),
+    );
+    const userTasks = result.state.definition.nodes.filter(
+      (node) => node.type === 'userTask',
+    );
+
+    expect(result.changed).toBe(true);
+    expect(userTasks).toHaveLength(2);
+    expect(userTasks[1].id).not.toBe(userTasks[0].id);
+    expect(userTasks[1].data.label).toBe(`${userTasks[0].data.label}（複本）`);
+    expect(result.state.selectedNodeId).toBe(userTasks[1].id);
+    expect(result.state.definition.edges).toHaveLength(3);
+  });
+
+  it('refuses to duplicate the start event', () => {
+    const result = applyWorkflowCommand(initialState(), {
+      nodeId: 'start',
+      type: 'duplicateNode',
+    });
+
+    expect(result.changed).toBe(false);
+    expect(result.error).not.toBeNull();
+  });
+});
+
+describe('setUserTaskAllowReturn', () => {
+  it('turns return off and on without touching its other settings', () => {
+    const added = applyWorkflowCommand(
+      initialState(),
+      { nodeType: 'userTask', type: 'addNode' },
+      deterministicEdgeIds(),
+    ).state;
+    const off = applyWorkflowCommand(added, {
+      allowReturn: false,
+      nodeId: 'userTask_1',
+      type: 'setUserTaskAllowReturn',
+    });
+    const node = off.state.definition.nodes.find((n) => n.id === 'userTask_1');
+
+    expect(off.changed).toBe(true);
+    expect(node?.type === 'userTask' && node.data.returnBehavior.allowReturn).toBe(
+      false,
+    );
+    expect(
+      applyWorkflowCommand(off.state, {
+        allowReturn: true,
+        nodeId: 'start',
+        type: 'setUserTaskAllowReturn',
+      }).changed,
+    ).toBe(false);
+  });
+});

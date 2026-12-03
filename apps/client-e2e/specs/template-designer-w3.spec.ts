@@ -114,21 +114,21 @@ test.describe('M1 W3 template designer', () => {
       page.locator('[data-form-builder-field-key]').getByText('文字 1'),
     ).toBeVisible();
     await page.getByRole('button', { name: /^簽核流程/u }).click();
-    await expect(page.getByRole('heading', { name: '流程工具' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '新增關卡' })).toBeVisible();
 
     await expect(
       page.getByRole('heading', { name: 'E2E 簽核模板' }),
     ).toBeVisible();
     await expect(page.getByRole('combobox', { name: '所有人' })).toBeVisible();
 
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
     // A new node starts on the initiator's direct manager, a resolver that
     // needs no member id, rather than on a placeholder member.
     await expect(
       page.locator('.react-flow__node').filter({ hasText: '直屬主管' }),
     ).toBeVisible();
     await expect(
-      page.getByRole('combobox', { name: '發起人主管' }),
+      page.getByRole('radio', { checked: true, name: '發起人主管' }),
     ).toBeVisible();
     await expect(
       page.getByText(
@@ -171,7 +171,7 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
     await expect(page.locator('.react-flow__edge')).toHaveCount(2);
     await page.getByRole('button', { name: /^發布 v\d+$/u }).click();
 
@@ -190,7 +190,7 @@ test.describe('M1 W3 template designer', () => {
     await mockTemplateGraphQl(page);
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '條件分流' }).click();
+    await addStage(page, '條件分流');
 
     const defaultEdgeLabel = page
       .locator('.react-flow__edge-text')
@@ -210,7 +210,7 @@ test.describe('M1 W3 template designer', () => {
     await mockTemplateGraphQl(page);
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
     await page.getByRole('button', { exact: true, name: '試跑' }).click();
     await page.getByRole('button', { name: '執行試跑' }).click();
 
@@ -237,13 +237,14 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
 
     // The new node already starts on 發起人主管.
     await expect(
-      page.getByRole('combobox', { name: '發起人主管' }),
+      page.getByRole('radio', { checked: true, name: '發起人主管' }),
     ).toBeVisible();
 
+    await openExceptionEditor(page, '找不到簽核人時');
     await expect(page.getByText('無主管時')).toBeVisible();
     await expect(
       page.getByRole('combobox', { name: '停止流程並提示' }),
@@ -273,6 +274,7 @@ test.describe('M1 W3 template designer', () => {
     // Target the toggle by name: the panel now also carries the return-comment
     // and SLA toggles, so a bare checkbox role is ambiguous.
     await page.locator('input[name="allowInitiatorSelfApproval"]').check();
+    await page.getByRole('button', { name: '完成' }).click();
     await saveDraftNow(page);
     await expect.poll((): boolean => savedResolver !== null).toBe(true);
 
@@ -294,13 +296,14 @@ test.describe('M1 W3 template designer', () => {
     await mockTemplateGraphQl(page);
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
 
     // The new node already starts on 發起人主管.
     await expect(
-      page.getByRole('combobox', { name: '發起人主管' }),
+      page.getByRole('radio', { checked: true, name: '發起人主管' }),
     ).toBeVisible();
 
+    await openExceptionEditor(page, '找不到簽核人時');
     await page.getByRole('combobox', { name: '停止流程並提示' }).click();
     await page
       .locator('[role="option"]')
@@ -344,7 +347,7 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
     // A new node starts on 發起人主管, so switch to the member picker first.
     await switchApproverToDirectMembers(page);
 
@@ -409,7 +412,7 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
     await switchApproverToDirectMembers(page);
 
     const approverSearch = page.getByPlaceholder('搜尋姓名或信箱');
@@ -481,19 +484,22 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
 
     // Return settings: the toggle only exists while returning is allowed.
+    await openInspectorTab(page, '退回與權限');
     await expect(page.getByText('退回時意見必填')).toBeVisible();
     await page.locator('label[for="returnRequireComment"]').click();
 
     // Approval setting: always available, whether or not returning is allowed.
+    await openInspectorTab(page, '通過方式');
     await expect(page.getByText('核准時意見必填')).toBeVisible();
     await page.locator('label[for="approvalRequireComment"]').click();
 
     // SLA settings reveal progressively, matching the approver-resolver panel.
+    await openInspectorTab(page, '時效');
     await expect(page.getByText('啟用時效')).toBeVisible();
-    await expect(page.getByText('逾時處理')).toHaveCount(0);
+    await expect(page.getByText('逾期後')).toHaveCount(0);
     await page.locator('label[for="slaEnabled"]').click();
     await expect(page.getByText('時效期限')).toBeVisible();
     await expect(page.getByText('計算方式')).toBeVisible();
@@ -543,7 +549,8 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
+    await openInspectorTab(page, '退回與權限');
 
     await expect(page.locator('input[name="allowReject"]')).toBeChecked();
     await expect(page.locator('input[name="allowTransfer"]')).toBeChecked();
@@ -589,17 +596,15 @@ test.describe('M1 W3 template designer', () => {
 
     // The trigger must fall back to a readable label instead of rendering
     // blank, and the quorum inputs stay hidden until they apply.
-    await expect(page.getByText('決策方式')).toBeVisible();
+    await openInspectorTab(page, '通過方式');
     await expect(
-      page.getByRole('combobox', { name: '單人簽核' }),
+      page.getByRole('radio', { checked: true, name: /一人同意即通過/u }),
     ).toBeVisible();
     await expect(page.getByText('門檻計算方式')).toHaveCount(0);
 
-    await page.getByRole('combobox', { name: '單人簽核' }).click();
     await page
-      .locator('[role="option"]')
-      .filter({ hasText: '全部同意' })
-      .click();
+      .getByRole('radio', { name: '全部同意才通過' })
+      .check({ force: true });
 
     await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
@@ -662,13 +667,10 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '簽核節點' })
       .click();
 
-    // 達到指定門檻 is the last option, and Mezzanine's Select never flips
-    // upward, so the trigger is centred first.
-    await openSelectCentred(page.getByRole('combobox', { name: '單人簽核' }));
+    await openInspectorTab(page, '通過方式');
     await page
-      .locator('[role="option"]')
-      .filter({ hasText: '達到指定門檻' })
-      .click();
+      .getByRole('radio', { name: /達到門檻/u })
+      .check({ force: true });
 
     // Threshold controls reveal progressively, matching the SLA panel.
     await expect(page.getByText('門檻計算方式')).toBeVisible();
@@ -719,6 +721,7 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '簽核節點' })
       .click();
 
+    await openInspectorTab(page, '通過方式');
     const thresholdInput = page.locator('input[name="quorumThreshold"]');
 
     // Wait for the panel to settle on the fixture's value before editing —
@@ -789,9 +792,11 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '簽核節點' })
       .click();
 
+    await openInspectorTab(page, '通過方式');
     await expect(
-      page.getByRole('combobox', { name: '依序簽核' }),
+      page.getByRole('radio', { checked: true, name: /依序逐一簽核/u }),
     ).toBeVisible();
+    await openInspectorTab(page, '簽核人');
   });
 
   test('preserves a non-default decision policy across an approver edit', async ({
@@ -815,9 +820,11 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '簽核節點' })
       .click();
 
+    await openInspectorTab(page, '通過方式');
     await expect(
-      page.getByRole('combobox', { name: '全部同意' }),
+      page.getByRole('radio', { checked: true, name: /全部同意才通過/u }),
     ).toBeVisible();
+    await openInspectorTab(page, '簽核人');
 
     // `applySetUserTaskApprover` (libs/shared) carries a policy across an
     // approver change and only drops one the new approver set could never
@@ -836,9 +843,11 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '陳財務主管 (chen.manager@example.internal)' })
       .click();
 
+    await openInspectorTab(page, '通過方式');
     await expect(
-      page.getByRole('combobox', { name: '全部同意' }),
+      page.getByRole('radio', { checked: true, name: /全部同意才通過/u }),
     ).toBeVisible();
+    await openInspectorTab(page, '簽核人');
 
     await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
@@ -877,9 +886,11 @@ test.describe('M1 W3 template designer', () => {
       .locator('.react-flow__node')
       .filter({ hasText: '簽核節點' })
       .click();
+    await openInspectorTab(page, '通過方式');
     await expect(
-      page.getByRole('combobox', { name: '達到指定門檻' }),
+      page.getByRole('radio', { checked: true, name: /達到門檻/u }),
     ).toBeVisible();
+    await openInspectorTab(page, '簽核人');
 
     // Dropping to one approver leaves a threshold of 2 unreachable, so the
     // policy cannot be carried across — the task would never complete.
@@ -891,9 +902,11 @@ test.describe('M1 W3 template designer', () => {
       .first()
       .click();
 
+    await openInspectorTab(page, '通過方式');
     await expect(
-      page.getByRole('combobox', { name: '單人簽核' }),
+      page.getByRole('radio', { checked: true, name: /一人同意即通過/u }),
     ).toBeVisible();
+    await openInspectorTab(page, '簽核人');
 
     const notice = page.getByText(
       '簽核者已變更為 1 位，不足原本設定的 2 位門檻，簽核政策已重設為單人簽核，請重新設定。',
@@ -958,7 +971,7 @@ test.describe('M1 W3 template designer', () => {
       page.locator('.react-flow__node').filter({ hasText: '簽核節點' }),
     ).toHaveCount(0);
 
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
     await expect(
       page.locator('.react-flow__node').filter({ hasText: '簽核' }),
     ).toHaveCount(1);
@@ -1038,13 +1051,9 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
 
-    await page.getByRole('combobox', { name: '發起人主管' }).click();
-    await page
-      .locator('[role="option"]')
-      .filter({ hasText: '依表單欄位指定' })
-      .click();
+    await pickApproverSource(page, '依表單欄位指定');
     await expect(page.getByText('簽核人取自申請人送出表單時')).toBeVisible();
 
     await page.getByRole('combobox', { name: '選擇人員選擇欄位' }).click();
@@ -1145,7 +1154,7 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
 
     // The 申請表單 tab shows the form draft, unsaved: the dry run must sample
     // what publish would send, not the bound version.
@@ -1231,7 +1240,8 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
+    await openInspectorTab(page, '時效');
     await page.locator('label[for="slaEnabled"]').click();
 
     await page.getByRole('combobox', { name: '日', exact: true }).click();
@@ -1262,11 +1272,9 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
 
-    await page.getByRole('combobox', { name: '發起人主管' }).click();
-    // The side panel's 表單欄位 tools push this list below the fold.
-    await clickDropdownOption(page, '指定組織主管');
+    await pickApproverSource(page, '指定組織主管');
     await page.getByRole('combobox', { exact: true, name: '選擇組織' }).click();
     await clickDropdownOption(page, '財務部 · FIN-TW');
     await expect(page.getByText('組織主管：財務部 · FIN-TW')).toBeVisible();
@@ -1281,13 +1289,7 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '組織主管：財務部 · FIN-TW' })
       .click();
 
-    await page.getByRole('combobox', { name: '指定組織主管' }).click();
-    const positionResolverOption = page
-      .locator('[role="option"]')
-      .filter({ hasText: '指定職位' });
-    await positionResolverOption.evaluate((element: HTMLElement): void => {
-      element.click();
-    });
+    await pickApproverSource(page, '指定職位');
     await page.getByRole('combobox', { name: '選擇職位' }).click();
     await page
       .locator('[role="option"]')
@@ -1313,10 +1315,7 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '職位：部門主管 · DEPARTMENT_HEAD' })
       .click();
 
-    await page.getByRole('combobox', { name: '指定職位' }).click();
-    // The resolver list is long enough that this option renders below the
-    // viewport.
-    await clickDropdownOption(page, '組織特定職位');
+    await pickApproverSource(page, '組織特定職位');
     await page.getByRole('combobox', { exact: true, name: '選擇組織' }).click();
     await clickDropdownOption(page, '財務部 · FIN-TW');
     await page.getByRole('combobox', { name: '選擇職位' }).click();
@@ -1360,7 +1359,7 @@ test.describe('M1 W3 template designer', () => {
     await expect(
       page.getByText('組織職位：財務部 · FIN-TW / 部門主管 · DEPARTMENT_HEAD'),
     ).toBeVisible();
-    await page.getByRole('button', { name: '簽核節點' }).click();
+    await addStage(page, '簽核關卡');
     await saveDraftNow(page);
     await expect
       .poll((): number => savedInitiatorPolicies.length)
@@ -2275,12 +2274,34 @@ async function fulfillGraphQl(
   });
 }
 
+// The 新增關卡 menu on the canvas replaces the old palette buttons.
+async function addStage(page: Page, name: string): Promise<void> {
+  await page.getByRole('button', { name: '新增關卡' }).click();
+  await page.getByRole('option', { name }).click();
+}
+
+// The approver source is one radio list in the 簽核人 tab.
+async function pickApproverSource(page: Page, name: string): Promise<void> {
+  await page.getByRole('radio', { name }).check({ force: true });
+}
+
+// The five tabs of an approval stage's panel: 簽核人, 通過方式, 退回與權限, 時效, 進階.
+async function openInspectorTab(page: Page, name: string): Promise<void> {
+  await page.getByRole('button', { exact: true, name }).click();
+}
+
+// 例外處理 rows open their editor from the row's edit button.
+async function openExceptionEditor(page: Page, title: string): Promise<void> {
+  await page.getByRole('button', { name: `編輯：${title}` }).click();
+}
+
 // A new approval node starts on 發起人主管; tests of the member picker switch
 // to 指定會員 first (the node then has no approver yet).
 async function switchApproverToDirectMembers(page: Page): Promise<void> {
-  await page.getByRole('combobox', { name: '發起人主管' }).click();
-  await page.locator('[role="option"]').filter({ hasText: '指定會員' }).click();
-  await expect(page.getByRole('combobox', { name: '指定會員' })).toBeVisible();
+  await pickApproverSource(page, '指定會員');
+  await expect(
+    page.getByRole('radio', { checked: true, name: '指定會員' }),
+  ).toBeVisible();
 }
 
 // Mezzanine's Select opens its options below the trigger and never flips
