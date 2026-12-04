@@ -3,21 +3,32 @@
 import {
   ChangeEvent,
   CSSProperties,
+  Fragment,
   Key,
   MouseEvent,
   ReactElement,
   ReactNode,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
   DragDropContext,
   Draggable,
   DraggableProvided,
+  DraggableStateSnapshot,
+  DragStart,
   Droppable,
   DropResult,
 } from '@hello-pangea/dnd';
+import {
+  CanvasDropItem,
+  CanvasDropTarget,
+  isSameCanvasDropTarget,
+  readCanvasDropTarget,
+  readCanvasMoveIndex,
+} from './canvas-drop-target';
 import {
   Accordion,
   Badge,
@@ -392,7 +403,9 @@ const BUILDER_LAYOUT_STYLE: CSSProperties = {
   alignItems: 'flex-start',
   display: 'flex',
   flexWrap: 'wrap',
-  gap: 'var(--mzn-spacing-gap-base)',
+  // The canvas toolbar's field count would otherwise run into the
+  // properties pane.
+  gap: 'var(--mzn-spacing-gap-spacious)',
 };
 
 const LIBRARY_PANE_STYLE: CSSProperties = {
@@ -476,7 +489,7 @@ const CANVAS_TOOLBAR_STYLE: CSSProperties = {
 };
 
 const CANVAS_PAPER_STYLE: CSSProperties = {
-  background: 'var(--mzn-color-bg-surface)',
+  background: 'var(--mzn-color-background-base)',
   border: '1px solid var(--mzn-color-border-neutral)',
   borderRadius: 'var(--mzn-radius-base)',
   boxSizing: 'border-box',
@@ -492,11 +505,16 @@ const CANVAS_DESKTOP_MAX_WIDTH = 760;
 const CANVAS_MOBILE_WIDTH = 375;
 const CANVAS_GAP = 8;
 
+// Tall enough, with a card's 12px padding, for the part of a selected card's
+// toolbar that rises above it.
+const CANVAS_ROW_GAP = 20;
+
 const CANVAS_FIELDS_STYLE: CSSProperties = {
   alignContent: 'flex-start',
+  columnGap: CANVAS_GAP,
   display: 'flex',
   flexWrap: 'wrap',
-  gap: CANVAS_GAP,
+  rowGap: CANVAS_ROW_GAP,
 };
 
 const FIELD_CARD_STYLE: CSSProperties = {
@@ -516,12 +534,16 @@ const FIELD_CARD_STYLE: CSSProperties = {
 // so the active field is obvious.
 const FIELD_CARD_SELECTED_STYLE: CSSProperties = {
   backgroundColor:
-    'color-mix(in srgb, var(--mzn-color-primary) 8%, var(--mzn-color-bg-surface))',
-  outline: '2px solid var(--mzn-color-border-primary)',
+    'color-mix(in srgb, var(--mzn-color-background-brand) 8%, var(--mzn-color-background-base))',
+  outline: '2px solid var(--mzn-color-border-brand)',
 };
 
+// The card in the pointer's hand: opaque, so the fields it passes over do not
+// show through it.
 const FIELD_CARD_DRAGGING_STYLE: CSSProperties = {
-  filter: 'drop-shadow(0 8px 18px rgba(0, 0, 0, 0.12))',
+  background: 'var(--mzn-color-background-base)',
+  boxShadow: 'var(--mzn-effect-shadow-floating)',
+  outline: '1px solid var(--mzn-color-border-brand)',
 };
 
 const FIELD_CARD_TITLE_STYLE: CSSProperties = {
@@ -552,17 +574,44 @@ const FIELD_CARD_TALL_CONTROL_STYLE: CSSProperties = {
 
 const FIELD_TOOLBAR_STYLE: CSSProperties = {
   alignItems: 'center',
-  background: 'var(--mzn-color-bg-surface)',
+  background: 'var(--mzn-color-background-base)',
   border: '1px solid var(--mzn-color-border-neutral)',
   borderRadius: 'var(--mzn-radius-base)',
-  boxShadow: 'var(--mzn-shadow-floating)',
+  boxShadow: 'var(--mzn-effect-shadow-floating)',
   display: 'flex',
   gap: 4,
   padding: 3,
+  // Straddles the card's top edge, right-aligned: it covers only the card's
+  // top padding (the label starts below it) and the row gap above, never the
+  // field of the row before (see `CANVAS_ROW_GAP`).
+  bottom: 'calc(100% - 8px)',
   position: 'absolute',
-  right: 8,
-  top: -18,
+  right: 0,
+  whiteSpace: 'nowrap',
   zIndex: 2,
+};
+
+// Where a dragged field will land: a bar in the gap beside a card.
+const DROP_INDICATOR_STYLE: CSSProperties = {
+  background: 'var(--mzn-color-border-brand)',
+  borderRadius: 2,
+  bottom: 0,
+  pointerEvents: 'none',
+  position: 'absolute',
+  top: 0,
+  width: 3,
+  // Above the dragged card (the drag library lifts it to 5000), which follows
+  // the pointer and so usually covers the very gap the bar marks.
+  zIndex: 5001,
+};
+
+const DROP_INDICATOR_OFFSET = -(CANVAS_GAP / 2 + 1.5);
+
+// The slot a dragged canvas field leaves behind, so the rows keep their shape.
+const FIELD_CARD_GHOST_STYLE: CSSProperties = {
+  opacity: 0.4,
+  outline: '1.5px dashed var(--mzn-color-border-neutral)',
+  pointerEvents: 'none',
 };
 
 const DROP_ZONE_STYLE: CSSProperties = {
@@ -574,6 +623,21 @@ const DROP_ZONE_STYLE: CSSProperties = {
   fontSize: 13,
   justifyContent: 'center',
   minHeight: 44,
+};
+
+const HIDDEN_STYLE: CSSProperties = { display: 'none' };
+
+const FIELD_SUMMARY_STYLE: CSSProperties = {
+  background: 'var(--mzn-color-background-neutral-faint)',
+  borderRadius: 'var(--mzn-radius-base)',
+  marginTop: 'var(--mzn-spacing-gap-tight)',
+  padding: '8px 10px',
+};
+
+const DROP_ZONE_ACTIVE_STYLE: CSSProperties = {
+  background: 'var(--mzn-color-background-brand-ghost)',
+  borderColor: 'var(--mzn-color-border-brand)',
+  color: 'var(--mzn-color-text-brand)',
 };
 
 const EMPTY_CANVAS_STYLE: CSSProperties = {
@@ -607,7 +671,7 @@ const CONDITION_GROUP_STYLE: CSSProperties = {
 };
 
 const CONDITION_RULES_BOX_STYLE: CSSProperties = {
-  background: 'var(--mzn-color-bg-surface-secondary)',
+  background: 'var(--mzn-color-background-neutral-faint)',
   border: '1px solid var(--mzn-color-border-neutral)',
   borderRadius: 'var(--mzn-radius-base)',
   display: 'grid',
@@ -735,7 +799,7 @@ const DATA_SOURCE_TRAIT_ROW_STYLE: CSSProperties = {
 };
 
 const DATA_SOURCE_SUMMARY_STYLE: CSSProperties = {
-  backgroundColor: 'var(--mzn-color-bg-surface-secondary)',
+  backgroundColor: 'var(--mzn-color-background-neutral-faint)',
   borderRadius: 6,
   display: 'grid',
   gap: 4,
@@ -1049,6 +1113,41 @@ export function FormBuilderView({
   const [selectedFieldKey, setSelectedFieldKey] = useState<string | null>(
     selectedFieldKeyProp ?? null,
   );
+  // Where the field being dragged would land (`null` off the canvas). A ref
+  // mirrors it so the drop reads the last value the pointer produced.
+  const [canvasDropTarget, setCanvasDropTarget] =
+    useState<CanvasDropTarget | null>(null);
+  const canvasDropTargetRef = useRef<CanvasDropTarget | null>(null);
+  // The library item in the pointer's hand: the drag library stops rendering
+  // it while its clone is dragged, so a stand-in keeps its slot.
+  const [draggingLibraryType, setDraggingLibraryType] = useState<
+    FieldTypeOption['type'] | null
+  >(null);
+  const canvasPaperRef = useRef<HTMLDivElement | null>(null);
+  const stopDropTrackingRef = useRef<(() => void) | null>(null);
+  // The drag library reports the start a frame late, so a quick drag can be
+  // released before a listener added then sees any move: the last pointer
+  // position is kept all along and decides the drop.
+  const lastPointerRef = useRef<{ readonly x: number; readonly y: number }>({
+    x: Number.NaN,
+    y: Number.NaN,
+  });
+
+  useEffect((): (() => void) => {
+    const rememberPointer = (event: PointerEvent): void => {
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+    };
+
+    window.addEventListener('pointermove', rememberPointer, true);
+    window.addEventListener('pointerup', rememberPointer, true);
+
+    return (): void => {
+      window.removeEventListener('pointermove', rememberPointer, true);
+      window.removeEventListener('pointerup', rememberPointer, true);
+      // A drag that outlives the builder must not leave its listener behind.
+      stopDropTrackingRef.current?.();
+    };
+  }, []);
 
   // Mirror the host's selection and view in, and report ours out.
   useEffect((): void => {
@@ -1309,7 +1408,111 @@ export function FormBuilderView({
     setDataSourceLint(null);
   }
 
+  function updateCanvasDropTarget(next: CanvasDropTarget | null): void {
+    if (isSameCanvasDropTarget(canvasDropTargetRef.current, next)) {
+      return;
+    }
+
+    canvasDropTargetRef.current = next;
+    setCanvasDropTarget(next);
+  }
+
+  /** The drop target for a pointer at (x, y), or `null` off the canvas. */
+  function readPointerDropTarget(
+    x: number,
+    y: number,
+    draggingFieldKey: string | null,
+  ): CanvasDropTarget | null {
+    const paper = canvasPaperRef.current;
+
+    if (!paper) {
+      return null;
+    }
+
+    const bounds = paper.getBoundingClientRect();
+
+    if (
+      x < bounds.left ||
+      x > bounds.right ||
+      y < bounds.top ||
+      y > bounds.bottom
+    ) {
+      return null;
+    }
+
+    const items = Array.from(
+      paper.querySelectorAll<HTMLElement>('[data-form-builder-field-index]'),
+    )
+      .filter(
+        (element) =>
+          element.dataset['formBuilderFieldKey'] !== draggingFieldKey,
+      )
+      .map(
+        (element): CanvasDropItem => ({
+          fieldKey: element.dataset['formBuilderFieldKey'] ?? '',
+          index: Number(element.dataset['formBuilderFieldIndex']),
+          rect: element.getBoundingClientRect(),
+        }),
+      );
+
+    return readCanvasDropTarget({ x, y }, items, schema.fields.length);
+  }
+
+  // The canvas is a wrapping grid, which the drag-and-drop list models as a
+  // single row: the drop point follows the pointer instead.
+  function handleDragStart(start: DragStart): void {
+    const fromLibrary = start.source.droppableId === LIBRARY_DROPPABLE_ID;
+    const draggingFieldKey = fromLibrary ? null : start.draggableId;
+
+    setDraggingLibraryType(
+      fromLibrary
+        ? (LIBRARY_ITEMS.find(
+            (item) =>
+              `${LIBRARY_DRAGGABLE_PREFIX}${item.type}` === start.draggableId,
+          )?.type ?? null)
+        : null,
+    );
+    const handlePointerMove = (event: PointerEvent): void =>
+      updateCanvasDropTarget(
+        readPointerDropTarget(event.clientX, event.clientY, draggingFieldKey),
+      );
+
+    stopDropTrackingRef.current?.();
+    window.addEventListener('pointermove', handlePointerMove);
+    stopDropTrackingRef.current = (): void => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      stopDropTrackingRef.current = null;
+    };
+  }
+
   function handleDragEnd(result: DropResult): void {
+    // A pointer drag lands where it was released; a keyboard drag ('SNAP')
+    // moves through the list's own order, and a cancelled one goes nowhere.
+    const pointerTarget =
+      result.reason === 'DROP' && result.mode === 'FLUID'
+        ? readPointerDropTarget(
+            lastPointerRef.current.x,
+            lastPointerRef.current.y,
+            result.source.droppableId === LIBRARY_DROPPABLE_ID
+              ? null
+              : result.draggableId,
+          )
+        : null;
+
+    stopDropTrackingRef.current?.();
+    updateCanvasDropTarget(null);
+    setDraggingLibraryType(null);
+
+    if (result.reason !== 'DROP') {
+      return;
+    }
+
+    if (pointerTarget) {
+      handleCanvasDrop(result, pointerTarget);
+
+      return;
+    }
+
     const destination = result.destination;
 
     if (!destination || destination.droppableId === LIBRARY_DROPPABLE_ID) {
@@ -1336,27 +1539,47 @@ export function FormBuilderView({
       return;
     }
 
-    const toIndex = toEnd ? schema.fields.length - 1 : destination.index;
+    moveField(
+      result.source.index,
+      toEnd ? schema.fields.length - 1 : destination.index,
+    );
+  }
 
-    if (result.source.index === toIndex) {
+  function handleCanvasDrop(
+    result: DropResult,
+    target: CanvasDropTarget,
+  ): void {
+    if (result.source.droppableId === LIBRARY_DROPPABLE_ID) {
+      const option = LIBRARY_ITEMS.find(
+        (item) =>
+          `${LIBRARY_DRAGGABLE_PREFIX}${item.type}` === result.draggableId,
+      );
+
+      if (option) {
+        handleAddField(option.type, target.insertAt);
+      }
+
+      return;
+    }
+
+    moveField(
+      result.source.index,
+      readCanvasMoveIndex(result.source.index, target.insertAt),
+    );
+  }
+
+  function moveField(fromIndex: number, toIndex: number): void {
+    if (fromIndex === toIndex) {
       return;
     }
 
     setSchema((currentSchema) => ({
       ...currentSchema,
-      fields: moveItemByIndex(
-        currentSchema.fields,
-        result.source.index,
-        toIndex,
-      ),
+      fields: moveItemByIndex(currentSchema.fields, fromIndex, toIndex),
     }));
     setUiSchema((currentUiSchema) => ({
       ...currentUiSchema,
-      layout: moveItemByIndex(
-        currentUiSchema.layout,
-        result.source.index,
-        toIndex,
-      ),
+      layout: moveItemByIndex(currentUiSchema.layout, fromIndex, toIndex),
     }));
     setAdvancedSchemaMessage(null);
   }
@@ -1895,7 +2118,7 @@ export function FormBuilderView({
           {filterableIssues.map((issue): string => issue.message).join('\n')}
         </Typography>
       ) : null}
-      <DragDropContext onDragEnd={handleDragEnd}>
+      <DragDropContext onDragEnd={handleDragEnd} onDragStart={handleDragStart}>
         <div style={BUILDER_LAYOUT_STYLE}>
           {renderLibraryPane()}
           <div style={CANVAS_PANE_STYLE}>
@@ -1974,6 +2197,7 @@ export function FormBuilderView({
               LIBRARY_ITEMS[rubric.source.index],
               rubric.source.index,
               provided,
+              true,
             )
           }
         >
@@ -1996,22 +2220,41 @@ export function FormBuilderView({
                       const option = LIBRARY_ITEMS[index];
 
                       return option ? (
-                        <Draggable
-                          disableInteractiveElementBlocking
-                          draggableId={`${LIBRARY_DRAGGABLE_PREFIX}${type}`}
-                          index={index}
-                          key={type}
-                        >
-                          {(draggableProvided): ReactElement =>
-                            renderLibraryItem(option, index, draggableProvided)
-                          }
-                        </Draggable>
+                        <Fragment key={type}>
+                          <Draggable
+                            disableInteractiveElementBlocking
+                            draggableId={`${LIBRARY_DRAGGABLE_PREFIX}${type}`}
+                            index={index}
+                          >
+                            {(draggableProvided): ReactElement =>
+                              renderLibraryItem(
+                                option,
+                                index,
+                                draggableProvided,
+                                false,
+                              )
+                            }
+                          </Draggable>
+                          {draggingLibraryType === type ? (
+                            <Button
+                              disabled
+                              icon={option.icon}
+                              iconType="leading"
+                              size="sub"
+                              style={LIBRARY_BUTTON_STYLE}
+                              type="button"
+                              variant="base-secondary"
+                            >
+                              {option.label}
+                            </Button>
+                          ) : null}
+                        </Fragment>
                       ) : null;
                     })}
                   </div>
                 </div>
               ))}
-              {droppableProvided.placeholder}
+              <div style={HIDDEN_STYLE}>{droppableProvided.placeholder}</div>
             </div>
           )}
         </Droppable>
@@ -2023,7 +2266,10 @@ export function FormBuilderView({
     option: FieldTypeOption | undefined,
     index: number,
     draggableProvided: DraggableProvided,
+    isClone: boolean,
   ): ReactElement {
+    const providedStyle = draggableProvided.draggableProps.style;
+
     return (
       <div
         {...draggableProvided.draggableProps}
@@ -2034,7 +2280,13 @@ export function FormBuilderView({
         // The drag handle defaults to role="button", which would nest a second
         // button around the one that adds the field on click.
         role="group"
-        style={draggableProvided.draggableProps.style}
+        // The library is a palette, not a list: a button taken out of it is a
+        // copy, so the rest stay where they are.
+        style={
+          isClone
+            ? providedStyle
+            : { ...providedStyle, transform: undefined, transition: undefined }
+        }
       >
         {option ? (
           <Button
@@ -2078,6 +2330,7 @@ export function FormBuilderView({
   function renderDesignCanvas(): ReactElement {
     return (
       <div
+        ref={canvasPaperRef}
         style={{ ...CANVAS_PAPER_STYLE, maxWidth: CANVAS_DESKTOP_MAX_WIDTH }}
       >
         {schema.fields.length === 0 ? (
@@ -2120,15 +2373,13 @@ export function FormBuilderView({
                   key={field.fieldKey}
                 >
                   {(draggableProvided, snapshot): ReactElement =>
-                    renderFieldCard(
-                      field,
-                      draggableProvided,
-                      snapshot.isDragging,
-                    )
+                    renderFieldCard(field, index, draggableProvided, snapshot)
                   }
                 </Draggable>
               ))}
-              {droppableProvided.placeholder}
+              {/* Cards do not shift aside during a drag (see the drop
+                  indicator), so the list's end-of-row spacer stays hidden. */}
+              <div style={HIDDEN_STYLE}>{droppableProvided.placeholder}</div>
             </div>
           )}
         </Droppable>
@@ -2137,10 +2388,17 @@ export function FormBuilderView({
             <div
               {...droppableProvided.droppableProps}
               ref={droppableProvided.innerRef}
-              style={DROP_ZONE_STYLE}
+              style={{
+                ...DROP_ZONE_STYLE,
+                ...(canvasDropTarget?.side === 'end'
+                  ? DROP_ZONE_ACTIVE_STYLE
+                  : null),
+              }}
             >
-              拖曳欄位到這裡
-              {droppableProvided.placeholder}
+              {canvasDropTarget?.side === 'end'
+                ? '放開以加到最後'
+                : '拖曳欄位到這裡'}
+              <div style={HIDDEN_STYLE}>{droppableProvided.placeholder}</div>
             </div>
           )}
         </Droppable>
@@ -2150,32 +2408,139 @@ export function FormBuilderView({
 
   function renderFieldCard(
     field: FormFieldDefinition,
+    index: number,
     draggableProvided: DraggableProvided,
-    isDragging: boolean,
+    snapshot: DraggableStateSnapshot,
   ): ReactElement {
+    const isDragging = snapshot.isDragging;
     const selected = field.fieldKey === selectedField?.fieldKey;
     const width = readFieldWidth(field.fieldKey);
+    const widthStyle = readFieldWidthStyle(width);
+    const providedStyle = draggableProvided.draggableProps.style;
+    // Only the dragged card moves: the others hold still and the indicator
+    // shows the drop point. The drop lands at once, not by sliding to the
+    // slot the list would have picked.
+    const motionStyle: CSSProperties = isDragging
+      ? {
+          ...providedStyle,
+          ...(snapshot.isDropAnimating ? { transitionDuration: '0.001s' } : null),
+        }
+      : { ...providedStyle, transform: undefined, transition: undefined };
+    const indicatorSide =
+      canvasDropTarget?.fieldKey === field.fieldKey
+        ? canvasDropTarget.side
+        : null;
 
-    return (
+    const card = (
       <div
         {...draggableProvided.draggableProps}
         {...(draggableProvided.dragHandleProps ?? {})}
+        data-form-builder-field-index={index}
         data-form-builder-field-key={field.fieldKey}
         onClick={(): void => setSelectedFieldKey(field.fieldKey)}
         ref={draggableProvided.innerRef}
         style={{
           ...FIELD_CARD_STYLE,
-          ...readFieldWidthStyle(width),
+          ...widthStyle,
           ...(selected ? FIELD_CARD_SELECTED_STYLE : null),
           ...(aiChangedFieldKeys?.has(field.fieldKey)
             ? AI_CHANGED_STYLE
             : null),
           ...(isDragging ? FIELD_CARD_DRAGGING_STYLE : null),
-          ...draggableProvided.draggableProps.style,
+          ...motionStyle,
         }}
         title="點擊選取，拖曳排序"
       >
+        {indicatorSide === 'before' || indicatorSide === 'after' ? (
+          <span
+            aria-hidden
+            style={{
+              ...DROP_INDICATOR_STYLE,
+              [indicatorSide === 'before' ? 'left' : 'right']:
+                DROP_INDICATOR_OFFSET,
+            }}
+          />
+        ) : null}
         {aiChangedFieldKeys?.has(field.fieldKey) ? <AiChangedTag /> : null}
+        {renderFieldCardBody(field)}
+        {selected && !isDragging ? (
+          <div
+            onClick={(event: MouseEvent<HTMLDivElement>): void =>
+              event.stopPropagation()
+            }
+            style={FIELD_TOOLBAR_STYLE}
+          >
+            <RadioGroup
+              name="formBuilderFieldWidth"
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                handleFieldWidthChange(
+                  field.fieldKey,
+                  readFieldWidthOption(event.target.value),
+                )
+              }
+              options={FIELD_WIDTH_OPTIONS.map((option) => ({
+                // A table must stay FULL width (ADR 16 §3.7).
+                disabled: field.type === 'table' && option.id !== 'FULL',
+                id: option.id,
+                name: option.name,
+              }))}
+              size="sub"
+              type="segment"
+              value={width}
+            />
+            {/* Icon-only, named by their tooltips: a narrow toolbar fits a ⅓
+                card. */}
+            <Button
+              aria-label="複製"
+              icon={CopyIcon}
+              iconType="icon-only"
+              onClick={(): void => handleDuplicateField(field.fieldKey)}
+              size="sub"
+              type="button"
+              variant="base-ghost"
+            >
+              複製
+            </Button>
+            <Button
+              aria-label="刪除"
+              icon={TrashIcon}
+              iconType="icon-only"
+              onClick={(): void => handleRemoveField(field.fieldKey)}
+              size="sub"
+              type="button"
+              variant="destructive-ghost"
+            >
+              刪除
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    );
+
+    if (!isDragging) {
+      return card;
+    }
+
+    return (
+      <>
+        {card}
+        <div
+          aria-hidden
+          style={{
+            ...FIELD_CARD_STYLE,
+            ...widthStyle,
+            ...FIELD_CARD_GHOST_STYLE,
+          }}
+        >
+          {renderFieldCardBody(field)}
+        </div>
+      </>
+    );
+  }
+
+  function renderFieldCardBody(field: FormFieldDefinition): ReactElement {
+    return (
+      <>
         <div style={FIELD_CARD_TITLE_STYLE}>
           <Typography component="span" variant="label-primary">
             {field.label}
@@ -2203,54 +2568,7 @@ export function FormBuilderView({
         >
           {readFieldPreviewText(field)}
         </div>
-        {selected && !isDragging ? (
-          <div
-            onClick={(event: MouseEvent<HTMLDivElement>): void =>
-              event.stopPropagation()
-            }
-            style={FIELD_TOOLBAR_STYLE}
-          >
-            <RadioGroup
-              name="formBuilderFieldWidth"
-              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                handleFieldWidthChange(
-                  field.fieldKey,
-                  readFieldWidthOption(event.target.value),
-                )
-              }
-              options={FIELD_WIDTH_OPTIONS.map((option) => ({
-                // A table must stay FULL width (ADR 16 §3.7).
-                disabled: field.type === 'table' && option.id !== 'FULL',
-                id: option.id,
-                name: option.name,
-              }))}
-              size="sub"
-              type="segment"
-              value={width}
-            />
-            <Button
-              icon={CopyIcon}
-              iconType="leading"
-              onClick={(): void => handleDuplicateField(field.fieldKey)}
-              size="sub"
-              type="button"
-              variant="base-ghost"
-            >
-              複製
-            </Button>
-            <Button
-              icon={TrashIcon}
-              iconType="leading"
-              onClick={(): void => handleRemoveField(field.fieldKey)}
-              size="sub"
-              type="button"
-              variant="destructive-ghost"
-            >
-              刪除
-            </Button>
-          </div>
-        ) : null}
-      </div>
+      </>
     );
   }
 
@@ -2298,10 +2616,12 @@ export function FormBuilderView({
           <Typography component="h2" variant="h3">
             {field.label || field.fieldKey}
           </Typography>
-          <InlineMessage
-            content={readFieldSummary(field, schema.fields)}
-            severity="info"
-          />
+          {/* A standing summary, not a message: nothing to dismiss. */}
+          <div data-form-builder-field-summary="" style={FIELD_SUMMARY_STYLE}>
+            <Typography variant="body">
+              {readFieldSummary(field, schema.fields)}
+            </Typography>
+          </div>
           {filterableIssueByPath.has(field.fieldKey) ? (
             <InlineMessage
               content={filterableIssueByPath.get(field.fieldKey) ?? ''}
@@ -4710,10 +5030,12 @@ export function FormBuilderView({
           <BPMFormField
             label={label}
             layout={
-              // A wide row carries a table or a textarea, which needs the whole
-              // row: stretch would squeeze it into the same 240px box as a text
-              // input, so the label moves above it instead.
-              wide ? FormFieldLayout.VERTICAL : FormFieldLayout.STRETCH
+              // The label sits above its control, as in the design: beside it,
+              // a label column eats into a 360px pane, long labels wrap and
+              // placeholders are cut off. A toggle keeps its label beside it.
+              wide || control.type !== Toggle
+                ? FormFieldLayout.VERTICAL
+                : FormFieldLayout.STRETCH
             }
             name={name}
             {...(hint ? { hintText: hint.text, severity: hint.severity } : {})}

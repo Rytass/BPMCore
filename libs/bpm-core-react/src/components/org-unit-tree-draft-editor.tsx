@@ -957,7 +957,7 @@ function createOrgUnitTreeFlowElements({
       source: parentId ?? ORG_TREE_ROOT_ID,
       sourceHandle: 'source',
       style: changed
-        ? { stroke: 'var(--mzn-color-primary, #0057ff)', strokeWidth: 2 }
+        ? { stroke: 'var(--mzn-color-border-brand)', strokeWidth: 2 }
         : undefined,
       target: orgUnit.id,
       targetHandle: 'target',

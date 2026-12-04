@@ -1595,7 +1595,7 @@ function readNodeStyle(tone: RuntimeTone): CSSProperties {
   if (tone === 'current') {
     return {
       ...NODE_STYLE,
-      border: '1px solid var(--mzn-color-primary, #0057ff)',
+      border: '1px solid var(--mzn-color-border-brand)',
       boxShadow: '0 0 0 3px rgba(0, 87, 255, 0.14)',
     };
   }

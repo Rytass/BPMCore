@@ -495,7 +495,7 @@ export function NotificationDrawer(): ReactElement | null {
           {groupedRows.length === 0 ? (
             <p
               style={{
-                color: 'var(--mzn-color-text-secondary, #6b7280)',
+                color: 'var(--mzn-color-text-neutral)',
                 padding: '24px 16px',
                 textAlign: 'center',
               }}

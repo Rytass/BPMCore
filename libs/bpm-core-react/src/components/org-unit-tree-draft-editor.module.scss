@@ -9,9 +9,9 @@
   gap: 6px;
   min-width: 0;
   padding: 10px 12px;
-  border: 1px solid var(--mzn-color-border, #d9dce1);
+  border: 1px solid var(--mzn-color-border-neutral-faint);
   border-radius: 8px;
-  background: var(--mzn-color-bg, #fff);
+  background: var(--mzn-color-background-base);
 }
 
 .orgTreeChangeList {
@@ -30,7 +30,7 @@
   height: min(720px, calc(100vh - 300px));
   min-height: 520px;
   overflow: hidden;
-  border: 1px solid var(--mzn-color-border, #d9dce1);
+  border: 1px solid var(--mzn-color-border-neutral-faint);
   border-radius: 8px;
   background: #f7f9fc;
 }
@@ -46,7 +46,7 @@
   width: 232px;
   min-height: 118px;
   padding: 12px;
-  border: 1px solid var(--mzn-color-border, #d9dce1);
+  border: 1px solid var(--mzn-color-border-neutral-faint);
   border-radius: 8px;
   background: #fff;
   box-shadow: 0 4px 12px rgb(20 28 44 / 8%);
@@ -59,12 +59,12 @@
 }
 
 .orgTreeNodeSelected {
-  border-color: var(--mzn-color-primary, #0057ff);
+  border-color: var(--mzn-color-border-brand);
   box-shadow: 0 0 0 3px rgb(0 87 255 / 14%);
 }
 
 .orgTreeNodeChanged {
-  border-color: var(--mzn-color-primary, #0057ff);
+  border-color: var(--mzn-color-border-brand);
 }
 
 .orgTreeNodeDeleted {
@@ -88,7 +88,7 @@
   padding: 2px 6px;
   border-radius: 999px;
   background: #e4f0ff;
-  color: var(--mzn-color-primary, #0057ff);
+  color: var(--mzn-color-text-brand);
   font-size: 12px;
   line-height: 18px;
 }

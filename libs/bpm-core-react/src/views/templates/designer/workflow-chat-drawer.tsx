@@ -89,7 +89,7 @@ const CHAT_INPUT_GLOBAL_STYLE = `
 `;
 
 const TOOL_LINE_STYLE: CSSProperties = {
-  color: 'var(--mzn-color-text-secondary, #6b7280)',
+  color: 'var(--mzn-color-text-neutral)',
   fontSize: 12,
   padding: '2px 0',
 };
@@ -107,10 +107,10 @@ function readBubbleStyle(role: UIMessage['role']): CSSProperties {
   return {
     alignSelf: isUser ? 'flex-end' : 'flex-start',
     background: isUser
-      ? 'var(--mzn-color-primary, #2563eb)'
-      : 'var(--mzn-color-surface, #f3f4f6)',
+      ? 'var(--mzn-color-background-brand)'
+      : 'var(--mzn-color-background-neutral-faint)',
     borderRadius: 10,
-    color: isUser ? '#fff' : 'var(--mzn-color-text-primary, #111827)',
+    color: isUser ? '#fff' : 'var(--mzn-color-text-neutral-solid)',
     maxWidth: '85%',
     padding: '8px 12px',
     whiteSpace: 'pre-wrap',
