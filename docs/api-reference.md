@@ -88,6 +88,21 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | Template list redesign: GraphQL `ApprovalTemplate` gains `updatedByMemberId: String` (column `approval_templates.updated_by_member_id`, migration `TemplateUpdatedBy0000000035000`; written on create, `updateApprovalTemplate`, draft save and publish with the current member), and the read-only `currentVersionNumber: Int` / `currentVersionPublishedAt: DateTime` (sub-selects on the current version, like `hasDraftVersion`, so a list needs no per-row lookup). `TemplateService.updateApprovalTemplate(input, updatedByMemberId?)` and `updateApprovalTemplateDraft(input, manager?, updatedByMemberId?)` take the editing member. Client: `ApprovalTemplateListRecord` gains `currentVersionNumber`, `currentVersionPublishedAt`, `updatedByMemberId`. `TemplatesView` (single status badge incl. 已停用 tab, 編輯 + ⋯ menu, 管理分類 button, 查詢／重設 filter, `共 N 筆`); `CreateTemplateModal` takes optional `initialSource` and defaults the category to the first one | Not yet released |
 | Form assistant toolset in `@rytass/bpm-core-shared`: new subpaths `form-command` (`applyFormCommand`, `FormCommand`, `FormDesignerState`, …), `form-references` (`readFormFieldReferences`, …) and `form-toolset` (`FORM_TOOLSET`, `executeFormTool`, `readFormSnapshot`, …), all re-exported from the root; no change to existing exports | Not yet released |
 | Template workspace AI assistant, UX pass: new optional prop `TemplateDesignerViewProps.assistantLinks` (`readonly { href: string; label: string }[]`, default none): host pages the assistant may offer as 前往 buttons when it declines a request that belongs elsewhere; the designer page shim passes 簽核中心 (`/inbox`) and 模板列表 (`/templates`), and the labels reach the model as `links` in the screen context. Two read-only workspace tools, `list_published_templates` and `read_published_template`, let the assistant read other templates' published structure for reference (suggestions from them go through the plan card). Confirmation cards colour their button by intent (delete red, apply primary). No new export from a package entry point | Not yet released |
+| Form layout on narrow and partial-width fields (visible to end users, no API change): `FormRendererView` measures its own width and, below 600px, stacks every field into one column with the label above the input, whatever `ui:columnSpan` says. At full width, a field spanning a third or a half of the row (`ui:columnSpan` 4 or 6) puts its label above the input instead of beside it; full-width fields keep the side label. Hosts that render forms in a narrow drawer or on mobile get the one-column layout without a prop. The form designer (`FormBuilderView`) shows where a dragged field will land on the grid canvas, its canvas spans the width of the 設計 / 預覽 bar, and its field library buttons are left-aligned | Not yet released |
+| Template workspace layout pass (visible in the designer page, no API change): the header keeps one primary action, 發布 vN, plus 版本紀錄; 試跑 moved entirely into the 檢查與發布 tab, which no longer has a publish button of its own (its right column keeps the version changes, the release note and the notice). With `showAiAssistant`, AI 助理 is a Mezzanine `FloatingButton` at the bottom right of the viewport, hidden while its panel is open, instead of a header button. 檢查與發布 lists a passing tab by name with a green dot only (no 通過 text) in a narrower column; 欄位權限 aligns with its tab heading; 基本設定's selection cards no longer overlap. Host end-to-end tests that clicked the header 試跑 should open the 檢查與發布 tab instead | Not yet released |
+
+### Upgrading from 0.25.x to 0.26.0
+
+Compared export by export against the published `0.25.6` declarations, the four packages only add: new subpaths (`bpm-core-shared/form-command`, `/form-references`, `/form-toolset`, `bpm-core-client/ai-conversation`), new symbols and new optional props, fields and parameters. The one removal is `@rytass/bpm-core-react/views/templates/compose`. Peer dependency ranges are unchanged. What a host has to do:
+
+1. **Upgrade all four packages together.** The new UI reads GraphQL fields only the new API serves (`formVersionIndex`, `releaseNote`, `updatedByMemberId`, the AI conversation queries); a new `@rytass/bpm-core-react` against an old API fails those queries.
+2. **Run the three new migrations** before the new API serves traffic: `AiConversations0000000034000`, `TemplateUpdatedBy0000000035000`, `TemplateVersionReleaseNote0000000036000`. They are in `BPM_CORE_MIGRATIONS`, and the BPM TypeORM config keeps `migrationsRun: false`, so the host's deploy step runs them (see `docs/11-consumer-quickstart.md` § A.4).
+3. **Compose wizard:** a host that mounts `pages/templates/compose` or links to `/templates/compose` needs nothing — the page redirects to `/templates?create=1`. A host that renders `TemplateComposeWizardView` (or uses anything else from `views/templates/compose`) removes it and links to the template list with `?create=1`.
+4. **Turbopack scope hoisting — only for hosts that compile the library source.** A host that consumes the published `dist` needs no change: a Next 16.4.6 host on `@mezzanine-ui/react` 1.10.0 mounting the same page shims as `apps/client`, built for production with and without `transpilePackages`, rendered the 申請表單 tab's option table normally. A host that imports `@rytass/bpm-core-react` from its source through tsconfig paths, as `apps/client` does, crashes in a production build when a select field is picked in the form designer (`useTableContext must be used within a Table component`: scope hoisting instantiates Mezzanine's `TableContext` module twice). Such a host sets `experimental: { turbopackScopeHoisting: false }` in `next.config.js`, as `apps/client` does; `next dev` never shows the crash.
+5. **Host end-to-end tests of the designer page** need updating: the page is five tabs selected by `?tab=`, the 綁定表單版本 picker and the 編輯表單 drawer are gone, 試跑 lives only in the 檢查與發布 tab, and AI 助理 is a floating button at the bottom right.
+6. **What end users see change:** the designer page as above; a form narrower than 600px renders as one labelled column; and third- or half-width fields put their label above the input.
+
+`WorkflowCommand` gains two command types, `duplicateNode` and `setUserTaskAllowReturn`. Code that switches exhaustively over `command.type` with a `never` check needs the new cases; everything else compiles unchanged.
 
 ---
 
@@ -237,6 +252,14 @@ module.exports = {
 ```
 
 This is documented in `libs/bpm-core-react/README.md` and reproduced verbatim in `docs/11-consumer-quickstart.md` so consumers do not stumble on it.
+
+A host that compiles the library **source** (tsconfig paths into a checkout, as `apps/client` does) also needs Turbopack scope hoisting off, or a production build crashes when the form designer shows an option table; hosts on the published `dist` do not (see "Upgrading from 0.25.x to 0.26.0", item 4):
+
+```js
+module.exports = {
+  experimental: { turbopackScopeHoisting: false },
+};
+```
 
 ---
 
