@@ -2296,7 +2296,9 @@ function dropField(result: {
   ).__bpmFormBuilderDragEnd;
 
   act((): void => {
-    handler?.(result);
+    // A keyboard drop: the library reports its own destination index, as no
+    // pointer position exists to work one out from.
+    handler?.({ ...result, mode: 'SNAP', reason: 'DROP' });
   });
 }
 
@@ -2592,7 +2594,7 @@ describe('FormBuilderView three-pane layout', () => {
       selectField(harness.container, 'leaveType');
 
       expect(
-        harness.container.querySelector('[data-mock-inline-message="info"]')
+        harness.container.querySelector('[data-form-builder-field-summary]')
           ?.textContent,
       ).toBe('必填 · 3 個選項 · 一律顯示');
     } finally {
