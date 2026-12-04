@@ -186,6 +186,13 @@ const FORM_RENDERER_GRID_STYLE: CSSProperties = {
   gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
 };
 
+/**
+ * Below this width a form stacks: one field per row, label above the input.
+ * Two columns of horizontally labelled fields no longer fit a phone, whether
+ * the form is on one or in the builder's mobile preview.
+ */
+const NARROW_FORM_WIDTH = 600;
+
 const FORM_RENDERER_EMPTY_STYLE: CSSProperties = {
   gridColumn: '1 / -1',
 };
@@ -306,6 +313,32 @@ export function FormRenderer({
     onChange?.(nextValues);
   }
 
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [narrow, setNarrow] = useState(false);
+  const hasVisibleFields = visibleFields.length > 0;
+
+  // The form's own width decides, not the viewport's: the builder previews
+  // a phone inside a desktop window.
+  useEffect((): (() => void) | undefined => {
+    const grid = gridRef.current;
+
+    if (!grid || typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+
+    const observer = new ResizeObserver((entries): void => {
+      const width = entries[0]?.contentRect.width ?? 0;
+
+      setNarrow(width > 0 && width < NARROW_FORM_WIDTH);
+    });
+
+    observer.observe(grid);
+
+    return (): void => observer.disconnect();
+  }, [hasVisibleFields]);
+
+  const stacked = singleColumn || narrow;
+
   if (!visibleFields.length) {
     return (
       <div style={FORM_RENDERER_GRID_STYLE}>
@@ -322,12 +355,13 @@ export function FormRenderer({
 
   return (
     <div
+      ref={gridRef}
       style={{
         ...FORM_RENDERER_GRID_STYLE,
         // `maxWidth` is applied per field rather than to the grid, so a table
         // field can use the full content width while every other field keeps
         // the single-column reading width (docs/17 P4).
-        ...(singleColumn ? { width: '100%' } : {}),
+        ...(stacked ? { width: '100%' } : {}),
       }}
     >
       {visibleFields.map((field) => (
@@ -359,13 +393,14 @@ export function FormRenderer({
             readonly,
           )}
           schema={schema}
+          stackLabel={narrow}
           tableAccess={readOwnTableAccess(tableAccess, field.fieldKey)}
           style={{
             ...FORM_RENDERER_FIELD_STYLE,
             gridColumn: `span ${
-              singleColumn ? 12 : readFieldColumnSpan(field, uiSchema)
+              stacked ? 12 : readFieldColumnSpan(field, uiSchema)
             }`,
-            ...(singleColumn && !isTableFieldDefinition(field)
+            ...(stacked && !isTableFieldDefinition(field)
               ? { maxWidth }
               : {}),
           }}
@@ -438,6 +473,7 @@ function FormRendererField({
   optionSnapshots,
   readonly,
   schema,
+  stackLabel = false,
   style,
   tableAccess,
   value,
@@ -471,6 +507,8 @@ function FormRendererField({
   readonly optionSnapshots?: FormDataSourceValueSnapshots;
   readonly readonly: boolean;
   readonly schema: FormDefinitionSchema;
+  /** The label sits above the input: the form is too narrow for a column. */
+  readonly stackLabel?: boolean;
   readonly style: CSSProperties;
   readonly tableAccess?: FormRendererTableAccess;
   readonly uiSchema: FormUiSchema;
@@ -523,7 +561,11 @@ function FormRendererField({
       <BPMFormField
         label={field.label}
         {...(labelMarker ? { labelOptionalMarker: labelMarker } : {})}
-        {...(isTableFieldDefinition(field) ? TABLE_FORM_FIELD_LAYOUT : {})}
+        {...(isTableFieldDefinition(field)
+          ? TABLE_FORM_FIELD_LAYOUT
+          : stackLabel
+            ? { layout: FormFieldLayout.VERTICAL }
+            : {})}
         name={field.fieldKey}
         required={required}
       >
