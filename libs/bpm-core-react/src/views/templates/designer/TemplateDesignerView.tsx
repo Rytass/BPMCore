@@ -197,6 +197,7 @@ import {
   Breadcrumb,
   Button,
   Dropdown,
+  FloatingButton,
   Icon,
   InlineMessage,
   Input,
@@ -4501,8 +4502,6 @@ export function TemplateDesignerView({
       publishedVersion: publishedVersion?.version ?? null,
       saveState: workspaceSaveState,
     });
-    const aiRunningHidden = assistantRunning && !chatOpen;
-
     return (
       <PageHeader>
         <Breadcrumb
@@ -4525,44 +4524,8 @@ export function TemplateDesignerView({
             title="版本紀錄"
             variant="base-secondary"
           />
-          {showAiAssistant ? (
-            <>
-              {assistantDoneNote ? (
-                <Badge text={assistantDoneNote} variant="dot-success" />
-              ) : null}
-              <Button
-                aria-pressed={chatOpen}
-                disabled={!aiAssistantAvailable}
-                icon={
-                  chatOpen || aiRunningHidden ? StarFilledIcon : StarOutlineIcon
-                }
-                iconType="leading"
-                onClick={(): void => setChatOpen((current) => !current)}
-                title={
-                  !aiAssistantAvailable
-                    ? '尚未設定 AI 模型，請洽系統管理員'
-                    : aiRunningHidden
-                      ? 'AI 助理 · 執行中（⌘J）'
-                      : 'AI 助理（⌘J）'
-                }
-                variant="base-secondary"
-              >
-                {aiRunningHidden ? 'AI 助理 · 執行中' : 'AI 助理'}
-              </Button>
-            </>
-          ) : null}
-          {showDryRun ? (
-            <Button
-              disabled={
-                loading ||
-                Boolean(workflowIssue) ||
-                Boolean(initiatorPolicyIssue)
-              }
-              onClick={openDryRunModal}
-              variant="base-secondary"
-            >
-              試跑
-            </Button>
+          {showAiAssistant && assistantDoneNote ? (
+            <Badge text={assistantDoneNote} variant="dot-success" />
           ) : null}
           <Button
             disabled={publishButtonDisabled}
@@ -4589,6 +4552,28 @@ export function TemplateDesignerView({
       >
         <style>{SIDE_PANEL_GLOBAL_STYLE}</style>
         {renderPageHeader()}
+        {showAiAssistant ? (
+          // Bottom-right, off the header: the header keeps one primary action
+          // (發布), and the assistant stays one click away on every tab.
+          <FloatingButton
+            aria-pressed={chatOpen}
+            autoHideWhenOpen
+            disabled={!aiAssistantAvailable}
+            icon={assistantRunning ? StarFilledIcon : StarOutlineIcon}
+            iconType="leading"
+            onClick={(): void => setChatOpen((current) => !current)}
+            open={chatOpen}
+            title={
+              !aiAssistantAvailable
+                ? '尚未設定 AI 模型，請洽系統管理員'
+                : assistantRunning
+                  ? 'AI 助理 · 執行中（⌘J）'
+                  : 'AI 助理（⌘J）'
+            }
+          >
+            {assistantRunning ? 'AI 助理 · 執行中' : 'AI 助理'}
+          </FloatingButton>
+        ) : null}
         <Tab
           activeKey={workspaceTab}
           onChange={(key): void => {
@@ -5083,14 +5068,10 @@ export function TemplateDesignerView({
           ]),
         )}
         onGo={goToWorkspaceIssue}
-        onPublish={requestPublish}
         onReleaseNoteChange={setReleaseNote}
-        publishDisabled={publishButtonDisabled}
-        publishLabel={publishButtonText}
         publishRefused={publishRefused}
         publishedVersion={publishedVersion?.version ?? null}
         releaseNote={releaseNote}
-        saving={saving}
       />
     );
   }

@@ -213,7 +213,7 @@ test.describe('M1 W3 template designer', () => {
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await addStage(page, '簽核關卡');
-    await page.getByRole('button', { exact: true, name: '試跑' }).click();
+    await page.getByRole('button', { name: /^檢查與發布/u }).click();
     await page.getByRole('button', { name: '執行試跑' }).click();
 
     await expect(page.getByText('試跑通過')).toBeVisible();
@@ -1163,7 +1163,7 @@ test.describe('M1 W3 template designer', () => {
     // what publish would send, not the bound version.
     await page.getByRole('button', { name: /^申請表單/ }).click();
     await expect(page.getByText('載入中…')).toHaveCount(0);
-    await page.getByRole('button', { exact: true, name: '試跑' }).click();
+    await page.getByRole('button', { name: /^檢查與發布/u }).click();
 
     // The inline dry run renders the draft form (applied edits included), so
     // a field only the unsaved draft has is there to fill in.
@@ -1193,7 +1193,7 @@ test.describe('M1 W3 template designer', () => {
     });
 
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
-    await page.getByRole('button', { exact: true, name: '試跑' }).click();
+    await page.getByRole('button', { name: /^檢查與發布/u }).click();
     await page.getByRole('button', { name: '執行試跑' }).click();
 
     await expect(page.getByText('試跑通過')).toBeVisible();
