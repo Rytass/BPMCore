@@ -3,7 +3,6 @@
 import { type CSSProperties, type ReactElement, useMemo } from 'react';
 import {
   Badge,
-  Button,
   Description,
   DescriptionContent,
   InlineMessage,
@@ -31,17 +30,12 @@ export interface PublishTabProps {
   /** Flow node id → label, to title the issues that name a node. */
   readonly nodeLabels: Readonly<Record<string, string>>;
   readonly onGo: (issue: WorkspaceIssue) => void;
-  readonly onPublish: () => void;
   readonly onReleaseNoteChange: (value: string) => void;
-  readonly publishDisabled: boolean;
-  /** Text of the main button, e.g. 發布 v4. */
-  readonly publishLabel: string;
   /** A publish was refused: unfinished items now show as errors. */
   readonly publishRefused: boolean;
   /** Version the template is published at; `null` before the first publish. */
   readonly publishedVersion: number | null;
   readonly releaseNote: string;
-  readonly saving: boolean;
   /** The version number 發布 will create. */
   readonly nextVersion: number;
 }
@@ -86,7 +80,10 @@ function readGroupState(
   return issues.length > 0 ? 'pending' : 'pass';
 }
 
-/** 檢查與發布: checks on the left, 試跑 in the middle, 與 vN 相比 + 發布 right. */
+/**
+ * 檢查與發布: checks on the left, 試跑 in the middle, 與 vN 相比 and the
+ * release note on the right. The header's 發布 publishes: one button, one place.
+ */
 export function PublishTab({
   changes,
   dryRun,
@@ -94,14 +91,10 @@ export function PublishTab({
   nextVersion,
   nodeLabels,
   onGo,
-  onPublish,
   onReleaseNoteChange,
-  publishDisabled,
-  publishLabel,
   publishRefused,
   publishedVersion,
   releaseNote,
-  saving,
 }: PublishTabProps): ReactElement {
   const groups = useMemo(
     () =>
@@ -229,16 +222,6 @@ export function PublishTab({
             content={`發布後新案件改用 v${nextVersion}，進行中的案件不受影響。`}
             severity="warning"
           />
-          <div>
-            <Button
-              disabled={publishDisabled}
-              loading={saving}
-              onClick={onPublish}
-              variant="base-primary"
-            >
-              {publishLabel}
-            </Button>
-          </div>
         </div>
       </Section>
     </div>

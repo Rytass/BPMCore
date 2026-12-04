@@ -24,14 +24,10 @@ function render(overrides: Partial<PublishTabProps>): string {
       nextVersion: 2,
       nodeLabels: {},
       onGo: (): void => undefined,
-      onPublish: (): void => undefined,
       onReleaseNoteChange: (): void => undefined,
-      publishDisabled: false,
-      publishLabel: '發布 v2',
       publishRefused: false,
       publishedVersion: null,
       releaseNote: 'abc',
-      saving: false,
       ...overrides,
     }),
   );
@@ -43,17 +39,16 @@ describe('PublishTab', (): void => {
 
     expect(html).toContain('首次發布');
     expect(html).toContain('3/500');
-    expect(html).toContain('發布 v2');
+    expect(html).toContain('新案件改用 v2');
     expect(html).toContain('進行中的案件不受影響');
   });
 
-  it('lists unfinished items under their tab and keeps publish enabled', (): void => {
+  it('lists unfinished items under their tab', (): void => {
     const html = render({ issues: [ISSUE], publishedVersion: 1 });
 
     expect(html).toContain('與 v1 相比');
     expect(html).toContain('申請表單 · 1 個待處理');
     expect(html).toContain('申請表單至少要有一個欄位。');
-    expect(html).toContain('aria-disabled="false"');
   });
 
   it('turns unfinished items into errors once a publish was refused', (): void => {
