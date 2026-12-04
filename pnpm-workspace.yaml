@@ -124,6 +124,9 @@ overrides:
   'shell-quote': '^1.11.0'
   'svgo@3': '^3.3.5'
   'svgo@4': '^4.1.0'
+  # terser-webpack-plugin's ^5 had settled on 5.51.2, below the moderate
+  # advisory's fix.
+  'terser': '^5.51.4'
   'tmp': '^0.2.6'
   # Forced to a single copy. Two typeorm versions give @nestjs/typeorm two
   # structurally identical but unrelated TypeOrmModuleOptions types, and the
