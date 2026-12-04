@@ -1,3 +1,54 @@
+## 0.26.0 (2026-12-04)
+
+### 🚀 Features
+
+- **template:** AI assistant UX pass from the redesign boards ([#204](https://github.com/Rytass/BPMCore/pull/204))
+- **template:** workspace assistant tab context, tools and wiring ([#196](https://github.com/Rytass/BPMCore/pull/196))
+- **template:** redesign the publish tab as checks, inline dry run and release ([#195](https://github.com/Rytass/BPMCore/pull/195))
+- **template:** redesign the flow canvas and node inspector ([#194](https://github.com/Rytass/BPMCore/pull/194))
+- **template:** redesign the template list ([#190](https://github.com/Rytass/BPMCore/pull/190))
+- **template:** workspace header, autosave and 基本設定 redesign ([#193](https://github.com/Rytass/BPMCore/pull/193))
+- **form-builder:** three-pane form designer with multi-rule conditions ([#192](https://github.com/Rytass/BPMCore/pull/192))
+- **template:** version history drawer redesign and release note ([#189](https://github.com/Rytass/BPMCore/pull/189))
+- **template:** redesign the field access matrix for the workspace ([#188](https://github.com/Rytass/BPMCore/pull/188))
+- **template:** bring the workspace assistant panel closer to the design ([66eea645](https://github.com/Rytass/BPMCore/commit/66eea645))
+- **template:** show unfinished workspace items neutrally until publish ([5bc7a7dc](https://github.com/Rytass/BPMCore/commit/5bc7a7dc))
+- **template:** open a new template on 基本設定 with 所有人 as initiator ([f207d6e5](https://github.com/Rytass/BPMCore/commit/f207d6e5))
+- **template:** add the workspace AI assistant panel ([f2a8c772](https://github.com/Rytass/BPMCore/commit/f2a8c772))
+- ⚠️  **template:** lay the template designer out as a tabbed workspace ([0ddcfa3d](https://github.com/Rytass/BPMCore/commit/0ddcfa3d))
+- **template:** add updateApprovalTemplate and the full form version index ([1b91611e](https://github.com/Rytass/BPMCore/commit/1b91611e))
+- **ai-conversation:** store template assistant conversations per member ([ba91713e](https://github.com/Rytass/BPMCore/commit/ba91713e))
+- **shared:** add form command layer, field references and form toolset ([3e9e48c2](https://github.com/Rytass/BPMCore/commit/3e9e48c2))
+- **template:** flag templates with unpublished changes on the list ([f20cfbc1](https://github.com/Rytass/BPMCore/commit/f20cfbc1))
+- ⚠️  **template:** replace the compose wizard with a create modal on the template list ([962fb5af](https://github.com/Rytass/BPMCore/commit/962fb5af))
+
+### 🩹 Fixes
+
+- **template:** leave the designer header one publish action and float the assistant ([7acd6556](https://github.com/Rytass/BPMCore/commit/7acd6556))
+- **template:** have the assistant ask for a saved draft before using a new field in a condition ([accf255c](https://github.com/Rytass/BPMCore/commit/accf255c))
+- **shared:** narrow form command outcomes without strictNullChecks ([d35bf94a](https://github.com/Rytass/BPMCore/commit/d35bf94a))
+- **template:** keep the client screen context out of the system prompt ([cd3297a4](https://github.com/Rytass/BPMCore/commit/cd3297a4))
+- **shared:** keep form field deletion confirmation out of model input ([10344f9e](https://github.com/Rytass/BPMCore/commit/10344f9e))
+
+### ⚠️  Breaking Changes
+
+- **template:** lay the template designer out as a tabbed workspace  ([0ddcfa3d](https://github.com/Rytass/BPMCore/commit/0ddcfa3d))
+  the non-embedded TemplateDesignerView no longer shows the
+  綁定表單版本 picker or the 編輯表單 drawer; the form is edited in the
+  申請表單 tab and saved with the draft.
+- **template:** replace the compose wizard with a create modal on the template list  ([962fb5af](https://github.com/Rytass/BPMCore/commit/962fb5af))
+  @rytass/bpm-core-react/views/templates/compose is removed
+  (TemplateComposeWizardView, useTemplateComposeWizard, TemplateComposeWizard,
+  ComposeWizardStep, ComposePublishPhase, EMPTY_COMPOSE_FORM_SCHEMA,
+  EMPTY_COMPOSE_FORM_UI_SCHEMA). pages/templates/compose is now a redirect to
+  /templates?create=1, and BPMRoutes.templateCompose is deprecated and
+  defaults to that URL. A host that rendered TemplateComposeWizardView itself
+  must link to its template list with ?create=1 instead.
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+
 ## 0.25.6 (2026-12-03)
 
 ### 🚀 Features
