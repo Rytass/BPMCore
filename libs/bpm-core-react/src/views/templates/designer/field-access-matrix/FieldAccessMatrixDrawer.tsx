@@ -162,6 +162,11 @@ const BODY_STYLE: CSSProperties = {
     'var(--mzn-spacing-padding-vertical-spacious) var(--mzn-spacing-padding-horizontal-spacious)',
 };
 
+const INLINE_BODY_STYLE: CSSProperties = {
+  ...BODY_STYLE,
+  padding: 0,
+};
+
 const INLINE_STYLE: CSSProperties = {
   display: 'grid',
   gap: 12,
@@ -1061,7 +1066,9 @@ export function FieldAccessMatrixDrawer({
   }
 
   const body = (
-    <div style={BODY_STYLE}>
+    // Inline, the tab's Section already pads the page: a second padding would
+    // indent the table past the tab heading above it.
+    <div style={inline ? INLINE_BODY_STYLE : BODY_STYLE}>
       {/* InlineMessage keeps to one line, so each headline is short and
           the detail goes underneath, where it can wrap. */}
       {applyError === null ? null : (
