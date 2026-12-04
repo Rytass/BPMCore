@@ -50,8 +50,10 @@ const LAYOUT_STYLE: CSSProperties = {
   alignItems: 'start',
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-calm)',
+  // The checks are a short list of tab names, so their column stays narrow
+  // and the dry run, the widest content, takes what is left.
   gridTemplateColumns:
-    'minmax(280px, 1fr) minmax(360px, 1.4fr) minmax(280px, 1fr)',
+    'minmax(200px, 240px) minmax(360px, 1.6fr) minmax(280px, 1fr)',
 };
 
 const COLUMN_STYLE: CSSProperties = {
@@ -122,8 +124,9 @@ export function PublishTab({
               <div data-testid={`publish-check-${group.key}`} key={group.key}>
                 <Badge
                   text={
+                    // A passing tab says so with its green dot alone.
                     state === 'pass'
-                      ? `${group.label} · 通過`
+                      ? group.label
                       : `${group.label} · ${group.issues.length} 個${
                           state === 'error' ? '錯誤' : '待處理'
                         }`
