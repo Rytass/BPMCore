@@ -101,7 +101,9 @@ const CARD_GRID_STYLE: CSSProperties = {
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
 };
 
-const CARD_STYLE: CSSProperties = { width: '100%' };
+// SelectionCard is content-box: at width 100% its padding and border would
+// push it past its grid cell and over the card beside it.
+const CARD_STYLE: CSSProperties = { boxSizing: 'border-box', width: '100%' };
 
 const STACK_STYLE: CSSProperties = {
   display: 'grid',
