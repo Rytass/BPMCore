@@ -393,7 +393,13 @@ export function FormRenderer({
             readonly,
           )}
           schema={schema}
-          stackLabel={narrow}
+          stackLabel={
+            // A ⅓ or ½ field has no room for a label column beside its
+            // input, so its label goes above it; a full-width row keeps the
+            // column. Below 600px every field is stacked.
+            narrow ||
+            (!stacked && readFieldColumnSpan(field, uiSchema) < 12)
+          }
           tableAccess={readOwnTableAccess(tableAccess, field.fieldKey)}
           style={{
             ...FORM_RENDERER_FIELD_STYLE,
@@ -507,7 +513,7 @@ function FormRendererField({
   readonly optionSnapshots?: FormDataSourceValueSnapshots;
   readonly readonly: boolean;
   readonly schema: FormDefinitionSchema;
-  /** The label sits above the input: the form is too narrow for a column. */
+  /** The label sits above the input instead of in a column beside it. */
   readonly stackLabel?: boolean;
   readonly style: CSSProperties;
   readonly tableAccess?: FormRendererTableAccess;
