@@ -1,3 +1,13 @@
+## 0.26.1 (2026-12-04)
+
+### 🩹 Fixes
+
+- **deps:** override terser onto its patched 5.51.4 ([63973189](https://github.com/Rytass/BPMCore/commit/63973189))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+
 ## 0.26.0 (2026-12-04)
 
 ### 🚀 Features
