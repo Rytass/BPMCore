@@ -475,6 +475,8 @@ const LIBRARY_GRID_STYLE: CSSProperties = {
 };
 
 const LIBRARY_BUTTON_STYLE: CSSProperties = {
+  // A list of field types reads down a straight left edge, icon first.
+  justifyContent: 'flex-start',
   minWidth: 0,
   whiteSpace: 'nowrap',
   width: '100%',
@@ -501,7 +503,6 @@ const CANVAS_PAPER_STYLE: CSSProperties = {
   width: '100%',
 };
 
-const CANVAS_DESKTOP_MAX_WIDTH = 760;
 const CANVAS_MOBILE_WIDTH = 375;
 const CANVAS_GAP = 8;
 
@@ -2331,7 +2332,8 @@ export function FormBuilderView({
     return (
       <div
         ref={canvasPaperRef}
-        style={{ ...CANVAS_PAPER_STYLE, maxWidth: CANVAS_DESKTOP_MAX_WIDTH }}
+        // As wide as the design / preview bar above it.
+        style={CANVAS_PAPER_STYLE}
       >
         {schema.fields.length === 0 ? (
           <div style={EMPTY_CANVAS_STYLE}>
