@@ -181,13 +181,18 @@ build step. nx's own "OTP expired, re-run this" hint is of that shape
 already current by then. Building by hand first is the rule if you ever narrow a
 release.
 
-**Re-verified on nx 24.0.2 (2026-10-31).** `publish.js`,
-`utils/package-json.js`, `release/utils/semver.js` and
-`utils/sync-generators.js` are byte-identical to 23.3.0. `nx release --dry-run`
-resolved the four packages to one version as before, and
+**Re-verified on nx 24.1.1 (2026-12-04).** `release/utils/semver.js` is
+byte-identical to 24.0.6. `publish.js` was reworked (a `getProjectsToPublish`
+helper now picks each group's projects) but still turns on
+`excludeTaskDependencies` for `--projects` / `--groups`; `utils/package-json.js`
+still merges `targetDefaults` into the implicit `nx-release-publish` target;
+`utils/sync-generators.js` now reuses the project graph but still never pushes
+changed files into the `WorkspaceContext`, so the stale-hash mechanism stands.
+`nx release --dry-run` kept the four packages on one version, and
 `nx release publish --dry-run` still ran the builds ahead of publishing: the
-three `@nx/js:tsc` builds from the cache, `bpm-core-react` rebuilt every time,
-`--skip-nx-cache` forcing all four and `NX_SKIP_NX_CACHE=true` forcing none.
+three `@nx/js:tsc` builds from the cache, `bpm-core-react` rebuilt. The
+`--skip-nx-cache` / `NX_SKIP_NX_CACHE=true` behaviour was last checked on
+24.0.2, where the flag forced all four builds and the variable none.
 Diff those files again whenever nx moves.
 
 **All four packages are one fixed version set** — `shared`, `bpm-core`,
@@ -394,11 +399,12 @@ CI reports `pnpm audit` on every run and fails on `high` and `critical`. The
 gate sat at `critical` while `image-size`, reached through
 `@nx/webpack > less`, had no published fix; less 4.8 dropped it, so the
 2026-10-31 dependency round cleared every `high` and raised the gate. What
-remains (re-checked in the 2026-11-12 round) is moderate `uuid`
-(`webpack-dev-server > sockjs` holds it at 8), `glob` (`jest-config`) and
-`minimatch` (`@nx/devkit`, `@nx/eslint`), each patched only in a major its
-parent does not accept, and a low `deepmerge` (`jest-config`) with no patched
-version at all — the reason the gate stops above `moderate`. The same round
+remains (re-checked in the 2026-12-04 round) is moderate `uuid`
+(`webpack-dev-server > sockjs` holds it at 8), `glob` (`jest-config`, two
+advisories; the second is fixed only in 14) and `minimatch` (`@nx/devkit`,
+`@nx/eslint`), each patched only in a major its parent does not accept — the
+reason the gate stops above `moderate`. That round also overrode `terser`
+onto its patched 5.51.4. The same round
 had to override `@graphql-tools/*` (see `pnpm-workspace.yaml`): a patch of
 `@apollo/server` capped them back onto a `high` version. Nothing is
 suppressed into an allowlist; the outstanding findings stay visible in the log.
