@@ -57,7 +57,7 @@ const HISTORY_MEMBER_NAME_STYLE: CSSProperties = {
 // colour; mixing `borderLeft` with a `borderLeftColor` override in one style
 // object makes the result depend on key order and warns in React dev mode.
 const HISTORY_COMMENT_STYLE: CSSProperties = {
-  borderLeftColor: 'var(--mzn-color-border)',
+  borderLeftColor: 'var(--mzn-color-border-neutral-faint)',
   borderLeftStyle: 'solid',
   borderLeftWidth: 2,
   fontSize: 'var(--mzn-typography-h3-font-size)',
@@ -68,7 +68,7 @@ const HISTORY_COMMENT_STYLE: CSSProperties = {
 };
 
 const HISTORY_COMMENT_LABEL_STYLE: CSSProperties = {
-  color: 'var(--mzn-color-text-secondary)',
+  color: 'var(--mzn-color-text-neutral)',
 };
 
 // A rejection reason has to read as a rejection, so it carries the error colour

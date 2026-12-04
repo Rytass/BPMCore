@@ -28,7 +28,7 @@ const JSON_EDITOR_EXTENSIONS: readonly Extension[] = [
       width: '100%',
     },
     '&.cm-focused': {
-      outline: '1px solid var(--mzn-color-border-primary)',
+      outline: '1px solid var(--mzn-color-border-brand)',
     },
     '.cm-content': {
       fontFamily:

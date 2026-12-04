@@ -476,7 +476,7 @@ const CANVAS_TOOLBAR_STYLE: CSSProperties = {
 };
 
 const CANVAS_PAPER_STYLE: CSSProperties = {
-  background: 'var(--mzn-color-bg-surface)',
+  background: 'var(--mzn-color-background-base)',
   border: '1px solid var(--mzn-color-border-neutral)',
   borderRadius: 'var(--mzn-radius-base)',
   boxSizing: 'border-box',
@@ -516,8 +516,8 @@ const FIELD_CARD_STYLE: CSSProperties = {
 // so the active field is obvious.
 const FIELD_CARD_SELECTED_STYLE: CSSProperties = {
   backgroundColor:
-    'color-mix(in srgb, var(--mzn-color-primary) 8%, var(--mzn-color-bg-surface))',
-  outline: '2px solid var(--mzn-color-border-primary)',
+    'color-mix(in srgb, var(--mzn-color-background-brand) 8%, var(--mzn-color-background-base))',
+  outline: '2px solid var(--mzn-color-border-brand)',
 };
 
 const FIELD_CARD_DRAGGING_STYLE: CSSProperties = {
@@ -552,10 +552,10 @@ const FIELD_CARD_TALL_CONTROL_STYLE: CSSProperties = {
 
 const FIELD_TOOLBAR_STYLE: CSSProperties = {
   alignItems: 'center',
-  background: 'var(--mzn-color-bg-surface)',
+  background: 'var(--mzn-color-background-base)',
   border: '1px solid var(--mzn-color-border-neutral)',
   borderRadius: 'var(--mzn-radius-base)',
-  boxShadow: 'var(--mzn-shadow-floating)',
+  boxShadow: 'var(--mzn-effect-shadow-floating)',
   display: 'flex',
   gap: 4,
   padding: 3,
@@ -607,7 +607,7 @@ const CONDITION_GROUP_STYLE: CSSProperties = {
 };
 
 const CONDITION_RULES_BOX_STYLE: CSSProperties = {
-  background: 'var(--mzn-color-bg-surface-secondary)',
+  background: 'var(--mzn-color-background-neutral-faint)',
   border: '1px solid var(--mzn-color-border-neutral)',
   borderRadius: 'var(--mzn-radius-base)',
   display: 'grid',
@@ -735,7 +735,7 @@ const DATA_SOURCE_TRAIT_ROW_STYLE: CSSProperties = {
 };
 
 const DATA_SOURCE_SUMMARY_STYLE: CSSProperties = {
-  backgroundColor: 'var(--mzn-color-bg-surface-secondary)',
+  backgroundColor: 'var(--mzn-color-background-neutral-faint)',
   borderRadius: 6,
   display: 'grid',
   gap: 4,
