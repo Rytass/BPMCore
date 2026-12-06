@@ -120,12 +120,12 @@ export function InstanceAttachmentsSection({
 
   const supplementColumns = useMemo(
     (): TableColumn<AttachmentRow>[] => [
-      { dataIndex: 'filename', key: 'filename', title: '檔名', width: 260 },
+      { dataIndex: 'filename', key: 'filename', title: '檔名', width: 220 },
       {
         dataIndex: 'uploaderLabel',
         key: 'uploaderLabel',
         title: '補件人',
-        width: 220,
+        width: 200,
       },
       {
         key: 'createdAt',
@@ -135,7 +135,7 @@ export function InstanceAttachmentsSection({
           </Typography>
         ),
         title: '補件時間',
-        width: 220,
+        width: 180,
       },
       {
         key: 'noteLabel',
@@ -145,9 +145,9 @@ export function InstanceAttachmentsSection({
           </Typography>
         ),
         title: '說明',
-        width: 280,
+        width: 220,
       },
-      { dataIndex: 'sizeLabel', key: 'sizeLabel', title: '大小', width: 120 },
+      { dataIndex: 'sizeLabel', key: 'sizeLabel', title: '大小', width: 100 },
     ],
     [],
   );
