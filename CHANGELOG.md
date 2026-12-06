@@ -1,3 +1,32 @@
+## 0.27.0 (2026-12-06)
+
+### 🚀 Features
+
+- **attachment:** bind approver-filled attachments on decide ([c2965370](https://github.com/Rytass/BPMCore/commit/c2965370))
+- **attachment:** add source and note columns to attachments ([6ef8725b](https://github.com/Rytass/BPMCore/commit/6ef8725b))
+- **attachment:** supplement attachments after close ([cbde364e](https://github.com/Rytass/BPMCore/commit/cbde364e))
+- **client:** add supplement attachment api ([41621baf](https://github.com/Rytass/BPMCore/commit/41621baf))
+- **instance:** upload approver-filled attachments ([509657bb](https://github.com/Rytass/BPMCore/commit/509657bb))
+- **instance:** group supplement attachments ([f13c3d68](https://github.com/Rytass/BPMCore/commit/f13c3d68))
+- **shared:** allow approver-filled file_upload fields ([ed077eed](https://github.com/Rytass/BPMCore/commit/ed077eed))
+- **template:** add supplementAttachments policy to workflow definitions ([f0070cc6](https://github.com/Rytass/BPMCore/commit/f0070cc6))
+- **template:** allow file_upload in the field access matrix ([29a7f2f9](https://github.com/Rytass/BPMCore/commit/29a7f2f9))
+- **template:** configure supplement attachments in designer ([5547bfff](https://github.com/Rytass/BPMCore/commit/5547bfff))
+
+### 🩹 Fixes
+
+- **attachment:** read the parent instance in viewerCanSupplementAttachments ([a088d831](https://github.com/Rytass/BPMCore/commit/a088d831))
+- **attachment:** inject the supplement eligibility service and event writer ([b20719dc](https://github.com/Rytass/BPMCore/commit/b20719dc))
+- **attachment:** authorize the case and task an upload names ([bd706e4f](https://github.com/Rytass/BPMCore/commit/bd706e4f))
+- **instance:** keep the supplement attachment actions in view ([88af6785](https://github.com/Rytass/BPMCore/commit/88af6785))
+- **instance:** upload approver-filled attachments unbound ([45e21881](https://github.com/Rytass/BPMCore/commit/45e21881))
+- **template:** drop unused binding in supplement policy helper ([1b0656f7](https://github.com/Rytass/BPMCore/commit/1b0656f7))
+- **template:** drop the stale fill limits from the field access footnote ([7c7a47e9](https://github.com/Rytass/BPMCore/commit/7c7a47e9))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+
 ## 0.26.1 (2026-12-04)
 
 ### 🩹 Fixes

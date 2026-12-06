@@ -1,3 +1,24 @@
+## 0.27.0 (2026-12-06)
+
+### 🚀 Features
+
+- **template:** configure supplement attachments in designer ([5547bfff](https://github.com/Rytass/BPMCore/commit/5547bfff))
+- **instance:** group supplement attachments ([f13c3d68](https://github.com/Rytass/BPMCore/commit/f13c3d68))
+- **instance:** upload approver-filled attachments ([509657bb](https://github.com/Rytass/BPMCore/commit/509657bb))
+- **template:** allow file_upload in the field access matrix ([29a7f2f9](https://github.com/Rytass/BPMCore/commit/29a7f2f9))
+- **attachment:** supplement attachments after close ([cbde364e](https://github.com/Rytass/BPMCore/commit/cbde364e))
+
+### 🩹 Fixes
+
+- **instance:** upload approver-filled attachments unbound ([45e21881](https://github.com/Rytass/BPMCore/commit/45e21881))
+- **template:** drop the stale fill limits from the field access footnote ([7c7a47e9](https://github.com/Rytass/BPMCore/commit/7c7a47e9))
+- **instance:** keep the supplement attachment actions in view ([88af6785](https://github.com/Rytass/BPMCore/commit/88af6785))
+- **template:** drop unused binding in supplement policy helper ([1b0656f7](https://github.com/Rytass/BPMCore/commit/1b0656f7))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+
 ## 0.26.1 (2026-12-04)
 
 ### 🩹 Fixes

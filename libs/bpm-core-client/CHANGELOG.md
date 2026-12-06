@@ -1,3 +1,14 @@
+## 0.27.0 (2026-12-06)
+
+### 🚀 Features
+
+- **client:** add supplement attachment api ([41621baf](https://github.com/Rytass/BPMCore/commit/41621baf))
+- **attachment:** supplement attachments after close ([cbde364e](https://github.com/Rytass/BPMCore/commit/cbde364e))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+
 ## 0.26.1 (2026-12-04)
 
 ### 🩹 Fixes

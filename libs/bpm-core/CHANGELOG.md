@@ -1,3 +1,22 @@
+## 0.27.0 (2026-12-06)
+
+### 🚀 Features
+
+- **attachment:** supplement attachments after close ([cbde364e](https://github.com/Rytass/BPMCore/commit/cbde364e))
+- **attachment:** add source and note columns to attachments ([6ef8725b](https://github.com/Rytass/BPMCore/commit/6ef8725b))
+- **template:** add supplementAttachments policy to workflow definitions ([f0070cc6](https://github.com/Rytass/BPMCore/commit/f0070cc6))
+- **attachment:** bind approver-filled attachments on decide ([c2965370](https://github.com/Rytass/BPMCore/commit/c2965370))
+
+### 🩹 Fixes
+
+- **attachment:** authorize the case and task an upload names ([bd706e4f](https://github.com/Rytass/BPMCore/commit/bd706e4f))
+- **attachment:** inject the supplement eligibility service and event writer ([b20719dc](https://github.com/Rytass/BPMCore/commit/b20719dc))
+- **attachment:** read the parent instance in viewerCanSupplementAttachments ([a088d831](https://github.com/Rytass/BPMCore/commit/a088d831))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+
 ## 0.26.1 (2026-12-04)
 
 ### 🩹 Fixes
