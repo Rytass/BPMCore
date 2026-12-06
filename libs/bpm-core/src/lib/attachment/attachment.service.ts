@@ -90,6 +90,8 @@ export class AttachmentService {
       );
     }
 
+    await this.assertUploadBindingAllowed(input, uploaderMemberId);
+
     const stored = await this.storeUploadedFile(input);
 
     return this.attachmentRepository.save(
@@ -144,31 +146,93 @@ export class AttachmentService {
 
     const stored = await this.storeUploadedFile(input);
 
-    return this.attachmentRepository.manager.transaction(
-      async (manager): Promise<AttachmentEntity> => {
-        const attachmentRepository = manager.getRepository(AttachmentEntity);
-        const attachment = await attachmentRepository.save(
-          attachmentRepository.create({
-            ...stored,
-            formFieldPath: null,
-            instanceId: instance.id,
-            note: normalizeOptionalText(input.note),
-            source: AttachmentSourceEnum.SUPPLEMENT,
-            taskId: null,
-            uploaderMemberId: memberId,
-          }),
-        );
+    try {
+      return await this.attachmentRepository.manager.transaction(
+        async (manager): Promise<AttachmentEntity> => {
+          const attachmentRepository = manager.getRepository(AttachmentEntity);
+          const attachment = await attachmentRepository.save(
+            attachmentRepository.create({
+              ...stored,
+              formFieldPath: null,
+              instanceId: instance.id,
+              note: normalizeOptionalText(input.note),
+              source: AttachmentSourceEnum.SUPPLEMENT,
+              taskId: null,
+              uploaderMemberId: memberId,
+            }),
+          );
 
-        await this.recordSupplementEvent(
-          manager,
-          instance,
-          attachment,
-          memberId,
-        );
+          await this.recordSupplementEvent(
+            manager,
+            instance,
+            attachment,
+            memberId,
+          );
 
-        return attachment;
-      },
-    );
+          return attachment;
+        },
+      );
+    } catch (error: unknown) {
+      // No row refers to the stored file once the transaction is rolled back.
+      // A failed clean-up must not hide the error that caused it.
+      try {
+        await this.storage.remove(stored.storageKey);
+      } catch {
+        // Left for the storage's own housekeeping.
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * An upload may name the case and the task it is for, but only someone the
+   * case already relates to may put a file into it: without this anyone who
+   * knows a case id could add a file every reader of the case would then see.
+   * The task must belong to the case it is uploaded for.
+   */
+  private async assertUploadBindingAllowed(
+    input: UploadAttachmentInput,
+    uploaderMemberId: string,
+  ): Promise<void> {
+    const instanceId = input.instanceId ?? null;
+    const taskId = input.taskId ?? null;
+
+    if (instanceId === null && taskId === null) {
+      return;
+    }
+
+    const task =
+      taskId === null
+        ? null
+        : await this.taskRepository.findOne({ where: { id: taskId } });
+
+    if (
+      taskId !== null &&
+      (!task || (instanceId !== null && task.instanceId !== instanceId))
+    ) {
+      throw new ForbiddenException(
+        `Attachments cannot be uploaded for task ${taskId}`,
+      );
+    }
+
+    try {
+      await this.assertAttachmentReadableByMember(
+        this.attachmentRepository.create({
+          id: randomUUID(),
+          instanceId: instanceId ?? task?.instanceId ?? null,
+          taskId,
+          uploaderMemberId: '',
+        }),
+        uploaderMemberId,
+      );
+    } catch {
+      throw new ForbiddenException(
+        `Attachments cannot be uploaded for approval instance ${
+          instanceId ?? task?.instanceId ?? taskId
+        }`,
+      );
+    }
   }
 
   private async recordSupplementEvent(

@@ -1050,6 +1050,22 @@ describe('AttachmentService supplements (ADR 29 section 2)', (): void => {
     expect(record).not.toHaveBeenCalled();
   });
 
+  it('removes the stored file when the supplement transaction fails', async (): Promise<void> => {
+    const { record, service, storage } = setup(
+      ApprovalInstanceStateEnum.APPROVED,
+      jest.fn(() => Promise.resolve('ALLOWED')),
+    );
+
+    record.mockRejectedValueOnce(new Error('db down'));
+
+    await expect(
+      service.supplementInstanceAttachment(input, 'member-finance'),
+    ).rejects.toThrow('db down');
+    expect(storage.remove).toHaveBeenCalledWith(
+      expect.stringContaining('proof.pdf'),
+    );
+  });
+
   it('answers 403 and stores nothing for a member the policy does not name', async (): Promise<void> => {
     const { attachments, service, storage } = setup(
       ApprovalInstanceStateEnum.APPROVED,
@@ -1137,6 +1153,98 @@ describe('AttachmentService supplements (ADR 29 section 2)', (): void => {
         requestedByMemberId: 'member-unrelated',
       }),
     ).resolves.toEqual([]);
+  });
+});
+
+describe('AttachmentService upload binding', (): void => {
+  const instanceId = '8e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
+  const taskId = '0b0f0a8c-6c5e-4d6f-9a51-6f4f2a0c1e11';
+  const upload = {
+    contentBase64: Buffer.from('hello').toString('base64'),
+    filename: 'hello.pdf',
+    formFieldPath: 'form.file',
+    mimeType: 'application/pdf',
+    sizeBytes: 5,
+  };
+  const setup = (
+    task: Partial<TaskEntity> | null,
+  ): {
+    readonly attachments: AttachmentEntity[];
+    readonly service: AttachmentService;
+    readonly storage: ReturnType<typeof createStorage>;
+  } => {
+    const attachments: AttachmentEntity[] = [];
+    const storage = createStorage();
+    const service = new AttachmentService(
+      createAttachmentRepository(attachments),
+      createRepository<ApprovalInstanceEntity>({
+        findOne: () =>
+          Promise.resolve({ id: instanceId, initiatorMemberId: 'member-001' }),
+      }),
+      createRepository<TaskEntity>({
+        find: () => Promise.resolve(task ? [task] : []),
+        findOne: () => Promise.resolve(task),
+      }),
+      createRepository<TaskCandidateEntity>({
+        find: () => Promise.resolve([]),
+      }),
+      createRepository<TaskDecisionEntity>({ find: () => Promise.resolve([]) }),
+      storage,
+    );
+
+    return { attachments, service, storage };
+  };
+
+  it('lets the assignee of a task upload a file for it', async (): Promise<void> => {
+    const { service } = setup({
+      assigneeMemberId: 'member-approver',
+      id: taskId,
+      instanceId,
+    });
+
+    await expect(
+      service.uploadAttachment({
+        ...upload,
+        instanceId,
+        taskId,
+        uploaderMemberId: 'member-approver',
+      }),
+    ).resolves.toMatchObject({ instanceId, taskId });
+  });
+
+  it('refuses a member the case does not relate to and stores nothing', async (): Promise<void> => {
+    const { attachments, service, storage } = setup({
+      assigneeMemberId: 'member-approver',
+      id: taskId,
+      instanceId,
+    });
+
+    await expect(
+      service.uploadAttachment({
+        ...upload,
+        instanceId,
+        uploaderMemberId: 'member-stranger',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(attachments).toEqual([]);
+    expect(storage.write).not.toHaveBeenCalled();
+  });
+
+  it('refuses a task that belongs to another case', async (): Promise<void> => {
+    const { service } = setup({
+      assigneeMemberId: 'member-approver',
+      id: taskId,
+      instanceId: '9e3fd0fc-cc1e-43f5-9601-017dd26ad8ce',
+    });
+
+    await expect(
+      service.uploadAttachment({
+        ...upload,
+        instanceId,
+        taskId,
+        uploaderMemberId: 'member-approver',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
 
