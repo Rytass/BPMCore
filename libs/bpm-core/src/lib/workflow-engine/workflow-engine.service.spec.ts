@@ -3082,6 +3082,97 @@ describe('WorkflowEngineService', () => {
       expect(fixture.savedInstance).toBeNull();
     });
 
+    describe('approver-filled file_upload (ADR 29 section 1)', (): void => {
+      const createFileUploadSchema = (): FormDefinitionSchema => {
+        const baseSchema = createFinanceTableFormSchema();
+
+        return {
+          ...baseSchema,
+          fields: [
+            ...baseSchema.fields,
+            {
+              fieldKey: 'contractFiles',
+              label: '合約',
+              maxFiles: 1,
+              required: false,
+              type: 'file_upload',
+            },
+          ],
+        };
+      };
+      const createFileUploadFixture = (): ServiceFixture =>
+        createDecideFixture({
+          formData: { amount: 10 },
+          formSchema: createFileUploadSchema(),
+          workflow: createFieldAccessWorkflow({
+            financeFieldAccess: [
+              { display: 'SHOW', fieldKey: 'financeItems', fill: 'REQUIRED' },
+              {
+                display: 'SHOW',
+                fieldKey: 'contractFiles',
+                fill: 'OPTIONAL',
+              },
+            ],
+          }),
+        });
+
+      it('binds and releases only the filled fields, as the decider, tied to the task', async (): Promise<void> => {
+        const fixture = createFileUploadFixture();
+
+        await decide(fixture, {
+          formDataJson:
+            '{"contractFiles":["9b7e6a3c-1d2f-4a5b-8c9d-0e1f2a3b4c5d"],"financeItems":[{"seq":1,"taxAmount":5}]}',
+        });
+
+        expect(fixture.bindFormDataAttachmentsToInstance).toHaveBeenCalledTimes(
+          1,
+        );
+        expect(fixture.bindFormDataAttachmentsToInstance).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            fieldKeys: new Set(['contractFiles', 'financeItems']),
+            taskId: 'task-1',
+            uploaderMemberIds: ['member-finance'],
+          }),
+        );
+        expect(fixture.releaseUnreferencedFormAttachments).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            fieldKeys: new Set(['contractFiles', 'financeItems']),
+          }),
+        );
+      });
+
+      it('scopes the binding to the fields the request carries', async (): Promise<void> => {
+        const fixture = createFileUploadFixture();
+
+        await decide(fixture, {
+          formDataJson: '{"financeItems":[{"seq":1,"taxAmount":5}]}',
+        });
+
+        expect(fixture.bindFormDataAttachmentsToInstance).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ fieldKeys: new Set(['financeItems']) }),
+        );
+      });
+
+      it('refuses more files than maxFiles and binds nothing', async (): Promise<void> => {
+        const fixture = createFileUploadFixture();
+        const error = await decide(fixture, {
+          formDataJson:
+            '{"contractFiles":["9b7e6a3c-1d2f-4a5b-8c9d-0e1f2a3b4c5d","1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"],"financeItems":[{"seq":1,"taxAmount":5}]}',
+        }).then(
+          (): unknown => undefined,
+          (rejection: unknown): unknown => rejection,
+        );
+
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect(
+          fixture.bindFormDataAttachmentsToInstance,
+        ).not.toHaveBeenCalled();
+      });
+    });
+
     it('W2 decideTask takes the instance lock before FOR SHARE on the template, and checks inside the decision transaction', async (): Promise<void> => {
       const baseSchema = createFinanceTableFormSchema();
       const formSchema: FormDefinitionSchema = {

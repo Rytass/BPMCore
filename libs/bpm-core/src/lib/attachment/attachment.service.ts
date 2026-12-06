@@ -154,18 +154,34 @@ export class AttachmentService {
   async bindFormDataAttachmentsToInstance(
     manager: EntityManager,
     {
+      fieldKeys,
       formData,
       instanceId,
       schema,
+      taskId = null,
+      uploaderMemberIds,
     }: {
+      /** Limits the binding to these `file_upload` field keys (an approver's fill). */
+      readonly fieldKeys?: ReadonlySet<string>;
       readonly formData: Readonly<Record<string, unknown>>;
       readonly instanceId: string;
       readonly schema: FormDefinitionSchema;
+      /** Written on every attachment this call newly binds (ADR 29 §1.2). */
+      readonly taskId?: string | null;
+      /**
+       * Members whose free uploads may be bound. Defaults to the people who
+       * file the instance; an approver's fill passes the approver.
+       */
+      readonly uploaderMemberIds?: readonly string[];
     },
   ): Promise<void> {
     // Only `file_upload` values name attachments. Any other field may hold an
     // id-shaped string — an org unit, a DataSource option — that is no file.
-    const attachmentRefs = readFileUploadAttachmentRefs(schema, formData);
+    const attachmentRefs = readFileUploadAttachmentRefs(
+      schema,
+      formData,
+      fieldKeys,
+    );
     const ids = [...new Set(attachmentRefs.map((ref): string => ref.id))];
 
     if (ids.length === 0) {
@@ -191,10 +207,12 @@ export class AttachmentService {
     // and an attachment a resubmit released is free again — so without this
     // anyone who had seen one could bind it to a case of their own and read it.
     // Read only when there is a free attachment to judge.
-    const filerMemberIds = await this.readInstanceFilerMemberIds(
-      manager,
-      freeAttachments.length > 0 ? instanceId : null,
-    );
+    const filerMemberIds = uploaderMemberIds
+      ? new Set(uploaderMemberIds)
+      : await this.readInstanceFilerMemberIds(
+          manager,
+          freeAttachments.length > 0 ? instanceId : null,
+        );
     // Refused rather than skipped: a case that saves while leaving out a file
     // its form lists is the silent loss this binding exists to prevent.
     // An id with no row — a deleted file, a mistyped value — is refused the
@@ -214,7 +232,9 @@ export class AttachmentService {
       throw new BadRequestException(
         `${ATTACHMENT_NOT_BINDABLE_ERROR_CODE}: attachments ${unbindableIds.join(
           ', ',
-        )} cannot be attached to this case: only files its applicant uploaded for it can be`,
+        )} cannot be attached to this case: only files ${
+          uploaderMemberIds ? 'the member filling it in' : 'its applicant'
+        } uploaded for it can be`,
       );
     }
 
@@ -227,12 +247,21 @@ export class AttachmentService {
     // The field that holds the file now, not the one it was first uploaded
     // for: a release only looks at the fields a resubmit carries, so a stale
     // path would keep a file the form no longer refers to.
-    const nextAttachments = attachments.map((attachment): AttachmentEntity => ({
-      ...attachment,
-      formFieldPath:
-        refsById.get(attachment.id)?.path ?? attachment.formFieldPath,
-      instanceId,
-    }));
+    // A scoped binding (`fieldKeys`) leaves a file the case already holds as
+    // it is: referencing the applicant's file from an approver's field must not
+    // move it out of the applicant's field.
+    const nextAttachments = attachments
+      .filter(
+        (attachment): boolean =>
+          fieldKeys === undefined || attachment.instanceId === null,
+      )
+      .map((attachment): AttachmentEntity => ({
+        ...attachment,
+        formFieldPath:
+          refsById.get(attachment.id)?.path ?? attachment.formFieldPath,
+        instanceId,
+        taskId: attachment.instanceId === null ? taskId : attachment.taskId,
+      }));
 
     if (nextAttachments.length > 0) {
       await attachmentRepository.save(nextAttachments);
@@ -256,17 +285,24 @@ export class AttachmentService {
   async releaseUnreferencedFormAttachments(
     manager: EntityManager,
     {
+      fieldKeys,
       formData,
       instanceId,
       schema,
     }: {
+      /**
+       * Limits the release to these field keys (an approver's fill). The
+       * default only touches files not tied to a task, so a scoped release is
+       * the one that reaches the files a decision bound.
+       */
+      readonly fieldKeys?: ReadonlySet<string>;
       readonly formData: Readonly<Record<string, unknown>>;
       readonly instanceId: string;
       readonly schema: FormDefinitionSchema;
     },
   ): Promise<void> {
     const submittedFieldPaths = new Set(
-      readSubmittedFileUploadFieldKeys(schema, formData).map(
+      readSubmittedFileUploadFieldKeys(schema, formData, fieldKeys).map(
         (fieldKey): string => `form.${fieldKey}`,
       ),
     );
@@ -276,13 +312,16 @@ export class AttachmentService {
     }
 
     const referencedIds = new Set(
-      readFileUploadAttachmentRefs(schema, formData).map(
+      readFileUploadAttachmentRefs(schema, formData, fieldKeys).map(
         (ref): string => ref.id,
       ),
     );
     const attachmentRepository = manager.getRepository(AttachmentEntity);
     const attachments = await attachmentRepository.find({
-      where: { instanceId, taskId: IsNull() },
+      where:
+        fieldKeys === undefined
+          ? { instanceId, taskId: IsNull() }
+          : { instanceId },
     });
     const released = attachments
       // `instanceId` and `taskId` are settled by the query.
@@ -295,6 +334,7 @@ export class AttachmentService {
       .map((attachment): AttachmentEntity => ({
         ...attachment,
         instanceId: null,
+        taskId: null,
       }));
 
     if (released.length > 0) {
@@ -555,11 +595,13 @@ function normalizeOptionalText(
 function readSubmittedFileUploadFieldKeys(
   schema: FormDefinitionSchema,
   formData: Readonly<Record<string, unknown>>,
+  scope?: ReadonlySet<string>,
 ): readonly string[] {
   return schema.fields
     .filter(
       (field): boolean =>
         field.type === 'file_upload' &&
+        (scope === undefined || scope.has(field.fieldKey)) &&
         Object.prototype.hasOwnProperty.call(formData, field.fieldKey),
     )
     .map((field): string => field.fieldKey);
@@ -573,8 +615,9 @@ interface FormAttachmentRef {
 function readFileUploadAttachmentRefs(
   schema: FormDefinitionSchema,
   formData: Readonly<Record<string, unknown>>,
+  scope?: ReadonlySet<string>,
 ): readonly FormAttachmentRef[] {
-  return readSubmittedFileUploadFieldKeys(schema, formData).flatMap(
+  return readSubmittedFileUploadFieldKeys(schema, formData, scope).flatMap(
     (fieldKey): readonly FormAttachmentRef[] =>
       readFileUploadValueIds(formData[fieldKey]).map(
         (id): FormAttachmentRef => ({ id, path: `form.${fieldKey}` }),

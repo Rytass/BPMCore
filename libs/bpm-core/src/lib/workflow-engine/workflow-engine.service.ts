@@ -2637,6 +2637,62 @@ export class WorkflowEngineService {
           );
         }
 
+        // ADR 29 §1.2: the files of the `file_upload` fields this node lets
+        // the approver fill in, bound to the case in the same transaction as
+        // the form data. Only fields this request carries are touched. An
+        // APPROVED decision already checked the caps in
+        // `validateFilledFormFields`; the other actions write the fill too.
+        if (settledFormData !== null && !task.isAdhoc) {
+          const filledFileUploadFieldKeys = new Set(
+            Object.keys(settledFormData).filter((fieldKey) =>
+              readNodeFillableFieldKeys(taskNode).has(fieldKey),
+            ),
+          );
+
+          if (filledFileUploadFieldKeys.size > 0) {
+            const fillSchema = readFormDefinitionSnapshotSchema(
+              instance.formDefinitionSnapshot,
+            );
+
+            if (input.action !== TaskDecisionActionEnum.APPROVED) {
+              const capIssues = readSubmittedFileUploadErrors(
+                fillSchema.fields.filter((field) =>
+                  filledFileUploadFieldKeys.has(field.fieldKey),
+                ),
+                mergedFormData,
+              );
+
+              if (capIssues.length > 0) {
+                throw createFormDataBadRequest(
+                  readFormDataIssueMessage(capIssues),
+                  capIssues,
+                );
+              }
+            }
+
+            await this.attachmentService.bindFormDataAttachmentsToInstance(
+              manager,
+              {
+                fieldKeys: filledFileUploadFieldKeys,
+                formData: mergedFormData,
+                instanceId: instance.id,
+                schema: fillSchema,
+                taskId: task.id,
+                uploaderMemberIds: [input.decidedByMemberId],
+              },
+            );
+            await this.attachmentService.releaseUnreferencedFormAttachments(
+              manager,
+              {
+                fieldKeys: filledFileUploadFieldKeys,
+                formData: mergedFormData,
+                instanceId: instance.id,
+                schema: fillSchema,
+              },
+            );
+          }
+        }
+
         if (formDataChanged || formDataOptionSnapshotChanged) {
           // Merged into the shared `instance` before it is signed and before
           // the token moves on: the signature must cover the filled values, a
@@ -15057,6 +15113,8 @@ function validateFilledFormFields(
             testPattern,
           ),
         ),
+    // ADR 29 §1.2: an approver may fill a `file_upload` field, under its cap.
+    readFileUploadErrors: () => readSubmittedFileUploadErrors(fields, formData),
   });
 }
 
@@ -15081,8 +15139,7 @@ function throwFirstFormDataFieldError({
   readTextErrors,
 }: {
   readonly missingFields: readonly FormFieldDefinition[];
-  // Optional: an approver cannot be given a `file_upload` field to fill in
-  // (workflow lint `approverFilledFieldFileUpload`), so only submit passes it.
+  // Optional: every caller that can carry a `file_upload` field passes it.
   readonly readFileUploadErrors?: () => readonly FormDataIssue[];
   readonly readMemberErrors: () => readonly FormDataIssue[];
   readonly readOrgUnitErrors: () => readonly FormDataIssue[];
