@@ -778,7 +778,7 @@ describe('FieldAccessMatrixDrawer inline', () => {
     ]);
   });
 
-  it('sets a whole stage column and skips what the field cannot take', () => {
+  it('sets a whole stage column, a file_upload field included (ADR 29)', () => {
     render();
     click('整欄設為補填・必填');
 
@@ -786,6 +786,12 @@ describe('FieldAccessMatrixDrawer inline', () => {
       {
         display: 'SHOW',
         fieldKey: 'note',
+        fill: 'REQUIRED',
+        nodeId: 'manager',
+      },
+      {
+        display: 'SHOW',
+        fieldKey: 'file',
         fill: 'REQUIRED',
         nodeId: 'manager',
       },

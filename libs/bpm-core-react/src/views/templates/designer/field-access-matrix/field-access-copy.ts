@@ -80,7 +80,6 @@ export const FIELD_ACCESS_FILL_BLOCKER_LABELS: Readonly<
   Partial<Record<FieldAccessIssueCode, string>>
 > = {
   approverFilledFieldDataSource: '選項來自資料來源，不能補填',
-  approverFilledFieldFileUpload: '檔案上傳欄位不能補填',
   approverFilledFieldFormRule: '表單已設定必填、顯示或預設值等規則，不能補填',
   approverFilledTableDataSourceColumn:
     '此欄是其他資料來源欄的選項依據，相依欄也必須開放給同一節點補填',
