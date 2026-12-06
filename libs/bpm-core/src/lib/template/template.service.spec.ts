@@ -2275,7 +2275,7 @@ describe('TemplateService', () => {
       ).resolves.toMatchObject({ id: 'template-version-1' });
     });
 
-    it('rejects an approver-filled file upload field', async (): Promise<void> => {
+    it('publishes an approver-filled file upload field (ADR 29 section 1)', async (): Promise<void> => {
       const service = createTableConditionPublishService({
         schema: fillSchema,
         workflowDefinition: createFieldAccessWorkflow([
@@ -2283,9 +2283,44 @@ describe('TemplateService', () => {
         ]),
       });
 
-      await expect(publishError(service)).resolves.toBe(
-        'formData.attachment is filled in by an approver, so it cannot be a file upload field',
-      );
+      await expect(
+        service.publishApprovalTemplateVersion('template-version-1'),
+      ).resolves.toMatchObject({ id: 'template-version-1' });
+    });
+
+    describe('supplementAttachments positions (ADR 29 section 2.1)', (): void => {
+      const KNOWN = '8e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
+      const MISSING = '9e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
+      const withPositions = (
+        positionIds: readonly string[],
+      ): TemplateService =>
+        createTableConditionPublishService({
+          knownPositionIds: [KNOWN],
+          workflowDefinition: {
+            ...EMPTY_PUBLISHABLE_WORKFLOW,
+            supplementAttachments: {
+              allowApprovers: false,
+              allowInitiator: true,
+              positionIds,
+            },
+          },
+        });
+
+      it('publishes when every position exists', async (): Promise<void> => {
+        await expect(
+          withPositions([KNOWN]).publishApprovalTemplateVersion(
+            'template-version-1',
+          ),
+        ).resolves.toMatchObject({ id: 'template-version-1' });
+      });
+
+      it('refuses a position that does not exist, UUID or not', async (): Promise<void> => {
+        await expect(
+          publishError(withPositions([KNOWN, MISSING, 'not-a-uuid'])),
+        ).resolves.toBe(
+          `workflow.supplementAttachments.positionIds: position ${MISSING} was not found; workflow.supplementAttachments.positionIds: position not-a-uuid was not found`,
+        );
+      });
     });
 
     it('publishes an approver-filled table that has a data-source column when the whole table is filled', async (): Promise<void> => {
@@ -4409,6 +4444,7 @@ function createTableConditionPublishService({
   conditionOperator,
   conditionValue,
   initiatorPolicyCel = null,
+  knownPositionIds = [],
   rootOptions,
   schema = TABLE_FORM_SCHEMA as FormDefinitionSchema,
   workflowDefinition,
@@ -4418,6 +4454,7 @@ function createTableConditionPublishService({
   readonly conditionOperator?: string;
   readonly conditionValue?: string;
   readonly initiatorPolicyCel?: string | null;
+  readonly knownPositionIds?: readonly string[];
   readonly rootOptions?: BPMRootRuntimeOptions;
   readonly schema?: FormDefinitionSchema;
   readonly workflowDefinition?: WorkflowDefinition;
@@ -4527,12 +4564,26 @@ function createTableConditionPublishService({
                 Promise.resolve(entity),
             ),
             update: jest.fn((): Promise<void> => Promise.resolve()),
+            // The position lookup of the supplement policy (ADR 29 §2.1).
+            find: jest.fn(
+              ({
+                where,
+              }: {
+                readonly where: { readonly id: { readonly value: readonly string[] } };
+              }): Promise<readonly { readonly id: string }[]> =>
+                Promise.resolve(
+                  where.id.value
+                    .filter((id) => knownPositionIds.includes(id))
+                    .map((id) => ({ id })),
+                ),
+            ),
           },
   } as unknown as EntityManager;
 
   return new TemplateService(
     {
       manager: {
+        getRepository: manager.getRepository.bind(manager),
         transaction: jest.fn(
           <TResult>(
             operation: (txManager: EntityManager) => Promise<TResult>,
@@ -4558,6 +4609,33 @@ function createTableConditionPublishService({
     rootOptions,
   );
 }
+
+const EMPTY_PUBLISHABLE_WORKFLOW: WorkflowDefinition = {
+  edges: [
+    {
+      data: {},
+      id: 'edge_start_end',
+      source: 'start',
+      target: 'end',
+      type: 'smoothstep',
+    },
+  ],
+  meta: { schemaVersion: 1 },
+  nodes: [
+    {
+      data: { label: '開始' },
+      id: 'start',
+      position: { x: 80, y: 160 },
+      type: 'startEvent',
+    },
+    {
+      data: { endState: 'APPROVED', label: '完成' },
+      id: 'end',
+      position: { x: 520, y: 160 },
+      type: 'endEvent',
+    },
+  ],
+};
 
 /**
  * `TemplateService` only reaches for `ModuleRef` to look up the optional

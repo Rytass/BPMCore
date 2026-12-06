@@ -129,6 +129,7 @@ export function lintWorkflowDefinition(
     ...readDefinitionFieldAccessIssues(definition).map(
       (issue) => issue.message,
     ),
+    ...lintSupplementAttachments(definition),
     ...lintAsyncNotifyOutgoingEdges(nodes, edges),
     ...lintExclusiveGateways(nodes, edges),
     ...lintParallelGateways(nodes, edges),
@@ -161,6 +162,54 @@ function lintExpressionDialect(definition: WorkflowDefinition): readonly string[
   return dialect === undefined || dialect === null || isExpressionDialect(dialect)
     ? []
     : [UNKNOWN_EXPRESSION_DIALECT_LINT_MESSAGE];
+}
+
+/**
+ * ADR 29 §2.1: the shape of `supplementAttachments`. That each position id
+ * names a position is checked on publish, which reads the database.
+ */
+function lintSupplementAttachments(
+  definition: WorkflowDefinition,
+): readonly string[] {
+  const policy: unknown = definition.supplementAttachments;
+
+  if (policy === undefined) {
+    return [];
+  }
+
+  if (typeof policy !== 'object' || policy === null || Array.isArray(policy)) {
+    return ['workflow.supplementAttachments must be an object'];
+  }
+
+  const { allowApprovers, allowInitiator, positionIds } = policy as Record<
+    string,
+    unknown
+  >;
+  const positionErrors = !Array.isArray(positionIds)
+    ? ['workflow.supplementAttachments.positionIds must be an array']
+    : [
+        ...(positionIds.every(
+          (id): boolean => typeof id === 'string' && id.trim() !== '',
+        )
+          ? []
+          : [
+              'workflow.supplementAttachments.positionIds must be non-blank strings',
+            ]),
+        ...readDuplicateErrors(
+          positionIds.map(String),
+          'workflow.supplementAttachments.positionIds is duplicated',
+        ),
+      ];
+
+  return [
+    ...(typeof allowInitiator === 'boolean'
+      ? []
+      : ['workflow.supplementAttachments.allowInitiator must be a boolean']),
+    ...(typeof allowApprovers === 'boolean'
+      ? []
+      : ['workflow.supplementAttachments.allowApprovers must be a boolean']),
+    ...positionErrors,
+  ];
 }
 
 function lintBasicShape(definition: WorkflowDefinition): readonly string[] {

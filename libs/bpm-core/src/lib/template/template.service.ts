@@ -46,11 +46,13 @@ import {
   EntityManager,
   FindOptionsWhere,
   ILike,
+  In,
   IsNull,
   Not,
   Raw,
   Repository,
 } from 'typeorm';
+import { PositionEntity } from '../organization/position.entity';
 import { ConditionService } from '../condition/condition.service';
 import {
   DEFAULT_EXPRESSION_DIALECT,
@@ -189,6 +191,9 @@ interface PublishedVersionResult {
   readonly template: ApprovalTemplateEntity;
   readonly version: ApprovalTemplateVersionEntity;
 }
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class TemplateService {
@@ -1404,6 +1409,12 @@ export class TemplateService {
       version.workflowDefinition,
       formVersion.schema,
     );
+    const supplementPositionErrors = workflowResult.valid
+      ? await this.lintSupplementAttachmentPositions(
+          version.workflowDefinition,
+          manager,
+        )
+      : [];
     const errors = [
       ...workflowResult.errors,
       ...conditionErrors,
@@ -1417,6 +1428,7 @@ export class TemplateService {
       ...approverFilledFieldErrors,
       ...approverFilledReadErrors,
       ...webhookErrors,
+      ...supplementPositionErrors,
     ];
 
     if (errors.length) {
@@ -1424,6 +1436,40 @@ export class TemplateService {
     }
 
     return formVersion.schema;
+  }
+
+  /** ADR 29 §2.1: every position the supplement policy names exists. */
+  private async lintSupplementAttachmentPositions(
+    definition: WorkflowDefinition,
+    manager?: EntityManager,
+  ): Promise<readonly string[]> {
+    const positionIds = [
+      ...new Set(definition.supplementAttachments?.positionIds ?? []),
+    ];
+
+    if (positionIds.length === 0) {
+      return [];
+    }
+
+    // An id that is not a UUID cannot name a row, and the column would reject
+    // it in the query.
+    const lookupIds = positionIds.filter((id): boolean =>
+      UUID_PATTERN.test(id),
+    );
+    const found =
+      lookupIds.length === 0
+        ? []
+        : await (manager ?? this.templateRepository.manager)
+            .getRepository(PositionEntity)
+            .find({ select: { id: true }, where: { id: In(lookupIds) } });
+    const foundIds = new Set(found.map((position): string => position.id));
+
+    return positionIds
+      .filter((id): boolean => !foundIds.has(id))
+      .map(
+        (id): string =>
+          `workflow.supplementAttachments.positionIds: position ${id} was not found`,
+      );
   }
 
   /** The cel-legacy publish lint, unchanged (docs/24 §1). */

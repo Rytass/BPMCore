@@ -8,6 +8,22 @@ export interface WorkflowDefinition {
   readonly expressionDialect?: WorkflowExpressionDialect;
   readonly meta: WorkflowDefinitionMeta;
   readonly nodes: readonly WorkflowNode[];
+  /**
+   * Who may add supplementary attachments to a case after it has closed
+   * (ADR 29 §2). Absent, or with nothing enabled, nobody may. Unlike every
+   * other part of a definition this is read from the template's currently
+   * published version, not from the case's snapshot.
+   */
+  readonly supplementAttachments?: WorkflowSupplementAttachmentsPolicy;
+}
+
+export interface WorkflowSupplementAttachmentsPolicy {
+  /** The applicant and the member who filed on the applicant's behalf. */
+  readonly allowInitiator: boolean;
+  /** Approvers who made a decision on this case. */
+  readonly allowApprovers: boolean;
+  /** Members who hold one of these positions when the attachment is added. */
+  readonly positionIds: readonly string[];
 }
 
 /**
