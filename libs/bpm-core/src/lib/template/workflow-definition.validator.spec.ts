@@ -1062,6 +1062,47 @@ describe('workflow definition validator', () => {
     });
   });
 
+  describe('supplementAttachments (ADR 29 section 2.1)', (): void => {
+    const lint = (policy: unknown): readonly string[] =>
+      lintWorkflowDefinition({
+        ...EMPTY_WORKFLOW_DEFINITION,
+        supplementAttachments:
+          policy as WorkflowDefinition['supplementAttachments'],
+      }).errors.filter((error) => error.includes('supplementAttachments'));
+
+    it('accepts a well-formed policy and an absent one', (): void => {
+      expect(
+        lint({
+          allowApprovers: true,
+          allowInitiator: false,
+          positionIds: ['p1'],
+        }),
+      ).toEqual([]);
+      expect(lint(undefined)).toEqual([]);
+    });
+
+    it('refuses a malformed policy', (): void => {
+      expect(lint('yes')).toEqual([
+        'workflow.supplementAttachments must be an object',
+      ]);
+      expect(lint({ allowApprovers: 1, positionIds: 'p1' })).toEqual([
+        'workflow.supplementAttachments.allowInitiator must be a boolean',
+        'workflow.supplementAttachments.allowApprovers must be a boolean',
+        'workflow.supplementAttachments.positionIds must be an array',
+      ]);
+      expect(
+        lint({
+          allowApprovers: false,
+          allowInitiator: false,
+          positionIds: ['p1', ' ', 'p1'],
+        }),
+      ).toEqual([
+        'workflow.supplementAttachments.positionIds must be non-blank strings',
+        'workflow.supplementAttachments.positionIds is duplicated: p1',
+      ]);
+    });
+  });
+
   describe('NOTIFY webhooks', (): void => {
     const ERP_WEBHOOK = {
       bindings: [

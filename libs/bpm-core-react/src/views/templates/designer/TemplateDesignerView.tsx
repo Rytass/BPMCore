@@ -30,6 +30,10 @@ import {
   readLaunchMode,
   readLaunchModeOption,
 } from './launch-mode';
+import {
+  readSupplementAttachmentsPolicy,
+  withSupplementAttachmentsPolicy,
+} from './supplement-attachments-policy';
 import { useWorkflowDesignerController } from './use-workflow-designer-controller';
 import { WorkflowChatDrawer } from './workflow-chat-drawer';
 import { FieldAccessMatrixDrawer } from './field-access-matrix/FieldAccessMatrixDrawer';
@@ -4854,6 +4858,15 @@ export function TemplateDesignerView({
         }}
         launchMode={launchMode}
         onLaunchModeChange={setLaunchMode}
+        supplementAttachments={{
+          disabled: loading || saving,
+          onChange: (policy): void =>
+            updateWorkflowDefinitionDirectly((definition) =>
+              withSupplementAttachmentsPolicy(definition, policy),
+            ),
+          policy: readSupplementAttachmentsPolicy(workflowDefinition),
+          positions,
+        }}
         template={record?.template ?? null}
       />
     );

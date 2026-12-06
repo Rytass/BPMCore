@@ -34,6 +34,8 @@
 | 26  | [實例欄位篩選開發 Phase](./26-instance-field-filter-phases.md)           | P0–P4 分階段交付、gate、E2E 矩陣與驗收情境                       |
 | 27  | [宿主深度整合 ADR](./27-host-integration-round-adr.md)                   | 生命週期事件、決策前檢查、宿主管理範本等九項（已實作）         |
 | 28  | [宿主深度整合開發 Phase](./28-host-integration-round-phases.md)          | 單一 PR 的 P0–P6 順序、gate 與瀏覽器驗收情境                     |
+| 29  | [簽核人附件與補件 ADR](./29-stage-and-supplement-attachments-adr.md)     | 補填欄位可上傳附件、結案後補件                                 |
+| 30  | [簽核人附件與補件 Phase](./30-stage-and-supplement-attachments-phases.md) | P1–P3 順序                                                       |
 | ★   | [Public API Reference](./api-reference.md)                               | 4 個 lib 套件所有 export 的完整清冊（必維護）                    |
 
 ## Stack

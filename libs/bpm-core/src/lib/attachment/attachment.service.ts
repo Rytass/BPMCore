@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomUUID } from 'crypto';
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -8,6 +10,11 @@ import {
 } from '@nestjs/common';
 import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
+import {
+  InstanceEventWriter,
+  type BPMInstanceEventSnapshot,
+} from '../instance-event';
+import { ApprovalTemplateEntity } from '../template/approval-template.entity';
 import { ApprovalInstanceEntity } from '../workflow-engine/approval-instance.entity';
 import { readDistinctSubmitterMemberId } from '../workflow-engine/instance-submitter';
 import { TaskCandidateEntity } from '../workflow-engine/task-candidate.entity';
@@ -27,6 +34,9 @@ import {
   type FormDefinitionSchema,
 } from '@rytass/bpm-core-shared/form';
 import { AttachmentEntity } from './attachment.entity';
+import { AttachmentSupplementEligibilityService } from './attachment-supplement-eligibility.service';
+import { AttachmentSourceEnum } from './attachment.enums';
+import { SupplementInstanceAttachmentInput } from './dto/supplement-instance-attachment.input';
 import { UploadAttachmentInput } from './dto/upload-attachment.input';
 import { readFileUploadValueIds } from './file-upload-value-ids';
 
@@ -59,12 +69,19 @@ export class AttachmentService {
     @Optional()
     @Inject(BPM_ATTACHMENT_OPTIONS)
     private readonly attachmentOptions: BPMResolvedAttachmentOptions = resolveBPMAttachmentOptions(),
+    // Explicit tokens: a `T | null` parameter type is emitted as `Object`, so
+    // Nest would find no provider and @Optional() would quietly inject null.
+    @Optional()
+    @Inject(AttachmentSupplementEligibilityService)
+    private readonly supplementEligibility: AttachmentSupplementEligibilityService | null = null,
+    @Optional()
+    @Inject(InstanceEventWriter)
+    private readonly instanceEventWriter: InstanceEventWriter | null = null,
   ) {}
 
   async uploadAttachment(
     input: UploadAttachmentInput,
   ): Promise<AttachmentEntity> {
-    const fileBuffer = Buffer.from(input.contentBase64, 'base64');
     const uploaderMemberId = input.uploaderMemberId?.trim();
 
     if (!uploaderMemberId) {
@@ -72,6 +89,207 @@ export class AttachmentService {
         'Attachment uploader member id is required',
       );
     }
+
+    await this.assertUploadBindingAllowed(input, uploaderMemberId);
+
+    const stored = await this.storeUploadedFile(input);
+
+    return this.attachmentRepository.save(
+      this.attachmentRepository.create({
+        ...stored,
+        formFieldPath: normalizeOptionalText(input.formFieldPath),
+        instanceId: input.instanceId ?? null,
+        note: null,
+        source: AttachmentSourceEnum.FORM,
+        taskId: input.taskId ?? null,
+        uploaderMemberId,
+      }),
+    );
+  }
+
+  /**
+   * Adds a supplementary attachment to a closed case (ADR 29 §2). Qualification
+   * and state are judged before the file is stored, so a refused request leaves
+   * nothing behind. The row and the `ATTACHMENT_SUPPLEMENTED` event are written
+   * in one transaction. A supplement is bound to the case from the start and is
+   * never edited or removed afterwards.
+   */
+  async supplementInstanceAttachment(
+    input: SupplementInstanceAttachmentInput,
+    memberId: string,
+  ): Promise<AttachmentEntity> {
+    const instance = await this.approvalInstanceRepository.findOne({
+      where: { id: input.instanceId },
+    });
+
+    if (!instance) {
+      throw new NotFoundException(
+        `Approval instance ${input.instanceId} was not found`,
+      );
+    }
+
+    const eligibility = this.supplementEligibility
+      ? await this.supplementEligibility.evaluate(instance, memberId)
+      : 'FORBIDDEN';
+
+    if (eligibility === 'FORBIDDEN') {
+      throw new ForbiddenException(
+        `You may not add supplementary attachments to approval instance ${instance.id}`,
+      );
+    }
+
+    if (eligibility === 'STATE_NOT_SUPPLEMENTABLE') {
+      throw new ConflictException(
+        `Approval instance ${instance.id} is ${instance.state}: only an approved or rejected case takes supplementary attachments`,
+      );
+    }
+
+    const stored = await this.storeUploadedFile(input);
+
+    try {
+      return await this.attachmentRepository.manager.transaction(
+        async (manager): Promise<AttachmentEntity> => {
+          const attachmentRepository = manager.getRepository(AttachmentEntity);
+          const attachment = await attachmentRepository.save(
+            attachmentRepository.create({
+              ...stored,
+              formFieldPath: null,
+              instanceId: instance.id,
+              note: normalizeOptionalText(input.note),
+              source: AttachmentSourceEnum.SUPPLEMENT,
+              taskId: null,
+              uploaderMemberId: memberId,
+            }),
+          );
+
+          await this.recordSupplementEvent(
+            manager,
+            instance,
+            attachment,
+            memberId,
+          );
+
+          return attachment;
+        },
+      );
+    } catch (error: unknown) {
+      // No row refers to the stored file once the transaction is rolled back.
+      // A failed clean-up must not hide the error that caused it.
+      try {
+        await this.storage.remove(stored.storageKey);
+      } catch {
+        // Left for the storage's own housekeeping.
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * An upload may name the case and the task it is for, but only someone the
+   * case already relates to may put a file into it: without this anyone who
+   * knows a case id could add a file every reader of the case would then see.
+   * The task must belong to the case it is uploaded for.
+   */
+  private async assertUploadBindingAllowed(
+    input: UploadAttachmentInput,
+    uploaderMemberId: string,
+  ): Promise<void> {
+    const instanceId = input.instanceId ?? null;
+    const taskId = input.taskId ?? null;
+
+    if (instanceId === null && taskId === null) {
+      return;
+    }
+
+    const task =
+      taskId === null
+        ? null
+        : await this.taskRepository.findOne({ where: { id: taskId } });
+
+    if (
+      taskId !== null &&
+      (!task || (instanceId !== null && task.instanceId !== instanceId))
+    ) {
+      throw new ForbiddenException(
+        `Attachments cannot be uploaded for task ${taskId}`,
+      );
+    }
+
+    try {
+      await this.assertAttachmentReadableByMember(
+        this.attachmentRepository.create({
+          id: randomUUID(),
+          instanceId: instanceId ?? task?.instanceId ?? null,
+          taskId,
+          uploaderMemberId: '',
+        }),
+        uploaderMemberId,
+      );
+    } catch {
+      throw new ForbiddenException(
+        `Attachments cannot be uploaded for approval instance ${
+          instanceId ?? task?.instanceId ?? taskId
+        }`,
+      );
+    }
+  }
+
+  private async recordSupplementEvent(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    attachment: AttachmentEntity,
+    memberId: string,
+  ): Promise<void> {
+    if (this.instanceEventWriter?.enabled !== true) {
+      return;
+    }
+
+    const template = await manager
+      .getRepository(ApprovalTemplateEntity)
+      .findOne({
+        select: { id: true, key: true },
+        where: { id: instance.templateId },
+        withDeleted: true,
+      });
+    const snapshot: BPMInstanceEventSnapshot = {
+      instanceState: instance.state,
+      templateId: instance.templateId,
+      templateKey: template?.key ?? null,
+      templateVersionId: instance.templateVersionId,
+    };
+
+    await this.instanceEventWriter.record(
+      manager,
+      instance.id,
+      snapshot,
+      'ATTACHMENT_SUPPLEMENTED',
+      { actorMemberId: memberId, attachmentId: attachment.id },
+    );
+  }
+
+  /**
+   * Checks an upload payload (size, checksum) and writes the file to storage.
+   * Returns the columns every attachment row shares.
+   */
+  private async storeUploadedFile(
+    input: Pick<
+      UploadAttachmentInput,
+      'checksumSha256' | 'contentBase64' | 'filename' | 'mimeType' | 'sizeBytes'
+    >,
+  ): Promise<
+    Pick<
+      AttachmentEntity,
+      | 'checksumSha256'
+      | 'filename'
+      | 'id'
+      | 'mimeType'
+      | 'sizeBytes'
+      | 'storageKey'
+      | 'storageProvider'
+    >
+  > {
+    const fileBuffer = Buffer.from(input.contentBase64, 'base64');
 
     if (fileBuffer.length !== input.sizeBytes) {
       throw new BadRequestException('Attachment size does not match payload');
@@ -84,27 +302,20 @@ export class AttachmentService {
     }
 
     const id = randomUUID();
-    const storageKey = buildStorageKey(id, input.filename);
     const storedFile = await this.storage.write(fileBuffer, {
       contentType: input.mimeType,
-      filename: storageKey,
+      filename: buildStorageKey(id, input.filename),
     });
 
-    return this.attachmentRepository.save(
-      this.attachmentRepository.create({
-        checksumSha256,
-        filename: input.filename,
-        formFieldPath: normalizeOptionalText(input.formFieldPath),
-        id,
-        instanceId: input.instanceId ?? null,
-        mimeType: input.mimeType,
-        sizeBytes: String(input.sizeBytes),
-        storageKey: storedFile.key,
-        storageProvider: this.attachmentOptions.storageProviderId,
-        taskId: input.taskId ?? null,
-        uploaderMemberId,
-      }),
-    );
+    return {
+      checksumSha256,
+      filename: input.filename,
+      id,
+      mimeType: input.mimeType,
+      sizeBytes: String(input.sizeBytes),
+      storageKey: storedFile.key,
+      storageProvider: this.attachmentOptions.storageProviderId,
+    };
   }
 
   async listAttachments({
@@ -154,18 +365,34 @@ export class AttachmentService {
   async bindFormDataAttachmentsToInstance(
     manager: EntityManager,
     {
+      fieldKeys,
       formData,
       instanceId,
       schema,
+      taskId = null,
+      uploaderMemberIds,
     }: {
+      /** Limits the binding to these `file_upload` field keys (an approver's fill). */
+      readonly fieldKeys?: ReadonlySet<string>;
       readonly formData: Readonly<Record<string, unknown>>;
       readonly instanceId: string;
       readonly schema: FormDefinitionSchema;
+      /** Written on every attachment this call newly binds (ADR 29 §1.2). */
+      readonly taskId?: string | null;
+      /**
+       * Members whose free uploads may be bound. Defaults to the people who
+       * file the instance; an approver's fill passes the approver.
+       */
+      readonly uploaderMemberIds?: readonly string[];
     },
   ): Promise<void> {
     // Only `file_upload` values name attachments. Any other field may hold an
     // id-shaped string — an org unit, a DataSource option — that is no file.
-    const attachmentRefs = readFileUploadAttachmentRefs(schema, formData);
+    const attachmentRefs = readFileUploadAttachmentRefs(
+      schema,
+      formData,
+      fieldKeys,
+    );
     const ids = [...new Set(attachmentRefs.map((ref): string => ref.id))];
 
     if (ids.length === 0) {
@@ -191,10 +418,12 @@ export class AttachmentService {
     // and an attachment a resubmit released is free again — so without this
     // anyone who had seen one could bind it to a case of their own and read it.
     // Read only when there is a free attachment to judge.
-    const filerMemberIds = await this.readInstanceFilerMemberIds(
-      manager,
-      freeAttachments.length > 0 ? instanceId : null,
-    );
+    const filerMemberIds = uploaderMemberIds
+      ? new Set(uploaderMemberIds)
+      : await this.readInstanceFilerMemberIds(
+          manager,
+          freeAttachments.length > 0 ? instanceId : null,
+        );
     // Refused rather than skipped: a case that saves while leaving out a file
     // its form lists is the silent loss this binding exists to prevent.
     // An id with no row — a deleted file, a mistyped value — is refused the
@@ -214,7 +443,9 @@ export class AttachmentService {
       throw new BadRequestException(
         `${ATTACHMENT_NOT_BINDABLE_ERROR_CODE}: attachments ${unbindableIds.join(
           ', ',
-        )} cannot be attached to this case: only files its applicant uploaded for it can be`,
+        )} cannot be attached to this case: only files ${
+          uploaderMemberIds ? 'the member filling it in' : 'its applicant'
+        } uploaded for it can be`,
       );
     }
 
@@ -227,12 +458,21 @@ export class AttachmentService {
     // The field that holds the file now, not the one it was first uploaded
     // for: a release only looks at the fields a resubmit carries, so a stale
     // path would keep a file the form no longer refers to.
-    const nextAttachments = attachments.map((attachment): AttachmentEntity => ({
-      ...attachment,
-      formFieldPath:
-        refsById.get(attachment.id)?.path ?? attachment.formFieldPath,
-      instanceId,
-    }));
+    // A scoped binding (`fieldKeys`) leaves a file the case already holds as
+    // it is: referencing the applicant's file from an approver's field must not
+    // move it out of the applicant's field.
+    const nextAttachments = attachments
+      .filter(
+        (attachment): boolean =>
+          fieldKeys === undefined || attachment.instanceId === null,
+      )
+      .map((attachment): AttachmentEntity => ({
+        ...attachment,
+        formFieldPath:
+          refsById.get(attachment.id)?.path ?? attachment.formFieldPath,
+        instanceId,
+        taskId: attachment.instanceId === null ? taskId : attachment.taskId,
+      }));
 
     if (nextAttachments.length > 0) {
       await attachmentRepository.save(nextAttachments);
@@ -256,17 +496,24 @@ export class AttachmentService {
   async releaseUnreferencedFormAttachments(
     manager: EntityManager,
     {
+      fieldKeys,
       formData,
       instanceId,
       schema,
     }: {
+      /**
+       * Limits the release to these field keys (an approver's fill). The
+       * default only touches files not tied to a task, so a scoped release is
+       * the one that reaches the files a decision bound.
+       */
+      readonly fieldKeys?: ReadonlySet<string>;
       readonly formData: Readonly<Record<string, unknown>>;
       readonly instanceId: string;
       readonly schema: FormDefinitionSchema;
     },
   ): Promise<void> {
     const submittedFieldPaths = new Set(
-      readSubmittedFileUploadFieldKeys(schema, formData).map(
+      readSubmittedFileUploadFieldKeys(schema, formData, fieldKeys).map(
         (fieldKey): string => `form.${fieldKey}`,
       ),
     );
@@ -276,13 +523,16 @@ export class AttachmentService {
     }
 
     const referencedIds = new Set(
-      readFileUploadAttachmentRefs(schema, formData).map(
+      readFileUploadAttachmentRefs(schema, formData, fieldKeys).map(
         (ref): string => ref.id,
       ),
     );
     const attachmentRepository = manager.getRepository(AttachmentEntity);
     const attachments = await attachmentRepository.find({
-      where: { instanceId, taskId: IsNull() },
+      where:
+        fieldKeys === undefined
+          ? { instanceId, taskId: IsNull() }
+          : { instanceId },
     });
     const released = attachments
       // `instanceId` and `taskId` are settled by the query.
@@ -295,6 +545,7 @@ export class AttachmentService {
       .map((attachment): AttachmentEntity => ({
         ...attachment,
         instanceId: null,
+        taskId: null,
       }));
 
     if (released.length > 0) {
@@ -445,6 +696,19 @@ export class AttachmentService {
       return;
     }
 
+    // ADR 29 §2.4: a member who qualifies to supplement the case only through
+    // a position they hold has no task on it, yet must be able to open it.
+    if (
+      instance &&
+      this.supplementEligibility &&
+      (await this.supplementEligibility.holdsSupplementPosition(
+        instance,
+        requestedByMemberId,
+      ))
+    ) {
+      return;
+    }
+
     const relatedTaskIds = attachment.taskId
       ? [attachment.taskId]
       : attachment.instanceId
@@ -555,11 +819,13 @@ function normalizeOptionalText(
 function readSubmittedFileUploadFieldKeys(
   schema: FormDefinitionSchema,
   formData: Readonly<Record<string, unknown>>,
+  scope?: ReadonlySet<string>,
 ): readonly string[] {
   return schema.fields
     .filter(
       (field): boolean =>
         field.type === 'file_upload' &&
+        (scope === undefined || scope.has(field.fieldKey)) &&
         Object.prototype.hasOwnProperty.call(formData, field.fieldKey),
     )
     .map((field): string => field.fieldKey);
@@ -573,8 +839,9 @@ interface FormAttachmentRef {
 function readFileUploadAttachmentRefs(
   schema: FormDefinitionSchema,
   formData: Readonly<Record<string, unknown>>,
+  scope?: ReadonlySet<string>,
 ): readonly FormAttachmentRef[] {
-  return readSubmittedFileUploadFieldKeys(schema, formData).flatMap(
+  return readSubmittedFileUploadFieldKeys(schema, formData, scope).flatMap(
     (fieldKey): readonly FormAttachmentRef[] =>
       readFileUploadValueIds(formData[fieldKey]).map(
         (id): FormAttachmentRef => ({ id, path: `form.${fieldKey}` }),

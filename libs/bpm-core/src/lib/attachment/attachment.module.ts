@@ -8,6 +8,9 @@ import {
 } from '@nestjs/common';
 import { PATH_METADATA } from '@nestjs/common/constants';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { MembershipEntity } from '../organization/membership.entity';
+import { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
+import { ApprovalTemplateEntity } from '../template/approval-template.entity';
 import { ApprovalInstanceEntity } from '../workflow-engine/approval-instance.entity';
 import { TaskCandidateEntity } from '../workflow-engine/task-candidate.entity';
 import { TaskDecisionEntity } from '../workflow-engine/task-decision.entity';
@@ -18,6 +21,8 @@ import { AttachmentMutations } from './attachment.mutations';
 import { AttachmentQueries } from './attachment.queries';
 import { attachmentStorageProvider } from './attachment-storage.provider';
 import { AttachmentStorage } from './attachment-storage.token';
+import { ApprovalInstanceAttachmentFields } from './approval-instance-attachment.fields';
+import { AttachmentSupplementEligibilityService } from './attachment-supplement-eligibility.service';
 import { AttachmentService } from './attachment.service';
 import {
   BPM_ATTACHMENT_OPTIONS,
@@ -73,7 +78,10 @@ function applyAttachmentControllerPath(
 const ATTACHMENT_MODULE_IMPORTS = [
   TypeOrmModule.forFeature([
     ApprovalInstanceEntity,
+    ApprovalTemplateEntity,
+    ApprovalTemplateVersionEntity,
     AttachmentEntity,
+    MembershipEntity,
     TaskCandidateEntity,
     TaskDecisionEntity,
     TaskEntity,
@@ -82,11 +90,16 @@ const ATTACHMENT_MODULE_IMPORTS = [
 
 const ATTACHMENT_MODULE_CONTROLLERS = [AttachmentController];
 const ATTACHMENT_MODULE_PROVIDERS = [
+  ApprovalInstanceAttachmentFields,
   AttachmentMutations,
   AttachmentQueries,
   AttachmentService,
+  AttachmentSupplementEligibilityService,
 ];
-const ATTACHMENT_MODULE_EXPORTS = [AttachmentService];
+const ATTACHMENT_MODULE_EXPORTS = [
+  AttachmentService,
+  AttachmentSupplementEligibilityService,
+];
 
 @Global()
 @Module({

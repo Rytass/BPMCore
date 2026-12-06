@@ -8,6 +8,11 @@ export type BPMInstanceEventNoPayload = Readonly<Record<never, never>>;
  * of an event: a host that needs it reads the instance by `instanceId`.
  */
 export interface BPMInstanceEventTypePayloads {
+  /** A supplementary attachment was added after the case closed (ADR 29 §2). */
+  readonly ATTACHMENT_SUPPLEMENTED: {
+    readonly actorMemberId: string;
+    readonly attachmentId: string;
+  };
   readonly INSTANCE_APPROVED: BPMInstanceEventNoPayload;
   readonly INSTANCE_CANCELLED: { readonly actorMemberId: string | null };
   readonly INSTANCE_EXPIRED: BPMInstanceEventNoPayload;

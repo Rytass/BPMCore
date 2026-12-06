@@ -54,7 +54,11 @@ export type AttachmentRow = Readonly<
     id: string;
     key: string;
     mimeType: string;
+    /** Supplement note; empty for a form attachment. */
+    noteLabel: string;
     sizeLabel: string;
+    /** Who uploaded it, as a member label. */
+    uploaderLabel: string;
   }
 >;
 

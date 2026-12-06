@@ -30,6 +30,8 @@ import {
   retryWorkflowWebhookDelivery,
   listWorkflowWebhookDeliveries,
   readLaunchContext,
+  supplementInstanceAttachment,
+  uploadAttachment,
 } from './workflow-api';
 
 interface CapturedRequest {
@@ -1675,6 +1677,107 @@ describe('@rytass/bpm-core-client/workflow', () => {
       } finally {
         harness.restore();
       }
+    });
+  });
+  describe('attachments (ADR 29)', () => {
+    const record = {
+      id: 'att-1',
+      note: 'late contract',
+      source: 'SUPPLEMENT',
+    };
+
+    it('supplementInstanceAttachment sends the file, checksum and trimmed note', async (): Promise<void> => {
+      const harness = installFetchMock({
+        supplementInstanceAttachment: record,
+      });
+      try {
+        const result = await supplementInstanceAttachment({
+          file: new File(['hello'], 'a.txt', { type: 'text/plain' }),
+          instanceId: 'inst-1',
+          note: '  late contract  ',
+        });
+        const request = harness.capture();
+        const input = (request.variables?.['input'] ?? {}) as Record<
+          string,
+          unknown
+        >;
+
+        expect(request.query).toContain('mutation SupplementInstanceAttachment');
+        expect(request.query).toContain('source');
+        expect(input).toMatchObject({
+          contentBase64: 'aGVsbG8=',
+          filename: 'a.txt',
+          instanceId: 'inst-1',
+          mimeType: 'text/plain',
+          note: 'late contract',
+          sizeBytes: 5,
+        });
+        expect(String(input['checksumSha256'])).toHaveLength(64);
+        expect(result).toEqual(record);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('supplementInstanceAttachment sends a null note when blank', async (): Promise<void> => {
+      const harness = installFetchMock({
+        supplementInstanceAttachment: record,
+      });
+      try {
+        await supplementInstanceAttachment({
+          file: new File(['x'], 'b.bin'),
+          instanceId: 'inst-1',
+          note: '   ',
+        });
+        const input = (harness.capture().variables?.['input'] ?? {}) as Record<
+          string,
+          unknown
+        >;
+
+        expect(input['note']).toBeNull();
+        expect(input['mimeType']).toBe('application/octet-stream');
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('uploadAttachment defaults instanceId and taskId to null and forwards them when given', async (): Promise<void> => {
+      const first = installFetchMock({ uploadAttachment: record });
+      try {
+        await uploadAttachment({
+          file: new File(['x'], 'a.txt'),
+          formFieldPath: 'f',
+        });
+        expect(first.capture().variables?.['input']).toMatchObject({
+          instanceId: null,
+          taskId: null,
+        });
+      } finally {
+        first.restore();
+      }
+
+      const second = installFetchMock({ uploadAttachment: record });
+      try {
+        await uploadAttachment({
+          file: new File(['x'], 'a.txt'),
+          formFieldPath: 'f',
+          instanceId: 'inst-1',
+          taskId: 'task-1',
+        });
+        expect(second.capture().variables?.['input']).toMatchObject({
+          instanceId: 'inst-1',
+          taskId: 'task-1',
+        });
+      } finally {
+        second.restore();
+      }
+    });
+
+    it('readApprovalInstance selects viewerCanSupplementAttachments', async (): Promise<void> => {
+      const requests = mockRequests(() => ({ approvalInstance: null }));
+      await readApprovalInstance('inst-1').catch(() => undefined);
+
+      expect(requests[0]?.query).toContain('viewerCanSupplementAttachments');
     });
   });
 });

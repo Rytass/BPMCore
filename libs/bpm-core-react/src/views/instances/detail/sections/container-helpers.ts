@@ -7,6 +7,7 @@ import {
   ActivityLogRecord,
   AdhocDirectiveRecord,
   ApprovalInstanceRecord,
+  AttachmentRecord,
   MemberProfileRecord,
   TaskDecisionRecord,
   TaskRecord,
@@ -30,11 +31,14 @@ export {
 export async function readMemberProfilesForTimeline({
   activityLogs,
   adhocDirectives = [],
+  attachments = [],
   instance,
   tasks,
 }: {
   readonly activityLogs: readonly ActivityLogRecord[];
   readonly adhocDirectives?: readonly AdhocDirectiveRecord[];
+  /** Their uploaders are named in the supplement attachments table. */
+  readonly attachments?: readonly Pick<AttachmentRecord, 'uploaderMemberId'>[];
   readonly instance?: Pick<
     ApprovalInstanceRecord,
     'initiatorMemberId' | 'submittedByMemberId'
@@ -49,6 +53,7 @@ export async function readMemberProfilesForTimeline({
         instance?.initiatorMemberId ?? null,
         instance?.submittedByMemberId ?? null,
         ...activityLogs.map((activityLog) => activityLog.actorMemberId),
+        ...attachments.map((attachment) => attachment.uploaderMemberId),
         ...activityLogs.flatMap(readSequentialActivityPayloadMemberIds),
         ...tasks.map((task) => task.assigneeMemberId),
         ...tasks.map((task) => task.originalAssigneeMemberId),
