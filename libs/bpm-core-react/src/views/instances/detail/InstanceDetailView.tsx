@@ -926,14 +926,12 @@ export function InstanceDetailView({
       throw new Error('尚未登入，無法上傳附件');
     }
 
-    // An approver filling in a file_upload field binds the file to this case
-    // and to their own task; the server only lets the decider do that.
+    // Uploaded unbound, like a submit: an approver's file is bound to this
+    // case and their task by decideTask, which only lets the decider do that.
+    // A file removed before deciding therefore never shows up in the case.
     const attachment = await uploadAttachment({
       file,
       formFieldPath: `form.${field.fieldKey}`,
-      ...(fillTaskId && instance && !canResubmitInstance
-        ? { instanceId: instance.id, taskId: fillTaskId }
-        : {}),
     });
 
     if (fillTaskId && !canResubmitInstance) {
