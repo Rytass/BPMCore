@@ -48,7 +48,7 @@ export const FIELD_ACCESS_INLINE_WARNING =
   '「隱藏」只影響畫面，資料仍可被查詢，不能用來保密。';
 
 export const FIELD_ACCESS_INLINE_FOOTNOTE =
-  '附件與資料來源欄位只有「可見／隱藏」。知會關卡沒有欄位設定。';
+  '知會關卡沒有欄位設定。';
 
 /** The per-column fill choices under a table row in column mode. */
 export const FIELD_ACCESS_COLUMN_FILL_LABELS: Readonly<
