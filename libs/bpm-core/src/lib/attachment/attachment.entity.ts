@@ -1,4 +1,5 @@
 import { Field, ID, ObjectType } from '@nestjs/graphql';
+import { AttachmentSourceEnum } from './attachment.enums';
 import {
   Column,
   CreateDateColumn,
@@ -52,6 +53,14 @@ export class AttachmentEntity {
   @Column('text', { name: 'checksum_sha256' })
   @Field()
   checksumSha256!: string;
+
+  @Column('text', { default: AttachmentSourceEnum.FORM })
+  @Field(() => AttachmentSourceEnum)
+  source!: AttachmentSourceEnum;
+
+  @Column('text', { nullable: true })
+  @Field(() => String, { nullable: true })
+  note!: string | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   @Field()
