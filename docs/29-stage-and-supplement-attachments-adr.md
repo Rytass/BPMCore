@@ -38,7 +38,7 @@
 ### 1.3 前端
 
 - 欄位與關卡總覽矩陣不再把 `file_upload` 欄位的補填格標為錯誤。
-- 簽核面板裡，補填欄位的 FormRenderer 沿用既有的 `onUploadAttachment`。上傳時帶 `instanceId` 與 `taskId`。
+- 簽核面板裡，補填欄位的 FormRenderer 沿用既有的 `onUploadAttachment`。上傳時不帶案件，跟送件一樣，由 `decideTask` 綁定；同意前移除的檔案因此不會出現在案件裡。
 
 ---
 
@@ -121,6 +121,8 @@ mutation supplementInstanceAttachment(input: SupplementInstanceAttachmentInput!)
 - 只靠 `positionIds` 取得資格的人，可以讀案件明細與附件，但**不會**出現在 `approvalInstances` 列表；host 要用連結或業務鍵帶他們進入。
 - 非 `APPROVED` 的決策（例如退回）也會寫入補填值，所以 `maxFiles` 在決策交易內一律檢查。
 - 附件被釋放時，`taskId` 一併清空，恢復成自由狀態。
+- `uploadAttachment` 帶 `instanceId`／`taskId` 時，上傳者必須能讀取該案件，`taskId` 也必須屬於該案件，否則回 403。
+- 補件交易失敗時，會刪除已寫入儲存空間的檔案。
 - 任職有效期的判斷抽成 `isMembershipEffectiveOn`，引擎和補件資格共用。
 
 ## 4. 不做
