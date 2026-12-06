@@ -1,4 +1,4 @@
-import { Context, ResolveField, Resolver } from '@nestjs/graphql';
+import { Context, Parent, ResolveField, Resolver } from '@nestjs/graphql';
 import type { WorkflowSupplementAttachmentsPolicy } from '@rytass/bpm-core-shared/workflow';
 import { BPMAuthenticated, BPMCurrentMemberId } from '../bpm-auth';
 import { ApprovalInstanceEntity } from '../workflow-engine/approval-instance.entity';
@@ -31,7 +31,7 @@ export class ApprovalInstanceAttachmentFields {
   async viewerCanSupplementAttachments(
     @Context() context: unknown,
     @BPMCurrentMemberId() currentMemberId: string | null,
-    instance: ApprovalInstanceEntity,
+    @Parent() instance: ApprovalInstanceEntity,
   ): Promise<boolean> {
     if (
       !currentMemberId ||
