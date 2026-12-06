@@ -69,9 +69,13 @@ export class AttachmentService {
     @Optional()
     @Inject(BPM_ATTACHMENT_OPTIONS)
     private readonly attachmentOptions: BPMResolvedAttachmentOptions = resolveBPMAttachmentOptions(),
+    // Explicit tokens: a `T | null` parameter type is emitted as `Object`, so
+    // Nest would find no provider and @Optional() would quietly inject null.
     @Optional()
+    @Inject(AttachmentSupplementEligibilityService)
     private readonly supplementEligibility: AttachmentSupplementEligibilityService | null = null,
     @Optional()
+    @Inject(InstanceEventWriter)
     private readonly instanceEventWriter: InstanceEventWriter | null = null,
   ) {}
 

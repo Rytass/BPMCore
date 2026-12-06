@@ -2,6 +2,9 @@ import { Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import { ATTACHMENT_STORAGE } from '../attachment/attachment-storage.token';
+import { AttachmentSupplementEligibilityService } from '../attachment/attachment-supplement-eligibility.service';
+import { AttachmentService } from '../attachment/attachment.service';
+import { InstanceEventWriter } from '../instance-event/instance-event.writer';
 import { BPM_BUSINESS_CALENDAR } from '../calendar/business-calendar.token';
 import { BPM_FORM_DATA_SOURCE_REGISTRY } from '../form-data-source/form-data-source.types';
 import { FormDataSourceValueResolverService } from '../form-data-source/form-data-source-value-resolver.service';
@@ -96,6 +99,30 @@ describe('BPMRootModule bootstrap', (): void => {
       expect(moduleRef.get(WorkflowWebhookService).hasEndpointSources()).toBe(
         true,
       );
+    } finally {
+      await moduleRef.close();
+    }
+  });
+
+  it('wires the optional collaborators of AttachmentService', async (): Promise<void> => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [FakeDataSourceModule, BPMRootModule.forRoot()],
+    }).compile();
+
+    try {
+      // Optional constructor parameters resolve to null when Nest cannot see
+      // their token, which would refuse every supplement (ADR 29 §2.4).
+      const service = moduleRef.get(AttachmentService, {
+        strict: false,
+      }) as unknown as {
+        readonly instanceEventWriter: unknown;
+        readonly supplementEligibility: unknown;
+      };
+
+      expect(service.supplementEligibility).toBeInstanceOf(
+        AttachmentSupplementEligibilityService,
+      );
+      expect(service.instanceEventWriter).toBeInstanceOf(InstanceEventWriter);
     } finally {
       await moduleRef.close();
     }
