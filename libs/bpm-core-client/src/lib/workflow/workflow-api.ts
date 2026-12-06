@@ -131,6 +131,12 @@ export interface ApprovalInstanceRecord {
   readonly templateId: string;
   readonly templateVersionId: string;
   readonly title: string;
+  /**
+   * Whether the viewer may add supplement attachments to this closed case
+   * (ADR 29). Only `readApprovalInstance` selects it; list selections leave it
+   * `undefined`. Optional so hand-built records keep compiling.
+   */
+  readonly viewerCanSupplementAttachments?: boolean;
   readonly workflowSnapshot: WorkflowDefinition;
   readonly workflowSnapshotJson: string;
 }
@@ -472,6 +478,8 @@ export interface DelegationRuleRecord {
   readonly updatedAt: string;
 }
 
+export type AttachmentSource = 'FORM' | 'SUPPLEMENT';
+
 export interface AttachmentRecord {
   readonly checksumSha256: string;
   readonly createdAt: string;
@@ -480,7 +488,14 @@ export interface AttachmentRecord {
   readonly id: string;
   readonly instanceId: string | null;
   readonly mimeType: string;
+  /**
+   * Supplement note (ADR 29); `null` for form attachments. Optional so
+   * hand-built records written before the field existed keep compiling.
+   */
+  readonly note?: string | null;
   readonly sizeBytes: string;
+  /** `FORM` when absent (rows and fixtures written before ADR 29). */
+  readonly source?: AttachmentSource;
   readonly storageKey: string;
   readonly storageProvider: string;
   readonly taskId: string | null;
@@ -663,6 +678,10 @@ interface SignaturesQueryData {
 
 interface UploadAttachmentMutationData {
   readonly uploadAttachment: AttachmentRecord;
+}
+
+interface SupplementInstanceAttachmentMutationData {
+  readonly supplementInstanceAttachment: AttachmentRecord;
 }
 
 interface MembersQueryData {
@@ -1236,6 +1255,7 @@ export async function readApprovalInstance(instanceId: string): Promise<{
         templateId
         templateVersionId
         title
+        viewerCanSupplementAttachments
         workflowSnapshotJson
       }
       tasks(instanceId: $id) {
@@ -1607,7 +1627,9 @@ export async function listAttachments(
         id
         instanceId
         mimeType
+        note
         sizeBytes
+        source
         storageKey
         storageProvider
         taskId
@@ -1623,9 +1645,14 @@ export async function listAttachments(
 export async function uploadAttachment({
   file,
   formFieldPath,
+  instanceId = null,
+  taskId = null,
 }: {
   readonly file: File;
   readonly formFieldPath: string;
+  /** Set with `taskId` when an approver uploads into an approver-filled field. */
+  readonly instanceId?: string | null;
+  readonly taskId?: string | null;
 }): Promise<AttachmentRecord> {
   const contentBase64 = await readFileBase64(file);
   const checksumSha256 = await hashFileSha256(file);
@@ -1639,7 +1666,9 @@ export async function uploadAttachment({
         id
         instanceId
         mimeType
+        note
         sizeBytes
+        source
         storageKey
         storageProvider
         taskId
@@ -1652,15 +1681,62 @@ export async function uploadAttachment({
         contentBase64,
         filename: file.name,
         formFieldPath,
-        instanceId: null,
+        instanceId,
         mimeType: file.type || 'application/octet-stream',
         sizeBytes: file.size,
-        taskId: null,
+        taskId,
       },
     },
   );
 
   return data.uploadAttachment;
+}
+
+export async function supplementInstanceAttachment({
+  file,
+  instanceId,
+  note,
+}: {
+  readonly file: File;
+  readonly instanceId: string;
+  readonly note?: string | null;
+}): Promise<AttachmentRecord> {
+  const contentBase64 = await readFileBase64(file);
+  const checksumSha256 = await hashFileSha256(file);
+  const trimmedNote = note?.trim();
+  const data = await requestGraphQl<SupplementInstanceAttachmentMutationData>(
+    `mutation SupplementInstanceAttachment($input: SupplementInstanceAttachmentInput!) {
+      supplementInstanceAttachment(input: $input) {
+        checksumSha256
+        createdAt
+        filename
+        formFieldPath
+        id
+        instanceId
+        mimeType
+        note
+        sizeBytes
+        source
+        storageKey
+        storageProvider
+        taskId
+        uploaderMemberId
+      }
+    }`,
+    {
+      input: {
+        checksumSha256,
+        contentBase64,
+        filename: file.name,
+        instanceId,
+        mimeType: file.type || 'application/octet-stream',
+        note: trimmedNote ? trimmedNote : null,
+        sizeBytes: file.size,
+      },
+    },
+  );
+
+  return data.supplementInstanceAttachment;
 }
 
 export async function readAttachmentDownloadUrl({
