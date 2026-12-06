@@ -134,6 +134,7 @@ import {
 import { BPMAuthContext } from '../bpm-auth';
 import { ManagerResolutionEntity } from '../organization/manager-resolution.entity';
 import { MembershipEntity } from '../organization/membership.entity';
+import { isMembershipEffectiveOn } from '../organization/membership-effective';
 import { OrgUnitEntity } from '../organization/org-unit.entity';
 import { PositionEntity } from '../organization/position.entity';
 import { ManagerResolutionScopeTypeEnum } from '../organization/organization.enums';
@@ -245,6 +246,7 @@ import {
   BPMInstanceEventType,
   BPMInstanceEventTypePayloads,
 } from '../instance-event/instance-event.types';
+import { AttachmentSupplementEligibilityService } from '../attachment/attachment-supplement-eligibility.service';
 import { InstanceEventWriter } from '../instance-event/instance-event.writer';
 import {
   BPM_INSTANCE_GUARD,
@@ -1086,6 +1088,8 @@ export class WorkflowEngineService {
     injectedInstanceGuard?: BPMInstanceGuard,
     @Optional()
     private readonly instanceEventWriter?: InstanceEventWriter,
+    @Optional()
+    private readonly supplementEligibility?: AttachmentSupplementEligibilityService,
   ) {
     // A binding under the token wins: that is either the host's own provider
     // or `workflowServiceTaskDispatcherProvider`, both of them deliberate. The
@@ -7382,8 +7386,9 @@ export class WorkflowEngineService {
 
     const taskIds = tasks.map((task) => task.id);
 
+    // A case that closed without any task has nobody else to read it.
     if (!taskIds.length) {
-      return false;
+      return this.holdsSupplementPosition(instance, memberId);
     }
 
     const candidates = await this.taskCandidateRepository.find({
@@ -7415,7 +7420,27 @@ export class WorkflowEngineService {
       where: { instanceId: instance.id, recipientMemberId: memberId },
     });
 
-    return Boolean(notification);
+    if (notification) {
+      return true;
+    }
+
+    return this.holdsSupplementPosition(instance, memberId);
+  }
+
+  /**
+   * ADR 29 §2.4: holding a position that may supplement a closed case lets
+   * the member open it, though no task ever named them.
+   */
+  private async holdsSupplementPosition(
+    instance: ApprovalInstanceEntity,
+    memberId: string,
+  ): Promise<boolean> {
+    return (
+      (await this.supplementEligibility?.holdsSupplementPosition(
+        instance,
+        memberId,
+      )) === true
+    );
   }
 
   private async processActiveToken(
@@ -10998,11 +11023,7 @@ export class WorkflowEngineService {
       where: { positionId },
     });
     const activeMemberships = memberships
-      .filter(
-        (membership) =>
-          membership.effectiveFrom <= today &&
-          (!membership.effectiveTo || membership.effectiveTo >= today),
-      )
+      .filter((membership) => isMembershipEffectiveOn(membership, today))
       .sort((first, second) => {
         if (first.isPrimary !== second.isPrimary) {
           return first.isPrimary ? -1 : 1;

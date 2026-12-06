@@ -98,6 +98,7 @@
 | `INSTANCE_CANCELLED`        | 撤銷                                                                                                     | `actorMemberId`           |
 | `INSTANCE_EXPIRED`          | 逾期結案                                                                                                 | —                         |
 | `TASK_AUTO_DECISION_FAILED` | SLA 自動同意被決策前檢查擋下或逾時（§2.4）                                                               | `taskId`、`reason`        |
+| `ATTACHMENT_SUPPLEMENTED`   | 案件結案後補上附件（ADR 29 §2）；`instanceState` 為結案狀態                                              | `actorMemberId`、`attachmentId` |
 
 所有事件共有欄位：`id`、`seq`、`type`、`instanceId`、`templateId`、`templateKey`（§6，可為 null）、`templateVersionId`、`instanceState`、`occurredAt`。
 

@@ -1,4 +1,8 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import {
   EntityManager,
   FindOperator,
@@ -12,6 +16,11 @@ import { TaskDecisionEntity } from '../workflow-engine/task-decision.entity';
 import { TaskEntity } from '../workflow-engine/task.entity';
 import { AttachmentStorage } from './attachment-storage.token';
 import { AttachmentEntity } from './attachment.entity';
+import { ApprovalTemplateEntity } from '../template/approval-template.entity';
+import { InstanceEventWriter } from '../instance-event/instance-event.writer';
+import { ApprovalInstanceStateEnum } from '../workflow-engine/workflow-engine.enums';
+import { AttachmentSupplementEligibilityService } from './attachment-supplement-eligibility.service';
+import { AttachmentSourceEnum } from './attachment.enums';
 import { AttachmentService } from './attachment.service';
 
 // Only `fieldKey` and `type` decide which values name attachments.
@@ -747,6 +756,379 @@ describe('AttachmentService', () => {
       service.listAttachments({
         instanceId,
         requestedByMemberId: 'member-assistant',
+      }),
+    ).resolves.toEqual([attachment]);
+    await expect(
+      service.listAttachments({
+        instanceId,
+        requestedByMemberId: 'member-unrelated',
+      }),
+    ).resolves.toEqual([]);
+  });
+});
+
+describe('AttachmentService approver-filled binding (ADR 29 section 1)', (): void => {
+  const instanceId = '8e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
+  const fresh = '11111111-2222-4333-8444-555555555555';
+  const applicantFile = '22222222-2222-4333-8444-555555555555';
+  const foreignFile = '33333333-2222-4333-8444-555555555555';
+  const removed = '44444444-2222-4333-8444-555555555555';
+  const makeService = (
+    attachments: AttachmentEntity[],
+  ): {
+    service: AttachmentService;
+    repository: Repository<AttachmentEntity>;
+  } => {
+    const repository = createAttachmentRepository(attachments);
+
+    return {
+      repository,
+      service: new AttachmentService(
+        repository,
+        createRepository<ApprovalInstanceEntity>({}),
+        createRepository<TaskEntity>({}),
+        createRepository<TaskCandidateEntity>({}),
+        createRepository<TaskDecisionEntity>({}),
+        createStorage(),
+      ),
+    };
+  };
+
+  it("binds the decider's free upload with the task id and leaves the applicant's file alone", async (): Promise<void> => {
+    const attachments = [
+      createAttachment({
+        formFieldPath: 'form.receipt',
+        id: fresh,
+        uploaderMemberId: 'member-approver',
+      }),
+      createAttachment({
+        formFieldPath: 'form.file',
+        id: applicantFile,
+        instanceId,
+        uploaderMemberId: 'member-applicant',
+      }),
+    ];
+    const { repository, service } = makeService(attachments);
+
+    await service.bindFormDataAttachmentsToInstance(createManager(repository), {
+      fieldKeys: new Set(['receipt']),
+      formData: { file: [applicantFile], receipt: [fresh, applicantFile] },
+      instanceId,
+      schema: FILE_SCHEMA,
+      taskId: 'task-9',
+      uploaderMemberIds: ['member-approver'],
+    });
+
+    expect(attachments[0]).toMatchObject({
+      formFieldPath: 'form.receipt',
+      instanceId,
+      taskId: 'task-9',
+    });
+    // Already held by the case: neither its field nor its task moves.
+    expect(attachments[1]).toMatchObject({
+      formFieldPath: 'form.file',
+      instanceId,
+      taskId: null,
+    });
+  });
+
+  it('refuses a free upload somebody else made', async (): Promise<void> => {
+    const attachments = [
+      createAttachment({
+        formFieldPath: 'form.receipt',
+        id: foreignFile,
+        uploaderMemberId: 'member-applicant',
+      }),
+    ];
+    const { repository, service } = makeService(attachments);
+
+    await expect(
+      service.bindFormDataAttachmentsToInstance(createManager(repository), {
+        fieldKeys: new Set(['receipt']),
+        formData: { receipt: [foreignFile] },
+        instanceId,
+        schema: FILE_SCHEMA,
+        taskId: 'task-9',
+        uploaderMemberIds: ['member-approver'],
+      }),
+    ).rejects.toThrow(/ATTACHMENT_NOT_BINDABLE/);
+    expect(attachments[0].instanceId).toBeNull();
+  });
+
+  it('ignores a field outside the scope when binding', async (): Promise<void> => {
+    const attachments = [
+      createAttachment({
+        formFieldPath: 'form.file',
+        id: foreignFile,
+        uploaderMemberId: 'member-applicant',
+      }),
+    ];
+    const { repository, service } = makeService(attachments);
+
+    await service.bindFormDataAttachmentsToInstance(createManager(repository), {
+      fieldKeys: new Set(['receipt']),
+      formData: { file: [foreignFile], receipt: [] },
+      instanceId,
+      schema: FILE_SCHEMA,
+      taskId: 'task-9',
+      uploaderMemberIds: ['member-approver'],
+    });
+
+    expect(attachments[0].instanceId).toBeNull();
+  });
+
+  it('releases a removed file of the scoped field, even one tied to a task, and nothing else', async (): Promise<void> => {
+    const attachments = [
+      createAttachment({
+        formFieldPath: 'form.receipt',
+        id: removed,
+        instanceId,
+        taskId: 'task-9',
+      }),
+      createAttachment({
+        formFieldPath: 'form.receipt',
+        id: fresh,
+        instanceId,
+        taskId: 'task-9',
+      }),
+      createAttachment({
+        formFieldPath: 'form.file',
+        id: applicantFile,
+        instanceId,
+      }),
+    ];
+    const { repository, service } = makeService(attachments);
+
+    await service.releaseUnreferencedFormAttachments(
+      createManager(repository),
+      {
+        fieldKeys: new Set(['receipt']),
+        formData: { file: [], receipt: [fresh] },
+        instanceId,
+        schema: FILE_SCHEMA,
+      },
+    );
+
+    expect(
+      attachments.map((attachment): [string, string | null, string | null] => [
+        attachment.id,
+        attachment.instanceId,
+        attachment.taskId,
+      ]),
+    ).toEqual([
+      [removed, null, null],
+      [fresh, instanceId, 'task-9'],
+      [applicantFile, instanceId, null],
+    ]);
+  });
+});
+
+describe('AttachmentService supplements (ADR 29 section 2)', (): void => {
+  const instanceId = '8e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
+  const input = {
+    contentBase64: Buffer.from('hello').toString('base64'),
+    filename: 'proof.pdf',
+    instanceId,
+    mimeType: 'application/pdf',
+    note: '  補上驗收單  ',
+    sizeBytes: 5,
+  };
+  const makeInstance = (
+    state: ApprovalInstanceStateEnum,
+  ): ApprovalInstanceEntity =>
+    Object.assign(new ApprovalInstanceEntity(), {
+      id: instanceId,
+      initiatorMemberId: 'member-initiator',
+      state,
+      templateId: 'template-1',
+      templateVersionId: 'version-1',
+    });
+  const setup = (
+    state: ApprovalInstanceStateEnum,
+    evaluate: jest.Mock,
+    eventsEnabled = true,
+  ): {
+    attachments: AttachmentEntity[];
+    record: jest.Mock;
+    service: AttachmentService;
+    storage: ReturnType<typeof createStorage>;
+  } => {
+    const attachments: AttachmentEntity[] = [];
+    const repository = createAttachmentRepository(attachments);
+    const storage = createStorage();
+    const record = jest.fn(() => Promise.resolve());
+    const manager = {
+      getRepository: (entity: unknown): unknown =>
+        entity === ApprovalTemplateEntity
+          ? {
+              findOne: () =>
+                Promise.resolve({ id: 'template-1', key: 'asset' }),
+            }
+          : repository,
+    };
+
+    Object.assign(repository, {
+      manager: {
+        transaction: (
+          work: (transactionManager: unknown) => Promise<unknown>,
+        ): Promise<unknown> => work(manager),
+      },
+    });
+
+    return {
+      attachments,
+      record,
+      service: new AttachmentService(
+        repository,
+        createRepository<ApprovalInstanceEntity>({
+          findOne: () => Promise.resolve(makeInstance(state)),
+        }),
+        createRepository<TaskEntity>({}),
+        createRepository<TaskCandidateEntity>({}),
+        createRepository<TaskDecisionEntity>({}),
+        storage,
+        undefined,
+        { evaluate } as unknown as AttachmentSupplementEligibilityService,
+        { enabled: eventsEnabled, record } as unknown as InstanceEventWriter,
+      ),
+      storage,
+    };
+  };
+
+  it('stores a supplement bound to the case with its source, note and event', async (): Promise<void> => {
+    const evaluate = jest.fn(() => Promise.resolve('ALLOWED'));
+    const { attachments, record, service } = setup(
+      ApprovalInstanceStateEnum.APPROVED,
+      evaluate,
+    );
+
+    const attachment = await service.supplementInstanceAttachment(
+      input,
+      'member-finance',
+    );
+
+    expect(attachments).toEqual([attachment]);
+    expect(attachment).toMatchObject({
+      formFieldPath: null,
+      instanceId,
+      note: '補上驗收單',
+      source: AttachmentSourceEnum.SUPPLEMENT,
+      taskId: null,
+      uploaderMemberId: 'member-finance',
+    });
+    expect(evaluate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: instanceId }),
+      'member-finance',
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.anything(),
+      instanceId,
+      {
+        instanceState: ApprovalInstanceStateEnum.APPROVED,
+        templateId: 'template-1',
+        templateKey: 'asset',
+        templateVersionId: 'version-1',
+      },
+      'ATTACHMENT_SUPPLEMENTED',
+      { actorMemberId: 'member-finance', attachmentId: attachment.id },
+    );
+  });
+
+  it('stores a blank note as null and writes no event row without an observer', async (): Promise<void> => {
+    const { record, service } = setup(
+      ApprovalInstanceStateEnum.REJECTED,
+      jest.fn(() => Promise.resolve('ALLOWED')),
+      false,
+    );
+
+    await expect(
+      service.supplementInstanceAttachment(
+        { ...input, note: '   ' },
+        'member-finance',
+      ),
+    ).resolves.toMatchObject({ note: null });
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 and stores nothing for a member the policy does not name', async (): Promise<void> => {
+    const { attachments, service, storage } = setup(
+      ApprovalInstanceStateEnum.APPROVED,
+      jest.fn(() => Promise.resolve('FORBIDDEN')),
+    );
+
+    await expect(
+      service.supplementInstanceAttachment(input, 'member-x'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(storage.write).not.toHaveBeenCalled();
+    expect(attachments).toEqual([]);
+  });
+
+  it('answers 409 for a case that is not closed', async (): Promise<void> => {
+    const { service, storage } = setup(
+      ApprovalInstanceStateEnum.RUNNING,
+      jest.fn(() => Promise.resolve('STATE_NOT_SUPPLEMENTABLE')),
+    );
+
+    await expect(
+      service.supplementInstanceAttachment(input, 'member-finance'),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(storage.write).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 when no eligibility service is wired', async (): Promise<void> => {
+    const repository = createAttachmentRepository([]);
+    const service = new AttachmentService(
+      repository,
+      createRepository<ApprovalInstanceEntity>({
+        findOne: () =>
+          Promise.resolve(makeInstance(ApprovalInstanceStateEnum.APPROVED)),
+      }),
+      createRepository<TaskEntity>({}),
+      createRepository<TaskCandidateEntity>({}),
+      createRepository<TaskDecisionEntity>({}),
+      createStorage(),
+    );
+
+    await expect(
+      service.supplementInstanceAttachment(input, 'member-finance'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('lets a position holder read the attachments of the closed case', async (): Promise<void> => {
+    const attachment = createAttachment({
+      instanceId,
+      uploaderMemberId: 'member-uploader',
+    });
+    const holdsSupplementPosition = jest.fn(
+      (_instance: unknown, memberId: string) =>
+        Promise.resolve(memberId === 'member-finance'),
+    );
+    const service = new AttachmentService(
+      createAttachmentRepository([attachment]),
+      createRepository<ApprovalInstanceEntity>({
+        findOne: () =>
+          Promise.resolve(makeInstance(ApprovalInstanceStateEnum.APPROVED)),
+      }),
+      createRepository<TaskEntity>({
+        find: () => Promise.resolve([]),
+      }),
+      createRepository<TaskCandidateEntity>({
+        find: () => Promise.resolve([]),
+      }),
+      createRepository<TaskDecisionEntity>({
+        find: () => Promise.resolve([]),
+      }),
+      createStorage(),
+      undefined,
+      {
+        holdsSupplementPosition,
+      } as unknown as AttachmentSupplementEligibilityService,
+    );
+
+    await expect(
+      service.listAttachments({
+        instanceId,
+        requestedByMemberId: 'member-finance',
       }),
     ).resolves.toEqual([attachment]);
     await expect(

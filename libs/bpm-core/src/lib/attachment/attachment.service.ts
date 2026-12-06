@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomUUID } from 'crypto';
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -8,6 +10,11 @@ import {
 } from '@nestjs/common';
 import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
+import {
+  InstanceEventWriter,
+  type BPMInstanceEventSnapshot,
+} from '../instance-event';
+import { ApprovalTemplateEntity } from '../template/approval-template.entity';
 import { ApprovalInstanceEntity } from '../workflow-engine/approval-instance.entity';
 import { readDistinctSubmitterMemberId } from '../workflow-engine/instance-submitter';
 import { TaskCandidateEntity } from '../workflow-engine/task-candidate.entity';
@@ -27,6 +34,9 @@ import {
   type FormDefinitionSchema,
 } from '@rytass/bpm-core-shared/form';
 import { AttachmentEntity } from './attachment.entity';
+import { AttachmentSupplementEligibilityService } from './attachment-supplement-eligibility.service';
+import { AttachmentSourceEnum } from './attachment.enums';
+import { SupplementInstanceAttachmentInput } from './dto/supplement-instance-attachment.input';
 import { UploadAttachmentInput } from './dto/upload-attachment.input';
 import { readFileUploadValueIds } from './file-upload-value-ids';
 
@@ -59,12 +69,15 @@ export class AttachmentService {
     @Optional()
     @Inject(BPM_ATTACHMENT_OPTIONS)
     private readonly attachmentOptions: BPMResolvedAttachmentOptions = resolveBPMAttachmentOptions(),
+    @Optional()
+    private readonly supplementEligibility: AttachmentSupplementEligibilityService | null = null,
+    @Optional()
+    private readonly instanceEventWriter: InstanceEventWriter | null = null,
   ) {}
 
   async uploadAttachment(
     input: UploadAttachmentInput,
   ): Promise<AttachmentEntity> {
-    const fileBuffer = Buffer.from(input.contentBase64, 'base64');
     const uploaderMemberId = input.uploaderMemberId?.trim();
 
     if (!uploaderMemberId) {
@@ -72,6 +85,143 @@ export class AttachmentService {
         'Attachment uploader member id is required',
       );
     }
+
+    const stored = await this.storeUploadedFile(input);
+
+    return this.attachmentRepository.save(
+      this.attachmentRepository.create({
+        ...stored,
+        formFieldPath: normalizeOptionalText(input.formFieldPath),
+        instanceId: input.instanceId ?? null,
+        note: null,
+        source: AttachmentSourceEnum.FORM,
+        taskId: input.taskId ?? null,
+        uploaderMemberId,
+      }),
+    );
+  }
+
+  /**
+   * Adds a supplementary attachment to a closed case (ADR 29 §2). Qualification
+   * and state are judged before the file is stored, so a refused request leaves
+   * nothing behind. The row and the `ATTACHMENT_SUPPLEMENTED` event are written
+   * in one transaction. A supplement is bound to the case from the start and is
+   * never edited or removed afterwards.
+   */
+  async supplementInstanceAttachment(
+    input: SupplementInstanceAttachmentInput,
+    memberId: string,
+  ): Promise<AttachmentEntity> {
+    const instance = await this.approvalInstanceRepository.findOne({
+      where: { id: input.instanceId },
+    });
+
+    if (!instance) {
+      throw new NotFoundException(
+        `Approval instance ${input.instanceId} was not found`,
+      );
+    }
+
+    const eligibility = this.supplementEligibility
+      ? await this.supplementEligibility.evaluate(instance, memberId)
+      : 'FORBIDDEN';
+
+    if (eligibility === 'FORBIDDEN') {
+      throw new ForbiddenException(
+        `You may not add supplementary attachments to approval instance ${instance.id}`,
+      );
+    }
+
+    if (eligibility === 'STATE_NOT_SUPPLEMENTABLE') {
+      throw new ConflictException(
+        `Approval instance ${instance.id} is ${instance.state}: only an approved or rejected case takes supplementary attachments`,
+      );
+    }
+
+    const stored = await this.storeUploadedFile(input);
+
+    return this.attachmentRepository.manager.transaction(
+      async (manager): Promise<AttachmentEntity> => {
+        const attachmentRepository = manager.getRepository(AttachmentEntity);
+        const attachment = await attachmentRepository.save(
+          attachmentRepository.create({
+            ...stored,
+            formFieldPath: null,
+            instanceId: instance.id,
+            note: normalizeOptionalText(input.note),
+            source: AttachmentSourceEnum.SUPPLEMENT,
+            taskId: null,
+            uploaderMemberId: memberId,
+          }),
+        );
+
+        await this.recordSupplementEvent(
+          manager,
+          instance,
+          attachment,
+          memberId,
+        );
+
+        return attachment;
+      },
+    );
+  }
+
+  private async recordSupplementEvent(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    attachment: AttachmentEntity,
+    memberId: string,
+  ): Promise<void> {
+    if (this.instanceEventWriter?.enabled !== true) {
+      return;
+    }
+
+    const template = await manager
+      .getRepository(ApprovalTemplateEntity)
+      .findOne({
+        select: { id: true, key: true },
+        where: { id: instance.templateId },
+        withDeleted: true,
+      });
+    const snapshot: BPMInstanceEventSnapshot = {
+      instanceState: instance.state,
+      templateId: instance.templateId,
+      templateKey: template?.key ?? null,
+      templateVersionId: instance.templateVersionId,
+    };
+
+    await this.instanceEventWriter.record(
+      manager,
+      instance.id,
+      snapshot,
+      'ATTACHMENT_SUPPLEMENTED',
+      { actorMemberId: memberId, attachmentId: attachment.id },
+    );
+  }
+
+  /**
+   * Checks an upload payload (size, checksum) and writes the file to storage.
+   * Returns the columns every attachment row shares.
+   */
+  private async storeUploadedFile(
+    input: Pick<
+      UploadAttachmentInput,
+      'checksumSha256' | 'contentBase64' | 'filename' | 'mimeType' | 'sizeBytes'
+    >,
+  ): Promise<
+    Pick<
+      AttachmentEntity,
+      | 'checksumSha256'
+      | 'filename'
+      | 'id'
+      | 'mimeType'
+      | 'sizeBytes'
+      | 'storageKey'
+      | 'storageProvider'
+    >
+  > {
+    const fileBuffer = Buffer.from(input.contentBase64, 'base64');
 
     if (fileBuffer.length !== input.sizeBytes) {
       throw new BadRequestException('Attachment size does not match payload');
@@ -84,27 +234,20 @@ export class AttachmentService {
     }
 
     const id = randomUUID();
-    const storageKey = buildStorageKey(id, input.filename);
     const storedFile = await this.storage.write(fileBuffer, {
       contentType: input.mimeType,
-      filename: storageKey,
+      filename: buildStorageKey(id, input.filename),
     });
 
-    return this.attachmentRepository.save(
-      this.attachmentRepository.create({
-        checksumSha256,
-        filename: input.filename,
-        formFieldPath: normalizeOptionalText(input.formFieldPath),
-        id,
-        instanceId: input.instanceId ?? null,
-        mimeType: input.mimeType,
-        sizeBytes: String(input.sizeBytes),
-        storageKey: storedFile.key,
-        storageProvider: this.attachmentOptions.storageProviderId,
-        taskId: input.taskId ?? null,
-        uploaderMemberId,
-      }),
-    );
+    return {
+      checksumSha256,
+      filename: input.filename,
+      id,
+      mimeType: input.mimeType,
+      sizeBytes: String(input.sizeBytes),
+      storageKey: storedFile.key,
+      storageProvider: this.attachmentOptions.storageProviderId,
+    };
   }
 
   async listAttachments({
@@ -482,6 +625,19 @@ export class AttachmentService {
       : null;
 
     if (task && isTaskDirectlyReadableByMember(task, requestedByMemberId)) {
+      return;
+    }
+
+    // ADR 29 §2.4: a member who qualifies to supplement the case only through
+    // a position they hold has no task on it, yet must be able to open it.
+    if (
+      instance &&
+      this.supplementEligibility &&
+      (await this.supplementEligibility.holdsSupplementPosition(
+        instance,
+        requestedByMemberId,
+      ))
+    ) {
       return;
     }
 

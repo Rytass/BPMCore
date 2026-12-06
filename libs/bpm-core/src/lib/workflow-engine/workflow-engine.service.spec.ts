@@ -3082,6 +3082,42 @@ describe('WorkflowEngineService', () => {
       expect(fixture.savedInstance).toBeNull();
     });
 
+    describe('reading a case through a supplement position (ADR 29 section 2.4)', (): void => {
+      type ReadableProbe = {
+        readonly isApprovalInstanceReadableByMember: (
+          instance: unknown,
+          memberId: string,
+        ) => Promise<boolean>;
+        supplementEligibility?: unknown;
+      };
+      const instance = { id: 'instance-1', initiatorMemberId: 'member-a' };
+
+      it('stays closed to a stranger without the eligibility service', async (): Promise<void> => {
+        const probe = createDecideFixture({}).service as unknown as ReadableProbe;
+
+        await expect(
+          probe.isApprovalInstanceReadableByMember(instance, 'member-finance'),
+        ).resolves.toBe(false);
+      });
+
+      it('opens to the member the eligibility service names a position holder', async (): Promise<void> => {
+        const probe = createDecideFixture({}).service as unknown as ReadableProbe;
+        const holdsSupplementPosition = jest.fn(
+          (_instance: unknown, memberId: string) =>
+            Promise.resolve(memberId === 'member-finance'),
+        );
+
+        probe.supplementEligibility = { holdsSupplementPosition };
+
+        await expect(
+          probe.isApprovalInstanceReadableByMember(instance, 'member-finance'),
+        ).resolves.toBe(true);
+        await expect(
+          probe.isApprovalInstanceReadableByMember(instance, 'member-stranger'),
+        ).resolves.toBe(false);
+      });
+    });
+
     describe('approver-filled file_upload (ADR 29 section 1)', (): void => {
       const createFileUploadSchema = (): FormDefinitionSchema => {
         const baseSchema = createFinanceTableFormSchema();
