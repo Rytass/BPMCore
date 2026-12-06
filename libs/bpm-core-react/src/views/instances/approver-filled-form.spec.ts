@@ -742,6 +742,26 @@ describe('approver-filled form helpers', () => {
       ).toEqual([{ fieldKey: 'note', label: '經辦', text: '吳採購專員' }]);
     });
 
+    it('lists the file names of a file_upload field', () => {
+      const schema = {
+        fields: [
+          { fieldKey: 'note', label: '截圖', required: false, type: 'file_upload' },
+        ],
+        schemaVersion: 1,
+      } as FormDefinitionSchema;
+
+      expect(
+        readFillSummary(
+          schema,
+          fillNode,
+          { note: ['att-1', 'att-2'] },
+          new Map(),
+          new Map(),
+          new Map([['att-1', 'shot.png']]),
+        ),
+      ).toEqual([{ fieldKey: 'note', label: '截圖', text: 'shot.png、附件' }]);
+    });
+
     describe('org unit fields', () => {
       const orgSchema: FormDefinitionSchema = {
         fields: [

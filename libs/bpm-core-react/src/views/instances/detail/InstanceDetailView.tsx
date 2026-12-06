@@ -501,14 +501,19 @@ export function InstanceDetailView({
     [fillNode],
   );
   const fillTaskId = fillNode ? (currentTask?.id ?? null) : null;
-  // Only the resubmit form uploads (an approver cannot fill in a
-  // `file_upload` field), and it is the one form on the page then.
+  // The resubmit form and an approver-filled form each upload; only one of
+  // them is on the page at a time.
   const fileUploads = useFileUploadFieldStates();
   const [fillDraft, setFillDraft] = useState<WorkflowFormData>({});
   const [fillErrors, setFillErrors] = useState<
     Readonly<Record<string, string>>
   >({});
   const [fillConflict, setFillConflict] = useState(false);
+  // Names of files uploaded into an approver-filled field this session, for
+  // the approve dialog: they are not in the instance's attachment list yet.
+  const [uploadedFillNames, setUploadedFillNames] = useState<
+    ReadonlyMap<string, string>
+  >(new Map());
 
   // A draft belongs to one task: a new task (approved, transferred away)
   // starts empty, while reloading after a conflict keeps the same task and
@@ -517,6 +522,7 @@ export function InstanceDetailView({
     setFillDraft({});
     setFillErrors({});
     setFillConflict(false);
+    setUploadedFillNames(new Map());
   }, [fillTaskId]);
 
   const schemaSnapshot = instance?.formDefinitionSnapshot.schema ?? null;
@@ -626,10 +632,20 @@ export function InstanceDetailView({
                 ]),
               ),
               fillOrgUnitNames,
+              new Map([
+                ...attachments.map(
+                  (attachment): readonly [string, string] => [
+                    attachment.id,
+                    attachment.filename,
+                  ],
+                ),
+                ...uploadedFillNames,
+              ]),
             ),
           }
         : null,
     [
+      attachments,
       fillChanges,
       fillNode,
       fillOrgUnitNames,
@@ -637,6 +653,7 @@ export function InstanceDetailView({
       instance,
       memberProfilesById,
       schemaSnapshot,
+      uploadedFillNames,
     ],
   );
 
@@ -663,6 +680,14 @@ export function InstanceDetailView({
   // Checked before the approve dialog opens, against the same rules the
   // server applies, so the approver fixes fields instead of reading an error.
   async function handleApproveClick(): Promise<void> {
+    // A file still uploading, or one that failed, would be left out of the
+    // value the approval signs.
+    if (fillNode && fileUploads.blockMessage) {
+      Message.warning(fileUploads.blockMessage);
+
+      return;
+    }
+
     // Without the fingerprint the server would read any fill as a conflict,
     // and reloading could not fix it.
     if (fillNode && !instance?.formDataFingerprint) {
@@ -900,10 +925,22 @@ export function InstanceDetailView({
       throw new Error('尚未登入，無法上傳附件');
     }
 
+    // An approver filling in a file_upload field binds the file to this case
+    // and to their own task; the server only lets the decider do that.
     const attachment = await uploadAttachment({
       file,
       formFieldPath: `form.${field.fieldKey}`,
+      ...(fillTaskId && instance && !canResubmitInstance
+        ? { instanceId: instance.id, taskId: fillTaskId }
+        : {}),
     });
+
+    if (fillTaskId && !canResubmitInstance) {
+      setUploadedFillNames(
+        (current): ReadonlyMap<string, string> =>
+          new Map([...current, [attachment.id, attachment.filename]]),
+      );
+    }
 
     return { id: attachment.id };
   }

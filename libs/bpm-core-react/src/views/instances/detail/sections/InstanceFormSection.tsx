@@ -157,9 +157,8 @@ export interface InstanceFormSectionProps {
     state: FileUploadFieldState,
   ) => void;
   /**
-   * Uploads a file picked in a `file_upload` field while resubmitting. A fill
-   * node never edits one: an approver cannot fill in a `file_upload` field
-   * (ADR 20, refused at publish).
+   * Uploads a file picked in a `file_upload` field, while resubmitting or
+   * while an approver fills in a `file_upload` field at their node (ADR 29 §1).
    */
   readonly onUploadAttachment: (
     field: FormFieldDefinition,
@@ -291,7 +290,7 @@ export function InstanceFormSection({
             onDownloadAttachment={onDownloadAttachment}
             onFileUploadStateChange={onFileUploadStateChange}
             onUploadAttachment={
-              canResubmitInstance ? onUploadAttachment : undefined
+              canResubmitInstance || filling ? onUploadAttachment : undefined
             }
             optionSnapshots={instance.formDataOptionSnapshot}
             // A fill node opens only the fields and columns the viewer may

@@ -843,6 +843,7 @@ export interface FillSummaryItem {
 }
 
 export const UNKNOWN_FILL_ORG_UNIT_TEXT = '未知組織';
+const UNKNOWN_FILL_ATTACHMENT_TEXT = '附件';
 
 /**
  * The org unit ids among `values`, once each and in form order, so the caller
@@ -870,6 +871,7 @@ function readFillValueText(
   value: FormFieldValue | undefined,
   memberNames: ReadonlyMap<string, string>,
   orgUnitNames: ReadonlyMap<string, string>,
+  attachmentNames: ReadonlyMap<string, string>,
 ): string {
   if (isTableFieldDefinition(field)) {
     const rows = readFormTableRows(value);
@@ -915,6 +917,17 @@ function readFillValueText(
       : UNKNOWN_FILL_ORG_UNIT_TEXT;
   }
 
+  if (field.type === 'file_upload') {
+    // The value holds attachment ids; the approver reads file names.
+    return (Array.isArray(value) ? value : [value])
+      .map((item) =>
+        typeof item === 'string'
+          ? (attachmentNames.get(item) ?? UNKNOWN_FILL_ATTACHMENT_TEXT)
+          : String(item),
+      )
+      .join('、');
+  }
+
   const items = Array.isArray(value) ? value : [value];
   const optionLabels = isFormStaticOptionFieldDefinition(field)
     ? new Map(field.options.map((option) => [option.value, option.label]))
@@ -935,7 +948,8 @@ function readFillValueText(
  * One line per field `node` lets its approver fill, in form order, for the
  * approve dialog: what will be sent along with the approval. A member field
  * names each member found in `memberNames` and shows the id otherwise; an org
- * unit field names its unit from `orgUnitNames` and shows 「未知組織」 otherwise.
+ * unit field names its unit from `orgUnitNames` and shows 「未知組織」 otherwise;
+ * a `file_upload` field lists its file names from `attachmentNames`.
  */
 export function readFillSummary(
   schema: FormDefinitionSchema,
@@ -943,6 +957,7 @@ export function readFillSummary(
   values: WorkflowFormData,
   memberNames: ReadonlyMap<string, string> = new Map(),
   orgUnitNames: ReadonlyMap<string, string> = new Map(),
+  attachmentNames: ReadonlyMap<string, string> = new Map(),
 ): readonly FillSummaryItem[] {
   return readFillValidationSchema(schema, node).fields.flatMap(
     (field): readonly FillSummaryItem[] =>
@@ -956,6 +971,7 @@ export function readFillSummary(
                 values[field.fieldKey],
                 memberNames,
                 orgUnitNames,
+                attachmentNames,
               ),
             },
           ]
