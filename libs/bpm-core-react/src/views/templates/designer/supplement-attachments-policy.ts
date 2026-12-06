@@ -34,9 +34,13 @@ export function withSupplementAttachmentsPolicy(
   definition: WorkflowDefinition,
   policy: WorkflowSupplementAttachmentsPolicy,
 ): WorkflowDefinition {
-  const { supplementAttachments: _previous, ...rest } = definition;
+  const withoutPolicy: WorkflowDefinition = Object.fromEntries(
+    Object.entries(definition).filter(
+      ([key]): boolean => key !== 'supplementAttachments',
+    ),
+  ) as unknown as WorkflowDefinition;
 
   return isSupplementAttachmentsPolicyActive(policy)
-    ? { ...rest, supplementAttachments: policy }
-    : rest;
+    ? { ...withoutPolicy, supplementAttachments: policy }
+    : withoutPolicy;
 }
