@@ -1,51 +1,105 @@
 'use client';
 
-import { CSSProperties, ReactElement, useMemo } from 'react';
-import { Table, Typography } from '@mezzanine-ui/react';
-import { DownloadIcon, FileSearchIcon } from '@mezzanine-ui/icons';
+import { CSSProperties, ReactElement, useMemo, useState } from 'react';
+import { Button, Table, Typography } from '@mezzanine-ui/react';
+import { DownloadIcon, FileSearchIcon, PlusIcon } from '@mezzanine-ui/icons';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
-import { AttachmentRecord } from '@rytass/bpm-core-client/workflow';
+import {
+  AttachmentRecord,
+  MemberProfileRecord,
+} from '@rytass/bpm-core-client/workflow';
 import { formatDateTime } from '../../../../lib/format-date-time';
-import { AttachmentRow, formatFileSize } from './shared';
+import {
+  AttachmentRow,
+  formatFileSize,
+  readMemberDisplayText,
+} from './shared';
+import { SupplementAttachmentModal } from './SupplementAttachmentModal';
 
 const SECTION_BODY_STYLE: CSSProperties = {
   display: 'grid',
   gap: 16,
 };
 
+const HEADER_ROW_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  gap: 16,
+  justifyContent: 'space-between',
+};
+
+const EMPTY_PROFILES: ReadonlyMap<string, MemberProfileRecord> = new Map();
+
 export interface InstanceAttachmentsSectionProps {
   /** The list of attachments for this instance. */
   readonly attachments: readonly AttachmentRecord[];
+  /**
+   * Whether the viewer may add supplement attachments to this closed case
+   * (`ApprovalInstance.viewerCanSupplementAttachments`). Needs `instanceId`
+   * and `onSupplemented` too.
+   */
+  readonly canSupplement?: boolean;
+  /** The case supplement attachments are added to. */
+  readonly instanceId?: string;
+  /** Names the uploader of each supplement attachment. */
+  readonly memberProfilesById?: ReadonlyMap<string, MemberProfileRecord>;
   /** Called when the user clicks the download action for an attachment. */
   readonly onDownload: (attachment: AttachmentRecord) => void;
   /** Called when the user clicks the preview action for a PDF attachment. */
   readonly onPreview: (attachment: AttachmentRecord) => void;
+  /** A supplement attachment was stored; the host reloads the list. */
+  readonly onSupplemented?: () => void;
 }
 
 /**
  * Renders the attachments section of the approval instance detail page.
- * Shows a table of attachments with download and (for PDFs) preview actions.
+ * Attachments are grouped by `source` (ADR 29): 「表單附件」 from form fields
+ * (the applicant's, and an approver's own at a fill node) and 「補充附件」
+ * added after the case closed, each of those with who added it, when and why.
+ * Both tables offer download and (for PDFs) preview.
  */
 export function InstanceAttachmentsSection({
   attachments,
+  canSupplement = false,
+  instanceId,
+  memberProfilesById = EMPTY_PROFILES,
   onDownload,
   onPreview,
+  onSupplemented,
 }: InstanceAttachmentsSectionProps): ReactElement {
-  const attachmentRows = useMemo(
-    (): AttachmentRow[] =>
-      attachments.map((attachment) => ({
+  const [supplementOpen, setSupplementOpen] = useState(false);
+  const supplementEnabled = canSupplement && Boolean(instanceId);
+
+  const { formRows, supplementRows } = useMemo((): {
+    readonly formRows: readonly AttachmentRow[];
+    readonly supplementRows: readonly AttachmentRow[];
+  } => {
+    const rows = attachments.map(
+      (attachment): AttachmentRow => ({
         attachment,
         createdAt: attachment.createdAt,
         filename: attachment.filename,
         id: attachment.id,
         key: attachment.id,
         mimeType: attachment.mimeType,
+        noteLabel: attachment.note?.trim() ?? '',
         sizeLabel: formatFileSize(Number(attachment.sizeBytes)),
-      })),
-    [attachments],
-  );
+        uploaderLabel: readMemberDisplayText(
+          attachment.uploaderMemberId,
+          memberProfilesById,
+        ),
+      }),
+    );
 
-  const attachmentColumns = useMemo(
+    return {
+      formRows: rows.filter((row) => row.attachment.source !== 'SUPPLEMENT'),
+      supplementRows: rows.filter(
+        (row) => row.attachment.source === 'SUPPLEMENT',
+      ),
+    };
+  }, [attachments, memberProfilesById]);
+
+  const formColumns = useMemo(
     (): TableColumn<AttachmentRow>[] => [
       { dataIndex: 'filename', key: 'filename', title: '檔名', width: 260 },
       { dataIndex: 'mimeType', key: 'mimeType', title: '類型', width: 180 },
@@ -60,6 +114,40 @@ export function InstanceAttachmentsSection({
         title: '上傳時間',
         width: 220,
       },
+    ],
+    [],
+  );
+
+  const supplementColumns = useMemo(
+    (): TableColumn<AttachmentRow>[] => [
+      { dataIndex: 'filename', key: 'filename', title: '檔名', width: 260 },
+      {
+        dataIndex: 'uploaderLabel',
+        key: 'uploaderLabel',
+        title: '補件人',
+        width: 220,
+      },
+      {
+        key: 'createdAt',
+        render: (record: AttachmentRow): ReactElement => (
+          <Typography component="span" variant="body">
+            {formatDateTime(record.createdAt)}
+          </Typography>
+        ),
+        title: '補件時間',
+        width: 220,
+      },
+      {
+        key: 'noteLabel',
+        render: (record: AttachmentRow): ReactElement => (
+          <Typography component="span" variant="body">
+            {record.noteLabel || '-'}
+          </Typography>
+        ),
+        title: '說明',
+        width: 280,
+      },
+      { dataIndex: 'sizeLabel', key: 'sizeLabel', title: '大小', width: 120 },
     ],
     [],
   );
@@ -94,23 +182,81 @@ export function InstanceAttachmentsSection({
     [onDownload, onPreview],
   );
 
+  const hasAny = formRows.length > 0 || supplementRows.length > 0;
+  const showSupplementGroup = supplementRows.length > 0 || supplementEnabled;
+
   return (
     <div style={SECTION_BODY_STYLE}>
-      <Typography component="h2" variant="h3">
-        附件
-      </Typography>
-      {attachmentRows.length > 0 ? (
-        <Table
-          actions={attachmentActions}
-          columns={attachmentColumns}
-          dataSource={attachmentRows}
-          fullWidth
-        />
-      ) : (
+      <div style={HEADER_ROW_STYLE}>
+        <Typography component="h2" variant="h3">
+          附件
+        </Typography>
+        {supplementEnabled ? (
+          <Button
+            icon={PlusIcon}
+            iconType="leading"
+            onClick={(): void => setSupplementOpen(true)}
+            variant="base-secondary"
+          >
+            補充附件
+          </Button>
+        ) : null}
+      </div>
+      {!hasAny && !supplementEnabled ? (
         <Typography color="text-neutral" variant="body">
           此案件沒有附件。
         </Typography>
+      ) : (
+        <>
+          <div style={SECTION_BODY_STYLE}>
+            <Typography component="h3" variant="label-primary-highlight">
+              表單附件
+            </Typography>
+            {formRows.length > 0 ? (
+              <Table
+                actions={attachmentActions}
+                columns={formColumns}
+                dataSource={[...formRows]}
+                fullWidth
+              />
+            ) : (
+              <Typography color="text-neutral" variant="body">
+                此案件沒有表單附件。
+              </Typography>
+            )}
+          </div>
+          {showSupplementGroup ? (
+            <div style={SECTION_BODY_STYLE}>
+              <Typography component="h3" variant="label-primary-highlight">
+                補充附件
+              </Typography>
+              {supplementRows.length > 0 ? (
+                <Table
+                  actions={attachmentActions}
+                  columns={supplementColumns}
+                  dataSource={[...supplementRows]}
+                  fullWidth
+                />
+              ) : (
+                <Typography color="text-neutral" variant="body">
+                  尚無補充附件。
+                </Typography>
+              )}
+            </div>
+          ) : null}
+        </>
       )}
+      {supplementEnabled && instanceId ? (
+        <SupplementAttachmentModal
+          instanceId={instanceId}
+          onClose={(): void => setSupplementOpen(false)}
+          onSupplemented={(): void => {
+            setSupplementOpen(false);
+            onSupplemented?.();
+          }}
+          open={supplementOpen}
+        />
+      ) : null}
     </div>
   );
 }

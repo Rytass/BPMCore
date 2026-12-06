@@ -837,13 +837,14 @@ export function InstanceDetailView({
       setInstance(nextRecord.instance);
       setTasks(nextRecord.tasks);
       setWorkflowTokens(nextRecord.workflowTokens);
-      const nextAdhocDirectives = await listAdhocDirectives(
-        nextRecord.instance.id,
-      );
+      // Attachments come first: their uploaders are named in the page.
+      const [nextAdhocDirectives, nextAttachments] = await Promise.all([
+        listAdhocDirectives(nextRecord.instance.id),
+        listAttachments(nextRecord.instance.id),
+      ]);
       const [
         nextTaskDecisions,
         nextMemberProfiles,
-        nextAttachments,
         nextSignatures,
         nextWebhookDeliveries,
         nextRecallableTaskId,
@@ -852,8 +853,8 @@ export function InstanceDetailView({
         readMemberProfilesForTimeline({
           ...nextRecord,
           adhocDirectives: nextAdhocDirectives,
+          attachments: nextAttachments,
         }),
-        listAttachments(nextRecord.instance.id),
         readInstanceSignatures(nextRecord.instance.id),
         readWebhookDeliveries(nextRecord.instance.id),
         // Optional extra: a server that predates signer recall rejects the
@@ -1316,11 +1317,17 @@ export function InstanceDetailView({
           <Section>
             <InstanceAttachmentsSection
               attachments={attachments}
+              canSupplement={Boolean(instance?.viewerCanSupplementAttachments)}
+              {...(instance ? { instanceId: instance.id } : {})}
+              memberProfilesById={memberProfilesById}
               onDownload={(attachment): void => {
                 void handleDownloadAttachment(attachment.id);
               }}
               onPreview={(attachment): void => {
                 void handlePreviewAttachment(attachment);
+              }}
+              onSupplemented={(): void => {
+                void refreshInstance();
               }}
             />
           </Section>
