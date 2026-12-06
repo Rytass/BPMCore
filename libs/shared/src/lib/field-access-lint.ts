@@ -51,6 +51,7 @@ export {
 export type FieldAccessIssueCode =
   | 'applicantRuleReadsApproverFilled'
   | 'approverFilledFieldDataSource'
+  /** @deprecated No longer emitted (ADR 29 §1): an approver may fill a `file_upload` field. Kept so a host's exhaustive `switch` keeps compiling. */
   | 'approverFilledFieldFileUpload'
   | 'approverFilledFieldFormRule'
   | 'approverFilledMultipleFillNodesOnPath'
@@ -471,14 +472,6 @@ export function readFormFieldFillIssues(
         WORKFLOW_LINT_MESSAGES.approverFilledFieldFormRule(fieldKey, rule),
       ),
     ),
-    ...(field.type === 'file_upload'
-      ? [
-          issue(
-            'approverFilledFieldFileUpload',
-            WORKFLOW_LINT_MESSAGES.approverFilledFieldFileUpload(fieldKey),
-          ),
-        ]
-      : []),
   ];
 }
 

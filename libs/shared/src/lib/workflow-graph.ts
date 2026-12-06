@@ -161,6 +161,7 @@ export function hasWorkflowLastDecision(nodeType: string): boolean {
 export const WORKFLOW_LINT_MESSAGES = Object.freeze({
   approverFilledFieldDataSource: (fieldKey: string): string =>
     `formData.${fieldKey} is filled in by an approver, so it cannot be a data-source field`,
+  /** @deprecated No longer emitted (ADR 29 §1). */
   approverFilledFieldFileUpload: (fieldKey: string): string =>
     `formData.${fieldKey} is filled in by an approver, so it cannot be a file upload field`,
   approverFilledFieldFormRule: (fieldKey: string, rule: string): string =>

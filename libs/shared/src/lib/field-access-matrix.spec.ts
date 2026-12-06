@@ -236,14 +236,10 @@ describe('readFieldAccessMatrix', () => {
     expect(disabled).toEqual([
       [['COLUMNS'], ['FILL_OPTIONAL', 'FILL_REQUIRED', 'COLUMNS']],
       [['COLUMNS'], ['FILL_OPTIONAL', 'FILL_REQUIRED', 'COLUMNS']],
-      [
-        ['FILL_OPTIONAL', 'FILL_REQUIRED', 'COLUMNS'],
-        ['FILL_OPTIONAL', 'FILL_REQUIRED', 'COLUMNS'],
-      ],
+      // A file upload may be filled by an approver (ADR 29 §1).
+      [['COLUMNS'], ['FILL_OPTIONAL', 'FILL_REQUIRED', 'COLUMNS']],
     ]);
-    expect(matrix.rows[2].fillBlockers.map(({ code }) => code)).toEqual([
-      'approverFilledFieldFileUpload',
-    ]);
+    expect(matrix.rows[2].fillBlockers).toEqual([]);
   });
 
   it('places blocking issues on the fields and nodes they name', () => {

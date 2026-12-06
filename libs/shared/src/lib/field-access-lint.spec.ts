@@ -367,15 +367,15 @@ describe('readFormFieldFillIssues', () => {
       readFormFieldFillIssues(field('x', 'text', { hidden: false })),
     ).toEqual([]));
 
-  it('reports a form rule and a file upload', () =>
+  it('reports only the form rule on a file upload (ADR 29 §1)', () =>
     expect(
       readFormFieldFillIssues(
         field('x', 'file_upload', { required: true }),
       ).map(({ code, fieldKeys }) => ({ code, fieldKeys })),
-    ).toEqual([
-      { code: 'approverFilledFieldFormRule', fieldKeys: ['x'] },
-      { code: 'approverFilledFieldFileUpload', fieldKeys: ['x'] },
-    ]));
+    ).toEqual([{ code: 'approverFilledFieldFormRule', fieldKeys: ['x'] }]));
+
+  it('does not flag a plain file upload', () =>
+    expect(readFormFieldFillIssues(field('x', 'file_upload'))).toEqual([]));
 });
 
 describe('referencesFormField', () => {
@@ -410,11 +410,6 @@ describe('readFormFieldAccessIssues', () => {
         code: 'fieldAccessUnknownField',
         fieldKeys: ['missing'],
         nodeIds: ['a'],
-      },
-      {
-        code: 'approverFilledFieldFileUpload',
-        fieldKeys: ['upload'],
-        nodeIds: [],
       },
       {
         code: 'applicantRuleReadsApproverFilled',
