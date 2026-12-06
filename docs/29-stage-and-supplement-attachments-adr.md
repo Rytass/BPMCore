@@ -1,6 +1,6 @@
 # 29 — ADR：簽核人上傳附件與結案後補件
 
-- **狀態**：Accepted（2026-12-07）
+- **狀態**：Accepted（2026-12-07），已實作（隨 0.27.0 發版）
 - **基準版本**：四套件 0.26.1（`4311070d`）
 - **交付規劃**：[30 — 簽核人附件與補件開發 Phase](./30-stage-and-supplement-attachments-phases.md)
 - **需求來源**：有 host 的固定資產異動單全部放在 BPM Core 表單裡。這張單需要財務經辦在自己的關卡附上系統截圖與合約，結案後也要能補附件。目前附件只能由申請人透過 `file_upload` 欄位上傳。
@@ -114,7 +114,16 @@ mutation supplementInstanceAttachment(input: SupplementInstanceAttachmentInput!)
 
 ---
 
-## 3. 不做
+## 3. 實作補充
+
+- 補件資格判斷集中在 `AttachmentSupplementEligibilityService`，由 `AttachmentModule` 匯出，`AttachmentService` 與欄位解析器共用。
+- 先判斷資格、再判斷狀態，而且都在寫入檔案之前完成：被拒絕時不會留下孤兒檔案。
+- 只靠 `positionIds` 取得資格的人，可以讀案件明細與附件，但**不會**出現在 `approvalInstances` 列表；host 要用連結或業務鍵帶他們進入。
+- 非 `APPROVED` 的決策（例如退回）也會寫入補填值，所以 `maxFiles` 在決策交易內一律檢查。
+- 附件被釋放時，`taskId` 一併清空，恢復成自由狀態。
+- 任職有效期的判斷抽成 `isMembershipEffectiveOn`，引擎和補件資格共用。
+
+## 4. 不做
 
 - 進行中的案件讓任意關係人自由加附件（不屬於表單欄位）。需要的話，請把附件欄位設為該關補填。
 - 刪除或修改補件。
