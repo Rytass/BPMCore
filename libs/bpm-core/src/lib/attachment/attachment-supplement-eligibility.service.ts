@@ -133,7 +133,8 @@ export class AttachmentSupplementEligibilityService {
     const policy = await this.readPolicy(instance.templateId);
 
     return (
-      policy !== null && this.holdsAnyPosition(memberId, policy.positionIds)
+      policy !== null &&
+      (await this.holdsAnyPosition(memberId, policy.positionIds))
     );
   }
 
