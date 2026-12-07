@@ -682,6 +682,30 @@ export interface ReturnBehavior {
    */
   readonly requireComment?: boolean;
   readonly resubmitStrategy?: ReturnResubmitStrategy;
+  /**
+   * With `allowedTargets: 'PREVIOUS'`, returns the case to the nearest earlier
+   * stage that a person actually approved on this case, instead of to the
+   * source of the node's first incoming edge on the template graph.
+   *
+   * The candidates are the user tasks before this node
+   * (`readSelectableReturnTargetNodeIds`); of those, the stage with the latest
+   * approval wins, where an approval is a `TASK_DECIDED` activity log whose
+   * `payload.action` is `APPROVED` and that carries no `payload.automatic` (an
+   * SLA timeout approval does not count). A stage the case skipped has no such
+   * log, so it is never picked. When no earlier stage was approved by a person,
+   * the case returns to the applicant. The target is computed by
+   * `readLastApprovedReturnTargetNodeId`; the engine and the inbox UI read the
+   * same activity logs, so they agree.
+   *
+   * Omitted or `false` keeps the plain `PREVIOUS` behaviour. Ignored for any
+   * other `allowedTargets`, the way `sla.escalateLevelsUp` is ignored unless
+   * the SLA escalates; publishing does not flag it.
+   *
+   * Known limit: after a `RESTART` resubmission, if every earlier stage of the
+   * new round is skipped, the latest approval can be one from the previous
+   * round, because the rule is "latest approval" with no round boundary.
+   */
+  readonly returnToLastApprovedStage?: boolean;
 }
 
 export type ReturnResubmitStrategy = 'FROM_RETURN_POINT' | 'RESTART';

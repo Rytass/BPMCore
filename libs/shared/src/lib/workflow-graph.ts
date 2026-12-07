@@ -1064,6 +1064,69 @@ export function readSelectableReturnTargetNodeIds(
     .map((node) => node.id);
 }
 
+/**
+ * One approval a person gave on a case: the stage (`nodeId`) and when
+ * (`at`), as read from a `TASK_DECIDED` activity log whose `payload.action` is
+ * `APPROVED` and that has no `payload.automatic`.
+ */
+export interface LastApprovedStageApproval {
+  readonly at: string | Date;
+  readonly nodeId: string;
+}
+
+/**
+ * The stage a `returnBehavior.returnToLastApprovedStage` return from `nodeId`
+ * goes to: the candidate (a user task before `nodeId`, per
+ * `readSelectableReturnTargetNodeIds`, the start event left out) whose entry in
+ * `approvals` is the latest. At equal times the entry later in the array wins,
+ * so pass the approvals in write order. Approvals on nodes outside the
+ * candidates (a stage after `nodeId`, a gateway) are not considered. With no
+ * candidate approved, the start event comes back, which returns the case to the
+ * applicant: the same target the plain `PREVIOUS` gives at the first stage.
+ *
+ * Throws when the definition has no start event, like the engine's default
+ * return target does.
+ */
+export function readLastApprovedReturnTargetNodeId(
+  definition: WorkflowDefinition,
+  nodeId: string,
+  approvals: readonly LastApprovedStageApproval[],
+): string {
+  const startNode = definition.nodes.find((node) => node.type === 'startEvent');
+
+  if (!startNode) {
+    throw new Error('Workflow does not include a startEvent');
+  }
+
+  const candidateIds = new Set(
+    readSelectableReturnTargetNodeIds(definition, nodeId).filter(
+      (candidateId) =>
+        definition.nodes.find((node) => node.id === candidateId)?.type ===
+        'userTask',
+    ),
+  );
+  // An unreadable time sorts before every real one instead of poisoning the
+  // comparison, since any comparison with NaN is false.
+  const readTime = (at: string | Date): number => {
+    const time = at instanceof Date ? at.getTime() : Date.parse(at);
+
+    return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+  };
+  const latest = approvals.reduce<{
+    readonly nodeId: string;
+    readonly time: number;
+  } | null>((best, approval) => {
+    const time = readTime(approval.at);
+
+    return candidateIds.has(approval.nodeId) &&
+      (best === null || time >= best.time)
+      ? { nodeId: approval.nodeId, time }
+      : best;
+  }, null);
+
+  return latest?.nodeId ?? startNode.id;
+}
+
 export function toggleSelectedEdgeId(
   edgeIds: readonly string[],
   edgeId: string,

@@ -29,6 +29,7 @@ import {
   readNotifyWebhookStructureIssues,
   readApproverResolverIssue,
   readNotifyWebhookTargetCatalogIssues,
+  readLastApprovedReturnTargetNodeId,
   readSelectableReturnTargetNodeIds,
   readWorkflowDefinitionIssue,
 } from './workflow-graph';
@@ -229,6 +230,136 @@ describe('createWorkflowNode defaults', () => {
         node.data.action.recipients,
     ).toEqual(ONE_MANAGER);
     expect(readNotifyServiceTaskIssue(node)).toBeNull();
+  });
+});
+
+describe('readLastApprovedReturnTargetNodeId', () => {
+  // start → stage_a → stage_b → stage_c → stage_d → end.
+  function createLinearWorkflow(): WorkflowDefinition {
+    const fallback = readFallbackWorkflowDefinition();
+    const stageIds = ['stage_a', 'stage_b', 'stage_c', 'stage_d'];
+    const edge = (source: string, target: string) => ({
+      data: {},
+      id: `${source}->${target}`,
+      source,
+      target,
+      type: 'smoothstep' as const,
+    });
+
+    return {
+      ...fallback,
+      edges: [
+        edge('start', 'stage_a'),
+        edge('stage_a', 'stage_b'),
+        edge('stage_b', 'stage_c'),
+        edge('stage_c', 'stage_d'),
+        edge('stage_d', 'end'),
+      ],
+      nodes: [
+        ...fallback.nodes,
+        ...stageIds.map((id, index) => ({
+          ...createWorkflowNode('userTask', index + 1),
+          id,
+        })),
+      ],
+    } as WorkflowDefinition;
+  }
+
+  it('skips a previous stage nobody approved and goes to the one before it', () => {
+    // stage_c was skipped for this case: it is a candidate but has no approval.
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_d', [
+        { at: '2026-12-01T09:00:00.000Z', nodeId: 'stage_a' },
+        { at: '2026-12-01T10:00:00.000Z', nodeId: 'stage_b' },
+      ]),
+    ).toBe('stage_b');
+  });
+
+  it('returns the start event when no earlier stage was approved', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_d', []),
+    ).toBe('start');
+  });
+
+  it('returns the start event at the first stage, like PREVIOUS does', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_a', [
+        { at: '2026-12-01T09:00:00.000Z', nodeId: 'stage_b' },
+      ]),
+    ).toBe('start');
+  });
+
+  it('takes the latest approval when a stage was approved again after a return', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_d', [
+        { at: '2026-12-01T09:00:00.000Z', nodeId: 'stage_a' },
+        { at: '2026-12-01T10:00:00.000Z', nodeId: 'stage_b' },
+        { at: '2026-12-01T11:00:00.000Z', nodeId: 'stage_c' },
+        // Returned to stage_a and approved again, later than stage_c.
+        { at: '2026-12-02T09:00:00.000Z', nodeId: 'stage_a' },
+      ]),
+    ).toBe('stage_a');
+  });
+
+  it('is not fooled by the order of the array when the times differ', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_d', [
+        { at: new Date('2026-12-01T11:00:00.000Z'), nodeId: 'stage_c' },
+        { at: new Date('2026-12-01T09:00:00.000Z'), nodeId: 'stage_a' },
+      ]),
+    ).toBe('stage_c');
+  });
+
+  it('takes the later entry of the array when the times are equal', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_d', [
+        { at: '2026-12-01T09:00:00.000Z', nodeId: 'stage_a' },
+        { at: '2026-12-01T09:00:00.000Z', nodeId: 'stage_b' },
+      ]),
+    ).toBe('stage_b');
+  });
+
+  it('ignores approvals on stages after the node', () => {
+    // A loop can leave an approval on a later stage; it is not a candidate.
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_b', [
+        { at: '2026-12-01T09:00:00.000Z', nodeId: 'stage_a' },
+        { at: '2026-12-01T10:00:00.000Z', nodeId: 'stage_c' },
+        { at: '2026-12-01T11:00:00.000Z', nodeId: 'stage_d' },
+      ]),
+    ).toBe('stage_a');
+  });
+
+  it('ignores approvals on nodes that are not in the graph', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_c', [
+        { at: '2026-12-01T09:00:00.000Z', nodeId: 'stage_a' },
+        { at: '2026-12-01T10:00:00.000Z', nodeId: 'deleted_stage' },
+      ]),
+    ).toBe('stage_a');
+  });
+
+  it('still picks an approval whose time cannot be read when it is the only one', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_d', [
+        { at: 'not a time', nodeId: 'stage_b' },
+      ]),
+    ).toBe('stage_b');
+  });
+
+  it('throws when the workflow has no start event', () => {
+    const definition = createLinearWorkflow();
+
+    expect(() =>
+      readLastApprovedReturnTargetNodeId(
+        {
+          ...definition,
+          nodes: definition.nodes.filter((node) => node.type !== 'startEvent'),
+        },
+        'stage_d',
+        [],
+      ),
+    ).toThrow('Workflow does not include a startEvent');
   });
 });
 
