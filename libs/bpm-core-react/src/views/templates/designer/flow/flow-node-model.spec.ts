@@ -46,7 +46,7 @@ describe('flow node model', () => {
     );
   });
 
-  it('summarises a user task that returns to the last approved stage like a PREVIOUS one', () => {
+  it('summarises a user task that returns to the last approved stage as the stage that last approved', () => {
     const node = {
       ...USER_TASK,
       data: {
@@ -56,6 +56,20 @@ describe('flow node model', () => {
           allowedTargets: 'PREVIOUS',
           returnToLastApprovedStage: true,
         },
+      },
+    } as unknown as WorkflowNode;
+
+    expect(readFlowNodeSentence(node, '申請人的直屬主管')).toBe(
+      '由「申請人的直屬主管」簽核，一人同意即通過；可退回給前面最近一位同意的關卡；3 工作天未處理會提醒。',
+    );
+  });
+
+  it('still says the previous stage for a PREVIOUS return without the flag', () => {
+    const node = {
+      ...USER_TASK,
+      data: {
+        ...(USER_TASK as { data: object }).data,
+        returnBehavior: { allowReturn: true, allowedTargets: 'PREVIOUS' },
       },
     } as unknown as WorkflowNode;
 
