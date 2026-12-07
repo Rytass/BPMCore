@@ -358,6 +358,12 @@ function lintUserTaskNodes(nodes: readonly WorkflowNode[]): readonly string[] {
           : [
               `workflow.nodes.${node.id}.returnBehavior.requireComment must be a boolean`,
             ]),
+        ...(data.returnBehavior?.returnToLastApprovedStage === undefined ||
+        typeof data.returnBehavior.returnToLastApprovedStage === 'boolean'
+          ? []
+          : [
+              `workflow.nodes.${node.id}.returnBehavior.returnToLastApprovedStage must be a boolean`,
+            ]),
         ...(data.requireApprovalComment === undefined ||
         typeof data.requireApprovalComment === 'boolean'
           ? []
