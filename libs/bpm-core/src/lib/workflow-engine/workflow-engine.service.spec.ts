@@ -17593,6 +17593,230 @@ describe('WorkflowEngineService', () => {
     });
   });
 
+  describe('returning to the last stage a person approved (returnToLastApprovedStage)', (): void => {
+    const edge = (
+      source: string,
+      target: string,
+    ): WorkflowDefinition['edges'][number] => ({
+      data: {},
+      id: `edge_${source}_${target}`,
+      source,
+      target,
+      type: 'smoothstep',
+    });
+    const decided = (
+      seq: number,
+      nodeId: string,
+      payload: Readonly<Record<string, unknown>>,
+    ): ActivityLogEntity =>
+      createSequencedActivityLog(seq, {
+        actorMemberId: 'member-finance',
+        eventType: ActivityLogEventTypeEnum.TASK_DECIDED,
+        nodeId,
+        payload,
+        taskId: `task-of-${nodeId}`,
+      });
+
+    // start → task_one → task_two → task_finance → end. Plain PREVIOUS from
+    // task_finance goes to task_two, the source of its first incoming edge.
+    function createStagesFixture(
+      returnBehavior: ReturnBehavior,
+      logs: readonly ActivityLogEntity[],
+    ): ReturnType<typeof createServiceFixture> {
+      const linear = createLinearUserTaskWorkflow({ returnBehavior });
+      const finance = linear.nodes.find((node) => node.id === 'task_finance');
+
+      if (!finance || finance.type !== 'userTask') {
+        throw new Error('The linear workflow has no task_finance user task.');
+      }
+
+      const stage = (id: string): WorkflowDefinition['nodes'][number] => ({
+        ...finance,
+        data: { ...finance.data, label: id },
+        id,
+      });
+
+      return createServiceFixture({
+        currentVersionId: 'template-version-1',
+        decisionTask: createTask({
+          nodeId: 'task_finance',
+          status: TaskStatusEnum.PENDING,
+          tokenId: 'token-1',
+        }),
+        decisionToken: createWorkflowToken({
+          currentNodeId: 'task_finance',
+          status: WorkflowTokenStatusEnum.WAITING,
+        }),
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        processActivityLogs: logs,
+        processWorkflowSnapshot: {
+          ...linear,
+          edges: [
+            edge('start', 'task_one'),
+            edge('task_one', 'task_two'),
+            edge('task_two', 'task_finance'),
+            edge('task_finance', 'end'),
+          ],
+          nodes: [
+            ...linear.nodes.filter((node) => node.id !== 'task_finance'),
+            stage('task_one'),
+            stage('task_two'),
+            finance,
+          ],
+        },
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+    }
+
+    const LAST_APPROVED: ReturnBehavior = {
+      allowReturn: true,
+      allowedTargets: 'PREVIOUS',
+      returnToLastApprovedStage: true,
+    };
+    // task_one was approved by a person; the SLA timeout approved task_two.
+    const APPROVED_ONE_TIMED_OUT_TWO = [
+      decided(1, 'task_one', { action: 'APPROVED' }),
+      decided(2, 'task_two', {
+        action: 'APPROVED',
+        automatic: 'SLA_AUTO_APPROVE',
+      }),
+    ];
+    const returnFromFinance = (
+      fixture: ReturnType<typeof createServiceFixture>,
+      returnToNodeId?: string,
+    ): ReturnType<typeof fixture.service.decideTask> =>
+      fixture.service.decideTask({
+        action: TaskDecisionActionEnum.RETURNED,
+        comment: null,
+        decidedByMemberId: 'member-finance',
+        ...(returnToNodeId ? { returnToNodeId } : {}),
+        taskId: 'task-1',
+      });
+    const countApprovalReads = (
+      fixture: ReturnType<typeof createServiceFixture>,
+    ): number =>
+      fixture.transactionalActivityLogFind.mock.calls.filter(
+        ([options]: readonly [
+          { readonly where?: Readonly<Record<string, unknown>> }?,
+        ]) =>
+          options?.where?.['eventType'] ===
+          ActivityLogEventTypeEnum.TASK_DECIDED,
+      ).length;
+
+    it('returns to the nearest earlier stage a person approved when the request names none', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        LAST_APPROVED,
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture);
+
+      // An automatic approval is not a signature, so task_two does not count.
+      expect(decision.returnToNodeId).toBe('task_one');
+      expect(countApprovalReads(fixture)).toBe(1);
+    });
+
+    it('returns to the applicant when no earlier stage was approved by a person', async (): Promise<void> => {
+      const fixture = createStagesFixture(LAST_APPROVED, [
+        decided(1, 'task_two', {
+          action: 'APPROVED',
+          automatic: 'SLA_AUTO_APPROVE',
+        }),
+        decided(2, 'task_one', { action: 'RETURNED' }),
+      ]);
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('start');
+      expect(fixture.savedInstance?.state).toBe(
+        ApprovalInstanceStateEnum.RETURNED,
+      );
+    });
+
+    it('takes the stage approved last when a stage was approved again', async (): Promise<void> => {
+      const fixture = createStagesFixture(LAST_APPROVED, [
+        decided(1, 'task_two', { action: 'APPROVED' }),
+        decided(2, 'task_one', { action: 'APPROVED' }),
+      ]);
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('task_one');
+    });
+
+    it('accepts a request that names the computed stage', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        LAST_APPROVED,
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture, 'task_one');
+
+      expect(decision.returnToNodeId).toBe('task_one');
+    });
+
+    it('refuses a request that names another stage, even the template previous one', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        LAST_APPROVED,
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      await expect(returnFromFinance(fixture, 'task_two')).rejects.toThrow(
+        new ConflictException(
+          'User task task_finance can only return to task_one',
+        ),
+      );
+    });
+
+    it('keeps the template previous stage and reads no approvals when the flag is off', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        { allowReturn: true, allowedTargets: 'PREVIOUS' },
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('task_two');
+      expect(countApprovalReads(fixture)).toBe(0);
+    });
+
+    it('reads no approvals when the flag is explicitly false', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        { ...LAST_APPROVED, returnToLastApprovedStage: false },
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture, 'task_two');
+
+      expect(decision.returnToNodeId).toBe('task_two');
+      expect(countApprovalReads(fixture)).toBe(0);
+    });
+
+    it('ignores the flag when the approver picks the target (ANY)', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        { ...LAST_APPROVED, allowedTargets: 'ANY' },
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture, 'task_two');
+
+      expect(decision.returnToNodeId).toBe('task_two');
+      expect(countApprovalReads(fixture)).toBe(0);
+    });
+
+    it('ignores the flag when the target is the applicant (INITIATOR)', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        { ...LAST_APPROVED, allowedTargets: 'INITIATOR' },
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('start');
+      expect(countApprovalReads(fixture)).toBe(0);
+    });
+  });
+
   it('still allows an empty return comment when requireComment is not set', async (): Promise<void> => {
     const fixture = createServiceFixture({
       currentVersionId: 'template-version-1',

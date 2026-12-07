@@ -60,6 +60,8 @@ import {
   isAsyncNotifyServiceTask,
   isNotifyRecipientsEmpty,
   readNotifyWebhookTargets,
+  LastApprovedStageApproval,
+  readLastApprovedReturnTargetNodeId,
   readOrgManagerChainIssue,
   readSelectableReturnTargetNodeIds,
 } from '@rytass/bpm-core-shared/workflow-graph';
@@ -2455,6 +2457,11 @@ export class WorkflowEngineService {
                 instance.workflowSnapshot,
                 task.nodeId,
                 input.returnToNodeId,
+                // Read only for a node that opted in, so every other return
+                // costs the queries it always did.
+                isLastApprovedReturnNode(instance.workflowSnapshot, task.nodeId)
+                  ? await this.readPersonApprovedStages(manager, instance.id)
+                  : [],
               )
             : null;
 
@@ -10296,6 +10303,33 @@ export class WorkflowEngineService {
   }
 
   /**
+   * The approvals a person gave on this case, in write order, for
+   * `returnBehavior.returnToLastApprovedStage`: the `TASK_DECIDED` rows whose
+   * action is `APPROVED` and that carry no `automatic` mark. Whatever the row
+   * says, the engine's own timeout approval is not a person signing.
+   */
+  private async readPersonApprovedStages(
+    manager: EntityManager,
+    instanceId: string,
+  ): Promise<readonly LastApprovedStageApproval[]> {
+    const logs = await manager.getRepository(ActivityLogEntity).find({
+      order: { seq: 'ASC' },
+      where: {
+        eventType: ActivityLogEventTypeEnum.TASK_DECIDED,
+        instanceId,
+      },
+    });
+
+    return logs.flatMap((log): readonly LastApprovedStageApproval[] =>
+      log.nodeId !== null &&
+      log.payload['action'] === TaskDecisionActionEnum.APPROVED &&
+      log.payload['automatic'] === undefined
+        ? [{ at: log.createdAt, nodeId: log.nodeId }]
+        : [],
+    );
+  }
+
+  /**
    * Whether `targetMemberId` may not take a seat on `node` under
    * `excludeNodeActors`, checked the way task creation checks a candidate: the
    * target is one of the excluded members, or one end of a delegation between
@@ -13533,6 +13567,7 @@ function readReturnTargetNodeId(
   workflow: WorkflowDefinition,
   currentNodeId: string,
   requestedNodeId?: string | null,
+  approvals: readonly LastApprovedStageApproval[] = [],
 ): string {
   const currentNode = readWorkflowNodeOrThrow(workflow, currentNodeId);
 
@@ -13552,6 +13587,7 @@ function readReturnTargetNodeId(
   const defaultTargetNodeId = readDefaultReturnTargetNodeId(
     workflow,
     currentNode,
+    approvals,
   );
 
   if (currentNode.data.returnBehavior.allowedTargets === 'ANY') {
@@ -13589,18 +13625,50 @@ function readReturnTargetNodeId(
   return defaultTargetNodeId;
 }
 
+/**
+ * Whether a return from `nodeId` goes to the last stage a person approved
+ * instead of the node's first incoming edge: `PREVIOUS` with
+ * `returnToLastApprovedStage` on. Any other node, or a node the snapshot does
+ * not hold, is `false`.
+ */
+function isLastApprovedReturnNode(
+  workflow: WorkflowDefinition,
+  nodeId: string,
+): boolean {
+  const node = workflow.nodes.find((candidate) => candidate.id === nodeId);
+
+  return (
+    node?.type === 'userTask' &&
+    node.data.returnBehavior.allowedTargets === 'PREVIOUS' &&
+    node.data.returnBehavior.returnToLastApprovedStage === true
+  );
+}
+
 function readDefaultReturnTargetNodeId(
   workflow: WorkflowDefinition,
   currentNode: UserTaskNode,
+  approvals: readonly LastApprovedStageApproval[],
 ): string {
-  if (currentNode.data.returnBehavior.allowedTargets === 'INITIATOR') {
-    const startNode = workflow.nodes.find((node) => node.type === 'startEvent');
+  const startNode = workflow.nodes.find((node) => node.type === 'startEvent');
 
+  if (currentNode.data.returnBehavior.allowedTargets === 'INITIATOR') {
     if (!startNode) {
       throw new ConflictException('Workflow does not include a startEvent');
     }
 
     return startNode.id;
+  }
+
+  if (isLastApprovedReturnNode(workflow, currentNode.id)) {
+    if (!startNode) {
+      throw new ConflictException('Workflow does not include a startEvent');
+    }
+
+    return readLastApprovedReturnTargetNodeId(
+      workflow,
+      currentNode.id,
+      approvals,
+    );
   }
 
   const previousNodeId = readIncomingEdges(workflow, currentNode.id)[0]?.source;
