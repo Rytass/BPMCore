@@ -651,6 +651,62 @@ describe('user task return and SLA commands', () => {
     });
   });
 
+  it('keeps returnToLastApprovedStage when other return settings change', () => {
+    const base = stateWithUserTask();
+    const nodeId = readUserTaskNode(base).id;
+    const state: WorkflowDesignerState = {
+      ...base,
+      definition: {
+        ...base.definition,
+        nodes: base.definition.nodes.map((node) =>
+          node.id === nodeId && node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  returnBehavior: {
+                    ...node.data.returnBehavior,
+                    allowedTargets: 'PREVIOUS' as const,
+                    returnToLastApprovedStage: true,
+                  },
+                },
+              }
+            : node,
+        ),
+      },
+    };
+    const afterTargets = applyWorkflowCommand(state, {
+      allowedTargets: 'ANY',
+      nodeId,
+      type: 'setUserTaskReturnAllowedTargets',
+    });
+    const afterStrategy = applyWorkflowCommand(afterTargets.state, {
+      nodeId,
+      resubmitStrategy: 'FROM_RETURN_POINT',
+      type: 'setUserTaskReturnResubmitStrategy',
+    });
+    const afterComment = applyWorkflowCommand(afterStrategy.state, {
+      nodeId,
+      requireComment: true,
+      type: 'setUserTaskReturnRequireComment',
+    });
+    const afterAllowReturn = applyWorkflowCommand(afterComment.state, {
+      allowReturn: false,
+      nodeId,
+      type: 'setUserTaskAllowReturn',
+    });
+
+    expect(
+      readUserTaskNode(afterAllowReturn.state).data.returnBehavior,
+    ).toEqual({
+      allowReturn: false,
+      allowedTargets: 'ANY',
+      requireComment: true,
+      resubmitStrategy: 'FROM_RETURN_POINT',
+      returnToLastApprovedStage: true,
+    });
+  });
+
   it('sets and clears the node SLA, dropping the key when removed', () => {
     const state = stateWithUserTask();
     const nodeId = readUserTaskNode(state).id;

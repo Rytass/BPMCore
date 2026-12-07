@@ -45,4 +45,22 @@ describe('flow node model', () => {
       '由「申請人的直屬主管」簽核，一人同意即通過；可退回給申請人；3 工作天未處理會提醒。',
     );
   });
+
+  it('summarises a user task that returns to the last approved stage like a PREVIOUS one', () => {
+    const node = {
+      ...USER_TASK,
+      data: {
+        ...(USER_TASK as { data: object }).data,
+        returnBehavior: {
+          allowReturn: true,
+          allowedTargets: 'PREVIOUS',
+          returnToLastApprovedStage: true,
+        },
+      },
+    } as unknown as WorkflowNode;
+
+    expect(readFlowNodeSentence(node, '申請人的直屬主管')).toBe(
+      '由「申請人的直屬主管」簽核，一人同意即通過；可退回給上一關；3 工作天未處理會提醒。',
+    );
+  });
 });
