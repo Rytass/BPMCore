@@ -2,7 +2,7 @@
 
 - **對應 ADR**：[29 — 簽核人上傳附件與結案後補件](./29-stage-and-supplement-attachments-adr.md)
 - **基準版本**：0.26.1（`4311070d`）
-- **狀態**：P1–P3 完成（本機實測通過，待發版）
+- **狀態**：完成，隨 0.27.1 發版（0.27.0 已打 tag，但未發到 npm）
 - **交付**：單一 PR（分支 `feat/stage-and-supplement-attachments`），發版 `0.27.0`
 - **原則**：每個 phase 是一組 atomic commit，結束時 `typecheck`、`lint`、`test` 全綠；`docs/api-reference.md` 在同一個 commit 內同步
 
