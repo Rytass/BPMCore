@@ -2,7 +2,7 @@ import {
   createWorkflowNode,
   readFallbackWorkflowDefinition,
 } from '@rytass/bpm-core-shared/workflow-graph';
-import type { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
+import type { WorkflowDefinition, WorkflowNode } from '@rytass/bpm-core-shared/workflow';
 import type {
   ActivityLogRecord,
   ApprovalInstanceRecord,
@@ -15,6 +15,7 @@ import { readLatestTaskDecisionsByTaskId } from '../../../../lib/task-decision';
 import {
   canMemberActOnTask,
   isAdhocMemberDirectoryUnavailable,
+  isLastApprovedReturnNode,
   isActivityError,
   isUserMeaningfulActivity,
   readActivityDetailParts,
@@ -33,6 +34,7 @@ import {
   readReturnTargetOptions,
   readTaskAssigneeLabel,
   readSequentialActivityPayloadMemberIds,
+  SYSTEM_DECIDED_RETURN_TARGET_ID,
   type MemberOption,
 } from './shared';
 
@@ -1552,8 +1554,36 @@ describe('readReturnTargetOptions', (): void => {
       ]);
     });
 
-    it('falls back to the template previous node without activity logs', (): void => {
-      expect(optionIds(withFlag(createWorkflow(), true))).toEqual(['gateway']);
+    it('shows the system decision, naming no node, without activity logs', (): void => {
+      const finance = withFlag(createWorkflow(), true).nodes.find(
+        (node) => node.id === 'finance',
+      );
+
+      expect(optionIds(withFlag(createWorkflow(), true))).toEqual([
+        SYSTEM_DECIDED_RETURN_TARGET_ID,
+      ]);
+      expect(
+        finance
+          ? readReturnTargetOptions(
+              withFlag(createWorkflow(), true),
+              finance,
+            )[0].name
+          : null,
+      ).toBe('系統判定：前面最近一位同意的關卡');
+    });
+
+    it('knows which nodes the engine picks the return target for', (): void => {
+      const workflow = withFlag(createWorkflow(), true);
+      const node = (
+        id: string,
+        source: WorkflowDefinition,
+      ): WorkflowNode | undefined =>
+        source.nodes.find((candidate) => candidate.id === id);
+      const finance = node('finance', workflow);
+      const plain = node('finance', withFlag(createWorkflow(), false));
+
+      expect(finance && isLastApprovedReturnNode(finance)).toBe(true);
+      expect(plain && isLastApprovedReturnNode(plain)).toBe(false);
     });
 
     it('keeps the template previous node when the flag is off, whatever the logs say', (): void => {
