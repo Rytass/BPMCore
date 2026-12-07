@@ -257,6 +257,7 @@ import {
   BPM_INSTANCE_GUARD_DEFAULT_TIMEOUT_MS,
   runInstanceGuard,
 } from './instance-guard.runner';
+import type { BPMWorkflowReadPolicy } from './workflow-read-policy';
 import {
   BPM_WORKFLOW_SERVICE_TASK_DISPATCHER,
   BPMWorkflowServiceTaskDispatcher,
@@ -1020,6 +1021,46 @@ async function answerValueNotResolved<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The cases a member reads without read-all on the approval-instance list:
+ * the ones they filed or submitted, and the ones holding a task, candidate seat
+ * or decision of theirs. Takes `:readableMemberId`.
+ */
+const READABLE_INSTANCE_PARTICIPANT_SQL = `
+        (
+          "approvalInstance"."initiator_member_id" = :readableMemberId
+          OR "approvalInstance"."submitted_by_member_id" = :readableMemberId
+          OR EXISTS (
+            SELECT 1
+            FROM "tasks" "readableTask"
+            WHERE "readableTask"."instance_id" = "approvalInstance"."id"
+              AND (
+                "readableTask"."assignee_member_id" = :readableMemberId
+                OR "readableTask"."original_assignee_member_id" = :readableMemberId
+              )
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM "task_candidates" "readableCandidate"
+            INNER JOIN "tasks" "readableCandidateTask"
+              ON "readableCandidateTask"."id" = "readableCandidate"."task_id"
+            WHERE "readableCandidateTask"."instance_id" = "approvalInstance"."id"
+              AND (
+                "readableCandidate"."member_id" = :readableMemberId
+                OR "readableCandidate"."original_member_id" = :readableMemberId
+              )
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM "task_decisions" "readableDecision"
+            INNER JOIN "tasks" "readableDecisionTask"
+              ON "readableDecisionTask"."id" = "readableDecision"."task_id"
+            WHERE "readableDecisionTask"."instance_id" = "approvalInstance"."id"
+              AND "readableDecision"."decided_by_member_id" = :readableMemberId
+          )
+        )
+      `;
+
 const WORKFLOW_READ_ALL_PERMISSIONS = new Set([
   'bpm:*',
   'bpm.workflow.read_all',
@@ -1124,6 +1165,29 @@ export class WorkflowEngineService {
     this.expressionMissingFormFieldsAsNull =
       rootOptions?.expressionMissingFormFieldsAsNull === true;
     this.signerRecallEnabled = rootOptions?.signerRecallEnabled === true;
+    this.workflowReadPolicy = rootOptions?.workflowReadPolicy ?? null;
+  }
+
+  /** See `BPMWorkflowReadPolicy`; `null` leaves read-all as it always was. */
+  private readonly workflowReadPolicy: BPMWorkflowReadPolicy | null;
+
+  /**
+   * The templates whose cases `scope`'s read-all does not open. Empty when the
+   * reader has no read-all (nothing to narrow) or no policy is bound, so a host
+   * without a policy never calls anything.
+   */
+  private async readReadAllExcludedTemplateIds(
+    scope: WorkflowReadScope,
+  ): Promise<readonly string[]> {
+    if (this.workflowReadPolicy === null || !canReadAllWorkflows(scope)) {
+      return [];
+    }
+
+    return [
+      ...new Set(
+        await this.workflowReadPolicy.readAllExcludedTemplateIds(scope),
+      ),
+    ];
   }
 
   /** ADR 27 §3; see `BPMRootRuntimeOptions.expressionMissingFormFieldsAsNull`. */
@@ -5542,7 +5606,12 @@ export class WorkflowEngineService {
 
     if (
       scope &&
-      !canReadAllWorkflows(scope) &&
+      !(
+        canReadAllWorkflows(scope) &&
+        !(await this.readReadAllExcludedTemplateIds(scope)).includes(
+          instance.templateId,
+        )
+      ) &&
       !(await this.isApprovalInstanceReadableByMember(instance, scope.memberId))
     ) {
       throw new NotFoundException(`Approval instance ${id} was not found`);
@@ -6072,7 +6141,7 @@ export class WorkflowEngineService {
 
     const queryBuilder =
       this.approvalInstanceRepository.createQueryBuilder('approvalInstance');
-    const hasReadableInstances = this.applyReadableInstanceFilter(
+    const hasReadableInstances = await this.applyReadableInstanceFilter(
       queryBuilder,
       scope,
       options,
@@ -6201,11 +6270,11 @@ export class WorkflowEngineService {
     ]);
   }
 
-  private applyReadableInstanceFilter(
+  private async applyReadableInstanceFilter(
     queryBuilder: SelectQueryBuilder<ApprovalInstanceEntity>,
     scope: WorkflowReadScope | undefined,
     options: Omit<ListApprovalInstancesOptions, 'page' | 'pageSize'>,
-  ): boolean {
+  ): Promise<boolean> {
     if (!scope) {
       return true;
     }
@@ -6246,48 +6315,32 @@ export class WorkflowEngineService {
     }
 
     if (canReadAllWorkflows(scope)) {
+      const excludedTemplateIds =
+        await this.readReadAllExcludedTemplateIds(scope);
+
+      if (!excludedTemplateIds.length) {
+        return true;
+      }
+
+      // Read-all still opens every other template; on the excluded ones the
+      // reader is held to participation, like a member without read-all.
+      queryBuilder.andWhere(
+        `(
+          "approvalInstance"."template_id" NOT IN (:...readAllExcludedTemplateIds)
+          OR ${READABLE_INSTANCE_PARTICIPANT_SQL}
+        )`,
+        {
+          readAllExcludedTemplateIds: excludedTemplateIds,
+          readableMemberId: scope.memberId,
+        },
+      );
+
       return true;
     }
 
-    queryBuilder.andWhere(
-      `
-        (
-          "approvalInstance"."initiator_member_id" = :readableMemberId
-          OR "approvalInstance"."submitted_by_member_id" = :readableMemberId
-          OR EXISTS (
-            SELECT 1
-            FROM "tasks" "readableTask"
-            WHERE "readableTask"."instance_id" = "approvalInstance"."id"
-              AND (
-                "readableTask"."assignee_member_id" = :readableMemberId
-                OR "readableTask"."original_assignee_member_id" = :readableMemberId
-              )
-          )
-          OR EXISTS (
-            SELECT 1
-            FROM "task_candidates" "readableCandidate"
-            INNER JOIN "tasks" "readableCandidateTask"
-              ON "readableCandidateTask"."id" = "readableCandidate"."task_id"
-            WHERE "readableCandidateTask"."instance_id" = "approvalInstance"."id"
-              AND (
-                "readableCandidate"."member_id" = :readableMemberId
-                OR "readableCandidate"."original_member_id" = :readableMemberId
-              )
-          )
-          OR EXISTS (
-            SELECT 1
-            FROM "task_decisions" "readableDecision"
-            INNER JOIN "tasks" "readableDecisionTask"
-              ON "readableDecisionTask"."id" = "readableDecision"."task_id"
-            WHERE "readableDecisionTask"."instance_id" = "approvalInstance"."id"
-              AND "readableDecision"."decided_by_member_id" = :readableMemberId
-          )
-        )
-      `,
-      {
-        readableMemberId: scope.memberId,
-      },
-    );
+    queryBuilder.andWhere(READABLE_INSTANCE_PARTICIPANT_SQL, {
+      readableMemberId: scope.memberId,
+    });
 
     return true;
   }

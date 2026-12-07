@@ -1,0 +1,37 @@
+import type { BPMAuthContext } from '../bpm-auth';
+
+/**
+ * Narrows who may read **every** case (`BPM_ADMIN`, or a `bpm.workflow.read_all`
+ * style permission) without touching anyone else's access.
+ *
+ * Some forms hold content not even an administrator should see, such as an
+ * employee care record. For the templates this policy names, the read-all role
+ * or permission does not apply to the reader: they read such a case only the
+ * way any member does, by taking part in it (initiator, submitter, assignee,
+ * candidate, decider, notification recipient, supplement position). The case
+ * list, its counts and the dashboard hold them to the participation rule the
+ * list applies to members without read-all, and every read that opens a case
+ * first follows the single-case rule (tasks, decisions, tokens, activity,
+ * ad-hoc directives, form data-source lookups).
+ *
+ * Not covered, because they never relied on read-all: attachment downloads,
+ * which already check participation only. Also not covered: administrator
+ * maintenance lists (`memberOpenTasks`, `stuckApprovalInstances`,
+ * `inactiveMembersWithOpenTasks`, `approvalInstanceEvents`), which show a
+ * case's title and ids but not its form data; and an administrator who
+ * reassigns a task to themselves becomes its assignee and so a participant.
+ *
+ * Bound through `BPMRootRuntimeOptions.workflowReadPolicy`. When none is bound,
+ * read-all applies to every template, as before.
+ */
+export interface BPMWorkflowReadPolicy {
+  /**
+   * Ids of the templates whose cases `scope`'s read-all role or permission does
+   * not open. Asked only for a reader who has read-all, once per read. Return
+   * `[]` to leave read-all as it is. A failure is not swallowed: the read fails
+   * rather than falling back to showing the case.
+   */
+  readAllExcludedTemplateIds(
+    scope: BPMAuthContext,
+  ): Promise<readonly string[]> | readonly string[];
+}

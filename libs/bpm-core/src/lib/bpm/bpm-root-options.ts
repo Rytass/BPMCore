@@ -23,6 +23,7 @@ import {
 import { BPMRootSignatureOptions } from '../signature/signature-options';
 import { BPMInitiatorCustomFieldsResolver } from '../workflow-engine/initiator-custom-fields-resolver.token';
 import { BPMInstanceGuard } from '../workflow-engine/instance-guard.token';
+import type { BPMWorkflowReadPolicy } from '../workflow-engine/workflow-read-policy';
 import { BPMWorkflowServiceTaskDispatcher } from '../workflow-engine/workflow-service-task-dispatcher.token';
 import { BPMRootWorkflowWebhookOptions } from '../workflow-webhook/workflow-webhook-options';
 import { BPMWorkflowWebhookRegistry } from '../workflow-webhook/workflow-webhook.types';
@@ -232,6 +233,16 @@ export interface BPMRootRuntimeOptions
    *    semantic the host should opt into explicitly.
    */
   readonly signerRecallEnabled?: boolean;
+
+  /**
+   * Names the templates whose cases a reader's read-all role or permission
+   * (`BPM_ADMIN`, `bpm.workflow.read_all`, ...) does not open, as a ready
+   * instance. On those templates the reader is held to participation, like
+   * any member. See `BPMWorkflowReadPolicy` for what it covers.
+   *
+   * When omitted, read-all opens every template, as before.
+   */
+  readonly workflowReadPolicy?: BPMWorkflowReadPolicy;
 
   /**
    * Dispatcher for executable workflow service tasks, as a ready instance.

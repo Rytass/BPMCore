@@ -59,6 +59,7 @@ import {
 } from './signer-recall-planner';
 import { BPMAuthContext } from '../bpm-auth';
 import { BPMRootRuntimeOptions } from '../bpm/bpm-root-options';
+import type { BPMWorkflowReadPolicy } from './workflow-read-policy';
 import { AttachmentService } from '../attachment/attachment.service';
 import { BPMSlaScheduleService } from '../calendar/sla-schedule.service';
 import { BPMWeekdayBusinessCalendar } from '../calendar/weekday-business-calendar';
@@ -20754,6 +20755,211 @@ describe('WorkflowEngineService', () => {
         createAuthContext('member-unrelated'),
       ),
     ).rejects.toThrow('Approval instance instance-1 was not found');
+  });
+
+  describe('read-all narrowed per template (workflowReadPolicy)', () => {
+    const PUBLISHED = {
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    } as const;
+
+    function admin(memberId: string): BPMAuthContext {
+      return { ...createAuthContext(memberId), roles: ['BPM_ADMIN'] };
+    }
+
+    function excluding(
+      ...templateIds: readonly string[]
+    ): jest.Mocked<BPMWorkflowReadPolicy> {
+      return {
+        readAllExcludedTemplateIds: jest.fn(() => templateIds),
+      };
+    }
+
+    function readableFilters(
+      fixture: ReturnType<typeof createServiceFixture>,
+    ): readonly (readonly unknown[])[] {
+      return fixture.rootInstanceQueryBuilder.andWhere.mock.calls.filter(
+        ([sql]) => String(sql).includes(':readableMemberId'),
+      );
+    }
+
+    it('lets an administrator read an unrelated case when no policy is bound', async (): Promise<void> => {
+      const fixture = createServiceFixture(PUBLISHED);
+
+      await expect(
+        fixture.service.getApprovalInstance('instance-1', admin('member-admin')),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+    });
+
+    it('hides a case of an excluded template from an administrator who takes no part in it', async (): Promise<void> => {
+      const policy = excluding('template-1');
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: policy },
+      });
+
+      await expect(
+        fixture.service.getApprovalInstance('instance-1', admin('member-admin')),
+      ).rejects.toThrow('Approval instance instance-1 was not found');
+      expect(policy.readAllExcludedTemplateIds).toHaveBeenCalledWith(
+        admin('member-admin'),
+      );
+    });
+
+    it('narrows a read-all permission the same way as the role', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: excluding('template-1') },
+      });
+
+      await expect(
+        fixture.service.getApprovalInstance('instance-1', {
+          ...createAuthContext('member-auditor'),
+          permissions: ['bpm.workflow.read_all'],
+        }),
+      ).rejects.toThrow('Approval instance instance-1 was not found');
+    });
+
+    it('still lets an administrator read an excluded case they take part in', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: excluding('template-1') },
+      });
+
+      // The applicant.
+      await expect(
+        fixture.service.getApprovalInstance('instance-1', admin('member-001')),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+
+      // An assignee.
+      fixture.rootTaskFind.mockResolvedValueOnce([
+        createTask({ assigneeMemberId: 'member-admin' }),
+      ]);
+
+      await expect(
+        fixture.service.getApprovalInstance('instance-1', admin('member-admin')),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+    });
+
+    it('leaves read-all on the templates the policy does not name', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: excluding('template-other') },
+      });
+
+      await expect(
+        fixture.service.getApprovalInstance('instance-1', admin('member-admin')),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+    });
+
+    it('does not ask the policy for a reader without read-all', async (): Promise<void> => {
+      const policy = excluding('template-other');
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: policy },
+      });
+
+      await expect(
+        fixture.service.getApprovalInstance(
+          'instance-1',
+          createAuthContext('member-001'),
+        ),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+      await fixture.service.listApprovalInstances(
+        createAuthContext('member-001'),
+        { view: ApprovalInstanceListViewEnum.ALL },
+      );
+      expect(policy.readAllExcludedTemplateIds).not.toHaveBeenCalled();
+    });
+
+    it('fails the read when the policy fails, instead of showing the case', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: {
+          workflowReadPolicy: {
+            readAllExcludedTemplateIds: (): Promise<readonly string[]> =>
+              Promise.reject(new Error('policy down')),
+          },
+        },
+      });
+
+      await expect(
+        fixture.service.getApprovalInstance('instance-1', admin('member-admin')),
+      ).rejects.toThrow('policy down');
+    });
+
+    it('holds an administrator to participation on excluded templates in the case list, and only there', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: {
+          workflowReadPolicy: excluding('template-1', 'template-2', 'template-1'),
+        },
+      });
+
+      await fixture.service.listApprovalInstances(admin('member-admin'), {
+        view: ApprovalInstanceListViewEnum.ALL,
+      });
+
+      const filters = readableFilters(fixture);
+
+      expect(filters).toHaveLength(1);
+
+      const [sql, params] = filters[0];
+
+      expect(String(sql)).toContain(
+        '"approvalInstance"."template_id" NOT IN (:...readAllExcludedTemplateIds)',
+      );
+      // The same participation clause a member without read-all gets.
+      expect(String(sql)).toContain(
+        '"approvalInstance"."initiator_member_id" = :readableMemberId',
+      );
+      expect(String(sql)).toContain(
+        '"readableDecision"."decided_by_member_id" = :readableMemberId',
+      );
+      expect(params).toEqual({
+        readAllExcludedTemplateIds: ['template-1', 'template-2'],
+        readableMemberId: 'member-admin',
+      });
+    });
+
+    it('adds no list filter for an administrator when the policy names nothing or none is bound', async (): Promise<void> => {
+      const withEmptyPolicy = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: excluding() },
+      });
+      const withoutPolicy = createServiceFixture(PUBLISHED);
+
+      await withEmptyPolicy.service.listApprovalInstances(
+        admin('member-admin'),
+        { view: ApprovalInstanceListViewEnum.ALL },
+      );
+      await withoutPolicy.service.listApprovalInstances(
+        admin('member-admin'),
+        { view: ApprovalInstanceListViewEnum.ALL },
+      );
+
+      expect(readableFilters(withEmptyPolicy)).toHaveLength(0);
+      expect(readableFilters(withoutPolicy)).toHaveLength(0);
+    });
+
+    it('keeps the plain participation filter for a member without read-all', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: excluding('template-1') },
+      });
+
+      await fixture.service.listApprovalInstances(
+        createAuthContext('member-001'),
+        { view: ApprovalInstanceListViewEnum.ALL },
+      );
+
+      const filters = readableFilters(fixture);
+
+      expect(filters).toHaveLength(1);
+      expect(String(filters[0][0])).not.toContain('NOT IN');
+      expect(filters[0][1]).toEqual({ readableMemberId: 'member-001' });
+    });
   });
 
   describe('reading an instance filed on the applicant behalf', () => {
