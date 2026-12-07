@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import { ATTACHMENT_STORAGE } from '../attachment/attachment-storage.token';
@@ -28,6 +29,7 @@ import {
 } from '../instance-event/instance-event.token';
 import { InstanceEventService } from '../instance-event/instance-event.service';
 import { OrganizationService } from '../organization/organization.service';
+import { SignatureQueries } from '../signature/signature.queries';
 import { BPMRootModule } from './bpm-root.module';
 import { TemplateService } from '../template/template.service';
 import {
@@ -35,6 +37,7 @@ import {
   BPMInitiatorCustomFieldsResolver,
 } from '../workflow-engine/initiator-custom-fields-resolver.token';
 import { WorkflowEngineService } from '../workflow-engine/workflow-engine.service';
+import { BPM_WORKFLOW_ENGINE_SERVICE } from '../workflow-engine/workflow-engine.tokens';
 import {
   BPM_WORKFLOW_READ_POLICY,
   BPMWorkflowReadPolicy,
@@ -382,6 +385,26 @@ describe('BPMRootModule bootstrap', (): void => {
       expect(
         Object.values(formDataSourceService as object).includes(engines[0]),
       ).toBe(true);
+    } finally {
+      await moduleRef.close();
+    }
+  });
+
+  it('lets the signature queries reach the workflow engine without a module cycle', async (): Promise<void> => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [FakeDataSourceModule, BPMRootModule.forRoot()],
+    }).compile();
+
+    try {
+      const queries = moduleRef.get(SignatureQueries, { strict: false });
+      const reader = Reflect.get(queries, 'moduleRef') as ModuleRef;
+
+      // `SignatureModule` cannot import `WorkflowEngineModule` (the engine
+      // imports it), so the queries look the engine up lazily. That has to
+      // find the one engine the host's providers were wired into.
+      expect(reader.get(BPM_WORKFLOW_ENGINE_SERVICE, { strict: false })).toBe(
+        moduleRef.get(WorkflowEngineService, { strict: false }),
+      );
     } finally {
       await moduleRef.close();
     }

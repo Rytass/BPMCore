@@ -101,6 +101,7 @@ import {
   OrgUnitTypeEnum,
 } from '../organization/organization.enums';
 import { SignatureEntity } from '../signature/signature.entity';
+import { SignatureQueries } from '../signature/signature.queries';
 import { SignatureService } from '../signature/signature.service';
 import { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
 import { ApprovalTemplateEntity } from '../template/approval-template.entity';
@@ -166,6 +167,7 @@ import {
   BPM_WORKFLOW_READ_POLICY_FAILED_CODE,
   BPM_WORKFLOW_READ_POLICY_TIMEOUT_CODE,
 } from './workflow-read-policy.runner';
+import { BPM_WORKFLOW_ENGINE_SERVICE } from './workflow-engine.tokens';
 
 describe('WorkflowEngineService', () => {
   it('submits an approval instance with snapshots, start token, and activity logs', async (): Promise<void> => {
@@ -21127,6 +21129,172 @@ describe('WorkflowEngineService', () => {
       expect(filters).toHaveLength(1);
       expect(String(filters[0][0])).not.toContain('NOT IN');
       expect(filters[0][1]).toEqual({ readableMemberId: 'member-001' });
+    });
+  });
+
+  describe('reading the signatures of a case (SignatureQueries)', () => {
+    const EXCLUDED_ID = '2f6a1c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+
+    function admin(memberId: string): BPMAuthContext {
+      return { ...createAuthContext(memberId), roles: ['BPM_ADMIN'] };
+    }
+
+    function excluding(
+      ...templateIds: readonly string[]
+    ): BPMWorkflowReadPolicy {
+      return {
+        readAllExcludedTemplateIds: (): readonly string[] => templateIds,
+      };
+    }
+
+    // The queries get the real engine from the fixture, the way the running
+    // module hands it over through `ModuleRef`: a stubbed engine would answer
+    // the read check for them and prove nothing about it.
+    function createQueries(
+      rootOptions?: BPMRootRuntimeOptions,
+      engine: boolean = true,
+    ): {
+      readonly listSignatures: jest.Mock;
+      readonly queries: SignatureQueries;
+      readonly verifyInstanceSignatureChain: jest.Mock;
+    } {
+      const fixture = createServiceFixture({
+        currentVersionId: 'template-version-1',
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        processTemplateId: EXCLUDED_ID,
+        rootOptions,
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+      const listSignatures = jest.fn(() => Promise.resolve([]));
+      const verifyInstanceSignatureChain = jest.fn(() =>
+        Promise.resolve({
+          checkedCount: 0,
+          errors: [],
+          instanceId: 'instance-1',
+          valid: true,
+        }),
+      );
+      const moduleRef = {
+        get: jest.fn((token: unknown): unknown => {
+          if (!engine || token !== BPM_WORKFLOW_ENGINE_SERVICE) {
+            throw new Error('not registered');
+          }
+
+          return fixture.service;
+        }),
+      } as unknown as ModuleRef;
+
+      return {
+        listSignatures,
+        queries: new SignatureQueries(
+          {} as unknown as Repository<SignatureEntity>,
+          {
+            listSignatures,
+            verifyInstanceSignatureChain,
+          } as unknown as SignatureService,
+          moduleRef,
+        ),
+        verifyInstanceSignatureChain,
+      };
+    }
+
+    const NOT_FOUND = 'Approval instance instance-1 was not found';
+
+    it('refuses a member who takes no part in the case, and reads no signature', async (): Promise<void> => {
+      const { listSignatures, queries, verifyInstanceSignatureChain } =
+        createQueries();
+      const stranger = createAuthContext('member-unrelated');
+
+      await expect(queries.signatures('instance-1', stranger)).rejects.toThrow(
+        NOT_FOUND,
+      );
+      await expect(
+        queries.verifySignatureChain('instance-1', stranger),
+      ).rejects.toThrow(NotFoundException);
+      expect(listSignatures).not.toHaveBeenCalled();
+      expect(verifyInstanceSignatureChain).not.toHaveBeenCalled();
+    });
+
+    it('serves a member who takes part in the case', async (): Promise<void> => {
+      const { listSignatures, queries, verifyInstanceSignatureChain } =
+        createQueries();
+      const applicant = createAuthContext('member-001');
+
+      await expect(
+        queries.signatures('instance-1', applicant),
+      ).resolves.toEqual([]);
+      await expect(
+        queries.verifySignatureChain('instance-1', applicant),
+      ).resolves.toMatchObject({ valid: true });
+      expect(listSignatures).toHaveBeenCalledWith(
+        expect.anything(),
+        'instance-1',
+      );
+      expect(verifyInstanceSignatureChain).toHaveBeenCalledWith(
+        expect.anything(),
+        'instance-1',
+      );
+    });
+
+    it('serves a reader with read-all who takes no part', async (): Promise<void> => {
+      const { queries } = createQueries();
+
+      await expect(
+        queries.signatures('instance-1', admin('member-admin')),
+      ).resolves.toEqual([]);
+      await expect(
+        queries.verifySignatureChain('instance-1', admin('member-admin')),
+      ).resolves.toMatchObject({ valid: true });
+    });
+
+    it('refuses a reader with read-all on a template the policy excludes, unless they take part', async (): Promise<void> => {
+      const { listSignatures, queries, verifyInstanceSignatureChain } =
+        createQueries({ workflowReadPolicy: excluding(EXCLUDED_ID) });
+
+      await expect(
+        queries.signatures('instance-1', admin('member-admin')),
+      ).rejects.toThrow(NOT_FOUND);
+      await expect(
+        queries.verifySignatureChain('instance-1', admin('member-admin')),
+      ).rejects.toThrow(NOT_FOUND);
+      expect(listSignatures).not.toHaveBeenCalled();
+      expect(verifyInstanceSignatureChain).not.toHaveBeenCalled();
+
+      // The applicant is an administrator too, and still reads their own case.
+      await expect(
+        queries.signatures('instance-1', admin('member-001')),
+      ).resolves.toEqual([]);
+    });
+
+    it('fails closed when the policy cannot answer, and reads no signature', async (): Promise<void> => {
+      const { listSignatures, queries } = createQueries({
+        workflowReadPolicy: {
+          readAllExcludedTemplateIds: (): Promise<readonly string[]> =>
+            Promise.reject(new Error('policy down')),
+        },
+      });
+
+      await expect(
+        queries.signatures('instance-1', admin('member-admin')),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(listSignatures).not.toHaveBeenCalled();
+    });
+
+    it('serves nothing when no workflow engine is registered', async (): Promise<void> => {
+      const { listSignatures, queries, verifyInstanceSignatureChain } =
+        createQueries(undefined, false);
+
+      await expect(
+        queries.signatures('instance-1', createAuthContext('member-001')),
+      ).rejects.toThrow('not registered');
+      await expect(
+        queries.verifySignatureChain(
+          'instance-1',
+          createAuthContext('member-001'),
+        ),
+      ).rejects.toThrow('not registered');
+      expect(listSignatures).not.toHaveBeenCalled();
+      expect(verifyInstanceSignatureChain).not.toHaveBeenCalled();
     });
   });
 
