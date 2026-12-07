@@ -262,6 +262,10 @@ import {
   BPMWorkflowReadPolicy,
 } from './workflow-read-policy';
 import {
+  BPM_WORKFLOW_READ_POLICY_DEFAULT_TIMEOUT_MS,
+  readWorkflowReadPolicyExclusions,
+} from './workflow-read-policy.runner';
+import {
   BPM_WORKFLOW_SERVICE_TASK_DISPATCHER,
   BPMWorkflowServiceTaskDispatcher,
   BPMWorkflowWebhookDispatchResult,
@@ -1175,15 +1179,23 @@ export class WorkflowEngineService {
     // the runtime instance, then no policy at all.
     this.workflowReadPolicy =
       injectedWorkflowReadPolicy ?? rootOptions?.workflowReadPolicy ?? null;
+    this.workflowReadPolicyTimeoutMs =
+      rootOptions?.workflowReadPolicyTimeoutMs ??
+      BPM_WORKFLOW_READ_POLICY_DEFAULT_TIMEOUT_MS;
   }
 
   /** See `BPMWorkflowReadPolicy`; `null` leaves read-all as it always was. */
   private readonly workflowReadPolicy: BPMWorkflowReadPolicy | null;
 
+  private readonly workflowReadPolicyTimeoutMs: number;
+
   /**
-   * The templates whose cases `scope`'s read-all does not open. Empty when the
-   * reader has no read-all (nothing to narrow) or no policy is bound, so a host
-   * without a policy never calls anything.
+   * The templates whose cases `scope`'s read-all does not open, as lower-case
+   * uuids. Empty when the reader has no read-all (nothing to narrow) or no
+   * policy is bound, so a host without a policy never calls anything. A policy
+   * that fails, times out or answers with the wrong shape fails the read with a
+   * 503 (see `readWorkflowReadPolicyExclusions`); it never falls back to
+   * showing the case.
    */
   private async readReadAllExcludedTemplateIds(
     scope: WorkflowReadScope,
@@ -1192,11 +1204,12 @@ export class WorkflowEngineService {
       return [];
     }
 
-    return [
-      ...new Set(
-        await this.workflowReadPolicy.readAllExcludedTemplateIds(scope),
-      ),
-    ];
+    return readWorkflowReadPolicyExclusions(
+      this.workflowReadPolicy,
+      scope,
+      this.workflowReadPolicyTimeoutMs,
+      this.logger,
+    );
   }
 
   /** ADR 27 §3; see `BPMRootRuntimeOptions.expressionMissingFormFieldsAsNull`. */
@@ -5629,7 +5642,7 @@ export class WorkflowEngineService {
       !(
         canReadAllWorkflows(scope) &&
         !(await this.readReadAllExcludedTemplateIds(scope)).includes(
-          instance.templateId,
+          instance.templateId.toLowerCase(),
         )
       ) &&
       !(await this.isApprovalInstanceReadableByMember(instance, scope.memberId))

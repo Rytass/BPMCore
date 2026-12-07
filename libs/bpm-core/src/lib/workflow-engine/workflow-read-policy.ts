@@ -34,8 +34,17 @@ export interface BPMWorkflowReadPolicy {
   /**
    * Ids of the templates whose cases `scope`'s read-all role or permission does
    * not open. Asked only for a reader who has read-all, once per read. Return
-   * `[]` to leave read-all as it is. A failure is not swallowed: the read fails
-   * rather than falling back to showing the case.
+   * `[]` to leave read-all as it is.
+   *
+   * It fails closed, never open. If this throws (an `HttpException` too), does
+   * not answer within `workflowReadPolicyTimeoutMs` (default 5000 ms), or
+   * returns anything but an array of strings, the read fails with a 503
+   * (`BPM_WORKFLOW_READ_POLICY_FAILED` or `BPM_WORKFLOW_READ_POLICY_TIMEOUT`);
+   * the cause is logged, not returned. A string that is not a uuid is ignored
+   * (and logged): it cannot name a template. Ids are compared case-insensitively.
+   *
+   * Keep it fast and side-effect free. A call still running when the timeout
+   * fires keeps running.
    */
   readAllExcludedTemplateIds(
     scope: BPMAuthContext,

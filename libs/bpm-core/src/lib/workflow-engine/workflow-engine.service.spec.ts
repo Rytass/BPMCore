@@ -162,6 +162,10 @@ import {
   BPM_INSTANCE_GUARD_FAILED_CODE,
   BPM_INSTANCE_GUARD_TIMEOUT_CODE,
 } from './instance-guard.runner';
+import {
+  BPM_WORKFLOW_READ_POLICY_FAILED_CODE,
+  BPM_WORKFLOW_READ_POLICY_TIMEOUT_CODE,
+} from './workflow-read-policy.runner';
 
 describe('WorkflowEngineService', () => {
   it('submits an approval instance with snapshots, start token, and activity logs', async (): Promise<void> => {
@@ -20758,9 +20762,16 @@ describe('WorkflowEngineService', () => {
   });
 
   describe('read-all narrowed per template (workflowReadPolicy)', () => {
+    // Template ids are uuids: the policy drops anything else, so these have
+    // to be real ones. The case under test belongs to `EXCLUDED_ID`.
+    const EXCLUDED_ID = '2f6a1c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+    const SECOND_EXCLUDED_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+    const OTHER_ID = 'c0a80101-0000-4000-8000-000000000001';
+
     const PUBLISHED = {
       currentVersionId: 'template-version-1',
       formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processTemplateId: EXCLUDED_ID,
       templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
     } as const;
 
@@ -20799,7 +20810,7 @@ describe('WorkflowEngineService', () => {
     });
 
     it('hides a case of an excluded template from an administrator who takes no part in it', async (): Promise<void> => {
-      const policy = excluding('template-1');
+      const policy = excluding(EXCLUDED_ID);
       const fixture = createServiceFixture({
         ...PUBLISHED,
         rootOptions: { workflowReadPolicy: policy },
@@ -20819,7 +20830,7 @@ describe('WorkflowEngineService', () => {
     it('narrows a read-all permission the same way as the role', async (): Promise<void> => {
       const fixture = createServiceFixture({
         ...PUBLISHED,
-        rootOptions: { workflowReadPolicy: excluding('template-1') },
+        rootOptions: { workflowReadPolicy: excluding(EXCLUDED_ID) },
       });
 
       await expect(
@@ -20833,7 +20844,7 @@ describe('WorkflowEngineService', () => {
     it('still lets an administrator read an excluded case they take part in', async (): Promise<void> => {
       const fixture = createServiceFixture({
         ...PUBLISHED,
-        rootOptions: { workflowReadPolicy: excluding('template-1') },
+        rootOptions: { workflowReadPolicy: excluding(EXCLUDED_ID) },
       });
 
       // The applicant.
@@ -20857,7 +20868,7 @@ describe('WorkflowEngineService', () => {
     it('leaves read-all on the templates the policy does not name', async (): Promise<void> => {
       const fixture = createServiceFixture({
         ...PUBLISHED,
-        rootOptions: { workflowReadPolicy: excluding('template-other') },
+        rootOptions: { workflowReadPolicy: excluding(OTHER_ID) },
       });
 
       await expect(
@@ -20869,7 +20880,7 @@ describe('WorkflowEngineService', () => {
     });
 
     it('does not ask the policy for a reader without read-all', async (): Promise<void> => {
-      const policy = excluding('template-other');
+      const policy = excluding(OTHER_ID);
       const fixture = createServiceFixture({
         ...PUBLISHED,
         rootOptions: { workflowReadPolicy: policy },
@@ -20888,33 +20899,169 @@ describe('WorkflowEngineService', () => {
       expect(policy.readAllExcludedTemplateIds).not.toHaveBeenCalled();
     });
 
-    it('fails the read when the policy fails, instead of showing the case', async (): Promise<void> => {
-      const fixture = createServiceFixture({
-        ...PUBLISHED,
-        rootOptions: {
-          workflowReadPolicy: {
-            readAllExcludedTemplateIds: (): Promise<readonly string[]> =>
-              Promise.reject(new Error('policy down')),
+    describe('when the policy cannot give a usable answer', () => {
+      const admin503 = async (
+        readAllExcludedTemplateIds: () =>
+          Promise<readonly string[]> | readonly string[],
+        options: { readonly timeoutMs?: number } = {},
+      ): Promise<{
+        readonly fixture: ReturnType<typeof createServiceFixture>;
+        readonly singleRead: unknown;
+        readonly listRead: unknown;
+      }> => {
+        const fixture = createServiceFixture({
+          ...PUBLISHED,
+          rootOptions: {
+            workflowReadPolicy: { readAllExcludedTemplateIds },
+            workflowReadPolicyTimeoutMs: options.timeoutMs,
           },
-        },
+        });
+        const capture = (promise: Promise<unknown>): Promise<unknown> =>
+          promise.then(
+            (): unknown => undefined,
+            (rejection: unknown): unknown => rejection,
+          );
+
+        return {
+          fixture,
+          listRead: await capture(
+            fixture.service.listApprovalInstances(admin('member-admin'), {
+              view: ApprovalInstanceListViewEnum.ALL,
+            }),
+          ),
+          singleRead: await capture(
+            fixture.service.getApprovalInstance(
+              'instance-1',
+              admin('member-admin'),
+            ),
+          ),
+        };
+      };
+
+      it('answers 503 BPM_WORKFLOW_READ_POLICY_FAILED when it throws, on the single read and on the list, and keeps the cause out of the response', async (): Promise<void> => {
+        const { listRead, singleRead } = await admin503(
+          (): Promise<readonly string[]> =>
+            Promise.reject(new Error('policy down: db password=hunter2')),
+        );
+
+        for (const error of [singleRead, listRead]) {
+          expect(error).toBeInstanceOf(ServiceUnavailableException);
+          expect((error as ServiceUnavailableException).getResponse()).toEqual({
+            code: BPM_WORKFLOW_READ_POLICY_FAILED_CODE,
+            error: 'Service Unavailable',
+            message: 'Workflow read policy failed',
+            statusCode: 503,
+          });
+        }
       });
 
-      await expect(
-        fixture.service.getApprovalInstance(
-          'instance-1',
-          admin('member-admin'),
-        ),
-      ).rejects.toThrow('policy down');
+      it('answers 503 BPM_WORKFLOW_READ_POLICY_FAILED when it throws synchronously', async (): Promise<void> => {
+        const { singleRead } = await admin503((): never => {
+          throw new Error('boom');
+        });
+
+        expect(singleRead).toMatchObject({
+          response: { code: BPM_WORKFLOW_READ_POLICY_FAILED_CODE },
+        });
+      });
+
+      it('answers 503 BPM_WORKFLOW_READ_POLICY_TIMEOUT when it does not answer in time', async (): Promise<void> => {
+        const { listRead, singleRead } = await admin503(
+          (): Promise<readonly string[]> =>
+            new Promise<readonly string[]>((): void => undefined),
+          { timeoutMs: 20 },
+        );
+
+        for (const error of [singleRead, listRead]) {
+          expect(error).toBeInstanceOf(ServiceUnavailableException);
+          expect(error).toMatchObject({
+            response: {
+              code: BPM_WORKFLOW_READ_POLICY_TIMEOUT_CODE,
+              statusCode: 503,
+            },
+          });
+        }
+      });
+
+      it.each([
+        ['null', null],
+        ['undefined', undefined],
+        ['a string', EXCLUDED_ID],
+        ['an object', { [EXCLUDED_ID]: true }],
+        ['an array holding a non-string', [EXCLUDED_ID, 7]],
+      ])(
+        'treats %s as a failure instead of showing the case',
+        async (_label: string, answer: unknown): Promise<void> => {
+          const { listRead, singleRead } = await admin503(
+            () => answer as readonly string[],
+          );
+
+          for (const error of [singleRead, listRead]) {
+            expect(error).toMatchObject({
+              response: {
+                code: BPM_WORKFLOW_READ_POLICY_FAILED_CODE,
+                statusCode: 503,
+              },
+            });
+          }
+        },
+      );
+
+      it('ignores a value that is not a uuid instead of binding it to the uuid column', async (): Promise<void> => {
+        const fixture = createServiceFixture({
+          ...PUBLISHED,
+          rootOptions: {
+            workflowReadPolicy: excluding(
+              'template-1',
+              '',
+              EXCLUDED_ID,
+              `${EXCLUDED_ID}-x`,
+              '{2f6a1c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b}',
+            ),
+          },
+        });
+
+        await fixture.service.listApprovalInstances(admin('member-admin'), {
+          view: ApprovalInstanceListViewEnum.ALL,
+        });
+
+        expect(readableFilters(fixture)[0][1]).toEqual({
+          readAllExcludedTemplateIds: [EXCLUDED_ID],
+          readableMemberId: 'member-admin',
+        });
+        // The one real id still holds the single read back.
+        await expect(
+          fixture.service.getApprovalInstance(
+            'instance-1',
+            admin('member-admin'),
+          ),
+        ).rejects.toThrow('Approval instance instance-1 was not found');
+      });
+
+      it('drops the filter altogether when nothing the policy named is a uuid', async (): Promise<void> => {
+        const fixture = createServiceFixture({
+          ...PUBLISHED,
+          rootOptions: { workflowReadPolicy: excluding('template-1') },
+        });
+
+        await fixture.service.listApprovalInstances(admin('member-admin'), {
+          view: ApprovalInstanceListViewEnum.ALL,
+        });
+
+        expect(readableFilters(fixture)).toHaveLength(0);
+      });
     });
 
     it('holds an administrator to participation on excluded templates in the case list, and only there', async (): Promise<void> => {
       const fixture = createServiceFixture({
         ...PUBLISHED,
         rootOptions: {
+          // Duplicates and upper case collapse to one lower-case id, the form
+          // Postgres compares and the single-case read compares too.
           workflowReadPolicy: excluding(
-            'template-1',
-            'template-2',
-            'template-1',
+            EXCLUDED_ID,
+            SECOND_EXCLUDED_ID,
+            EXCLUDED_ID.toUpperCase(),
           ),
         },
       });
@@ -20940,7 +21087,7 @@ describe('WorkflowEngineService', () => {
         '"readableDecision"."decided_by_member_id" = :readableMemberId',
       );
       expect(params).toEqual({
-        readAllExcludedTemplateIds: ['template-1', 'template-2'],
+        readAllExcludedTemplateIds: [EXCLUDED_ID, SECOND_EXCLUDED_ID],
         readableMemberId: 'member-admin',
       });
     });
@@ -20967,7 +21114,7 @@ describe('WorkflowEngineService', () => {
     it('keeps the plain participation filter for a member without read-all', async (): Promise<void> => {
       const fixture = createServiceFixture({
         ...PUBLISHED,
-        rootOptions: { workflowReadPolicy: excluding('template-1') },
+        rootOptions: { workflowReadPolicy: excluding(EXCLUDED_ID) },
       });
 
       await fixture.service.listApprovalInstances(
@@ -22548,6 +22695,8 @@ describe('WorkflowEngineService', () => {
       });
 
     describe('with a workflowReadPolicy bound', () => {
+      const POLICY_TEMPLATE_ID = '2f6a1c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+      const OTHER_TEMPLATE_ID = 'c0a80101-0000-4000-8000-000000000001';
       const createPolicyCancelFixture = (
         templateIds: readonly string[],
       ): ServiceFixture =>
@@ -22563,6 +22712,7 @@ describe('WorkflowEngineService', () => {
             status: WorkflowTokenStatusEnum.WAITING,
           }),
           formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+          processTemplateId: POLICY_TEMPLATE_ID,
           processWorkflowSnapshot: createLinearUserTaskWorkflow(),
           rollbackFailedTransactions: true,
           rootOptions: {
@@ -22578,7 +22728,7 @@ describe('WorkflowEngineService', () => {
       };
 
       it('refuses, as not found, a case the administrator could not read, and cancels nothing', async (): Promise<void> => {
-        const fixture = createPolicyCancelFixture(['template-1']);
+        const fixture = createPolicyCancelFixture([POLICY_TEMPLATE_ID]);
 
         await expect(
           fixture.service.adminCancelApprovalInstance(
@@ -22594,7 +22744,7 @@ describe('WorkflowEngineService', () => {
       });
 
       it('still cancels a case of a template the policy does not name', async (): Promise<void> => {
-        const fixture = createPolicyCancelFixture(['template-other']);
+        const fixture = createPolicyCancelFixture([OTHER_TEMPLATE_ID]);
 
         await expect(
           fixture.service.adminCancelApprovalInstance(
@@ -22605,7 +22755,9 @@ describe('WorkflowEngineService', () => {
             },
             ADMIN_SCOPE,
           ),
-        ).resolves.toMatchObject({ state: ApprovalInstanceStateEnum.CANCELLED });
+        ).resolves.toMatchObject({
+          state: ApprovalInstanceStateEnum.CANCELLED,
+        });
       });
     });
 
@@ -31234,6 +31386,7 @@ function createServiceFixture({
   processActivityLogs = [],
   processAdhocDirectives = [],
   processBusinessKey,
+  processTemplateId,
   processTaskCandidates = [],
   processTaskDecisions = [],
   processFormData,
@@ -31286,6 +31439,7 @@ function createServiceFixture({
   readonly processActivityLogs?: readonly ActivityLogEntity[];
   readonly processAdhocDirectives?: readonly AdhocDirectiveEntity[];
   readonly processBusinessKey?: string;
+  readonly processTemplateId?: string;
   readonly processTaskCandidates?: readonly TaskCandidateEntity[];
   // Decisions already on file. Decisions saved inside the transaction join
   // them, so a later read in the same transaction sees what an earlier step
@@ -31403,6 +31557,7 @@ function createServiceFixture({
         initiatorMetadataSnapshot: processInitiatorMetadataSnapshot,
         state: instanceState,
         submittedByMemberId,
+        templateId: processTemplateId,
         updatedAt: rootInstanceUpdatedAt,
         workflowSnapshot: processWorkflowSnapshot,
       }),
@@ -31745,6 +31900,7 @@ function createServiceFixture({
           initiatorMetadataSnapshot: processInitiatorMetadataSnapshot,
           state: instanceState,
           submittedByMemberId,
+          templateId: processTemplateId,
           updatedAt: transactionalInstanceUpdatedAt,
           workflowSnapshot: processWorkflowSnapshot,
         });
@@ -33348,6 +33504,7 @@ function createApprovalInstance({
   initiatorMetadataSnapshot,
   state,
   submittedByMemberId,
+  templateId,
   title,
   updatedAt,
   workflowSnapshot,
@@ -33361,6 +33518,7 @@ function createApprovalInstance({
   readonly initiatorMetadataSnapshot?: Readonly<Record<string, unknown>>;
   readonly state?: ApprovalInstanceStateEnum;
   readonly submittedByMemberId?: string | null;
+  readonly templateId?: string;
   readonly title?: string;
   readonly updatedAt?: Date;
   readonly workflowSnapshot?: WorkflowDefinition;
@@ -33383,7 +33541,7 @@ function createApprovalInstance({
     startedAt: new Date('2026-05-04T09:00:00.000Z'),
     state: state ?? ApprovalInstanceStateEnum.RUNNING,
     submittedByMemberId: submittedByMemberId ?? null,
-    templateId: 'template-1',
+    templateId: templateId ?? 'template-1',
     templateVersionId: 'template-version-1',
     title: title ?? '費用申請',
     updatedAt: updatedAt ?? new Date('2026-05-04T09:00:00.000Z'),

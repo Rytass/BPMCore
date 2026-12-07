@@ -248,6 +248,14 @@ export interface BPMRootRuntimeOptions
   readonly workflowReadPolicy?: BPMWorkflowReadPolicy;
 
   /**
+   * How long the engine waits for `workflowReadPolicy` to answer, in
+   * milliseconds. A policy that does not answer in time fails the read with a
+   * 503 `BPM_WORKFLOW_READ_POLICY_TIMEOUT`; the read never falls back to
+   * showing the case. Default 5000.
+   */
+  readonly workflowReadPolicyTimeoutMs?: number;
+
+  /**
    * Dispatcher for executable workflow service tasks, as a ready instance.
    * Replace the default `fetch` dispatcher to add auth headers, request
    * signing, retry queues, or an outbound integration bus.
