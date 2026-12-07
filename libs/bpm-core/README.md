@@ -554,7 +554,8 @@ tokens and activity), so cache the answer per request on the host if it is
 costly. It fails closed: a throw, no answer within `workflowReadPolicyTimeoutMs`
 (default 5000) or a malformed answer is a 503
 `BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`, never a
-read. The administrator cancel (`adminCancelApprovalInstance`) asks the policy
+read of a case the reader takes no part in (the single-case read still opens a
+case for a participant when the policy fails; the lists answer 503). The administrator cancel (`adminCancelApprovalInstance`) asks the policy
 directly, whatever read-all the administrator holds: it answers 404 only for a
 case of a template the policy names where the administrator takes no part, and
 nothing for a policy that answers `[]`. It does not cover the administrator maintenance lists

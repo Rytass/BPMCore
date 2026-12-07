@@ -252,7 +252,8 @@ export interface BPMRootRuntimeOptions
    * How long the engine waits for `workflowReadPolicy` to answer, in
    * milliseconds. A policy that does not answer in time fails the read with a
    * 503 `BPM_WORKFLOW_READ_POLICY_TIMEOUT`; the read never falls back to
-   * showing the case. Default 5000.
+   * showing the case to a reader who does not take part in it (the single-case
+   * read still opens it for one who does). Default 5000.
    */
   readonly workflowReadPolicyTimeoutMs?: number;
 

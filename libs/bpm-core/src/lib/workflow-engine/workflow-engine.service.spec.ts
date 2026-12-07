@@ -21181,6 +21181,39 @@ describe('WorkflowEngineService', () => {
         }
       });
 
+      it('lets a reader who takes part open the case when the policy fails, while the list still answers 503', async (): Promise<void> => {
+        const fixture = createServiceFixture({
+          ...PUBLISHED,
+          rootOptions: {
+            workflowReadPolicy: {
+              readAllExcludedTemplateIds: (): Promise<readonly string[]> =>
+                Promise.reject(new Error('policy down')),
+            },
+          },
+        });
+
+        // The applicant, who also holds read-all.
+        await expect(
+          fixture.service.getApprovalInstance(
+            'instance-1',
+            admin('member-001'),
+          ),
+        ).resolves.toMatchObject({ id: 'instance-1' });
+        await expect(
+          fixture.service.listApprovalInstances(admin('member-001'), {
+            view: ApprovalInstanceListViewEnum.ALL,
+          }),
+        ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      });
+
+      it('still answers 503 to a read-all reader who takes no part when the policy fails', async (): Promise<void> => {
+        const { singleRead } = await admin503((): Promise<readonly string[]> =>
+          Promise.reject(new Error('policy down')),
+        );
+
+        expect(singleRead).toBeInstanceOf(ServiceUnavailableException);
+      });
+
       it('answers 503 BPM_WORKFLOW_READ_POLICY_FAILED when it throws synchronously', async (): Promise<void> => {
         const { singleRead } = await admin503((): never => {
           throw new Error('boom');

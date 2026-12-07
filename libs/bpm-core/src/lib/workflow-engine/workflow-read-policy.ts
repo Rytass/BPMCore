@@ -67,7 +67,11 @@ export interface BPMWorkflowReadPolicy {
    * not answer within `workflowReadPolicyTimeoutMs` (default 5000 ms), or
    * returns anything but an array of strings, the read fails with a 503
    * (`BPM_WORKFLOW_READ_POLICY_FAILED` or `BPM_WORKFLOW_READ_POLICY_TIMEOUT`);
-   * the cause is logged, not returned. A string that is not a uuid is ignored
+   * the cause is logged, not returned. The single-case read is the one
+   * exception to the 503: a reader who takes part in the case opens it anyway,
+   * since the policy only narrows read-all and cannot take participation away;
+   * the lists, and a reader who takes no part, still get the 503. A string that
+   * is not a uuid is ignored
    * (and logged): it cannot name a template. Ids are compared case-insensitively.
    *
    * Keep it fast and side-effect free. A call still running when the timeout

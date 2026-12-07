@@ -558,6 +558,7 @@ BPMRootModule.forRoot({
   引擎不快取答案，成本高請在宿主端做 request 級快取。
 - **失敗一律 fail closed**：丟錯（連 `HttpException` 也是）、超過 `workflowReadPolicyTimeoutMs`、或回傳不是字串陣列，該次讀取回
   503 `BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`，不會退回成看得到。原始錯誤只進 log，不回給呼叫端。
+  唯一的例外是單筆案件讀取：讀者本來就是關係人時照常回案件（policy 只會縮小 read-all，拿不走關係人身分）；列表，以及不是關係人的讀者，仍回 503。
   不是 UUID 的值會被忽略（並記一筆 warning）；id 比對不分大小寫。
 
 ### 3. Bootstrap（**不要** 用 `setGlobalPrefix`）

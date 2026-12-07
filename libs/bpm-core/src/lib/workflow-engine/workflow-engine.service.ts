@@ -1197,7 +1197,8 @@ export class WorkflowEngineService {
    * policy is bound, so a host without a policy never calls anything. A policy
    * that fails, times out or answers with the wrong shape fails the read with a
    * 503 (see `readWorkflowReadPolicyExclusions`); it never falls back to
-   * showing the case.
+   * showing the case; the single-case read first lets a reader who takes part
+   * in it through (see `canReadApprovalInstance`), the lists do not.
    */
   private async readReadAllExcludedTemplateIds(
     scope: WorkflowReadScope,
@@ -5692,20 +5693,49 @@ export class WorkflowEngineService {
       throw new NotFoundException(`Approval instance ${id} was not found`);
     }
 
-    if (
-      scope &&
-      !(
-        canReadAllWorkflows(scope) &&
-        !(await this.readReadAllExcludedTemplateIds(scope)).includes(
-          instance.templateId.toLowerCase(),
-        )
-      ) &&
-      !(await this.isApprovalInstanceReadableByMember(instance, scope.memberId))
-    ) {
+    if (scope && !(await this.canReadApprovalInstance(instance, scope))) {
       throw new NotFoundException(`Approval instance ${id} was not found`);
     }
 
     return instance;
+  }
+
+  /**
+   * Whether `scope` may open `instance`: read-all (narrowed by the read
+   * policy) or taking part in it. When the policy cannot answer, a reader who
+   * takes part still gets the case, since the policy only ever narrows
+   * read-all and cannot take participation away; anyone else gets the 503, so
+   * a failure never opens a case. A successful read asks exactly what it did
+   * before.
+   */
+  private async canReadApprovalInstance(
+    instance: ApprovalInstanceEntity,
+    scope: WorkflowReadScope,
+  ): Promise<boolean> {
+    if (canReadAllWorkflows(scope)) {
+      let excludedTemplateIds: readonly string[];
+
+      try {
+        excludedTemplateIds = await this.readReadAllExcludedTemplateIds(scope);
+      } catch (error: unknown) {
+        if (
+          await this.isApprovalInstanceReadableByMember(
+            instance,
+            scope.memberId,
+          )
+        ) {
+          return true;
+        }
+
+        throw error;
+      }
+
+      if (!excludedTemplateIds.includes(instance.templateId.toLowerCase())) {
+        return true;
+      }
+    }
+
+    return this.isApprovalInstanceReadableByMember(instance, scope.memberId);
   }
 
   /**

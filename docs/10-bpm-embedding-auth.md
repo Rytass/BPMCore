@@ -259,7 +259,7 @@ Authentication 只回答「誰登入」。BPM domain authorization 仍要在 BPM
 宿主可以用 `workflowReadPolicy`（執行期選項）或 `workflowReadPolicyProvider`（接線選項，綁 `BPM_WORKFLOW_READ_POLICY`）
 指定一批範本，在這些範本的案件上 read-all 不放行，讀者改走關係人判斷。policy 每次 service 讀取問一次（一個 GraphQL 請求可能問好幾次），
 失敗、逾時（`workflowReadPolicyTimeoutMs`，預設 5000 ms）或回傳格式錯誤一律回 503
-`BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`（fail closed）。用法與限制見 `docs/11-consumer-quickstart.md` §2g。
+`BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`（fail closed；單筆案件讀取的關係人例外見 §2g）。用法與限制見 `docs/11-consumer-quickstart.md` §2g。
 
 policy **不涵蓋**管理員維護列表（`stuckApprovalInstances` 等，只露標題與 id，且仍會列出被排除範本的案件，按撤銷則回 404）、
 `workflowWebhookDeliveries`（`lastErrorDetail` 可能回顯接收端回應），也擋不住管理員替自己取得關係人身分
