@@ -1334,6 +1334,7 @@ export function InstanceDetailView({
         {showTasks ? (
           <Section>
             <InstanceTasksSection
+              activityLogs={activityLogs}
               adhocDirectives={adhocDirectives}
               currentMemberId={currentMemberId}
               fill={tasksSectionFill}

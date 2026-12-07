@@ -28,6 +28,7 @@ import {
 } from '@mezzanine-ui/react';
 import type { TableColumn } from '@mezzanine-ui/core/table';
 import {
+  ActivityLogRecord,
   AdhocDirectiveRecord,
   AdhocPreApprovalRejectBehavior,
   ApprovalInstanceRecord,
@@ -164,6 +165,13 @@ export interface InstanceTasksSectionFill {
 
 export interface InstanceTasksSectionProps {
   /**
+   * The activity logs of this instance, in write order. Only the return dialog
+   * of a `PREVIOUS` node with `returnBehavior.returnToLastApprovedStage` reads
+   * them, to show the stage the engine will return to; without them that
+   * dialog shows the template's previous node instead.
+   */
+  readonly activityLogs?: readonly ActivityLogRecord[];
+  /**
    * Present when the viewer's task fills in fields: approving sends it, and
    * the approve dialog lists it. The container validates before opening.
    */
@@ -274,6 +282,7 @@ export const InstanceTasksSection = forwardRef<
   InstanceTasksSectionProps
 >(function InstanceTasksSection(
   {
+    activityLogs,
     adhocDirectives,
     currentMemberId,
     fill = null,
@@ -398,9 +407,13 @@ export const InstanceTasksSection = forwardRef<
   const returnTargetOptions = useMemo(
     (): readonly { readonly id: string; readonly name: string }[] =>
       currentTaskNode && instance
-        ? readReturnTargetOptions(instance.workflowSnapshot, currentTaskNode)
+        ? readReturnTargetOptions(
+            instance.workflowSnapshot,
+            currentTaskNode,
+            activityLogs,
+          )
         : [],
-    [currentTaskNode, instance],
+    [activityLogs, currentTaskNode, instance],
   );
 
   const canReturnCurrentTask =

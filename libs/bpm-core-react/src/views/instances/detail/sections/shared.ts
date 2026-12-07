@@ -18,7 +18,11 @@ import {
   WorkflowTokenRecord,
 } from '@rytass/bpm-core-client/workflow';
 import { WorkflowDefinition, WorkflowNode } from '@rytass/bpm-core-shared/workflow';
-import { readSelectableReturnTargetNodeIds } from '@rytass/bpm-core-shared/workflow-graph';
+import {
+  LastApprovedStageApproval,
+  readLastApprovedReturnTargetNodeId,
+  readSelectableReturnTargetNodeIds,
+} from '@rytass/bpm-core-shared/workflow-graph';
 import { formatDateTime } from '../../../../lib/format-date-time';
 import { formatMemberLabel } from '../../../../lib/format-member-label';
 import {
@@ -394,9 +398,44 @@ export function readActingTask(
   return actionable.find((task) => !task.isAdhoc) ?? actionable[0] ?? null;
 }
 
+/**
+ * The approvals a person gave on the case, from its activity logs read in
+ * write order: `TASK_DECIDED` rows whose `payload.action` is `APPROVED` and
+ * that carry no `payload.automatic` (an SLA timeout approval is not a person
+ * signing). The engine reads the same rows with the same test, so both sides
+ * compute the same `returnToLastApprovedStage` target. A row whose payload does
+ * not parse is skipped.
+ */
+export function readPersonApprovedStages(
+  activityLogs: readonly ActivityLogRecord[],
+): readonly LastApprovedStageApproval[] {
+  return activityLogs.flatMap(
+    (activityLog): readonly LastApprovedStageApproval[] => {
+      const payload = readActivityPayload(activityLog);
+
+      return activityLog.eventType === 'TASK_DECIDED' &&
+        activityLog.nodeId &&
+        payload['action'] === 'APPROVED' &&
+        payload['automatic'] === undefined
+        ? [{ at: activityLog.createdAt, nodeId: activityLog.nodeId }]
+        : [];
+    },
+  );
+}
+
+/**
+ * The return targets the dialog offers at `node`.
+ *
+ * `activityLogs` only matters for a `PREVIOUS` node with
+ * `returnToLastApprovedStage` on: given, they pick the one stage the engine
+ * will return to; omitted, the option falls back to the template's previous
+ * node. That fallback can be wrong for such a node, but only on screen, since
+ * the engine computes its own target and refuses a different one.
+ */
 export function readReturnTargetOptions(
   workflow: WorkflowDefinition,
   node: WorkflowNode,
+  activityLogs?: readonly ActivityLogRecord[],
 ): readonly { readonly id: string; readonly name: string }[] {
   if (node.type !== 'userTask' || !node.data.returnBehavior.allowReturn) {
     return [];
@@ -418,7 +457,7 @@ export function readReturnTargetOptions(
   const targetNodeId =
     node.data.returnBehavior.allowedTargets === 'INITIATOR'
       ? workflow.nodes.find((candidate) => candidate.type === 'startEvent')?.id
-      : workflow.edges.find((edge) => edge.target === node.id)?.source;
+      : readPreviousTargetNodeId(workflow, node, activityLogs);
   const targetNode = workflow.nodes.find(
     (candidate) => candidate.id === targetNodeId,
   );
@@ -431,6 +470,28 @@ export function readReturnTargetOptions(
         },
       ]
     : [];
+}
+
+function readPreviousTargetNodeId(
+  workflow: WorkflowDefinition,
+  node: WorkflowNode,
+  activityLogs: readonly ActivityLogRecord[] | undefined,
+): string | undefined {
+  const returnsToLastApproved =
+    node.type === 'userTask' &&
+    node.data.returnBehavior.returnToLastApprovedStage === true;
+
+  // Without a start event the shared function throws, as the engine does; the
+  // dialog just shows the template's previous node then.
+  return returnsToLastApproved &&
+    activityLogs &&
+    workflow.nodes.some((candidate) => candidate.type === 'startEvent')
+    ? readLastApprovedReturnTargetNodeId(
+        workflow,
+        node.id,
+        readPersonApprovedStages(activityLogs),
+      )
+    : workflow.edges.find((edge) => edge.target === node.id)?.source;
 }
 
 export function readMemberOption(profile: MemberProfileRecord): MemberOption {

@@ -1396,6 +1396,126 @@ describe('readReturnTargetOptions', (): void => {
       finance ? readReturnTargetOptions(workflow, finance).map((option) => option.id) : null,
     ).toEqual(['start', 'manager']);
   });
+
+  describe('returning to the last stage a person approved (returnToLastApprovedStage)', (): void => {
+    // The same graph, but 財務簽核 returns to PREVIOUS with the flag on. The
+    // template's previous node of finance is the gateway; plain PREVIOUS would
+    // offer that.
+    function withFlag(
+      workflow: WorkflowDefinition,
+      returnToLastApprovedStage: boolean,
+    ): WorkflowDefinition {
+      return {
+        ...workflow,
+        nodes: workflow.nodes.map((node) =>
+          node.id === 'finance' && node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  returnBehavior: {
+                    ...node.data.returnBehavior,
+                    allowedTargets: 'PREVIOUS' as const,
+                    returnToLastApprovedStage,
+                  },
+                },
+              }
+            : node,
+        ),
+      };
+    }
+    const decided = (
+      index: number,
+      nodeId: string,
+      payload: Readonly<Record<string, unknown>>,
+    ): ActivityLogRecord =>
+      ({
+        actorMemberId: 'member-a',
+        createdAt: `2026-12-01T0${index}:00:00.000Z`,
+        eventType: 'TASK_DECIDED',
+        id: `activity-${index}`,
+        instanceId: 'instance-1',
+        nodeId,
+        payloadJson: JSON.stringify(payload),
+        taskId: `task-${index}`,
+      }) as unknown as ActivityLogRecord;
+    const optionIds = (
+      workflow: WorkflowDefinition,
+      logs?: readonly ActivityLogRecord[],
+    ): readonly string[] | null => {
+      const finance = workflow.nodes.find((node) => node.id === 'finance');
+
+      return finance
+        ? readReturnTargetOptions(workflow, finance, logs).map(
+            (option) => option.id,
+          )
+        : null;
+    };
+
+    it('offers the stage a person approved last as the only option', (): void => {
+      expect(
+        optionIds(withFlag(createWorkflow(), true), [
+          decided(1, 'manager', { action: 'APPROVED' }),
+        ]),
+      ).toEqual(['manager']);
+    });
+
+    it('does not count an automatic approval, nor a decision that is not an approval', (): void => {
+      expect(
+        optionIds(withFlag(createWorkflow(), true), [
+          decided(1, 'manager', { action: 'APPROVED' }),
+          decided(2, 'manager', {
+            action: 'APPROVED',
+            automatic: 'SLA_AUTO_APPROVE',
+          }),
+          decided(3, 'manager', { action: 'TRANSFERRED' }),
+        ]),
+      ).toEqual(['manager']);
+      expect(
+        optionIds(withFlag(createWorkflow(), true), [
+          decided(1, 'manager', {
+            action: 'APPROVED',
+            automatic: 'SLA_AUTO_APPROVE',
+          }),
+        ]),
+      ).toEqual(['start']);
+    });
+
+    it('offers the applicant when nobody approved before', (): void => {
+      expect(optionIds(withFlag(createWorkflow(), true), [])).toEqual([
+        'start',
+      ]);
+    });
+
+    it('skips an activity log whose payload does not parse', (): void => {
+      const broken = {
+        ...decided(2, 'manager', { action: 'APPROVED' }),
+        payloadJson: '{not json',
+      } as unknown as ActivityLogRecord;
+
+      expect(
+        optionIds(withFlag(createWorkflow(), true), [
+          broken,
+          decided(1, 'manager', { action: 'APPROVED' }),
+        ]),
+      ).toEqual(['manager']);
+      expect(optionIds(withFlag(createWorkflow(), true), [broken])).toEqual([
+        'start',
+      ]);
+    });
+
+    it('falls back to the template previous node without activity logs', (): void => {
+      expect(optionIds(withFlag(createWorkflow(), true))).toEqual(['gateway']);
+    });
+
+    it('keeps the template previous node when the flag is off, whatever the logs say', (): void => {
+      expect(
+        optionIds(withFlag(createWorkflow(), false), [
+          decided(1, 'manager', { action: 'APPROVED' }),
+        ]),
+      ).toEqual(['gateway']);
+    });
+  });
 });
 
 describe('decision comments on a task several members signed', (): void => {
