@@ -1,3 +1,13 @@
+## 0.27.1 (2026-12-07)
+
+### 🩹 Fixes
+
+- **template:** publish the bound draft form version with the template ([d66ae852](https://github.com/Rytass/BPMCore/commit/d66ae852))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+
 ## 0.27.0 (2026-12-06)
 
 ### 🚀 Features
