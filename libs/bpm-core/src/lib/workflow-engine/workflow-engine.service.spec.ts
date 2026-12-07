@@ -20772,7 +20772,10 @@ describe('WorkflowEngineService', () => {
       ...templateIds: readonly string[]
     ): jest.Mocked<BPMWorkflowReadPolicy> {
       return {
-        readAllExcludedTemplateIds: jest.fn(() => templateIds),
+        readAllExcludedTemplateIds: jest.fn<
+          readonly string[],
+          [BPMAuthContext]
+        >(() => templateIds),
       };
     }
 
@@ -20788,7 +20791,10 @@ describe('WorkflowEngineService', () => {
       const fixture = createServiceFixture(PUBLISHED);
 
       await expect(
-        fixture.service.getApprovalInstance('instance-1', admin('member-admin')),
+        fixture.service.getApprovalInstance(
+          'instance-1',
+          admin('member-admin'),
+        ),
       ).resolves.toMatchObject({ id: 'instance-1' });
     });
 
@@ -20800,7 +20806,10 @@ describe('WorkflowEngineService', () => {
       });
 
       await expect(
-        fixture.service.getApprovalInstance('instance-1', admin('member-admin')),
+        fixture.service.getApprovalInstance(
+          'instance-1',
+          admin('member-admin'),
+        ),
       ).rejects.toThrow('Approval instance instance-1 was not found');
       expect(policy.readAllExcludedTemplateIds).toHaveBeenCalledWith(
         admin('member-admin'),
@@ -20838,7 +20847,10 @@ describe('WorkflowEngineService', () => {
       ]);
 
       await expect(
-        fixture.service.getApprovalInstance('instance-1', admin('member-admin')),
+        fixture.service.getApprovalInstance(
+          'instance-1',
+          admin('member-admin'),
+        ),
       ).resolves.toMatchObject({ id: 'instance-1' });
     });
 
@@ -20849,7 +20861,10 @@ describe('WorkflowEngineService', () => {
       });
 
       await expect(
-        fixture.service.getApprovalInstance('instance-1', admin('member-admin')),
+        fixture.service.getApprovalInstance(
+          'instance-1',
+          admin('member-admin'),
+        ),
       ).resolves.toMatchObject({ id: 'instance-1' });
     });
 
@@ -20885,7 +20900,10 @@ describe('WorkflowEngineService', () => {
       });
 
       await expect(
-        fixture.service.getApprovalInstance('instance-1', admin('member-admin')),
+        fixture.service.getApprovalInstance(
+          'instance-1',
+          admin('member-admin'),
+        ),
       ).rejects.toThrow('policy down');
     });
 
@@ -20893,7 +20911,11 @@ describe('WorkflowEngineService', () => {
       const fixture = createServiceFixture({
         ...PUBLISHED,
         rootOptions: {
-          workflowReadPolicy: excluding('template-1', 'template-2', 'template-1'),
+          workflowReadPolicy: excluding(
+            'template-1',
+            'template-2',
+            'template-1',
+          ),
         },
       });
 
@@ -20934,10 +20956,9 @@ describe('WorkflowEngineService', () => {
         admin('member-admin'),
         { view: ApprovalInstanceListViewEnum.ALL },
       );
-      await withoutPolicy.service.listApprovalInstances(
-        admin('member-admin'),
-        { view: ApprovalInstanceListViewEnum.ALL },
-      );
+      await withoutPolicy.service.listApprovalInstances(admin('member-admin'), {
+        view: ApprovalInstanceListViewEnum.ALL,
+      });
 
       expect(readableFilters(withEmptyPolicy)).toHaveLength(0);
       expect(readableFilters(withoutPolicy)).toHaveLength(0);
