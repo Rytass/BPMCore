@@ -47,6 +47,7 @@ import { TemplateModule } from '../template/template.module';
 import { WorkflowEngineModule } from '../workflow-engine/workflow-engine.module';
 import { BPMInitiatorCustomFieldsResolver } from '../workflow-engine/initiator-custom-fields-resolver.token';
 import { BPMInstanceGuard } from '../workflow-engine/instance-guard.token';
+import type { BPMWorkflowReadPolicy } from '../workflow-engine/workflow-read-policy';
 import { BPMWorkflowServiceTaskDispatcher } from '../workflow-engine/workflow-service-task-dispatcher.token';
 import {
   BPM_ROOT_OPTIONS,
@@ -144,6 +145,17 @@ interface BPMRootModuleWiringOptions extends Pick<ModuleMetadata, 'imports'> {
    * did before the guard existed.
    */
   readonly instanceGuardProvider?: Provider<BPMInstanceGuard>;
+
+  /**
+   * Host-provided read-all narrowing policy, as a Nest provider for
+   * `BPM_WORKFLOW_READ_POLICY`. Names the templates whose cases a reader's
+   * read-all role or permission does not open.
+   *
+   * Runtime twin: {@link BPMRootRuntimeOptions.workflowReadPolicy}. When both
+   * are given this provider wins. When neither is given, read-all opens every
+   * template, as before.
+   */
+  readonly workflowReadPolicyProvider?: Provider<BPMWorkflowReadPolicy>;
 
   /**
    * Host-provided instance lifecycle event observer, as a Nest provider for
@@ -375,6 +387,7 @@ function createBPMFeatureModules(wiring: BPMRootWiring): BPMModuleImport[] {
       wiring.initiatorCustomFieldsResolverProvider,
     instanceGuardProvider: wiring.instanceGuardProvider,
     serviceTaskDispatcherProvider: wiring.workflowServiceTaskDispatcherProvider,
+    workflowReadPolicyProvider: wiring.workflowReadPolicyProvider,
   });
 
   return [

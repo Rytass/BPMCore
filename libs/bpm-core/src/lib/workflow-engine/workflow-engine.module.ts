@@ -28,6 +28,7 @@ import { WorkflowEngineService } from './workflow-engine.service';
 import { BPM_WORKFLOW_ENGINE_SERVICE } from './workflow-engine.tokens';
 import { BPMInitiatorCustomFieldsResolver } from './initiator-custom-fields-resolver.token';
 import { BPMInstanceGuard } from './instance-guard.token';
+import type { BPMWorkflowReadPolicy } from './workflow-read-policy';
 import { BPMWorkflowServiceTaskDispatcher } from './workflow-service-task-dispatcher.token';
 import { WorkflowTokenEntity } from './workflow-token.entity';
 
@@ -38,6 +39,7 @@ export interface WorkflowEngineModuleOptions extends Pick<
   readonly initiatorCustomFieldsResolverProvider?: Provider<BPMInitiatorCustomFieldsResolver>;
   readonly instanceGuardProvider?: Provider<BPMInstanceGuard>;
   readonly serviceTaskDispatcherProvider?: Provider<BPMWorkflowServiceTaskDispatcher>;
+  readonly workflowReadPolicyProvider?: Provider<BPMWorkflowReadPolicy>;
 }
 
 @Module({
@@ -92,6 +94,9 @@ export class WorkflowEngineModule {
           : []),
         ...(options.instanceGuardProvider
           ? [options.instanceGuardProvider]
+          : []),
+        ...(options.workflowReadPolicyProvider
+          ? [options.workflowReadPolicyProvider]
           : []),
       ],
     };

@@ -257,7 +257,10 @@ import {
   BPM_INSTANCE_GUARD_DEFAULT_TIMEOUT_MS,
   runInstanceGuard,
 } from './instance-guard.runner';
-import type { BPMWorkflowReadPolicy } from './workflow-read-policy';
+import {
+  BPM_WORKFLOW_READ_POLICY,
+  BPMWorkflowReadPolicy,
+} from './workflow-read-policy';
 import {
   BPM_WORKFLOW_SERVICE_TASK_DISPATCHER,
   BPMWorkflowServiceTaskDispatcher,
@@ -1131,6 +1134,9 @@ export class WorkflowEngineService {
     private readonly instanceEventWriter?: InstanceEventWriter,
     @Optional()
     private readonly supplementEligibility?: AttachmentSupplementEligibilityService,
+    @Optional()
+    @Inject(BPM_WORKFLOW_READ_POLICY)
+    injectedWorkflowReadPolicy?: BPMWorkflowReadPolicy,
   ) {
     // A binding under the token wins: that is either the host's own provider
     // or `workflowServiceTaskDispatcherProvider`, both of them deliberate. The
@@ -1165,7 +1171,10 @@ export class WorkflowEngineService {
     this.expressionMissingFormFieldsAsNull =
       rootOptions?.expressionMissingFormFieldsAsNull === true;
     this.signerRecallEnabled = rootOptions?.signerRecallEnabled === true;
-    this.workflowReadPolicy = rootOptions?.workflowReadPolicy ?? null;
+    // Same three-way order as the guard: a host binding under the token, then
+    // the runtime instance, then no policy at all.
+    this.workflowReadPolicy =
+      injectedWorkflowReadPolicy ?? rootOptions?.workflowReadPolicy ?? null;
   }
 
   /** See `BPMWorkflowReadPolicy`; `null` leaves read-all as it always was. */

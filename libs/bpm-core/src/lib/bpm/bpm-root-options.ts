@@ -240,6 +240,9 @@ export interface BPMRootRuntimeOptions
    * instance. On those templates the reader is held to participation, like
    * any member. See `BPMWorkflowReadPolicy` for what it covers.
    *
+   * Wiring twin: `workflowReadPolicyProvider`. When both are given the provider
+   * wins.
+   *
    * When omitted, read-all opens every template, as before.
    */
   readonly workflowReadPolicy?: BPMWorkflowReadPolicy;

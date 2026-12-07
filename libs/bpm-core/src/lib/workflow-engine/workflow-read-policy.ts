@@ -1,3 +1,4 @@
+import { InjectionToken } from '@nestjs/common';
 import type { BPMAuthContext } from '../bpm-auth';
 
 /**
@@ -24,8 +25,10 @@ import type { BPMAuthContext } from '../bpm-auth';
  * out of such a template's case title); and an administrator who reassigns a
  * task to themselves becomes its assignee and so a participant.
  *
- * Bound through `BPMRootRuntimeOptions.workflowReadPolicy`. When none is bound,
- * read-all applies to every template, as before.
+ * Bound through `BPMRootRuntimeOptions.workflowReadPolicy`, or as a provider
+ * for `BPM_WORKFLOW_READ_POLICY` (`workflowReadPolicyProvider`); the provider
+ * wins when both are given. When none is bound, read-all applies to every
+ * template, as before.
  */
 export interface BPMWorkflowReadPolicy {
   /**
@@ -38,3 +41,10 @@ export interface BPMWorkflowReadPolicy {
     scope: BPMAuthContext,
   ): Promise<readonly string[]> | readonly string[];
 }
+
+/**
+ * Optional host binding for {@link BPMWorkflowReadPolicy}. Without one,
+ * read-all applies to every template, as it did before the policy existed.
+ */
+export const BPM_WORKFLOW_READ_POLICY: InjectionToken<BPMWorkflowReadPolicy> =
+  Symbol('BPM_WORKFLOW_READ_POLICY');

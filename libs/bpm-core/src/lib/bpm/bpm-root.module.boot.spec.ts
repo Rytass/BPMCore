@@ -35,6 +35,10 @@ import {
   BPMInitiatorCustomFieldsResolver,
 } from '../workflow-engine/initiator-custom-fields-resolver.token';
 import { WorkflowEngineService } from '../workflow-engine/workflow-engine.service';
+import {
+  BPM_WORKFLOW_READ_POLICY,
+  BPMWorkflowReadPolicy,
+} from '../workflow-engine/workflow-read-policy';
 import { WorkflowWebhookDeliveryService } from '../workflow-webhook/workflow-webhook-delivery.service';
 import { WorkflowWebhookService } from '../workflow-webhook/workflow-webhook.service';
 import {
@@ -381,6 +385,104 @@ describe('BPMRootModule bootstrap', (): void => {
     } finally {
       await moduleRef.close();
     }
+  });
+
+  describe('workflow read policy', (): void => {
+    const policy: BPMWorkflowReadPolicy = {
+      readAllExcludedTemplateIds: (): readonly string[] => [],
+    };
+    const otherPolicy: BPMWorkflowReadPolicy = {
+      readAllExcludedTemplateIds: (): readonly string[] => [],
+    };
+
+    const readEnginePolicy = (engine: WorkflowEngineService): unknown =>
+      Reflect.get(engine, 'workflowReadPolicy');
+
+    it('takes the policy from the wiring-time provider', async (): Promise<void> => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [
+          FakeDataSourceModule,
+          BPMRootModule.forRoot({
+            workflowReadPolicyProvider: {
+              provide: BPM_WORKFLOW_READ_POLICY,
+              useValue: policy,
+            },
+          }),
+        ],
+      }).compile();
+
+      try {
+        expect(
+          readEnginePolicy(
+            moduleRef.get(WorkflowEngineService, { strict: false }),
+          ),
+        ).toBe(policy);
+      } finally {
+        await moduleRef.close();
+      }
+    });
+
+    it('takes the policy from the runtime option when no provider is given', async (): Promise<void> => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [
+          FakeDataSourceModule,
+          BPMRootModule.forRootAsync({
+            useFactory: () => ({ workflowReadPolicy: policy }),
+          }),
+        ],
+      }).compile();
+
+      try {
+        expect(
+          readEnginePolicy(
+            moduleRef.get(WorkflowEngineService, { strict: false }),
+          ),
+        ).toBe(policy);
+      } finally {
+        await moduleRef.close();
+      }
+    });
+
+    it('lets the wiring-time provider win over the runtime option', async (): Promise<void> => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [
+          FakeDataSourceModule,
+          BPMRootModule.forRoot({
+            workflowReadPolicy: otherPolicy,
+            workflowReadPolicyProvider: {
+              provide: BPM_WORKFLOW_READ_POLICY,
+              useValue: policy,
+            },
+          }),
+        ],
+      }).compile();
+
+      try {
+        expect(
+          readEnginePolicy(
+            moduleRef.get(WorkflowEngineService, { strict: false }),
+          ),
+        ).toBe(policy);
+      } finally {
+        await moduleRef.close();
+      }
+    });
+
+    it('boots with no policy and leaves read-all as it was', async (): Promise<void> => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [FakeDataSourceModule, BPMRootModule.forRoot()],
+      }).compile();
+
+      try {
+        expect(
+          readEnginePolicy(
+            moduleRef.get(WorkflowEngineService, { strict: false }),
+          ),
+        ).toBeNull();
+      } finally {
+        await moduleRef.close();
+      }
+    });
   });
 
   describe('instance event observer (ADR 27 §1)', (): void => {
