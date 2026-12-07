@@ -3109,9 +3109,16 @@ export class WorkflowEngineService {
    * who `cancelledByMemberId` is: the GraphQL mutation is guarded by
    * `@BPMAdminOnly()`, and a host calling this directly must check first. That
    * member is recorded as the actor of the INSTANCE_CANCELLED activity.
+   *
+   * `scope` is the administrator's read scope. When a `workflowReadPolicy` is
+   * bound, a case the administrator could not read (a template the policy
+   * names, and they take no part in it) is refused as not found, because the
+   * cancelled instance is handed back whole. Without a policy, or without a
+   * scope, nothing is checked, as before.
    */
   async adminCancelApprovalInstance(
     input: AdminCancelApprovalInstanceCommand,
+    scope?: WorkflowReadScope,
   ): Promise<ApprovalInstanceEntity> {
     const reason = input.reason.trim();
 
@@ -3121,6 +3128,10 @@ export class WorkflowEngineService {
       throw new BadRequestException(
         'A reason is required to cancel an approval instance as an administrator',
       );
+    }
+
+    if (scope && this.workflowReadPolicy !== null) {
+      await this.getApprovalInstance(input.instanceId, scope);
     }
 
     const cancelled = await this.cancelApprovalInstanceInTransaction({

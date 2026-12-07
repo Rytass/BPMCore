@@ -12,14 +12,17 @@ import type { BPMAuthContext } from '../bpm-auth';
  * list, its counts and the dashboard hold them to the participation rule the
  * list applies to members without read-all, and every read that opens a case
  * first follows the single-case rule (tasks, decisions, tokens, activity,
- * ad-hoc directives, form data-source lookups).
+ * ad-hoc directives, form data-source lookups). So does the administrator
+ * cancel (`adminCancelApprovalInstance`), which hands the cancelled case back
+ * whole: a case the administrator could not read is refused as not found.
  *
  * Not covered, because they never relied on read-all: attachment downloads,
  * which already check participation only. Also not covered: administrator
  * maintenance lists (`memberOpenTasks`, `stuckApprovalInstances`,
  * `inactiveMembersWithOpenTasks`, `approvalInstanceEvents`), which show a
- * case's title and ids but not its form data; and an administrator who
- * reassigns a task to themselves becomes its assignee and so a participant.
+ * case's title and ids but not its form data (so keep what must stay hidden
+ * out of such a template's case title); and an administrator who reassigns a
+ * task to themselves becomes its assignee and so a participant.
  *
  * Bound through `BPMRootRuntimeOptions.workflowReadPolicy`. When none is bound,
  * read-all applies to every template, as before.

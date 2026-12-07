@@ -22547,6 +22547,68 @@ describe('WorkflowEngineService', () => {
         ...overrides,
       });
 
+    describe('with a workflowReadPolicy bound', () => {
+      const createPolicyCancelFixture = (
+        templateIds: readonly string[],
+      ): ServiceFixture =>
+        createServiceFixture({
+          currentVersionId: 'template-version-1',
+          decisionTask: createTask({
+            nodeId: 'task_finance',
+            status: TaskStatusEnum.PENDING,
+            tokenId: 'token-1',
+          }),
+          decisionToken: createWorkflowToken({
+            currentNodeId: 'task_finance',
+            status: WorkflowTokenStatusEnum.WAITING,
+          }),
+          formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+          processWorkflowSnapshot: createLinearUserTaskWorkflow(),
+          rollbackFailedTransactions: true,
+          rootOptions: {
+            workflowReadPolicy: {
+              readAllExcludedTemplateIds: (): readonly string[] => templateIds,
+            },
+          },
+          templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        });
+      const ADMIN_SCOPE: BPMAuthContext = {
+        ...createAuthContext('admin-001'),
+        roles: ['BPM_ADMIN'],
+      };
+
+      it('refuses, as not found, a case the administrator could not read, and cancels nothing', async (): Promise<void> => {
+        const fixture = createPolicyCancelFixture(['template-1']);
+
+        await expect(
+          fixture.service.adminCancelApprovalInstance(
+            {
+              cancelledByMemberId: 'admin-001',
+              instanceId: 'instance-1',
+              reason: REASON,
+            },
+            ADMIN_SCOPE,
+          ),
+        ).rejects.toThrow('Approval instance instance-1 was not found');
+        expect(readCancellationLogs(fixture)).toHaveLength(0);
+      });
+
+      it('still cancels a case of a template the policy does not name', async (): Promise<void> => {
+        const fixture = createPolicyCancelFixture(['template-other']);
+
+        await expect(
+          fixture.service.adminCancelApprovalInstance(
+            {
+              cancelledByMemberId: 'admin-001',
+              instanceId: 'instance-1',
+              reason: REASON,
+            },
+            ADMIN_SCOPE,
+          ),
+        ).resolves.toMatchObject({ state: ApprovalInstanceStateEnum.CANCELLED });
+      });
+    });
+
     it.each([
       ApprovalInstanceStateEnum.RUNNING,
       ApprovalInstanceStateEnum.RETURNED,
