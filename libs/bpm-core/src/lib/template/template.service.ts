@@ -1064,6 +1064,12 @@ export class TemplateService {
         txManager,
       );
 
+      await this.publishBoundDraftFormVersion(
+        txManager,
+        lockedVersion,
+        publishedByMemberId,
+      );
+
       return this.publishApprovalTemplateVersionWithManager(
         txManager,
         lockedVersion,
@@ -1076,6 +1082,32 @@ export class TemplateService {
     return manager
       ? run(manager)
       : this.templateRepository.manager.transaction(run);
+  }
+
+  /**
+   * The designer saves a form edit as a draft form version and binds the
+   * template draft to it; publishing the template publishes that form version
+   * with it, in the same transaction, so a refused template publish leaves the
+   * form draft as it was.
+   */
+  private async publishBoundDraftFormVersion(
+    manager: EntityManager,
+    version: ApprovalTemplateVersionEntity,
+    publishedByMemberId: string | undefined,
+  ): Promise<void> {
+    const formVersion = version.formDefinitionVersionId
+      ? await this.formVersions(manager).findOne({
+          where: { id: version.formDefinitionVersionId },
+        })
+      : null;
+
+    if (formVersion?.status === FormDefinitionVersionStatusEnum.DRAFT) {
+      await this.formService.publishFormDefinitionVersion(
+        formVersion.id,
+        publishedByMemberId,
+        manager,
+      );
+    }
   }
 
   /**
@@ -1342,9 +1374,14 @@ export class TemplateService {
       );
     }
 
-    if (formVersion.status !== FormDefinitionVersionStatusEnum.PUBLISHED) {
+    // A draft is published together with the template (see
+    // `publishBoundDraftFormVersion`); an archived version is refused.
+    if (
+      formVersion.status !== FormDefinitionVersionStatusEnum.PUBLISHED &&
+      formVersion.status !== FormDefinitionVersionStatusEnum.DRAFT
+    ) {
       throw new BadRequestException(
-        'Approval template can only bind a published form definition version',
+        'Approval template can only bind a published or draft form definition version',
       );
     }
 
@@ -1529,7 +1566,9 @@ export class TemplateService {
           formSchema,
           functionRegistry: this.expressionFunctionRegistry ?? null,
           targetField:
-            targetFieldKey === null ? null : (fields.get(targetFieldKey) ?? null),
+            targetFieldKey === null
+              ? null
+              : (fields.get(targetFieldKey) ?? null),
           usagePoint,
         }),
       ),
@@ -1555,7 +1594,8 @@ export class TemplateService {
       ({ expression, label }): readonly string[] => {
         const names =
           typeof expression === 'string'
-            ? (readExpressionHostFunctionNames(expression.trim(), 'cel-v2') ?? [])
+            ? (readExpressionHostFunctionNames(expression.trim(), 'cel-v2') ??
+              [])
             : [];
         // Same name rule and registry isolation as the publish lint.
         const missing = readUnavailableExpressionFunctions(names, registry);
@@ -2233,7 +2273,8 @@ function lintWorkflowNodeActorSources(
       );
     }
 
-    const resolver = node.type === 'userTask' ? node.data.approverResolver : null;
+    const resolver =
+      node.type === 'userTask' ? node.data.approverResolver : null;
 
     // A manager chain that starts from an earlier stage reads that stage's
     // signer the way NODE_ACTOR does, so it meets the same graph rules. It
@@ -2261,7 +2302,10 @@ function lintWorkflowNodeActorSources(
       );
     }
 
-    if (resolver?.type !== 'NODE_ACTOR' && resolver?.type !== 'NODE_ACTOR_MANAGER') {
+    if (
+      resolver?.type !== 'NODE_ACTOR' &&
+      resolver?.type !== 'NODE_ACTOR_MANAGER'
+    ) {
       return [];
     }
 
@@ -2469,7 +2513,9 @@ function readNotifyRecipientsExpressions(
     ? [
         {
           expression: recipients.expression,
-          label: WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsExpression(node.id),
+          label: WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsExpression(
+            node.id,
+          ),
         },
       ]
     : [];
@@ -2531,7 +2577,9 @@ function readNodeExpressions(node: WorkflowNode): readonly ExpressionSource[] {
         ? [
             {
               expression: node.data.approverResolver.expression,
-              label: WORKFLOW_EXPRESSION_LABELS.nodeApproverResolverExpression(node.id),
+              label: WORKFLOW_EXPRESSION_LABELS.nodeApproverResolverExpression(
+                node.id,
+              ),
             },
           ]
         : []),
@@ -2672,7 +2720,12 @@ export function readUsagePointExpressions(
     label: string,
     usagePoint: ExpressionUsagePoint,
     targetFieldKey: string | null = null,
-  ): UsagePointExpression => ({ expression, label, targetFieldKey, usagePoint });
+  ): UsagePointExpression => ({
+    expression,
+    label,
+    targetFieldKey,
+    usagePoint,
+  });
 
   return [
     entry(initiatorPolicyCel, 'initiatorPolicyCel', 'INITIATOR_POLICY'),
@@ -2738,7 +2791,9 @@ export function readUsagePointExpressions(
             readOptionalString(action['value']),
             WORKFLOW_EXPRESSION_LABELS.nodeActionValue(node.id),
             'SERVICE_FORM_FIELD_VALUE',
-            typeof fieldPath === 'string' ? readWholeFieldTarget(fieldPath) : null,
+            typeof fieldPath === 'string'
+              ? readWholeFieldTarget(fieldPath)
+              : null,
           ),
         ];
       }
@@ -2752,7 +2807,9 @@ export function readUsagePointExpressions(
             entryCondition,
             entry(
               readOptionalString(recipients['expression']),
-              WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsExpression(node.id),
+              WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsExpression(
+                node.id,
+              ),
               'APPROVER_RESOLVER',
             ),
           ]
