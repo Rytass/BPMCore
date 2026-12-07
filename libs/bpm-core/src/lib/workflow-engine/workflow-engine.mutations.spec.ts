@@ -313,10 +313,12 @@ describe('WorkflowEngineMutations task reassignment', () => {
 
   it('cancels as the signed-in administrator, never as a member the input names', async (): Promise<void> => {
     const INSTANCE_ID = '6f1c2a3e-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
-    const ADMIN_AUTH_CONTEXT = {
+    const ADMIN_AUTH_CONTEXT: BPMAuthContext = {
       memberId: 'admin-001',
+      metadata: {},
+      permissions: [],
       roles: ['BPM_ADMIN'],
-    } as BPMAuthContext;
+    };
     const adminCancelApprovalInstance = jest.fn(() => Promise.resolve({}));
     const mutations = new WorkflowEngineMutations({
       adminCancelApprovalInstance,
