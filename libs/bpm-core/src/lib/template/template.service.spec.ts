@@ -175,7 +175,15 @@ describe('TemplateService', () => {
 
     const where = (
       find.mock.calls[0] as unknown as [
-        { readonly where: Record<string, { readonly _type: string; readonly _getSql?: (alias: string) => string }> },
+        {
+          readonly where: Record<
+            string,
+            {
+              readonly _type: string;
+              readonly _getSql?: (alias: string) => string;
+            }
+          >;
+        },
       ]
     )[0].where;
 
@@ -2291,9 +2299,7 @@ describe('TemplateService', () => {
     describe('supplementAttachments positions (ADR 29 section 2.1)', (): void => {
       const KNOWN = '8e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
       const MISSING = '9e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
-      const withPositions = (
-        positionIds: readonly string[],
-      ): TemplateService =>
+      const withPositions = (positionIds: readonly string[]): TemplateService =>
         createTableConditionPublishService({
           knownPositionIds: [KNOWN],
           workflowDefinition: {
@@ -4569,7 +4575,9 @@ function createTableConditionPublishService({
               ({
                 where,
               }: {
-                readonly where: { readonly id: { readonly value: readonly string[] } };
+                readonly where: {
+                  readonly id: { readonly value: readonly string[] };
+                };
               }): Promise<readonly { readonly id: string }[]> =>
                 Promise.resolve(
                   where.id.value
@@ -5684,8 +5692,8 @@ describe('TemplateService filterable field enforcement (ADR 25 §5.4)', () => {
       'member-admin',
     );
 
-    // The template draft is publishable only once its form version is
-    // published; compose leaves the form version as a draft.
+    // Compose leaves the form version as a draft; it is marked published here
+    // so the refusal below comes from the filterable check alone.
     const formVersionId = String(draft.templateVersion.formDefinitionVersionId);
     const formVersion = store(FormDefinitionVersionEntity).get(formVersionId);
 
@@ -5698,6 +5706,37 @@ describe('TemplateService filterable field enforcement (ADR 25 §5.4)', () => {
     await expect(
       service.publishApprovalTemplateVersion(draft.templateVersion.id),
     ).rejects.toThrow(ConflictException);
+  });
+
+  it('publishes the draft form version a template draft binds with the template', async (): Promise<void> => {
+    const { manager, store } = createFilterableManager([], []);
+    const service = createStoreBackedService(manager);
+
+    const v1 = await service.composeApprovalTemplateWithForm(
+      composeFilterable(NOTE_TEXT_SCHEMA, NOTE_UI_SCHEMA, { publish: true }),
+      'member-admin',
+    );
+    const draft = await service.composeApprovalTemplateWithForm(
+      composeFilterable(NOTE_TEXT_SCHEMA, NOTE_UI_SCHEMA, {
+        publish: false,
+        templateId: v1.template.id,
+      }),
+      'member-admin',
+    );
+    const formVersionId = String(draft.templateVersion.formDefinitionVersionId);
+
+    expect(
+      store(FormDefinitionVersionEntity).get(formVersionId)?.['status'],
+    ).toBe(FormDefinitionVersionStatusEnum.DRAFT);
+
+    await service.publishApprovalTemplateVersion(draft.templateVersion.id);
+
+    expect(
+      store(FormDefinitionVersionEntity).get(formVersionId)?.['status'],
+    ).toBe(FormDefinitionVersionStatusEnum.PUBLISHED);
+    expect(
+      store(ApprovalTemplateEntity).get(v1.template.id)?.['currentVersionId'],
+    ).toBe(draft.templateVersion.id);
   });
 
   it('does not block saving the conflicting schema as a draft', async (): Promise<void> => {
