@@ -60,6 +60,13 @@ export class SignatureQueries {
    * same reason the notification service does: `WorkflowEngineModule` imports
    * `SignatureModule`, so `SignatureModule` cannot import it back. When no
    * engine is registered the lookup throws and the signatures stay unserved.
+   *
+   * This relies on what `BPM_WORKFLOW_ENGINE_SERVICE` is bound to:
+   * `WorkflowEngineModule` registers it as `useExisting: WorkflowEngineService`,
+   * so the token resolves to the real engine and `getApprovalInstance` is
+   * there to call. A host that overrides the token with its own object (the
+   * token is typed by the narrower `BPMWorkflowEngineService`, which has no
+   * such method) makes `signatures` and `verifySignatureChain` fail.
    */
   private async assertInstanceReadable(
     instanceId: string,
