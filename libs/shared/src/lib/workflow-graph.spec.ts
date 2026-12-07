@@ -367,7 +367,7 @@ describe('readLastApprovedStageApprovals', () => {
   });
   const skipped = (
     nodeId: string,
-    key: string = 'skippedByEntryCondition',
+    key = 'skippedByEntryCondition',
   ): LastApprovedStageLog => ({
     eventType: 'TOKEN_ADVANCED',
     nodeId,
@@ -387,6 +387,32 @@ describe('readLastApprovedStageApprovals', () => {
         approved('stage_a', 'd3'),
       ]),
     ).toEqual(['stage_a', 'stage_b', 'stage_a']);
+  });
+
+  it("lets an automatic approval of a rerun stage void that stage's older signature, not other stages'", () => {
+    const autoApproved = (nodeId: string): LastApprovedStageLog => ({
+      eventType: 'TASK_DECIDED',
+      nodeId,
+      payload: { action: 'APPROVED', automatic: 'SLA_AUTO_APPROVE' },
+    });
+
+    // stage_b was signed in the first round, returned to, then went through
+    // on an SLA timeout: its latest round has no signer.
+    expect(
+      readLastApprovedStageApprovals([
+        approved('stage_a', 'd1'),
+        approved('stage_b', 'd2'),
+        autoApproved('stage_b'),
+      ]),
+    ).toEqual(['stage_a']);
+    // A person signing after the timeout approval counts again.
+    expect(
+      readLastApprovedStageApprovals([
+        approved('stage_b', 'd2'),
+        autoApproved('stage_b'),
+        approved('stage_b', 'd3'),
+      ]),
+    ).toEqual(['stage_b']);
   });
 
   it('does not count an automatic approval, a decision that is not an approval, or a row without a node', () => {

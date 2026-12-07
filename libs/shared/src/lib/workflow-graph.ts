@@ -1104,8 +1104,13 @@ export interface LastApprovedStageLog {
  * cannot compute different targets. Scanning in order:
  *
  * 1. `TASK_DECIDED` with `payload.action` `APPROVED` and no `payload.automatic`
- *    (an SLA timeout approval is not a person signing) adds an approval, which
- *    remembers its `payload.decisionId`.
+ *    adds an approval, which remembers its `payload.decisionId`. One with
+ *    `payload.automatic` (an SLA timeout approval, not a person signing) voids
+ *    that node's approvals so far instead: the stage's latest round went
+ *    through with nobody signing, and an older round's signature does not
+ *    stand in for it (the same rule `excludeNodeActors` applies to an
+ *    unsigned latest batch). Ad-hoc approvals written on that node before it
+ *    go with them.
  * 2. `TASK_RECALLED` voids the approval its `payload.decisionId` names: the
  *    signer took it back, so the stage was not approved after all. A signer who
  *    approves again after the recall adds a new one.
@@ -1130,6 +1135,15 @@ export function readLastApprovedStageApprovals(
 
   return logs
     .reduce<readonly Standing[]>((standing, { eventType, nodeId, payload }) => {
+      if (
+        eventType === 'TASK_DECIDED' &&
+        nodeId !== null &&
+        payload['action'] === 'APPROVED' &&
+        payload['automatic'] !== undefined
+      ) {
+        return standing.filter((approval) => approval.nodeId !== nodeId);
+      }
+
       if (eventType === 'TASK_DECIDED') {
         return nodeId !== null &&
           payload['action'] === 'APPROVED' &&
