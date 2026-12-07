@@ -1202,7 +1202,23 @@ export class WorkflowEngineService {
   private async readReadAllExcludedTemplateIds(
     scope: WorkflowReadScope,
   ): Promise<readonly string[]> {
-    if (this.workflowReadPolicy === null || !canReadAllWorkflows(scope)) {
+    if (!canReadAllWorkflows(scope)) {
+      return [];
+    }
+
+    return this.askWorkflowReadPolicy(scope);
+  }
+
+  /**
+   * Asks the bound policy without looking at the reader's read-all first, for
+   * a path that is not gated by read-all (the administrator cancel). Same
+   * runner as the read path, so the timeout, the 503 and the uuid filter are
+   * the same. Empty, and nothing is called, when no policy is bound.
+   */
+  private async askWorkflowReadPolicy(
+    scope: WorkflowReadScope,
+  ): Promise<readonly string[]> {
+    if (this.workflowReadPolicy === null) {
       return [];
     }
 
@@ -3140,10 +3156,13 @@ export class WorkflowEngineService {
    * member is recorded as the actor of the INSTANCE_CANCELLED activity.
    *
    * `scope` is the administrator's read scope. When a `workflowReadPolicy` is
-   * bound, a case the administrator could not read (a template the policy
-   * names, and they take no part in it) is refused as not found, because the
-   * cancelled instance is handed back whole. Without a policy, or without a
-   * scope, nothing is checked, as before.
+   * bound, a case of a template the policy names is refused as not found
+   * unless the administrator takes part in it, because the cancelled instance
+   * is handed back whole. Only that: an administrator who holds
+   * `@BPMAdminOnly()` but not read-all is not refused on a template the policy
+   * does not name, and a policy that answers `[]` refuses nothing. The policy
+   * is asked directly, not through the read-all reader. Without a policy, or
+   * without a scope, nothing is checked or read, as before.
    */
   async adminCancelApprovalInstance(
     input: AdminCancelApprovalInstanceCommand,
@@ -3160,7 +3179,7 @@ export class WorkflowEngineService {
     }
 
     if (scope && this.workflowReadPolicy !== null) {
-      await this.getApprovalInstance(input.instanceId, scope);
+      await this.assertAdminCancelNotExcluded(input.instanceId, scope);
     }
 
     const cancelled = await this.cancelApprovalInstanceInTransaction({
@@ -3178,6 +3197,35 @@ export class WorkflowEngineService {
     }
 
     return cancelled;
+  }
+
+  /**
+   * Refuses, as not found, the cancel of a case whose template the read policy
+   * names, unless `scope` takes part in it. A missing instance is left to the
+   * cancel transaction, which refuses it the same way.
+   */
+  private async assertAdminCancelNotExcluded(
+    instanceId: string,
+    scope: WorkflowReadScope,
+  ): Promise<void> {
+    const instance = await this.approvalInstanceRepository.findOne({
+      where: { id: instanceId },
+    });
+
+    if (!instance) {
+      return;
+    }
+
+    const excludedTemplateIds = await this.askWorkflowReadPolicy(scope);
+
+    if (
+      excludedTemplateIds.includes(instance.templateId.toLowerCase()) &&
+      !(await this.isApprovalInstanceReadableByMember(instance, scope.memberId))
+    ) {
+      throw new NotFoundException(
+        `Approval instance ${instanceId} was not found`,
+      );
+    }
   }
 
   /**

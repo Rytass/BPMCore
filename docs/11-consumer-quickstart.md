@@ -545,6 +545,7 @@ BPMRootModule.forRoot({
   案件列表不認這兩種。
 - 涵蓋：案件列表、筆數、儀表板，以及所有「先開案件」的讀取（tasks、決策、tokens、活動紀錄、臨時指示、表單資料來源查詢、
   `signatures`、`verifySignatureChain`），還有管理員撤銷 `adminCancelApprovalInstance`（撤銷會把整份案件回傳）。讀不到一律回 404。
+  撤銷只擋「policy 點名的範本、而且操作者不是關係人」：管理員有沒有 read-all 都一樣，沒被點名的範本照常能撤，policy 回 `[]` 時什麼都不擋。
 - **不涵蓋**，上線前要知道：
   1. 管理員維護用的列表（`memberOpenTasks`、`stuckApprovalInstances`、`inactiveMembersWithOpenTasks`、`approvalInstanceEvents`）
      不看 policy。它們只露出案件標題與 id，不露表單資料，所以**被排除範本的案件標題不要放敏感內容**。

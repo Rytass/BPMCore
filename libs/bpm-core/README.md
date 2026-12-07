@@ -554,7 +554,10 @@ tokens and activity), so cache the answer per request on the host if it is
 costly. It fails closed: a throw, no answer within `workflowReadPolicyTimeoutMs`
 (default 5000) or a malformed answer is a 503
 `BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`, never a
-read. It does not cover the administrator maintenance lists
+read. The administrator cancel (`adminCancelApprovalInstance`) asks the policy
+directly, whatever read-all the administrator holds: it answers 404 only for a
+case of a template the policy names where the administrator takes no part, and
+nothing for a policy that answers `[]`. It does not cover the administrator maintenance lists
 (`stuckApprovalInstances` and the like show titles and ids, and still list a
 case of an excluded template, though cancelling it from there answers 404 for
 an administrator who takes no part), `workflowWebhookDeliveries`

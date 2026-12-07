@@ -23151,6 +23151,61 @@ describe('WorkflowEngineService', () => {
           state: ApprovalInstanceStateEnum.CANCELLED,
         });
       });
+
+      describe('an administrator without read-all', () => {
+        // Passes `@BPMAdminOnly()` (`bpm:admin`), yet is not a read-all reader.
+        const adminOnlyScope = (memberId: string): BPMAuthContext => ({
+          ...createAuthContext(memberId),
+          permissions: ['bpm:admin'],
+          roles: [],
+        });
+        const cancelAs = (
+          fixture: ServiceFixture,
+          memberId: string,
+        ): Promise<ApprovalInstanceEntity> =>
+          fixture.service.adminCancelApprovalInstance(
+            {
+              cancelledByMemberId: memberId,
+              instanceId: 'instance-1',
+              reason: REASON,
+            },
+            adminOnlyScope(memberId),
+          );
+
+        it('cancels a case of a template the policy does not name', async (): Promise<void> => {
+          const fixture = createPolicyCancelFixture([OTHER_TEMPLATE_ID]);
+
+          await expect(cancelAs(fixture, 'admin-001')).resolves.toMatchObject({
+            state: ApprovalInstanceStateEnum.CANCELLED,
+          });
+        });
+
+        it('is refused, as not found, on an excluded template they take no part in', async (): Promise<void> => {
+          const fixture = createPolicyCancelFixture([POLICY_TEMPLATE_ID]);
+
+          await expect(cancelAs(fixture, 'admin-001')).rejects.toThrow(
+            'Approval instance instance-1 was not found',
+          );
+          expect(readCancellationLogs(fixture)).toHaveLength(0);
+        });
+
+        it('cancels an excluded case they take part in', async (): Promise<void> => {
+          const fixture = createPolicyCancelFixture([POLICY_TEMPLATE_ID]);
+
+          // The applicant.
+          await expect(cancelAs(fixture, 'member-001')).resolves.toMatchObject({
+            state: ApprovalInstanceStateEnum.CANCELLED,
+          });
+        });
+
+        it('cancels when the policy answers an empty list', async (): Promise<void> => {
+          const fixture = createPolicyCancelFixture([]);
+
+          await expect(cancelAs(fixture, 'admin-001')).resolves.toMatchObject({
+            state: ApprovalInstanceStateEnum.CANCELLED,
+          });
+        });
+      });
     });
 
     it.each([

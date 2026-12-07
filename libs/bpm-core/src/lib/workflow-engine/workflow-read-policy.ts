@@ -23,9 +23,13 @@ import type { BPMAuthContext } from '../bpm-auth';
  * participation rule, and every read that opens a case first follows the
  * single-case rule (tasks, decisions, tokens, activity, ad-hoc directives, form
  * data-source lookups, and the `signatures` and `verifySignatureChain`
- * queries). So does the administrator cancel (`adminCancelApprovalInstance`),
- * which hands the cancelled case back whole: a case the administrator could not
- * read is refused as not found.
+ * queries). The administrator cancel (`adminCancelApprovalInstance`) hands the
+ * cancelled case back whole, so it asks the policy too, but only for that:
+ * a case of a template the policy names is refused as not found unless the
+ * administrator takes part in it. It does not ask whether the administrator
+ * holds read-all, so an administrator who passes `@BPMAdminOnly()` without
+ * read-all is not refused on a template the policy does not name, and a policy
+ * that answers `[]` refuses nothing.
  *
  * Not covered, because they never relied on read-all: attachment downloads,
  * which already check participation only. Also not covered:
