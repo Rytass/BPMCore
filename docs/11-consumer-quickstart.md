@@ -525,6 +525,40 @@ BPMRootModule.forRoot({ signerRecallEnabled: true }); // 預設 false
   （`SIGNER_RECALL_ERROR_CODES`）。`message` 是英文，給 log 用。
 - 開關關著時，`recallableTaskId` query 一律回 `null`；直接呼叫 `recallTaskApproval` mutation 會得到 `SIGNER_RECALL_DISABLED`。
 
+### 2g. 限縮 read-all（選用）
+
+```typescript
+BPMRootModule.forRoot({
+  workflowReadPolicy: {
+    // 回傳「看全部的人也不能看」的範本 id；回傳 [] 等於不限縮
+    readAllExcludedTemplateIds: async (scope) => hostSensitiveTemplateIds(scope),
+  },
+  workflowReadPolicyTimeoutMs: 5000, // 預設值
+}); // 也可以用接線選項 workflowReadPolicyProvider（綁 BPM_WORKFLOW_READ_POLICY），兩者並存時 provider 優先
+```
+
+- 預設情況下，持有 read-all 的人看得到**所有**案件。read-all 的完整集合只有這些：role `BPM_ADMIN`，或 permission `bpm:*`、
+  `bpm.workflow.read_all`、`bpm:workflow:read_all`、`workflow.read_all`。`bpm:admin`、`bpm.admin`、`bpm:admin:*` 能通過管理員 guard，
+  但**不是** read-all。
+- 有些表單的內容連管理員都不該看（例如員工關懷紀錄）。宿主綁了 `workflowReadPolicy` 之後，這些範本的案件上，讀者的 read-all 不再放行，
+  改走一般關係人判斷：申請人、代送人、處理人（含原處理人）、候選人（含原候選人）、決策人。單筆讀取另外認通知收件人與可補件職位，
+  案件列表不認這兩種。
+- 涵蓋：案件列表、筆數、儀表板，以及所有「先開案件」的讀取（tasks、決策、tokens、活動紀錄、臨時指示、表單資料來源查詢、
+  `signatures`、`verifySignatureChain`），還有管理員撤銷 `adminCancelApprovalInstance`（撤銷會把整份案件回傳）。讀不到一律回 404。
+- **不涵蓋**，上線前要知道：
+  1. 管理員維護用的列表（`memberOpenTasks`、`stuckApprovalInstances`、`inactiveMembersWithOpenTasks`、`approvalInstanceEvents`）
+     不看 policy。它們只露出案件標題與 id，不露表單資料，所以**被排除範本的案件標題不要放敏感內容**。
+     卡住案件列表（`stuckApprovalInstances`）仍會列出被排除範本的案件，但管理員不是關係人時按撤銷會得到 404。
+  2. `workflowWebhookDeliveries`：管理員查詢，`lastErrorDetail` 可能回顯接收端的回應內容。
+  3. 管理員可以替自己取得關係人身分：把待辦改派給自己，或用 `createDelegationRule` 替任何人建代理規則（之後產生的待辦會落到代理人身上），
+     都會讓他成為關係人。附件下載本來就只認關係人，不受影響。
+- policy 只在讀者持有 read-all 時才會被問；沒綁 policy 時行為與以前完全相同。
+- **每次 service 讀取問一次**；同一個 GraphQL 請求可能問好幾次（案件頁一次會讀 instance、tasks、tokens、activity）。
+  引擎不快取答案，成本高請在宿主端做 request 級快取。
+- **失敗一律 fail closed**：丟錯（連 `HttpException` 也是）、超過 `workflowReadPolicyTimeoutMs`、或回傳不是字串陣列，該次讀取回
+  503 `BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`，不會退回成看得到。原始錯誤只進 log，不回給呼叫端。
+  不是 UUID 的值會被忽略（並記一筆 warning）；id 比對不分大小寫。
+
 ### 3. Bootstrap（**不要** 用 `setGlobalPrefix`）
 
 ```ts
@@ -654,6 +688,8 @@ await dataSource.destroy();
 | Authenticated | (任何 `memberId` 非空即可) | — |
 
 完整對照表見 [`docs/10-bpm-embedding-auth.md`](./10-bpm-embedding-auth.md)。
+
+Admin 等級不等於「可讀全部案件」：案件可讀性另有一組 read-all 字串，見 §2g。
 
 ---
 

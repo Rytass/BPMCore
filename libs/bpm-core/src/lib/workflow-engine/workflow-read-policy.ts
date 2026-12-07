@@ -2,28 +2,46 @@ import { InjectionToken } from '@nestjs/common';
 import type { BPMAuthContext } from '../bpm-auth';
 
 /**
- * Narrows who may read **every** case (`BPM_ADMIN`, or a `bpm.workflow.read_all`
- * style permission) without touching anyone else's access.
+ * Narrows who may read **every** case without touching anyone else's access.
+ *
+ * "Read-all" is exactly this set (`workflow-engine.service.ts`): the role
+ * `BPM_ADMIN`, or any of the permissions `bpm:*`, `bpm.workflow.read_all`,
+ * `bpm:workflow:read_all`, `workflow.read_all`. The admin guard strings
+ * `bpm:admin`, `bpm.admin` and `bpm:admin:*` pass `@BPMAdminOnly()` but are
+ * **not** read-all, so a reader holding only those reads cases like any member.
  *
  * Some forms hold content not even an administrator should see, such as an
  * employee care record. For the templates this policy names, the read-all role
  * or permission does not apply to the reader: they read such a case only the
- * way any member does, by taking part in it (initiator, submitter, assignee,
- * candidate, decider, notification recipient, supplement position). The case
- * list, its counts and the dashboard hold them to the participation rule the
- * list applies to members without read-all, and every read that opens a case
- * first follows the single-case rule (tasks, decisions, tokens, activity,
- * ad-hoc directives, form data-source lookups). So does the administrator
- * cancel (`adminCancelApprovalInstance`), which hands the cancelled case back
- * whole: a case the administrator could not read is refused as not found.
+ * way any member does, by taking part in it. A member takes part as the
+ * initiator, the member who submitted on the initiator's behalf, an assignee
+ * or original assignee, a candidate or original candidate, or a decider; the
+ * single-case read also counts a notification recipient and a holder of a
+ * supplement position, which the case list does not.
+ *
+ * The case list, its counts and the dashboard hold the reader to that
+ * participation rule, and every read that opens a case first follows the
+ * single-case rule (tasks, decisions, tokens, activity, ad-hoc directives, form
+ * data-source lookups, and the `signatures` and `verifySignatureChain`
+ * queries). So does the administrator cancel (`adminCancelApprovalInstance`),
+ * which hands the cancelled case back whole: a case the administrator could not
+ * read is refused as not found.
  *
  * Not covered, because they never relied on read-all: attachment downloads,
- * which already check participation only. Also not covered: administrator
- * maintenance lists (`memberOpenTasks`, `stuckApprovalInstances`,
- * `inactiveMembersWithOpenTasks`, `approvalInstanceEvents`), which show a
- * case's title and ids but not its form data (so keep what must stay hidden
- * out of such a template's case title); and an administrator who reassigns a
- * task to themselves becomes its assignee and so a participant.
+ * which already check participation only. Also not covered:
+ *
+ * - administrator maintenance lists (`memberOpenTasks`,
+ *   `stuckApprovalInstances`, `inactiveMembersWithOpenTasks`,
+ *   `approvalInstanceEvents`), which show a case's title and ids but not its
+ *   form data, so keep what must stay hidden out of such a template's case
+ *   title. `stuckApprovalInstances` still lists a case of an excluded template;
+ *   cancelling it from there answers 404 for an administrator who takes no part;
+ * - `workflowWebhookDeliveries`, an administrator query whose
+ *   `lastErrorDetail` can echo the receiver's response;
+ * - a participant seat an administrator can give themselves: reassigning a task
+ *   to themselves makes them its assignee, and an administrator may create a
+ *   delegation rule for any member (`createDelegationRule`), so tasks created
+ *   afterwards reach them as the delegate.
  *
  * Bound through `BPMRootRuntimeOptions.workflowReadPolicy`, or as a provider
  * for `BPM_WORKFLOW_READ_POLICY` (`workflowReadPolicyProvider`); the provider
@@ -33,8 +51,13 @@ import type { BPMAuthContext } from '../bpm-auth';
 export interface BPMWorkflowReadPolicy {
   /**
    * Ids of the templates whose cases `scope`'s read-all role or permission does
-   * not open. Asked only for a reader who has read-all, once per read. Return
-   * `[]` to leave read-all as it is.
+   * not open. Asked only for a reader who has read-all. Return `[]` to leave
+   * read-all as it is.
+   *
+   * Asked once for each service read, so a single GraphQL request may ask
+   * several times (a case page reads the instance, its tasks, tokens and
+   * activity, one read each). The engine does not cache the answer: if it is
+   * costly, cache it per request on the host side.
    *
    * It fails closed, never open. If this throws (an `HttpException` too), does
    * not answer within `workflowReadPolicyTimeoutMs` (default 5000 ms), or

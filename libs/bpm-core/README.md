@@ -529,6 +529,40 @@ the organization, a membership or a manager rule, every task reassignment
 (`reassignTask`, `reassignMemberTasks`) and every webhook endpoint management
 operation stays administrator-only.
 
+### Who can read a case
+
+Reading a case (`approvalInstance`, and every read that opens one first: tasks,
+decisions, tokens, activity, ad-hoc directives, form data-source lookups,
+`signatures` and `verifySignatureChain`) needs one of these, or it answers 404:
+
+- **Taking part**: initiator, the member who submitted on the initiator's
+  behalf, an assignee or original assignee, a candidate or original candidate,
+  or a decider. The single-case read also counts a member who received a
+  notification for the case and a holder of a supplement position; the case
+  list (`approvalInstances`, its counts, the dashboard) does not.
+- **Read-all**: role `BPM_ADMIN`, or permission `bpm:*`,
+  `bpm.workflow.read_all`, `bpm:workflow:read_all` or `workflow.read_all`. That
+  is the whole set. The admin guard strings `bpm:admin`, `bpm.admin` and
+  `bpm:admin:*` pass `@BPMAdminOnly()` but are **not** read-all.
+
+A host can name templates on which read-all does not open the case, so the
+reader is held to taking part: `workflowReadPolicy` (runtime option) or
+`workflowReadPolicyProvider` (wiring option, token `BPM_WORKFLOW_READ_POLICY`;
+the provider wins). The policy is asked once per service read, and one GraphQL
+request can make several reads (a case page reads the instance, its tasks,
+tokens and activity), so cache the answer per request on the host if it is
+costly. It fails closed: a throw, no answer within `workflowReadPolicyTimeoutMs`
+(default 5000) or a malformed answer is a 503
+`BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`, never a
+read. It does not cover the administrator maintenance lists
+(`stuckApprovalInstances` and the like show titles and ids, and still list a
+case of an excluded template, though cancelling it from there answers 404 for
+an administrator who takes no part), `workflowWebhookDeliveries`
+(`lastErrorDetail` can echo the receiver's response), or an administrator
+making themselves a participant (reassigning a task to themselves, or
+`createDelegationRule` for any member). Attachment downloads only ever counted
+participants. See `docs/11-consumer-quickstart.md` §2g.
+
 ### Mapping from a host RBAC system (e.g. Casbin)
 
 BPM does not call the host's RBAC engine — it reads exact-string `roles`
