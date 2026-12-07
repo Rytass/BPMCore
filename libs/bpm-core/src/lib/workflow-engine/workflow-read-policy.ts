@@ -55,8 +55,10 @@ import type { BPMAuthContext } from '../bpm-auth';
 export interface BPMWorkflowReadPolicy {
   /**
    * Ids of the templates whose cases `scope`'s read-all role or permission does
-   * not open. Asked only for a reader who has read-all. Return `[]` to leave
-   * read-all as it is.
+   * not open. Asked for a reader who has read-all, and by
+   * `adminCancelApprovalInstance` for any operator who passed the
+   * administrator guard, read-all or not, so do not assume `scope` has
+   * read-all. Return `[]` to leave read-all as it is.
    *
    * Asked once for each service read, so a single GraphQL request may ask
    * several times (a case page reads the instance, its tasks, tokens and

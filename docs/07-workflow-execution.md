@@ -1039,19 +1039,20 @@ async function handleReturn(task, targetNodeId) {
 - 「有簽」由共用函式 `readLastApprovedStageApprovals` 掃這張單的活動紀錄（依 `seq` 由舊到新；用寫入順序，不用 `createdAt`，
   因為 `createdAt` 是交易開始時間，併發時可能跟寫入順序相反）：
   1. `TASK_DECIDED`、`payload.action` 是 `APPROVED`、**沒有** `payload.automatic` ⇒ 該 `nodeId` 記一筆有效同意，並記下
-     `payload.decisionId`。逾時自動核准**不算**有簽。
+     `payload.decisionId`。逾時自動核准**不算**有簽，而且會讓該關在此之前的同意作廢：那一關最新一輪沒人簽，舊一輪的簽核不拿來代替
+     （跟 `excludeNodeActors` 對「最新一批沒人真的簽」的規則一致）。之後該關又有人簽，照算。
   2. `TASK_RECALLED` ⇒ 它的 `payload.decisionId` 指到的那筆同意作廢（簽核者取回自己的同意）。取回後同一個人重新同意，是新的一筆。
   3. `TOKEN_ADVANCED` 且 `nodeId` 是某關、payload 帶任一個略過 key（`skippedByEntryCondition`、`skippedByInitiatorExclusion`、
      `skippedByManagerChainReached`、`skippedByNodeActorExclusion`，一份清單 `ANY_STAGE_SKIP_PAYLOAD_KEYS`，引擎寫入與這裡讀取都從
      `@rytass/bpm-core-shared` 取） ⇒ 該關在此之前的同意作廢：最後一次是略過，就蓋過舊的簽核。略過之後該關又有人簽，照算。
   4. `INSTANCE_RESUBMITTED` 且 `payload.resubmitStrategy` 是 `RESTART` ⇒ 之前所有同意作廢（整張單重跑）；`FROM_RETURN_POINT`
      不作廢，因為退回點之前的關卡不會重跑。
-- 目標是候選裡「最後一筆有效同意」所在的那一關；被略過、被取回的關卡不會被選到。
+- 目標是候選裡「最後一筆有效同意」所在的那一關；最新一輪被略過、被逾時自動核准，或同意被取回的關卡，都不會因舊的同意被選到。
 - **沒有任何前面關卡有有效同意 ⇒ 退回申請人**，案件變 `RETURNED`（跟舊 `PREVIOUS` 在第一關的行為一致）。
 - **加簽與會簽的同意記在哪一關**：臨時會簽（`COUNTERSIGN`）掛在來源任務上，要等 token 到下一個會建任務的 user task 才生出會簽任務
   （該關被略過就再順延到後一個），所以會簽簽核人的同意記在**那個下一關**的 `nodeId` 上，跟該關自己的任務平行進行，不是記在請求會簽的那一關。
   前加簽（`PRE_APPROVAL`）當場在來源任務所在的關卡建任務，同意記在該關。兩種同意都算那一關「有人簽」。因為目標只看關卡、不看是誰簽，
-  所以影響只有一種：該關自己的任務是逾時自動核准（不算有簽）時，會簽或前加簽簽核人的同意仍會讓該關算有簽。
+  所以影響只有一種：會簽或前加簽簽核人的同意寫在該關自己的逾時自動核准**之後**時，該關仍算有簽；寫在逾時自動核准**之前**的，會跟著被作廢。
 - **平行分支 join 後退回**：候選包含兩條分支上的關卡，目標只取「同意較晚的那一支」，另一支不會重簽，與 `ANY` 選到其中一支的行為一致。
 - 請求帶 `returnToNodeId` 時必須等於算出來的關卡，否則 409 `can only return to <關卡>`；沒帶就用算出來的關卡。
 - 引擎只有在該節點開了旗標時，才在 decide 交易裡多讀一次這張單的 `TASK_DECIDED`、`TASK_RECALLED`、`TOKEN_ADVANCED`、
