@@ -1021,6 +1021,36 @@ async function handleReturn(task, targetNodeId) {
 否則引擎回 `BadRequestException`。判斷讀的是 **instance 的 workflow snapshot**，
 因此模板事後才打開此開關，不會影響已在途的案件。省略此欄位等同 `false`。
 
+#### 退回目標：`allowedTargets` 與 `returnToLastApprovedStage`
+
+`returnBehavior.allowedTargets` 決定退回到哪裡：
+
+- `INITIATOR`：退回申請人（start event）。
+- `PREVIOUS`：預設退到範本圖上這個節點第一條入邊的來源，**不看這張單實際走了哪條路**。
+- `ANY`：由簽核者在 `readSelectableReturnTargetNodeIds` 給的名單裡選（申請人，加上排在本關前面的簽核關卡）。
+
+`PREVIOUS` 的預設有個缺點：關卡被略過時不會產生任務（進入條件為否、排除申請人或前面簽核者後沒人、主管鏈起點已達職等），
+退到一個這張單被略過的關卡，token 會直接往下走，回到退回的人自己，等於沒退。
+
+**`returnBehavior.returnToLastApprovedStage: true`**（選用，預設不開，只在 `allowedTargets: 'PREVIOUS'` 時有意義）改成退到
+**這張單前面最近一位真的有人簽核同意的關卡**：
+
+- 候選是 `readSelectableReturnTargetNodeIds(definition, 本關)` 去掉起點，也就是排在本關前面的簽核關卡。
+- 「有簽」＝這張單的 `TASK_DECIDED` 活動紀錄，`payload.action` 是 `APPROVED`，而且**沒有** `payload.automatic`；時間用該筆的
+  `createdAt`，同一時間取較晚寫入的（引擎讀紀錄時依 `seq` 排序）。逾時自動核准**不算**有簽。ad-hoc 加簽的同意記在主關的
+  nodeId 上，一定早於該關本身的決策，不影響結果。
+- 候選裡有簽核紀錄、時間最新的那一關就是目標；被略過的關卡沒有紀錄，所以不會被選到。
+- **沒有任何前面關卡被人簽過 ⇒ 退回申請人**，案件變 `RETURNED`（跟舊 `PREVIOUS` 在第一關的行為一致）。
+- 請求帶 `returnToNodeId` 時必須等於算出來的關卡，否則 409 `can only return to <關卡>`；沒帶就用算出來的關卡。
+- 引擎只有在該節點開了旗標時，才在 decide 交易裡多讀一次這張單的 `TASK_DECIDED` 紀錄；沒開旗標的節點查詢不變。
+- 其他 `allowedTargets` 帶這個旗標時忽略，發布檢查不會報錯（跟 `sla.escalateLevelsUp` 在不升級的節點上一樣）；
+  型別不是布林才會被發布檢查擋下。
+- 前端的退回對話框用同一組紀錄與共用函式 `readLastApprovedReturnTargetNodeId` 算出唯一選項；沒拿到活動紀錄時退回舊算法，
+  只影響畫面顯示，引擎仍以自己算的為準。設計器沒有這個旗標的控制項，改其他退回設定時旗標會保留。
+
+> **已知限制**：以 `RESTART` 重送後，如果這一輪前面的關卡全被略過，可能挑到上一輪簽過的關卡。依據是「取最新的同意」，
+> 這種情況會往回找到舊回合。目前不設回合邊界，視為限制。
+
 ### 5.4 轉派
 
 ```typescript
@@ -1284,7 +1314,7 @@ X 維持 `COMPLETED`，D 與它的簽章原樣保留。歷程呈現「核准、�
   若 N 沒再進關，讀排除名單的後段關卡也走不到：發布檢查要求被列的關卡在每條路徑上都在它前面。
 - **`excludeNodeActors`**：直接建任務不重查排除。M 之前的關卡、申請人、代送人都沒變。
 - **取回後新任務被轉簽**：轉簽給同事、同事核准後，M 的最新一批只有同事的核准；X 的 D 在舊 token 那一批，不會被算進去，N 若排除 M 就只排除同事。
-- **取回之後再退回或駁回**：新任務是一般任務；退回目標由流程定義靜態決定，不依賴新 token 的走過紀錄，所以可以照常退回上一關或駁回。
+- **取回之後再退回或駁回**：新任務是一般任務；退回目標由流程定義靜態決定，不依賴新 token 的走過紀錄，所以可以照常退回上一關或駁回（開了 `returnToLastApprovedStage` 的節點例外：它讀這張單的 `TASK_DECIDED` 紀錄，見 §5.3，取回不會刪掉這些紀錄）。
 - **次數不限**：取回、重新核准、再取回都可以；每一輪都會重新通知 N 的人。
 
 ---
