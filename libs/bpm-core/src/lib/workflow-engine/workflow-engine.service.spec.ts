@@ -17698,10 +17698,27 @@ describe('WorkflowEngineService', () => {
       fixture.transactionalActivityLogFind.mock.calls.filter(
         ([options]: readonly [
           { readonly where?: Readonly<Record<string, unknown>> }?,
-        ]) =>
-          options?.where?.['eventType'] ===
-          ActivityLogEventTypeEnum.TASK_DECIDED,
+        ]) => {
+          const eventType = options?.where?.['eventType'];
+
+          return eventType instanceof FindOperator
+            ? (eventType.value as readonly unknown[]).includes(
+                ActivityLogEventTypeEnum.TASK_DECIDED,
+              )
+            : eventType === ActivityLogEventTypeEnum.TASK_DECIDED;
+        },
       ).length;
+    const otherEvent = (
+      seq: number,
+      eventType: ActivityLogEventTypeEnum,
+      nodeId: string | null,
+      payload: Readonly<Record<string, unknown>>,
+    ): ActivityLogEntity =>
+      createSequencedActivityLog(seq, {
+        eventType,
+        nodeId,
+        payload,
+      });
 
     it('returns to the nearest earlier stage a person approved when the request names none', async (): Promise<void> => {
       const fixture = createStagesFixture(
@@ -17737,6 +17754,88 @@ describe('WorkflowEngineService', () => {
       const fixture = createStagesFixture(LAST_APPROVED, [
         decided(1, 'task_two', { action: 'APPROVED' }),
         decided(2, 'task_one', { action: 'APPROVED' }),
+      ]);
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('task_one');
+    });
+
+    it('does not return to a stage that was approved and then skipped', async (): Promise<void> => {
+      const fixture = createStagesFixture(LAST_APPROVED, [
+        decided(1, 'task_one', { action: 'APPROVED', decisionId: 'd1' }),
+        decided(2, 'task_two', { action: 'APPROVED', decisionId: 'd2' }),
+        // The last time the case reached task_two it skipped it.
+        otherEvent(3, ActivityLogEventTypeEnum.TOKEN_ADVANCED, 'task_two', {
+          skippedByEntryCondition: true,
+        }),
+      ]);
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('task_one');
+    });
+
+    it('does not return to a stage whose approval was taken back, and does once the signer approves again', async (): Promise<void> => {
+      const approvedTwoThenRecalled = [
+        decided(1, 'task_one', { action: 'APPROVED', decisionId: 'd1' }),
+        decided(2, 'task_two', { action: 'APPROVED', decisionId: 'd2' }),
+        otherEvent(3, ActivityLogEventTypeEnum.TASK_RECALLED, 'task_two', {
+          decisionId: 'd2',
+        }),
+      ];
+
+      const recalled = await returnFromFinance(
+        createStagesFixture(LAST_APPROVED, approvedTwoThenRecalled),
+      );
+      const approvedAgain = await returnFromFinance(
+        createStagesFixture(LAST_APPROVED, [
+          ...approvedTwoThenRecalled,
+          decided(4, 'task_two', { action: 'APPROVED', decisionId: 'd3' }),
+        ]),
+      );
+
+      expect(recalled.returnToNodeId).toBe('task_one');
+      expect(approvedAgain.returnToNodeId).toBe('task_two');
+    });
+
+    it('ignores approvals from before a RESTART resubmission, but not before FROM_RETURN_POINT', async (): Promise<void> => {
+      const approved = decided(1, 'task_two', {
+        action: 'APPROVED',
+        decisionId: 'd1',
+      });
+
+      const restarted = await returnFromFinance(
+        createStagesFixture(LAST_APPROVED, [
+          approved,
+          otherEvent(2, ActivityLogEventTypeEnum.INSTANCE_RESUBMITTED, null, {
+            resubmitStrategy: 'RESTART',
+          }),
+        ]),
+      );
+      const fromReturnPoint = await returnFromFinance(
+        createStagesFixture(LAST_APPROVED, [
+          approved,
+          otherEvent(2, ActivityLogEventTypeEnum.INSTANCE_RESUBMITTED, null, {
+            resubmitStrategy: 'FROM_RETURN_POINT',
+          }),
+        ]),
+      );
+
+      expect(restarted.returnToNodeId).toBe('start');
+      expect(fromReturnPoint.returnToNodeId).toBe('task_two');
+    });
+
+    it('goes by the order the log was written in, not by createdAt', async (): Promise<void> => {
+      // createdAt is the transaction's start, so under concurrency a row
+      // written later can carry an earlier one.
+      const fixture = createStagesFixture(LAST_APPROVED, [
+        Object.assign(decided(1, 'task_two', { action: 'APPROVED' }), {
+          createdAt: new Date('2026-12-02T09:00:00.000Z'),
+        }),
+        Object.assign(decided(2, 'task_one', { action: 'APPROVED' }), {
+          createdAt: new Date('2026-12-01T09:00:00.000Z'),
+        }),
       ]);
 
       const decision = await returnFromFinance(fixture);

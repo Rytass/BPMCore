@@ -60,10 +60,12 @@ import {
   isAsyncNotifyServiceTask,
   isNotifyRecipientsEmpty,
   readNotifyWebhookTargets,
-  LastApprovedStageApproval,
+  ANY_STAGE_SKIP_PAYLOAD_KEYS,
   readLastApprovedReturnTargetNodeId,
+  readLastApprovedStageApprovals,
   readOrgManagerChainIssue,
   readSelectableReturnTargetNodeIds,
+  STAGE_SKIP_PAYLOADS as SHARED_STAGE_SKIP_PAYLOADS,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import { WorkflowWebhookDeliveryService } from '../workflow-webhook/workflow-webhook-delivery.service';
 import {
@@ -871,35 +873,20 @@ interface SkippedRuntimeTask {
   readonly skippedBy: 'INITIATOR' | 'MANAGER_CHAIN_REACHED' | 'NODE_ACTORS';
 }
 
-// What each way of being skipped writes into the `TOKEN_ADVANCED` payload. The
-// two chain settings that can skip a node share one key.
-const SKIPPED_RUNTIME_TASK_PAYLOADS: Readonly<
-  Record<SkippedRuntimeTask['skippedBy'], Readonly<Record<string, true>>>
-> = {
-  INITIATOR: { skippedByInitiatorExclusion: true },
-  MANAGER_CHAIN_REACHED: { skippedByManagerChainReached: true },
-  NODE_ACTORS: { skippedByNodeActorExclusion: true },
-};
-
-// Every way a node is skipped instead of getting a task: the three above, and
-// an entry condition that is false. Typing the table as a `Record` over this
-// union is what keeps a new way of skipping from being left out of
-// {@link ANY_STAGE_SKIP_PAYLOAD_KEYS}.
+// Every way a node is skipped instead of getting a task: the three runtime
+// task ways, and an entry condition that is false. The keys each one writes
+// into the `TOKEN_ADVANCED` payload live in the shared table, which the
+// last-approved-stage rule reads too. Typing this as a `Record` over the union
+// is what keeps a new way of skipping from being left out of that table: the
+// assignment does not compile until the new reason has its key there.
 type StageSkipReason = SkippedRuntimeTask['skippedBy'] | 'ENTRY_CONDITION';
 
 const STAGE_SKIP_PAYLOADS: Readonly<
   Record<StageSkipReason, Readonly<Record<string, true>>>
-> = {
-  ...SKIPPED_RUNTIME_TASK_PAYLOADS,
-  ENTRY_CONDITION: { skippedByEntryCondition: true },
-};
+> = SHARED_STAGE_SKIP_PAYLOADS;
 
-// The `TOKEN_ADVANCED` payload keys that say a node was skipped, all of them,
-// and the one a manager-chain stage's skip writes. Both are read out of
-// {@link STAGE_SKIP_PAYLOADS}, so no key is spelled a second time.
-const ANY_STAGE_SKIP_PAYLOAD_KEYS: readonly string[] = Object.values(
-  STAGE_SKIP_PAYLOADS,
-).flatMap((payload): readonly string[] => Object.keys(payload));
+// The payload key a manager-chain stage's skip writes, read out of
+// {@link STAGE_SKIP_PAYLOADS} so no key is spelled a second time.
 const MANAGER_CHAIN_SKIP_PAYLOAD_KEYS: readonly string[] = Object.keys(
   STAGE_SKIP_PAYLOADS.MANAGER_CHAIN_REACHED,
 );
@@ -10381,30 +10368,31 @@ export class WorkflowEngineService {
   }
 
   /**
-   * The approvals a person gave on this case, in write order, for
-   * `returnBehavior.returnToLastApprovedStage`: the `TASK_DECIDED` rows whose
-   * action is `APPROVED` and that carry no `automatic` mark. Whatever the row
-   * says, the engine's own timeout approval is not a person signing.
+   * The approvals a person gave on this case that still stand, oldest first,
+   * for `returnBehavior.returnToLastApprovedStage`: the rule is
+   * `readLastApprovedStageApprovals`, which the dialog applies to the same rows,
+   * so a recall, a skip or a restart is taken into account on both sides. Reads
+   * the case's log in `seq` order, through `manager` so a row written earlier in
+   * this transaction counts.
    */
   private async readPersonApprovedStages(
     manager: EntityManager,
     instanceId: string,
-  ): Promise<readonly LastApprovedStageApproval[]> {
+  ): Promise<readonly string[]> {
     const logs = await manager.getRepository(ActivityLogEntity).find({
       order: { seq: 'ASC' },
       where: {
-        eventType: ActivityLogEventTypeEnum.TASK_DECIDED,
+        eventType: In([
+          ActivityLogEventTypeEnum.TASK_DECIDED,
+          ActivityLogEventTypeEnum.TASK_RECALLED,
+          ActivityLogEventTypeEnum.TOKEN_ADVANCED,
+          ActivityLogEventTypeEnum.INSTANCE_RESUBMITTED,
+        ]),
         instanceId,
       },
     });
 
-    return logs.flatMap((log): readonly LastApprovedStageApproval[] =>
-      log.nodeId !== null &&
-      log.payload['action'] === TaskDecisionActionEnum.APPROVED &&
-      log.payload['automatic'] === undefined
-        ? [{ at: log.createdAt, nodeId: log.nodeId }]
-        : [],
-    );
+    return readLastApprovedStageApprovals(logs);
   }
 
   /**
@@ -13645,7 +13633,7 @@ function readReturnTargetNodeId(
   workflow: WorkflowDefinition,
   currentNodeId: string,
   requestedNodeId?: string | null,
-  approvals: readonly LastApprovedStageApproval[] = [],
+  approvedNodeIds: readonly string[] = [],
 ): string {
   const currentNode = readWorkflowNodeOrThrow(workflow, currentNodeId);
 
@@ -13665,7 +13653,7 @@ function readReturnTargetNodeId(
   const defaultTargetNodeId = readDefaultReturnTargetNodeId(
     workflow,
     currentNode,
-    approvals,
+    approvedNodeIds,
   );
 
   if (currentNode.data.returnBehavior.allowedTargets === 'ANY') {
@@ -13725,7 +13713,7 @@ function isLastApprovedReturnNode(
 function readDefaultReturnTargetNodeId(
   workflow: WorkflowDefinition,
   currentNode: UserTaskNode,
-  approvals: readonly LastApprovedStageApproval[],
+  approvedNodeIds: readonly string[],
 ): string {
   const startNode = workflow.nodes.find((node) => node.type === 'startEvent');
 
@@ -13745,7 +13733,7 @@ function readDefaultReturnTargetNodeId(
     return readLastApprovedReturnTargetNodeId(
       workflow,
       currentNode.id,
-      approvals,
+      approvedNodeIds,
     );
   }
 

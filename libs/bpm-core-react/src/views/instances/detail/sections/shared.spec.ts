@@ -1481,6 +1481,54 @@ describe('readReturnTargetOptions', (): void => {
       ).toEqual(['start']);
     });
 
+    it('applies the same rule as the engine to a recall, a skip and a restart', (): void => {
+      const event = (
+        index: number,
+        eventType: string,
+        nodeId: string | null,
+        payload: Readonly<Record<string, unknown>>,
+      ): ActivityLogRecord => ({
+        ...decided(index, nodeId ?? '', payload),
+        eventType,
+        nodeId,
+      });
+      const workflow = withFlag(createWorkflow(), true);
+
+      // manager approved, then took the approval back.
+      expect(
+        optionIds(workflow, [
+          decided(1, 'manager', { action: 'APPROVED', decisionId: 'd1' }),
+          event(2, 'TASK_RECALLED', 'manager', { decisionId: 'd1' }),
+        ]),
+      ).toEqual(['start']);
+      // manager approved, then the case skipped that stage.
+      expect(
+        optionIds(workflow, [
+          decided(1, 'manager', { action: 'APPROVED', decisionId: 'd1' }),
+          event(2, 'TOKEN_ADVANCED', 'manager', {
+            skippedByEntryCondition: true,
+          }),
+        ]),
+      ).toEqual(['start']);
+      // manager approved, then the case restarted.
+      expect(
+        optionIds(workflow, [
+          decided(1, 'manager', { action: 'APPROVED', decisionId: 'd1' }),
+          event(2, 'INSTANCE_RESUBMITTED', null, {
+            resubmitStrategy: 'RESTART',
+          }),
+        ]),
+      ).toEqual(['start']);
+      expect(
+        optionIds(workflow, [
+          decided(1, 'manager', { action: 'APPROVED', decisionId: 'd1' }),
+          event(2, 'INSTANCE_RESUBMITTED', null, {
+            resubmitStrategy: 'FROM_RETURN_POINT',
+          }),
+        ]),
+      ).toEqual(['manager']);
+    });
+
     it('offers the applicant when nobody approved before', (): void => {
       expect(optionIds(withFlag(createWorkflow(), true), [])).toEqual([
         'start',

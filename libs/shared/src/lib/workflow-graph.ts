@@ -1065,21 +1065,118 @@ export function readSelectableReturnTargetNodeIds(
 }
 
 /**
- * One approval a person gave on a case: the stage (`nodeId`) and when
- * (`at`), as read from a `TASK_DECIDED` activity log whose `payload.action` is
- * `APPROVED` and that has no `payload.automatic`.
+ * Every way the engine skips a node instead of giving it a task, and the
+ * `TOKEN_ADVANCED` payload key each one writes. The engine writes these keys
+ * and reads them back from here, and `readLastApprovedStageApprovals` reads
+ * them to tell that a stage's approval was overtaken by a skip, so there is one
+ * spelling of each key. The two chain settings that can skip a node share one
+ * key.
  */
-export interface LastApprovedStageApproval {
-  readonly at: string | Date;
-  readonly nodeId: string;
+export const STAGE_SKIP_PAYLOADS = {
+  ENTRY_CONDITION: { skippedByEntryCondition: true },
+  INITIATOR: { skippedByInitiatorExclusion: true },
+  MANAGER_CHAIN_REACHED: { skippedByManagerChainReached: true },
+  NODE_ACTORS: { skippedByNodeActorExclusion: true },
+} as const satisfies Readonly<Record<string, Readonly<Record<string, true>>>>;
+
+/** Every `TOKEN_ADVANCED` payload key that says a node was skipped. */
+export const ANY_STAGE_SKIP_PAYLOAD_KEYS: readonly string[] = Object.values(
+  STAGE_SKIP_PAYLOADS,
+).flatMap((payload): readonly string[] => Object.keys(payload));
+
+/**
+ * What `readLastApprovedStageApprovals` needs of an activity log row: the
+ * event type, the node it names, and its payload. Both the engine's entity and
+ * the client's record satisfy it.
+ */
+export interface LastApprovedStageLog {
+  readonly eventType: string;
+  readonly nodeId: string | null;
+  readonly payload: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * The approvals a person gave on a case that still stand, for
+ * `returnBehavior.returnToLastApprovedStage`: the node of each, oldest first.
+ * `logs` are the case's activity logs in write order (`seq`, never
+ * `createdAt`, which is the transaction's start and can disagree with the
+ * order under concurrency). The engine and the dialog both call this, so they
+ * cannot compute different targets. Scanning in order:
+ *
+ * 1. `TASK_DECIDED` with `payload.action` `APPROVED` and no `payload.automatic`
+ *    (an SLA timeout approval is not a person signing) adds an approval, which
+ *    remembers its `payload.decisionId`.
+ * 2. `TASK_RECALLED` voids the approval its `payload.decisionId` names: the
+ *    signer took it back, so the stage was not approved after all. A signer who
+ *    approves again after the recall adds a new one.
+ * 3. A `TOKEN_ADVANCED` on a node with one of {@link ANY_STAGE_SKIP_PAYLOAD_KEYS}
+ *    voids that node's approvals so far: the last thing that happened to the
+ *    stage was a skip, which beats an older signature. An approval written
+ *    after the skip stands.
+ * 4. `INSTANCE_RESUBMITTED` with `payload.resubmitStrategy` `RESTART` voids
+ *    every approval so far: the case runs from the start again.
+ *    `FROM_RETURN_POINT` voids nothing, since the stages before the return
+ *    point are not run again.
+ *
+ * Other rows change nothing.
+ */
+export function readLastApprovedStageApprovals(
+  logs: readonly LastApprovedStageLog[],
+): readonly string[] {
+  interface Standing {
+    readonly decisionId: string | null;
+    readonly nodeId: string;
+  }
+
+  return logs
+    .reduce<readonly Standing[]>((standing, { eventType, nodeId, payload }) => {
+      if (eventType === 'TASK_DECIDED') {
+        return nodeId !== null &&
+          payload['action'] === 'APPROVED' &&
+          payload['automatic'] === undefined
+          ? [
+              ...standing,
+              {
+                decisionId:
+                  typeof payload['decisionId'] === 'string'
+                    ? payload['decisionId']
+                    : null,
+                nodeId,
+              },
+            ]
+          : standing;
+      }
+
+      if (eventType === 'TASK_RECALLED') {
+        const decisionId = payload['decisionId'];
+
+        return typeof decisionId === 'string'
+          ? standing.filter((approval) => approval.decisionId !== decisionId)
+          : standing;
+      }
+
+      if (eventType === 'TOKEN_ADVANCED') {
+        return nodeId !== null &&
+          ANY_STAGE_SKIP_PAYLOAD_KEYS.some((key) => payload[key] === true)
+          ? standing.filter((approval) => approval.nodeId !== nodeId)
+          : standing;
+      }
+
+      if (eventType === 'INSTANCE_RESUBMITTED') {
+        return payload['resubmitStrategy'] === 'RESTART' ? [] : standing;
+      }
+
+      return standing;
+    }, [])
+    .map((approval) => approval.nodeId);
 }
 
 /**
  * The stage a `returnBehavior.returnToLastApprovedStage` return from `nodeId`
  * goes to: the candidate (a user task before `nodeId`, per
- * `readSelectableReturnTargetNodeIds`, the start event left out) whose entry in
- * `approvals` is the latest. At equal times the entry later in the array wins,
- * so pass the approvals in write order. Approvals on nodes outside the
+ * `readSelectableReturnTargetNodeIds`, the start event left out) that appears
+ * last in `approvedNodeIds`, the standing approvals oldest first as
+ * `readLastApprovedStageApprovals` returns them. Approvals on nodes outside the
  * candidates (a stage after `nodeId`, a gateway) are not considered. With no
  * candidate approved, the start event comes back, which returns the case to the
  * applicant: the same target the plain `PREVIOUS` gives at the first stage.
@@ -1090,7 +1187,7 @@ export interface LastApprovedStageApproval {
 export function readLastApprovedReturnTargetNodeId(
   definition: WorkflowDefinition,
   nodeId: string,
-  approvals: readonly LastApprovedStageApproval[],
+  approvedNodeIds: readonly string[],
 ): string {
   const startNode = definition.nodes.find((node) => node.type === 'startEvent');
 
@@ -1105,26 +1202,13 @@ export function readLastApprovedReturnTargetNodeId(
         'userTask',
     ),
   );
-  // An unreadable time sorts before every real one instead of poisoning the
-  // comparison, since any comparison with NaN is false.
-  const readTime = (at: string | Date): number => {
-    const time = at instanceof Date ? at.getTime() : Date.parse(at);
 
-    return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
-  };
-  const latest = approvals.reduce<{
-    readonly nodeId: string;
-    readonly time: number;
-  } | null>((best, approval) => {
-    const time = readTime(approval.at);
-
-    return candidateIds.has(approval.nodeId) &&
-      (best === null || time >= best.time)
-      ? { nodeId: approval.nodeId, time }
-      : best;
-  }, null);
-
-  return latest?.nodeId ?? startNode.id;
+  return (
+    [...approvedNodeIds]
+      .reverse()
+      .find((approvedNodeId) => candidateIds.has(approvedNodeId)) ??
+    startNode.id
+  );
 }
 
 export function toggleSelectedEdgeId(

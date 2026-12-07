@@ -688,22 +688,27 @@ export interface ReturnBehavior {
    * source of the node's first incoming edge on the template graph.
    *
    * The candidates are the user tasks before this node
-   * (`readSelectableReturnTargetNodeIds`); of those, the stage with the latest
-   * approval wins, where an approval is a `TASK_DECIDED` activity log whose
+   * (`readSelectableReturnTargetNodeIds`); of those, the stage whose approval
+   * is the latest wins. An approval is a `TASK_DECIDED` activity log whose
    * `payload.action` is `APPROVED` and that carries no `payload.automatic` (an
-   * SLA timeout approval does not count). A stage the case skipped has no such
-   * log, so it is never picked. When no earlier stage was approved by a person,
-   * the case returns to the applicant. The target is computed by
+   * SLA timeout approval does not count), and it stops standing when the case
+   * later takes it back (`TASK_RECALLED` naming its `decisionId`), skips that
+   * stage (`TOKEN_ADVANCED` with a skip key on the node) or restarts
+   * (`INSTANCE_RESUBMITTED` with `resubmitStrategy` `RESTART`); `FROM_RETURN_POINT`
+   * keeps the approvals before it. "Latest" is the order the log was written
+   * in (`seq`), not `createdAt`. When no earlier stage has a standing approval,
+   * the case returns to the applicant. The rule is
+   * `readLastApprovedStageApprovals` and the target is computed by
    * `readLastApprovedReturnTargetNodeId`; the engine and the inbox UI read the
-   * same activity logs, so they agree.
+   * same activity logs through the same functions, so they agree.
    *
    * Omitted or `false` keeps the plain `PREVIOUS` behaviour. Ignored for any
    * other `allowedTargets`, the way `sla.escalateLevelsUp` is ignored unless
    * the SLA escalates; publishing does not flag it.
    *
-   * Known limit: after a `RESTART` resubmission, if every earlier stage of the
-   * new round is skipped, the latest approval can be one from the previous
-   * round, because the rule is "latest approval" with no round boundary.
+   * Known limit: after a parallel branch joins, a return goes to the stage on
+   * the branch whose approval is later, and the other branch is not asked to
+   * sign again, the same as returning to a node of one branch with `ANY`.
    */
   readonly returnToLastApprovedStage?: boolean;
 }

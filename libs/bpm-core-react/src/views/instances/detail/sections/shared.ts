@@ -19,8 +19,8 @@ import {
 } from '@rytass/bpm-core-client/workflow';
 import { WorkflowDefinition, WorkflowNode } from '@rytass/bpm-core-shared/workflow';
 import {
-  LastApprovedStageApproval,
   readLastApprovedReturnTargetNodeId,
+  readLastApprovedStageApprovals,
   readSelectableReturnTargetNodeIds,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import { formatDateTime } from '../../../../lib/format-date-time';
@@ -399,27 +399,23 @@ export function readActingTask(
 }
 
 /**
- * The approvals a person gave on the case, from its activity logs read in
- * write order: `TASK_DECIDED` rows whose `payload.action` is `APPROVED` and
- * that carry no `payload.automatic` (an SLA timeout approval is not a person
- * signing). The engine reads the same rows with the same test, so both sides
- * compute the same `returnToLastApprovedStage` target. A row whose payload does
- * not parse is skipped.
+ * The approvals a person gave on the case that still stand, oldest first, from
+ * its activity logs in write order (the order `activityLogs` is served in).
+ * The rule is the shared `readLastApprovedStageApprovals`, the one the engine
+ * applies to the same rows, so a recall, a skip or a restart is taken into
+ * account on both sides and both compute the same
+ * `returnToLastApprovedStage` target. A row whose payload does not parse
+ * reads as an empty payload and changes nothing.
  */
 export function readPersonApprovedStages(
   activityLogs: readonly ActivityLogRecord[],
-): readonly LastApprovedStageApproval[] {
-  return activityLogs.flatMap(
-    (activityLog): readonly LastApprovedStageApproval[] => {
-      const payload = readActivityPayload(activityLog);
-
-      return activityLog.eventType === 'TASK_DECIDED' &&
-        activityLog.nodeId &&
-        payload['action'] === 'APPROVED' &&
-        payload['automatic'] === undefined
-        ? [{ at: activityLog.createdAt, nodeId: activityLog.nodeId }]
-        : [];
-    },
+): readonly string[] {
+  return readLastApprovedStageApprovals(
+    activityLogs.map((activityLog) => ({
+      eventType: activityLog.eventType,
+      nodeId: activityLog.nodeId,
+      payload: readActivityPayload(activityLog),
+    })),
   );
 }
 
