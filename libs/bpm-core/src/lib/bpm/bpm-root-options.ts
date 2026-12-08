@@ -254,7 +254,9 @@ export interface BPMRootRuntimeOptions
    * milliseconds. A policy that does not answer in time fails the read with a
    * 503 `BPM_WORKFLOW_READ_POLICY_TIMEOUT`; the read never falls back to
    * showing the case to a reader who does not take part in it (the single-case
-   * read still opens it for one who does). Default 5000.
+   * read still opens it for one who does). Default 5000. A value that is not
+   * an integer from 1 to 2147483647 (the most `setTimeout` honours) fails the
+   * boot.
    */
   readonly workflowReadPolicyTimeoutMs?: number;
 

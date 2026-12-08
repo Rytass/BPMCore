@@ -7,7 +7,9 @@ import type { BPMWorkflowReadPolicy } from './workflow-read-policy';
 import {
   BPM_WORKFLOW_READ_POLICY_FAILED_CODE,
   BPM_WORKFLOW_READ_POLICY_TIMEOUT_CODE,
+  BPM_WORKFLOW_READ_POLICY_DEFAULT_TIMEOUT_MS,
   readWorkflowReadPolicyExclusions,
+  resolveWorkflowReadPolicyTimeoutMs,
   WorkflowReadPolicyLogger,
 } from './workflow-read-policy.runner';
 
@@ -259,4 +261,25 @@ describe('readWorkflowReadPolicyExclusions', () => {
       jest.useRealTimers();
     }
   });
+});
+
+describe('resolveWorkflowReadPolicyTimeoutMs', () => {
+  it('uses the default when omitted and keeps a valid value', () => {
+    expect(resolveWorkflowReadPolicyTimeoutMs(undefined)).toBe(
+      BPM_WORKFLOW_READ_POLICY_DEFAULT_TIMEOUT_MS,
+    );
+    expect(resolveWorkflowReadPolicyTimeoutMs(1)).toBe(1);
+    expect(resolveWorkflowReadPolicyTimeoutMs(2_147_483_647)).toBe(
+      2_147_483_647,
+    );
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648])(
+    'refuses %p, which setTimeout would fire at once',
+    (value) => {
+      expect(() => resolveWorkflowReadPolicyTimeoutMs(value)).toThrow(
+        /workflowReadPolicyTimeoutMs must be an integer between 1 and 2147483647/,
+      );
+    },
+  );
 });

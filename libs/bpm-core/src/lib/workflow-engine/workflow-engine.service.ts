@@ -266,8 +266,8 @@ import {
   BPMWorkflowReadPolicy,
 } from './workflow-read-policy';
 import {
-  BPM_WORKFLOW_READ_POLICY_DEFAULT_TIMEOUT_MS,
   readWorkflowReadPolicyExclusions,
+  resolveWorkflowReadPolicyTimeoutMs,
 } from './workflow-read-policy.runner';
 import {
   BPM_WORKFLOW_SERVICE_TASK_DISPATCHER,
@@ -1168,9 +1168,9 @@ export class WorkflowEngineService {
     // the runtime instance, then no policy at all.
     this.workflowReadPolicy =
       injectedWorkflowReadPolicy ?? rootOptions?.workflowReadPolicy ?? null;
-    this.workflowReadPolicyTimeoutMs =
-      rootOptions?.workflowReadPolicyTimeoutMs ??
-      BPM_WORKFLOW_READ_POLICY_DEFAULT_TIMEOUT_MS;
+    this.workflowReadPolicyTimeoutMs = resolveWorkflowReadPolicyTimeoutMs(
+      rootOptions?.workflowReadPolicyTimeoutMs,
+    );
   }
 
   /** See `BPMWorkflowReadPolicy`; `null` leaves read-all as it always was. */

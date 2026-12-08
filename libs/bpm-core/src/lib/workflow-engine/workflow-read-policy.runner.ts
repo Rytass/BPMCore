@@ -5,6 +5,33 @@ import type { BPMWorkflowReadPolicy } from './workflow-read-policy';
 /** Default for `workflowReadPolicyTimeoutMs`. */
 export const BPM_WORKFLOW_READ_POLICY_DEFAULT_TIMEOUT_MS = 5000;
 
+/**
+ * The largest delay `setTimeout` honours. Above it (or for `NaN`) Node fires
+ * the timer at once, which would fail every read-all read with a timeout.
+ */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+/**
+ * `workflowReadPolicyTimeoutMs` as given, or the default when it is omitted.
+ * Throws at boot for a value that is not a positive integer no larger than
+ * `setTimeout` accepts, rather than letting every read-all read answer 503.
+ */
+export function resolveWorkflowReadPolicyTimeoutMs(
+  value: number | undefined,
+): number {
+  if (value === undefined) {
+    return BPM_WORKFLOW_READ_POLICY_DEFAULT_TIMEOUT_MS;
+  }
+
+  if (!Number.isInteger(value) || value < 1 || value > MAX_TIMER_DELAY_MS) {
+    throw new Error(
+      `workflowReadPolicyTimeoutMs must be an integer between 1 and ${MAX_TIMER_DELAY_MS}, got ${String(value)}`,
+    );
+  }
+
+  return value;
+}
+
 export const BPM_WORKFLOW_READ_POLICY_TIMEOUT_CODE =
   'BPM_WORKFLOW_READ_POLICY_TIMEOUT';
 export const BPM_WORKFLOW_READ_POLICY_FAILED_CODE =
