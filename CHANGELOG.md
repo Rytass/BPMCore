@@ -1,3 +1,41 @@
+## 0.28.0 (2026-12-08)
+
+### 🚀 Features
+
+- **bpm-core-react:** show the last approved stage in the return dialog ([3748a6bf](https://github.com/Rytass/BPMCore/commit/3748a6bf))
+- **shared:** add returnToLastApprovedStage and its target function ([5652ea6e](https://github.com/Rytass/BPMCore/commit/5652ea6e))
+- **template:** lint returnToLastApprovedStage as a boolean ([39cb2b83](https://github.com/Rytass/BPMCore/commit/39cb2b83))
+- **workflow-engine:** let the host narrow read-all per template ([eaa64b14](https://github.com/Rytass/BPMCore/commit/eaa64b14))
+- **workflow-engine:** apply the read policy to the administrator cancel ([c6e9ecb4](https://github.com/Rytass/BPMCore/commit/c6e9ecb4))
+- **workflow-engine:** bind the read policy through a token and provider twin ([d1c05a7c](https://github.com/Rytass/BPMCore/commit/d1c05a7c))
+- **workflow-engine:** return to the last stage a person approved ([6b602179](https://github.com/Rytass/BPMCore/commit/6b602179))
+
+### 🩹 Fixes
+
+- **bpm-core-react:** send no return target when the engine decides it ([9cc57797](https://github.com/Rytass/BPMCore/commit/9cc57797))
+- **designer:** summarise a return to the last approved stage in its own words ([f231351f](https://github.com/Rytass/BPMCore/commit/f231351f))
+- **shared:** count only approvals that still stand when returning to the last approved stage ([44fc72de](https://github.com/Rytass/BPMCore/commit/44fc72de))
+- **shared:** let an SLA timeout approval void the stage's older approvals ([758768d4](https://github.com/Rytass/BPMCore/commit/758768d4))
+- **shared:** keep a same-round approval when an SLA timeout approves the stage ([f8b00246](https://github.com/Rytass/BPMCore/commit/f8b00246))
+- ⚠️  **signature:** require read access to the case for signatures and verifySignatureChain ([17f2f9eb](https://github.com/Rytass/BPMCore/commit/17f2f9eb))
+- **workflow-engine:** fail the read closed when the read policy cannot answer ([4594222c](https://github.com/Rytass/BPMCore/commit/4594222c))
+- **workflow-engine:** refuse the administrator cancel only on templates the read policy names ([8851178a](https://github.com/Rytass/BPMCore/commit/8851178a))
+- **workflow-engine:** let a participant open a case when the read policy fails ([90b953eb](https://github.com/Rytass/BPMCore/commit/90b953eb))
+- **workflow-engine:** refuse a workflowReadPolicyTimeoutMs setTimeout cannot honour ([9a9b5a54](https://github.com/Rytass/BPMCore/commit/9a9b5a54))
+
+### ⚠️  Breaking Changes
+
+- **signature:** require read access to the case for signatures and verifySignatureChain  ([17f2f9eb](https://github.com/Rytass/BPMCore/commit/17f2f9eb))
+  signatures and verifySignatureChain now answer 404 to a
+  member who cannot read the case (previously any signed-in member got the
+  signature list), and to a case that does not exist (previously an empty
+  list).
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.27.1 (2026-12-07)
 
 ### 🩹 Fixes
