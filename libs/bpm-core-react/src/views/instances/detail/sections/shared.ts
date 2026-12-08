@@ -415,6 +415,7 @@ export function readPersonApprovedStages(
       eventType: activityLog.eventType,
       nodeId: activityLog.nodeId,
       payload: readActivityPayload(activityLog),
+      taskId: activityLog.taskId,
     })),
   );
 }

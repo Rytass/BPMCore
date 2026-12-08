@@ -1086,13 +1086,19 @@ export const ANY_STAGE_SKIP_PAYLOAD_KEYS: readonly string[] = Object.values(
 
 /**
  * What `readLastApprovedStageApprovals` needs of an activity log row: the
- * event type, the node it names, and its payload. Both the engine's entity and
- * the client's record satisfy it.
+ * event type, the node it names, the task it names, and its payload. Both the
+ * engine's entity and the client's record satisfy it.
  */
 export interface LastApprovedStageLog {
   readonly eventType: string;
   readonly nodeId: string | null;
   readonly payload: Readonly<Record<string, unknown>>;
+  /**
+   * The task the row is about. With the `TASK_CREATED` rows read too, it puts
+   * each decision on its round (see `readLastApprovedStageApprovals`); a row
+   * without it reads as a round of its own that is never the latest.
+   */
+  readonly taskId?: string | null;
 }
 
 /**
@@ -1103,14 +1109,22 @@ export interface LastApprovedStageLog {
  * order under concurrency). The engine and the dialog both call this, so they
  * cannot compute different targets. Scanning in order:
  *
+ * 0. `TASK_CREATED` records the round of its task: `payload.tokenId`, the
+ *    token the task was made on. A round is one node on one token (a token
+ *    never passes a node twice: a return opens a new token, a transfer's or a
+ *    recall's replacement task keeps it), the batch `excludeNodeActors` reads.
  * 1. `TASK_DECIDED` with `payload.action` `APPROVED` and no `payload.automatic`
- *    adds an approval, which remembers its `payload.decisionId`. One with
- *    `payload.automatic` (an SLA timeout approval, not a person signing) voids
- *    that node's approvals so far instead: the stage's latest round went
- *    through with nobody signing, and an older round's signature does not
- *    stand in for it (the same rule `excludeNodeActors` applies to an
- *    unsigned latest batch). Ad-hoc approvals written on that node before it
- *    go with them.
+ *    adds an approval, which remembers its `payload.decisionId` and its round.
+ *    One with `payload.automatic` (an SLA timeout approval, not a person
+ *    signing) voids that node's approvals from older rounds instead: the
+ *    stage's latest round went through on the timeout, and an older round's
+ *    signature does not stand in for it (the same rule `excludeNodeActors`
+ *    applies to an unsigned latest batch). An approval a person gave in the
+ *    same round, such as a co-signer on an all-must-approve stage who signed
+ *    before another timed out, stands. Ad-hoc approvals go by their round
+ *    like the rest. An automatic approval whose round is unknown (no
+ *    `taskId`, or no `TASK_CREATED` for it) voids all of the node's
+ *    approvals so far.
  * 2. `TASK_RECALLED` voids the approval its `payload.decisionId` names: the
  *    signer took it back, so the stage was not approved after all. A signer who
  *    approves again after the recall adds a new one.
@@ -1131,58 +1145,105 @@ export function readLastApprovedStageApprovals(
   interface Standing {
     readonly decisionId: string | null;
     readonly nodeId: string;
+    /** The token of the approval's task; `null` when the round is unknown. */
+    readonly tokenId: string | null;
+  }
+
+  interface Scan {
+    readonly standing: readonly Standing[];
+    /** `TASK_CREATED` so far: each task's token. */
+    readonly tokenIdByTaskId: ReadonlyMap<string, string>;
   }
 
   return logs
-    .reduce<readonly Standing[]>((standing, { eventType, nodeId, payload }) => {
-      if (
-        eventType === 'TASK_DECIDED' &&
-        nodeId !== null &&
-        payload['action'] === 'APPROVED' &&
-        payload['automatic'] !== undefined
-      ) {
-        return standing.filter((approval) => approval.nodeId !== nodeId);
-      }
+    .reduce<Scan>(
+      (scan, { eventType, nodeId, payload, taskId }) => {
+        const { standing, tokenIdByTaskId } = scan;
+        const keep = (next: readonly Standing[]): Scan => ({
+          standing: next,
+          tokenIdByTaskId,
+        });
+        const tokenId =
+          typeof taskId === 'string'
+            ? (tokenIdByTaskId.get(taskId) ?? null)
+            : null;
 
-      if (eventType === 'TASK_DECIDED') {
-        return nodeId !== null &&
+        if (eventType === 'TASK_CREATED') {
+          const createdTokenId = payload['tokenId'];
+
+          return typeof taskId === 'string' &&
+            typeof createdTokenId === 'string'
+            ? {
+                standing,
+                tokenIdByTaskId: new Map([
+                  ...tokenIdByTaskId,
+                  [taskId, createdTokenId],
+                ]),
+              }
+            : scan;
+        }
+
+        if (
+          eventType === 'TASK_DECIDED' &&
+          nodeId !== null &&
           payload['action'] === 'APPROVED' &&
-          payload['automatic'] === undefined
-          ? [
-              ...standing,
-              {
-                decisionId:
-                  typeof payload['decisionId'] === 'string'
-                    ? payload['decisionId']
-                    : null,
-                nodeId,
-              },
-            ]
-          : standing;
-      }
+          payload['automatic'] !== undefined
+        ) {
+          return keep(
+            standing.filter(
+              (approval) =>
+                approval.nodeId !== nodeId ||
+                (tokenId !== null && approval.tokenId === tokenId),
+            ),
+          );
+        }
 
-      if (eventType === 'TASK_RECALLED') {
-        const decisionId = payload['decisionId'];
+        if (eventType === 'TASK_DECIDED') {
+          return nodeId !== null &&
+            payload['action'] === 'APPROVED' &&
+            payload['automatic'] === undefined
+            ? keep([
+                ...standing,
+                {
+                  decisionId:
+                    typeof payload['decisionId'] === 'string'
+                      ? payload['decisionId']
+                      : null,
+                  nodeId,
+                  tokenId,
+                },
+              ])
+            : scan;
+        }
 
-        return typeof decisionId === 'string'
-          ? standing.filter((approval) => approval.decisionId !== decisionId)
-          : standing;
-      }
+        if (eventType === 'TASK_RECALLED') {
+          const decisionId = payload['decisionId'];
 
-      if (eventType === 'TOKEN_ADVANCED') {
-        return nodeId !== null &&
-          ANY_STAGE_SKIP_PAYLOAD_KEYS.some((key) => payload[key] === true)
-          ? standing.filter((approval) => approval.nodeId !== nodeId)
-          : standing;
-      }
+          return typeof decisionId === 'string'
+            ? keep(
+                standing.filter(
+                  (approval) => approval.decisionId !== decisionId,
+                ),
+              )
+            : scan;
+        }
 
-      if (eventType === 'INSTANCE_RESUBMITTED') {
-        return payload['resubmitStrategy'] === 'RESTART' ? [] : standing;
-      }
+        if (eventType === 'TOKEN_ADVANCED') {
+          return nodeId !== null &&
+            ANY_STAGE_SKIP_PAYLOAD_KEYS.some((key) => payload[key] === true)
+            ? keep(standing.filter((approval) => approval.nodeId !== nodeId))
+            : scan;
+        }
 
-      return standing;
-    }, [])
-    .map((approval) => approval.nodeId);
+        if (eventType === 'INSTANCE_RESUBMITTED') {
+          return payload['resubmitStrategy'] === 'RESTART' ? keep([]) : scan;
+        }
+
+        return scan;
+      },
+      { standing: [], tokenIdByTaskId: new Map<string, string>() },
+    )
+    .standing.map((approval) => approval.nodeId);
 }
 
 /**

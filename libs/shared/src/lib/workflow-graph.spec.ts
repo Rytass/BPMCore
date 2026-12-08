@@ -415,6 +415,76 @@ describe('readLastApprovedStageApprovals', () => {
     ).toEqual(['stage_b']);
   });
 
+  describe('an automatic approval with the rounds on record', () => {
+    const created = (
+      nodeId: string,
+      taskId: string,
+      tokenId: string,
+    ): LastApprovedStageLog => ({
+      eventType: 'TASK_CREATED',
+      nodeId,
+      payload: { tokenId },
+      taskId,
+    });
+    const decided = (
+      nodeId: string,
+      taskId: string,
+      decisionId: string,
+      automatic = false,
+    ): LastApprovedStageLog => ({
+      eventType: 'TASK_DECIDED',
+      nodeId,
+      payload: {
+        action: 'APPROVED',
+        decisionId,
+        ...(automatic ? { automatic: 'SLA_AUTO_APPROVE' } : {}),
+      },
+      taskId,
+    });
+
+    it('keeps a co-signer who signed in the same round before another timed out', () => {
+      // stage_n needs both A and B; A signs, B's SLA approves for them.
+      expect(
+        readLastApprovedStageApprovals([
+          created('stage_p', 'task_p', 'token_1'),
+          decided('stage_p', 'task_p', 'd1'),
+          created('stage_n', 'task_a', 'token_2'),
+          created('stage_n', 'task_b', 'token_2'),
+          decided('stage_n', 'task_a', 'd2'),
+          decided('stage_n', 'task_b', 'd3', true),
+        ]),
+      ).toEqual(['stage_p', 'stage_n']);
+    });
+
+    it("still voids the stage's approvals from an older round", () => {
+      // Round 1 on token_2 was signed; the case was returned and round 2 on
+      // token_3 went through on the timeout alone.
+      expect(
+        readLastApprovedStageApprovals([
+          created('stage_p', 'task_p', 'token_1'),
+          decided('stage_p', 'task_p', 'd1'),
+          created('stage_n', 'task_a', 'token_2'),
+          decided('stage_n', 'task_a', 'd2'),
+          created('stage_n', 'task_a2', 'token_3'),
+          decided('stage_n', 'task_a2', 'd3', true),
+        ]),
+      ).toEqual(['stage_p']);
+    });
+
+    it('voids an older round but keeps the same round when both are on record', () => {
+      expect(
+        readLastApprovedStageApprovals([
+          created('stage_n', 'task_a', 'token_2'),
+          decided('stage_n', 'task_a', 'd1'),
+          created('stage_n', 'task_a2', 'token_3'),
+          created('stage_n', 'task_b2', 'token_3'),
+          decided('stage_n', 'task_a2', 'd2'),
+          decided('stage_n', 'task_b2', 'd3', true),
+        ]),
+      ).toEqual(['stage_n']);
+    });
+  });
+
   it('does not count an automatic approval, a decision that is not an approval, or a row without a node', () => {
     expect(
       readLastApprovedStageApprovals([

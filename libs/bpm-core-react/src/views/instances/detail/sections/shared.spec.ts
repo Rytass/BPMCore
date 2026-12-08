@@ -1463,8 +1463,22 @@ describe('readReturnTargetOptions', (): void => {
     });
 
     it('does not count an automatic approval, nor a decision that is not an approval', (): void => {
+      const created = (
+        index: number,
+        taskIndex: number,
+        tokenId: string,
+      ): ActivityLogRecord => ({
+        ...decided(index, 'manager', { tokenId }),
+        eventType: 'TASK_CREATED',
+        taskId: `task-${taskIndex}`,
+      });
+
+      // A co-signer approved, then another's SLA approved in the same round:
+      // the person's approval stands.
       expect(
         optionIds(withFlag(createWorkflow(), true), [
+          created(4, 1, 'token-1'),
+          created(5, 2, 'token-1'),
           decided(1, 'manager', { action: 'APPROVED' }),
           decided(2, 'manager', {
             action: 'APPROVED',
@@ -1473,6 +1487,19 @@ describe('readReturnTargetOptions', (): void => {
           decided(3, 'manager', { action: 'TRANSFERRED' }),
         ]),
       ).toEqual(['manager']);
+      // The automatic approval closed a later round: the older signature
+      // does not stand in for it.
+      expect(
+        optionIds(withFlag(createWorkflow(), true), [
+          created(4, 1, 'token-1'),
+          decided(1, 'manager', { action: 'APPROVED' }),
+          created(5, 2, 'token-2'),
+          decided(2, 'manager', {
+            action: 'APPROVED',
+            automatic: 'SLA_AUTO_APPROVE',
+          }),
+        ]),
+      ).toEqual(['start']);
       expect(
         optionIds(withFlag(createWorkflow(), true), [
           decided(1, 'manager', {

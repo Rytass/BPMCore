@@ -694,8 +694,9 @@ export interface ReturnBehavior {
    * SLA timeout approval does not count), and it stops standing when the case
    * later takes it back (`TASK_RECALLED` naming its `decisionId`), skips that
    * stage (`TOKEN_ADVANCED` with a skip key on the node), lets that stage go
-   * through on an SLA timeout approval (its latest round has no signer, and an
-   * older round's signature does not stand in for it) or restarts
+   * through on an SLA timeout approval (an older round's signature does not
+   * stand in for the latest round; a person's approval in that same round, such
+   * as a co-signer who signed before another timed out, still stands) or restarts
    * (`INSTANCE_RESUBMITTED` with `resubmitStrategy` `RESTART`); `FROM_RETURN_POINT`
    * keeps the approvals before it. "Latest" is the order the log was written
    * in (`seq`), not `createdAt`. When no earlier stage has a standing approval,

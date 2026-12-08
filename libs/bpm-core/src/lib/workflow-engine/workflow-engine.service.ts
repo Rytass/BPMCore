@@ -10373,7 +10373,7 @@ export class WorkflowEngineService {
    * `readLastApprovedStageApprovals`, which the dialog applies to the same rows,
    * so a recall, a skip or a restart is taken into account on both sides. Reads
    * the case's log in `seq` order, through `manager` so a row written earlier in
-   * this transaction counts.
+   * this transaction counts; `TASK_CREATED` puts each decision on its round.
    */
   private async readPersonApprovedStages(
     manager: EntityManager,
@@ -10383,6 +10383,7 @@ export class WorkflowEngineService {
       order: { seq: 'ASC' },
       where: {
         eventType: In([
+          ActivityLogEventTypeEnum.TASK_CREATED,
           ActivityLogEventTypeEnum.TASK_DECIDED,
           ActivityLogEventTypeEnum.TASK_RECALLED,
           ActivityLogEventTypeEnum.TOKEN_ADVANCED,
