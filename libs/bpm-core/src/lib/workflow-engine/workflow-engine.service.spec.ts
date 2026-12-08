@@ -21508,7 +21508,7 @@ describe('WorkflowEngineService', () => {
     // the read check for them and prove nothing about it.
     function createQueries(
       rootOptions?: BPMRootRuntimeOptions,
-      engine: boolean = true,
+      engine = true,
     ): {
       readonly listSignatures: jest.Mock;
       readonly queries: SignatureQueries;
