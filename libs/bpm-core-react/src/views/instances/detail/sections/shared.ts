@@ -18,7 +18,11 @@ import {
   WorkflowTokenRecord,
 } from '@rytass/bpm-core-client/workflow';
 import { WorkflowDefinition, WorkflowNode } from '@rytass/bpm-core-shared/workflow';
-import { readSelectableReturnTargetNodeIds } from '@rytass/bpm-core-shared/workflow-graph';
+import {
+  readLastApprovedReturnTargetNodeId,
+  readLastApprovedStageApprovals,
+  readSelectableReturnTargetNodeIds,
+} from '@rytass/bpm-core-shared/workflow-graph';
 import { formatDateTime } from '../../../../lib/format-date-time';
 import { formatMemberLabel } from '../../../../lib/format-member-label';
 import {
@@ -394,9 +398,68 @@ export function readActingTask(
   return actionable.find((task) => !task.isAdhoc) ?? actionable[0] ?? null;
 }
 
+/**
+ * The approvals a person gave on the case that still stand, oldest first, from
+ * its activity logs in write order (the order `activityLogs` is served in).
+ * The rule is the shared `readLastApprovedStageApprovals`, the one the engine
+ * applies to the same rows, so a recall, a skip or a restart is taken into
+ * account on both sides and both compute the same
+ * `returnToLastApprovedStage` target. A row whose payload does not parse
+ * reads as an empty payload and changes nothing.
+ */
+export function readPersonApprovedStages(
+  activityLogs: readonly ActivityLogRecord[],
+): readonly string[] {
+  return readLastApprovedStageApprovals(
+    activityLogs.map((activityLog) => ({
+      eventType: activityLog.eventType,
+      nodeId: activityLog.nodeId,
+      payload: readActivityPayload(activityLog),
+      taskId: activityLog.taskId,
+    })),
+  );
+}
+
+/**
+ * The id of the one option the return dialog shows for a
+ * `returnToLastApprovedStage` node when it has no activity logs to compute the
+ * target from. It names no node and is never sent: such a node always returns
+ * with `returnToNodeId: null` (see `isLastApprovedReturnNode`).
+ */
+export const SYSTEM_DECIDED_RETURN_TARGET_ID =
+  '__system-decided-return-target__';
+
+/**
+ * Whether a return from `node` goes to the last stage a person approved, which
+ * the engine decides on its own: a `PREVIOUS` user task with
+ * `returnBehavior.returnToLastApprovedStage` on. For such a node the dialog
+ * sends `returnToNodeId: null` and lets the engine compute the target, since
+ * the engine refuses a different one with a 409 and the dialog's own answer can
+ * be out of date (no activity logs were passed, or someone approved after the
+ * page was loaded). The dialog only displays its best guess.
+ */
+export function isLastApprovedReturnNode(node: WorkflowNode): boolean {
+  return (
+    node.type === 'userTask' &&
+    node.data.returnBehavior.allowReturn &&
+    node.data.returnBehavior.allowedTargets === 'PREVIOUS' &&
+    node.data.returnBehavior.returnToLastApprovedStage === true
+  );
+}
+
+/**
+ * The return targets the dialog offers at `node`.
+ *
+ * `activityLogs` only matters for a `returnToLastApprovedStage` node: given,
+ * they pick the stage the engine will return to now, which is what is shown;
+ * omitted, the one option reads 「系統判定：前面最近一位同意的關卡」, because
+ * the engine decides. Either way that node's return is sent without a target
+ * (`isLastApprovedReturnNode`), so what is shown never decides what is sent.
+ */
 export function readReturnTargetOptions(
   workflow: WorkflowDefinition,
   node: WorkflowNode,
+  activityLogs?: readonly ActivityLogRecord[],
 ): readonly { readonly id: string; readonly name: string }[] {
   if (node.type !== 'userTask' || !node.data.returnBehavior.allowReturn) {
     return [];
@@ -415,10 +478,19 @@ export function readReturnTargetOptions(
       }));
   }
 
+  if (isLastApprovedReturnNode(node) && !activityLogs) {
+    return [
+      {
+        id: SYSTEM_DECIDED_RETURN_TARGET_ID,
+        name: '系統判定：前面最近一位同意的關卡',
+      },
+    ];
+  }
+
   const targetNodeId =
     node.data.returnBehavior.allowedTargets === 'INITIATOR'
       ? workflow.nodes.find((candidate) => candidate.type === 'startEvent')?.id
-      : workflow.edges.find((edge) => edge.target === node.id)?.source;
+      : readPreviousTargetNodeId(workflow, node, activityLogs);
   const targetNode = workflow.nodes.find(
     (candidate) => candidate.id === targetNodeId,
   );
@@ -431,6 +503,28 @@ export function readReturnTargetOptions(
         },
       ]
     : [];
+}
+
+function readPreviousTargetNodeId(
+  workflow: WorkflowDefinition,
+  node: WorkflowNode,
+  activityLogs: readonly ActivityLogRecord[] | undefined,
+): string | undefined {
+  const returnsToLastApproved =
+    node.type === 'userTask' &&
+    node.data.returnBehavior.returnToLastApprovedStage === true;
+
+  // Without a start event the shared function throws, as the engine does; the
+  // dialog just shows the template's previous node then.
+  return returnsToLastApproved &&
+    activityLogs &&
+    workflow.nodes.some((candidate) => candidate.type === 'startEvent')
+    ? readLastApprovedReturnTargetNodeId(
+        workflow,
+        node.id,
+        readPersonApprovedStages(activityLogs),
+      )
+    : workflow.edges.find((edge) => edge.target === node.id)?.source;
 }
 
 export function readMemberOption(profile: MemberProfileRecord): MemberOption {

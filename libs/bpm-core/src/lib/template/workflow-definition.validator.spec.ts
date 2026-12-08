@@ -732,6 +732,49 @@ describe('workflow definition validator', () => {
     );
   });
 
+  it('rejects a non-boolean returnToLastApprovedStage', (): void => {
+    const workflow = createUserTaskWorkflow({
+      returnBehavior: {
+        allowReturn: true,
+        allowedTargets: 'PREVIOUS',
+        returnToLastApprovedStage: 'yes' as never,
+      },
+    });
+
+    expect(lintWorkflowDefinition(workflow).errors).toContain(
+      'workflow.nodes.task_manager.returnBehavior.returnToLastApprovedStage must be a boolean',
+    );
+  });
+
+  it.each([true, false])(
+    'accepts returnToLastApprovedStage set to %s with PREVIOUS',
+    (returnToLastApprovedStage: boolean): void => {
+      const workflow = createUserTaskWorkflow({
+        returnBehavior: {
+          allowReturn: true,
+          allowedTargets: 'PREVIOUS',
+          returnToLastApprovedStage,
+        },
+      });
+
+      expect(lintWorkflowDefinition(workflow).errors).toEqual([]);
+    },
+  );
+
+  it('ignores returnToLastApprovedStage when allowedTargets is not PREVIOUS', (): void => {
+    // Same stance as sla.escalateLevelsUp on a node that does not escalate:
+    // the field is only read in one mode and is not an issue elsewhere.
+    const workflow = createUserTaskWorkflow({
+      returnBehavior: {
+        allowReturn: true,
+        allowedTargets: 'ANY',
+        returnToLastApprovedStage: true,
+      },
+    });
+
+    expect(lintWorkflowDefinition(workflow).errors).toEqual([]);
+  });
+
   it('rejects a non-boolean requireApprovalComment', (): void => {
     const workflow = createUserTaskWorkflow({
       requireApprovalComment: 'yes' as never,

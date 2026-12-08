@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import { ATTACHMENT_STORAGE } from '../attachment/attachment-storage.token';
@@ -28,6 +29,7 @@ import {
 } from '../instance-event/instance-event.token';
 import { InstanceEventService } from '../instance-event/instance-event.service';
 import { OrganizationService } from '../organization/organization.service';
+import { SignatureQueries } from '../signature/signature.queries';
 import { BPMRootModule } from './bpm-root.module';
 import { TemplateService } from '../template/template.service';
 import {
@@ -35,6 +37,11 @@ import {
   BPMInitiatorCustomFieldsResolver,
 } from '../workflow-engine/initiator-custom-fields-resolver.token';
 import { WorkflowEngineService } from '../workflow-engine/workflow-engine.service';
+import { BPM_WORKFLOW_ENGINE_SERVICE } from '../workflow-engine/workflow-engine.tokens';
+import {
+  BPM_WORKFLOW_READ_POLICY,
+  BPMWorkflowReadPolicy,
+} from '../workflow-engine/workflow-read-policy';
 import { WorkflowWebhookDeliveryService } from '../workflow-webhook/workflow-webhook-delivery.service';
 import { WorkflowWebhookService } from '../workflow-webhook/workflow-webhook.service';
 import {
@@ -381,6 +388,124 @@ describe('BPMRootModule bootstrap', (): void => {
     } finally {
       await moduleRef.close();
     }
+  });
+
+  it('lets the signature queries reach the workflow engine without a module cycle', async (): Promise<void> => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [FakeDataSourceModule, BPMRootModule.forRoot()],
+    }).compile();
+
+    try {
+      const queries = moduleRef.get(SignatureQueries, { strict: false });
+      const reader = Reflect.get(queries, 'moduleRef') as ModuleRef;
+
+      // `SignatureModule` cannot import `WorkflowEngineModule` (the engine
+      // imports it), so the queries look the engine up lazily. That has to
+      // find the one engine the host's providers were wired into.
+      expect(reader.get(BPM_WORKFLOW_ENGINE_SERVICE, { strict: false })).toBe(
+        moduleRef.get(WorkflowEngineService, { strict: false }),
+      );
+    } finally {
+      await moduleRef.close();
+    }
+  });
+
+  describe('workflow read policy', (): void => {
+    const policy: BPMWorkflowReadPolicy = {
+      readAllExcludedTemplateIds: (): readonly string[] => [],
+    };
+    const otherPolicy: BPMWorkflowReadPolicy = {
+      readAllExcludedTemplateIds: (): readonly string[] => [],
+    };
+
+    const readEnginePolicy = (engine: WorkflowEngineService): unknown =>
+      Reflect.get(engine, 'workflowReadPolicy');
+
+    it('takes the policy from the wiring-time provider', async (): Promise<void> => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [
+          FakeDataSourceModule,
+          BPMRootModule.forRoot({
+            workflowReadPolicyProvider: {
+              provide: BPM_WORKFLOW_READ_POLICY,
+              useValue: policy,
+            },
+          }),
+        ],
+      }).compile();
+
+      try {
+        expect(
+          readEnginePolicy(
+            moduleRef.get(WorkflowEngineService, { strict: false }),
+          ),
+        ).toBe(policy);
+      } finally {
+        await moduleRef.close();
+      }
+    });
+
+    it('takes the policy from the runtime option when no provider is given', async (): Promise<void> => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [
+          FakeDataSourceModule,
+          BPMRootModule.forRootAsync({
+            useFactory: () => ({ workflowReadPolicy: policy }),
+          }),
+        ],
+      }).compile();
+
+      try {
+        expect(
+          readEnginePolicy(
+            moduleRef.get(WorkflowEngineService, { strict: false }),
+          ),
+        ).toBe(policy);
+      } finally {
+        await moduleRef.close();
+      }
+    });
+
+    it('lets the wiring-time provider win over the runtime option', async (): Promise<void> => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [
+          FakeDataSourceModule,
+          BPMRootModule.forRoot({
+            workflowReadPolicy: otherPolicy,
+            workflowReadPolicyProvider: {
+              provide: BPM_WORKFLOW_READ_POLICY,
+              useValue: policy,
+            },
+          }),
+        ],
+      }).compile();
+
+      try {
+        expect(
+          readEnginePolicy(
+            moduleRef.get(WorkflowEngineService, { strict: false }),
+          ),
+        ).toBe(policy);
+      } finally {
+        await moduleRef.close();
+      }
+    });
+
+    it('boots with no policy and leaves read-all as it was', async (): Promise<void> => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [FakeDataSourceModule, BPMRootModule.forRoot()],
+      }).compile();
+
+      try {
+        expect(
+          readEnginePolicy(
+            moduleRef.get(WorkflowEngineService, { strict: false }),
+          ),
+        ).toBeNull();
+      } finally {
+        await moduleRef.close();
+      }
+    });
   });
 
   describe('instance event observer (ADR 27 §1)', (): void => {

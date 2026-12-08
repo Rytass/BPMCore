@@ -1369,7 +1369,7 @@ function readNodeTypeCatalog(): unknown {
     nodeTypes: [
       {
         dataShape:
-          'label, approverResolver, decisionPolicy, returnBehavior(allowReturn, allowedTargets, requireComment?, resubmitStrategy?), ' +
+          'label, approverResolver, decisionPolicy, returnBehavior(allowReturn, allowedTargets, requireComment?, resubmitStrategy?, returnToLastApprovedStage?), ' +
           'requireApprovalComment?, allowReject, allowTransfer, allowAddSigner, excludeInitiator?(whenEmpty), excludeNodeActors?(nodeIds, whenEmpty), triggerMode, ' +
           'sla?(duration, calendar?, onTimeout, escalateLevelsUp?, warningAt?), notification?',
         label: WORKFLOW_NODE_TYPE_LABELS.userTask,

@@ -60,8 +60,12 @@ import {
   isAsyncNotifyServiceTask,
   isNotifyRecipientsEmpty,
   readNotifyWebhookTargets,
+  ANY_STAGE_SKIP_PAYLOAD_KEYS,
+  readLastApprovedReturnTargetNodeId,
+  readLastApprovedStageApprovals,
   readOrgManagerChainIssue,
   readSelectableReturnTargetNodeIds,
+  STAGE_SKIP_PAYLOADS as SHARED_STAGE_SKIP_PAYLOADS,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import { WorkflowWebhookDeliveryService } from '../workflow-webhook/workflow-webhook-delivery.service';
 import {
@@ -257,6 +261,14 @@ import {
   BPM_INSTANCE_GUARD_DEFAULT_TIMEOUT_MS,
   runInstanceGuard,
 } from './instance-guard.runner';
+import {
+  BPM_WORKFLOW_READ_POLICY,
+  BPMWorkflowReadPolicy,
+} from './workflow-read-policy';
+import {
+  readWorkflowReadPolicyExclusions,
+  resolveWorkflowReadPolicyTimeoutMs,
+} from './workflow-read-policy.runner';
 import {
   BPM_WORKFLOW_SERVICE_TASK_DISPATCHER,
   BPMWorkflowServiceTaskDispatcher,
@@ -861,35 +873,20 @@ interface SkippedRuntimeTask {
   readonly skippedBy: 'INITIATOR' | 'MANAGER_CHAIN_REACHED' | 'NODE_ACTORS';
 }
 
-// What each way of being skipped writes into the `TOKEN_ADVANCED` payload. The
-// two chain settings that can skip a node share one key.
-const SKIPPED_RUNTIME_TASK_PAYLOADS: Readonly<
-  Record<SkippedRuntimeTask['skippedBy'], Readonly<Record<string, true>>>
-> = {
-  INITIATOR: { skippedByInitiatorExclusion: true },
-  MANAGER_CHAIN_REACHED: { skippedByManagerChainReached: true },
-  NODE_ACTORS: { skippedByNodeActorExclusion: true },
-};
-
-// Every way a node is skipped instead of getting a task: the three above, and
-// an entry condition that is false. Typing the table as a `Record` over this
-// union is what keeps a new way of skipping from being left out of
-// {@link ANY_STAGE_SKIP_PAYLOAD_KEYS}.
+// Every way a node is skipped instead of getting a task: the three runtime
+// task ways, and an entry condition that is false. The keys each one writes
+// into the `TOKEN_ADVANCED` payload live in the shared table, which the
+// last-approved-stage rule reads too. Typing this as a `Record` over the union
+// is what keeps a new way of skipping from being left out of that table: the
+// assignment does not compile until the new reason has its key there.
 type StageSkipReason = SkippedRuntimeTask['skippedBy'] | 'ENTRY_CONDITION';
 
 const STAGE_SKIP_PAYLOADS: Readonly<
   Record<StageSkipReason, Readonly<Record<string, true>>>
-> = {
-  ...SKIPPED_RUNTIME_TASK_PAYLOADS,
-  ENTRY_CONDITION: { skippedByEntryCondition: true },
-};
+> = SHARED_STAGE_SKIP_PAYLOADS;
 
-// The `TOKEN_ADVANCED` payload keys that say a node was skipped, all of them,
-// and the one a manager-chain stage's skip writes. Both are read out of
-// {@link STAGE_SKIP_PAYLOADS}, so no key is spelled a second time.
-const ANY_STAGE_SKIP_PAYLOAD_KEYS: readonly string[] = Object.values(
-  STAGE_SKIP_PAYLOADS,
-).flatMap((payload): readonly string[] => Object.keys(payload));
+// The payload key a manager-chain stage's skip writes, read out of
+// {@link STAGE_SKIP_PAYLOADS} so no key is spelled a second time.
 const MANAGER_CHAIN_SKIP_PAYLOAD_KEYS: readonly string[] = Object.keys(
   STAGE_SKIP_PAYLOADS.MANAGER_CHAIN_REACHED,
 );
@@ -1020,6 +1017,46 @@ async function answerValueNotResolved<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The cases a member reads without read-all on the approval-instance list:
+ * the ones they filed or submitted, and the ones holding a task, candidate seat
+ * or decision of theirs. Takes `:readableMemberId`.
+ */
+const READABLE_INSTANCE_PARTICIPANT_SQL = `
+        (
+          "approvalInstance"."initiator_member_id" = :readableMemberId
+          OR "approvalInstance"."submitted_by_member_id" = :readableMemberId
+          OR EXISTS (
+            SELECT 1
+            FROM "tasks" "readableTask"
+            WHERE "readableTask"."instance_id" = "approvalInstance"."id"
+              AND (
+                "readableTask"."assignee_member_id" = :readableMemberId
+                OR "readableTask"."original_assignee_member_id" = :readableMemberId
+              )
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM "task_candidates" "readableCandidate"
+            INNER JOIN "tasks" "readableCandidateTask"
+              ON "readableCandidateTask"."id" = "readableCandidate"."task_id"
+            WHERE "readableCandidateTask"."instance_id" = "approvalInstance"."id"
+              AND (
+                "readableCandidate"."member_id" = :readableMemberId
+                OR "readableCandidate"."original_member_id" = :readableMemberId
+              )
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM "task_decisions" "readableDecision"
+            INNER JOIN "tasks" "readableDecisionTask"
+              ON "readableDecisionTask"."id" = "readableDecision"."task_id"
+            WHERE "readableDecisionTask"."instance_id" = "approvalInstance"."id"
+              AND "readableDecision"."decided_by_member_id" = :readableMemberId
+          )
+        )
+      `;
+
 const WORKFLOW_READ_ALL_PERMISSIONS = new Set([
   'bpm:*',
   'bpm.workflow.read_all',
@@ -1090,6 +1127,9 @@ export class WorkflowEngineService {
     private readonly instanceEventWriter?: InstanceEventWriter,
     @Optional()
     private readonly supplementEligibility?: AttachmentSupplementEligibilityService,
+    @Optional()
+    @Inject(BPM_WORKFLOW_READ_POLICY)
+    injectedWorkflowReadPolicy?: BPMWorkflowReadPolicy,
   ) {
     // A binding under the token wins: that is either the host's own provider
     // or `workflowServiceTaskDispatcherProvider`, both of them deliberate. The
@@ -1124,6 +1164,58 @@ export class WorkflowEngineService {
     this.expressionMissingFormFieldsAsNull =
       rootOptions?.expressionMissingFormFieldsAsNull === true;
     this.signerRecallEnabled = rootOptions?.signerRecallEnabled === true;
+    // Same three-way order as the guard: a host binding under the token, then
+    // the runtime instance, then no policy at all.
+    this.workflowReadPolicy =
+      injectedWorkflowReadPolicy ?? rootOptions?.workflowReadPolicy ?? null;
+    this.workflowReadPolicyTimeoutMs = resolveWorkflowReadPolicyTimeoutMs(
+      rootOptions?.workflowReadPolicyTimeoutMs,
+    );
+  }
+
+  /** See `BPMWorkflowReadPolicy`; `null` leaves read-all as it always was. */
+  private readonly workflowReadPolicy: BPMWorkflowReadPolicy | null;
+
+  private readonly workflowReadPolicyTimeoutMs: number;
+
+  /**
+   * The templates whose cases `scope`'s read-all does not open, as lower-case
+   * uuids. Empty when the reader has no read-all (nothing to narrow) or no
+   * policy is bound, so a host without a policy never calls anything. A policy
+   * that fails, times out or answers with the wrong shape fails the read with a
+   * 503 (see `readWorkflowReadPolicyExclusions`); it never falls back to
+   * showing the case; the single-case read first lets a reader who takes part
+   * in it through (see `canReadApprovalInstance`), the lists do not.
+   */
+  private async readReadAllExcludedTemplateIds(
+    scope: WorkflowReadScope,
+  ): Promise<readonly string[]> {
+    if (!canReadAllWorkflows(scope)) {
+      return [];
+    }
+
+    return this.askWorkflowReadPolicy(scope);
+  }
+
+  /**
+   * Asks the bound policy without looking at the reader's read-all first, for
+   * a path that is not gated by read-all (the administrator cancel). Same
+   * runner as the read path, so the timeout, the 503 and the uuid filter are
+   * the same. Empty, and nothing is called, when no policy is bound.
+   */
+  private async askWorkflowReadPolicy(
+    scope: WorkflowReadScope,
+  ): Promise<readonly string[]> {
+    if (this.workflowReadPolicy === null) {
+      return [];
+    }
+
+    return readWorkflowReadPolicyExclusions(
+      this.workflowReadPolicy,
+      scope,
+      this.workflowReadPolicyTimeoutMs,
+      this.logger,
+    );
   }
 
   /** ADR 27 §3; see `BPMRootRuntimeOptions.expressionMissingFormFieldsAsNull`. */
@@ -2369,6 +2461,11 @@ export class WorkflowEngineService {
                 instance.workflowSnapshot,
                 task.nodeId,
                 input.returnToNodeId,
+                // Read only for a node that opted in, so every other return
+                // costs the queries it always did.
+                isLastApprovedReturnNode(instance.workflowSnapshot, task.nodeId)
+                  ? await this.readPersonApprovedStages(manager, instance.id)
+                  : [],
               )
             : null;
 
@@ -3045,9 +3142,19 @@ export class WorkflowEngineService {
    * who `cancelledByMemberId` is: the GraphQL mutation is guarded by
    * `@BPMAdminOnly()`, and a host calling this directly must check first. That
    * member is recorded as the actor of the INSTANCE_CANCELLED activity.
+   *
+   * `scope` is the administrator's read scope. When a `workflowReadPolicy` is
+   * bound, a case of a template the policy names is refused as not found
+   * unless the administrator takes part in it, because the cancelled instance
+   * is handed back whole. Only that: an administrator who holds
+   * `@BPMAdminOnly()` but not read-all is not refused on a template the policy
+   * does not name, and a policy that answers `[]` refuses nothing. The policy
+   * is asked directly, not through the read-all reader. Without a policy, or
+   * without a scope, nothing is checked or read, as before.
    */
   async adminCancelApprovalInstance(
     input: AdminCancelApprovalInstanceCommand,
+    scope?: WorkflowReadScope,
   ): Promise<ApprovalInstanceEntity> {
     const reason = input.reason.trim();
 
@@ -3057,6 +3164,10 @@ export class WorkflowEngineService {
       throw new BadRequestException(
         'A reason is required to cancel an approval instance as an administrator',
       );
+    }
+
+    if (scope && this.workflowReadPolicy !== null) {
+      await this.assertAdminCancelNotExcluded(input.instanceId, scope);
     }
 
     const cancelled = await this.cancelApprovalInstanceInTransaction({
@@ -3074,6 +3185,35 @@ export class WorkflowEngineService {
     }
 
     return cancelled;
+  }
+
+  /**
+   * Refuses, as not found, the cancel of a case whose template the read policy
+   * names, unless `scope` takes part in it. A missing instance is left to the
+   * cancel transaction, which refuses it the same way.
+   */
+  private async assertAdminCancelNotExcluded(
+    instanceId: string,
+    scope: WorkflowReadScope,
+  ): Promise<void> {
+    const instance = await this.approvalInstanceRepository.findOne({
+      where: { id: instanceId },
+    });
+
+    if (!instance) {
+      return;
+    }
+
+    const excludedTemplateIds = await this.askWorkflowReadPolicy(scope);
+
+    if (
+      excludedTemplateIds.includes(instance.templateId.toLowerCase()) &&
+      !(await this.isApprovalInstanceReadableByMember(instance, scope.memberId))
+    ) {
+      throw new NotFoundException(
+        `Approval instance ${instanceId} was not found`,
+      );
+    }
   }
 
   /**
@@ -5540,15 +5680,49 @@ export class WorkflowEngineService {
       throw new NotFoundException(`Approval instance ${id} was not found`);
     }
 
-    if (
-      scope &&
-      !canReadAllWorkflows(scope) &&
-      !(await this.isApprovalInstanceReadableByMember(instance, scope.memberId))
-    ) {
+    if (scope && !(await this.canReadApprovalInstance(instance, scope))) {
       throw new NotFoundException(`Approval instance ${id} was not found`);
     }
 
     return instance;
+  }
+
+  /**
+   * Whether `scope` may open `instance`: read-all (narrowed by the read
+   * policy) or taking part in it. When the policy cannot answer, a reader who
+   * takes part still gets the case, since the policy only ever narrows
+   * read-all and cannot take participation away; anyone else gets the 503, so
+   * a failure never opens a case. A successful read asks exactly what it did
+   * before.
+   */
+  private async canReadApprovalInstance(
+    instance: ApprovalInstanceEntity,
+    scope: WorkflowReadScope,
+  ): Promise<boolean> {
+    if (canReadAllWorkflows(scope)) {
+      let excludedTemplateIds: readonly string[];
+
+      try {
+        excludedTemplateIds = await this.readReadAllExcludedTemplateIds(scope);
+      } catch (error: unknown) {
+        if (
+          await this.isApprovalInstanceReadableByMember(
+            instance,
+            scope.memberId,
+          )
+        ) {
+          return true;
+        }
+
+        throw error;
+      }
+
+      if (!excludedTemplateIds.includes(instance.templateId.toLowerCase())) {
+        return true;
+      }
+    }
+
+    return this.isApprovalInstanceReadableByMember(instance, scope.memberId);
   }
 
   /**
@@ -6072,7 +6246,7 @@ export class WorkflowEngineService {
 
     const queryBuilder =
       this.approvalInstanceRepository.createQueryBuilder('approvalInstance');
-    const hasReadableInstances = this.applyReadableInstanceFilter(
+    const hasReadableInstances = await this.applyReadableInstanceFilter(
       queryBuilder,
       scope,
       options,
@@ -6201,11 +6375,11 @@ export class WorkflowEngineService {
     ]);
   }
 
-  private applyReadableInstanceFilter(
+  private async applyReadableInstanceFilter(
     queryBuilder: SelectQueryBuilder<ApprovalInstanceEntity>,
     scope: WorkflowReadScope | undefined,
     options: Omit<ListApprovalInstancesOptions, 'page' | 'pageSize'>,
-  ): boolean {
+  ): Promise<boolean> {
     if (!scope) {
       return true;
     }
@@ -6246,48 +6420,32 @@ export class WorkflowEngineService {
     }
 
     if (canReadAllWorkflows(scope)) {
+      const excludedTemplateIds =
+        await this.readReadAllExcludedTemplateIds(scope);
+
+      if (!excludedTemplateIds.length) {
+        return true;
+      }
+
+      // Read-all still opens every other template; on the excluded ones the
+      // reader is held to participation, like a member without read-all.
+      queryBuilder.andWhere(
+        `(
+          "approvalInstance"."template_id" NOT IN (:...readAllExcludedTemplateIds)
+          OR ${READABLE_INSTANCE_PARTICIPANT_SQL}
+        )`,
+        {
+          readAllExcludedTemplateIds: excludedTemplateIds,
+          readableMemberId: scope.memberId,
+        },
+      );
+
       return true;
     }
 
-    queryBuilder.andWhere(
-      `
-        (
-          "approvalInstance"."initiator_member_id" = :readableMemberId
-          OR "approvalInstance"."submitted_by_member_id" = :readableMemberId
-          OR EXISTS (
-            SELECT 1
-            FROM "tasks" "readableTask"
-            WHERE "readableTask"."instance_id" = "approvalInstance"."id"
-              AND (
-                "readableTask"."assignee_member_id" = :readableMemberId
-                OR "readableTask"."original_assignee_member_id" = :readableMemberId
-              )
-          )
-          OR EXISTS (
-            SELECT 1
-            FROM "task_candidates" "readableCandidate"
-            INNER JOIN "tasks" "readableCandidateTask"
-              ON "readableCandidateTask"."id" = "readableCandidate"."task_id"
-            WHERE "readableCandidateTask"."instance_id" = "approvalInstance"."id"
-              AND (
-                "readableCandidate"."member_id" = :readableMemberId
-                OR "readableCandidate"."original_member_id" = :readableMemberId
-              )
-          )
-          OR EXISTS (
-            SELECT 1
-            FROM "task_decisions" "readableDecision"
-            INNER JOIN "tasks" "readableDecisionTask"
-              ON "readableDecisionTask"."id" = "readableDecision"."task_id"
-            WHERE "readableDecisionTask"."instance_id" = "approvalInstance"."id"
-              AND "readableDecision"."decided_by_member_id" = :readableMemberId
-          )
-        )
-      `,
-      {
-        readableMemberId: scope.memberId,
-      },
-    );
+    queryBuilder.andWhere(READABLE_INSTANCE_PARTICIPANT_SQL, {
+      readableMemberId: scope.memberId,
+    });
 
     return true;
   }
@@ -10210,6 +10368,35 @@ export class WorkflowEngineService {
   }
 
   /**
+   * The approvals a person gave on this case that still stand, oldest first,
+   * for `returnBehavior.returnToLastApprovedStage`: the rule is
+   * `readLastApprovedStageApprovals`, which the dialog applies to the same rows,
+   * so a recall, a skip or a restart is taken into account on both sides. Reads
+   * the case's log in `seq` order, through `manager` so a row written earlier in
+   * this transaction counts; `TASK_CREATED` puts each decision on its round.
+   */
+  private async readPersonApprovedStages(
+    manager: EntityManager,
+    instanceId: string,
+  ): Promise<readonly string[]> {
+    const logs = await manager.getRepository(ActivityLogEntity).find({
+      order: { seq: 'ASC' },
+      where: {
+        eventType: In([
+          ActivityLogEventTypeEnum.TASK_CREATED,
+          ActivityLogEventTypeEnum.TASK_DECIDED,
+          ActivityLogEventTypeEnum.TASK_RECALLED,
+          ActivityLogEventTypeEnum.TOKEN_ADVANCED,
+          ActivityLogEventTypeEnum.INSTANCE_RESUBMITTED,
+        ]),
+        instanceId,
+      },
+    });
+
+    return readLastApprovedStageApprovals(logs);
+  }
+
+  /**
    * Whether `targetMemberId` may not take a seat on `node` under
    * `excludeNodeActors`, checked the way task creation checks a candidate: the
    * target is one of the excluded members, or one end of a delegation between
@@ -13447,6 +13634,7 @@ function readReturnTargetNodeId(
   workflow: WorkflowDefinition,
   currentNodeId: string,
   requestedNodeId?: string | null,
+  approvedNodeIds: readonly string[] = [],
 ): string {
   const currentNode = readWorkflowNodeOrThrow(workflow, currentNodeId);
 
@@ -13466,6 +13654,7 @@ function readReturnTargetNodeId(
   const defaultTargetNodeId = readDefaultReturnTargetNodeId(
     workflow,
     currentNode,
+    approvedNodeIds,
   );
 
   if (currentNode.data.returnBehavior.allowedTargets === 'ANY') {
@@ -13503,18 +13692,50 @@ function readReturnTargetNodeId(
   return defaultTargetNodeId;
 }
 
+/**
+ * Whether a return from `nodeId` goes to the last stage a person approved
+ * instead of the node's first incoming edge: `PREVIOUS` with
+ * `returnToLastApprovedStage` on. Any other node, or a node the snapshot does
+ * not hold, is `false`.
+ */
+function isLastApprovedReturnNode(
+  workflow: WorkflowDefinition,
+  nodeId: string,
+): boolean {
+  const node = workflow.nodes.find((candidate) => candidate.id === nodeId);
+
+  return (
+    node?.type === 'userTask' &&
+    node.data.returnBehavior.allowedTargets === 'PREVIOUS' &&
+    node.data.returnBehavior.returnToLastApprovedStage === true
+  );
+}
+
 function readDefaultReturnTargetNodeId(
   workflow: WorkflowDefinition,
   currentNode: UserTaskNode,
+  approvedNodeIds: readonly string[],
 ): string {
-  if (currentNode.data.returnBehavior.allowedTargets === 'INITIATOR') {
-    const startNode = workflow.nodes.find((node) => node.type === 'startEvent');
+  const startNode = workflow.nodes.find((node) => node.type === 'startEvent');
 
+  if (currentNode.data.returnBehavior.allowedTargets === 'INITIATOR') {
     if (!startNode) {
       throw new ConflictException('Workflow does not include a startEvent');
     }
 
     return startNode.id;
+  }
+
+  if (isLastApprovedReturnNode(workflow, currentNode.id)) {
+    if (!startNode) {
+      throw new ConflictException('Workflow does not include a startEvent');
+    }
+
+    return readLastApprovedReturnTargetNodeId(
+      workflow,
+      currentNode.id,
+      approvedNodeIds,
+    );
   }
 
   const previousNodeId = readIncomingEdges(workflow, currentNode.id)[0]?.source;

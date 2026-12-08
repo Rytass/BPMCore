@@ -195,12 +195,16 @@ export class WorkflowEngineMutations {
   async adminCancelApprovalInstance(
     @Args('input') input: AdminCancelApprovalInstanceInput,
     @BPMCurrentMemberId() currentMemberId: string,
+    @BPMCurrentAuthContext() authContext: BPMAuthContext,
   ): Promise<ApprovalInstanceEntity> {
-    return this.workflowEngineService.adminCancelApprovalInstance({
-      cancelledByMemberId: currentMemberId,
-      instanceId: input.instanceId,
-      reason: input.reason,
-    });
+    return this.workflowEngineService.adminCancelApprovalInstance(
+      {
+        cancelledByMemberId: currentMemberId,
+        instanceId: input.instanceId,
+        reason: input.reason,
+      },
+      authContext,
+    );
   }
 
   @Mutation(() => ApprovalInstanceEntity)

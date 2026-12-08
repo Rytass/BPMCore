@@ -28,6 +28,7 @@ import {
 } from '@mezzanine-ui/react';
 import type { TableColumn } from '@mezzanine-ui/core/table';
 import {
+  ActivityLogRecord,
   AdhocDirectiveRecord,
   AdhocPreApprovalRejectBehavior,
   ApprovalInstanceRecord,
@@ -77,6 +78,7 @@ import {
   readAdhocTargetDraft,
   readMemberOptionFromValue,
   readNodeDisplayLabel,
+  isLastApprovedReturnNode,
   readReturnTargetOptions,
   readTaskAssigneeLabel,
   readTaskStatusLabel,
@@ -163,6 +165,15 @@ export interface InstanceTasksSectionFill {
 }
 
 export interface InstanceTasksSectionProps {
+  /**
+   * The activity logs of this instance, in write order. Only the return dialog
+   * of a `PREVIOUS` node with `returnBehavior.returnToLastApprovedStage` reads
+   * them, to show the stage the engine will return to; without them that
+   * dialog shows 「系統判定：前面最近一位同意的關卡」 instead. The return of such
+   * a node is sent with `returnToNodeId: null` either way, so the engine decides
+   * the target and a missing or out-of-date `activityLogs` never causes a 409.
+   */
+  readonly activityLogs?: readonly ActivityLogRecord[];
   /**
    * Present when the viewer's task fills in fields: approving sends it, and
    * the approve dialog lists it. The container validates before opening.
@@ -274,6 +285,7 @@ export const InstanceTasksSection = forwardRef<
   InstanceTasksSectionProps
 >(function InstanceTasksSection(
   {
+    activityLogs,
     adhocDirectives,
     currentMemberId,
     fill = null,
@@ -398,9 +410,13 @@ export const InstanceTasksSection = forwardRef<
   const returnTargetOptions = useMemo(
     (): readonly { readonly id: string; readonly name: string }[] =>
       currentTaskNode && instance
-        ? readReturnTargetOptions(instance.workflowSnapshot, currentTaskNode)
+        ? readReturnTargetOptions(
+            instance.workflowSnapshot,
+            currentTaskNode,
+            activityLogs,
+          )
         : [],
-    [currentTaskNode, instance],
+    [activityLogs, currentTaskNode, instance],
   );
 
   const canReturnCurrentTask =
@@ -444,6 +460,12 @@ export const InstanceTasksSection = forwardRef<
     returnTargetOptions.find((option) => option.id === returnTargetNodeId) ??
     returnTargetOptions[0] ??
     null;
+
+  // The engine computes the target of a return to the last approved stage and
+  // refuses a different one, so the dialog sends none for such a node: what it
+  // shows can be out of date, or missing without activity logs.
+  const returnTargetDecidedByEngine =
+    currentTaskNode !== null && isLastApprovedReturnNode(currentTaskNode);
 
   const taskRows = useMemo(
     (): TaskRow[] =>
@@ -843,7 +865,9 @@ export const InstanceTasksSection = forwardRef<
     await handleDecision({
       action: 'RETURNED',
       comment: trimmedReturnComment || null,
-      returnToNodeId: selectedReturnTargetOption?.id ?? null,
+      returnToNodeId: returnTargetDecidedByEngine
+        ? null
+        : (selectedReturnTargetOption?.id ?? null),
     });
   }
 

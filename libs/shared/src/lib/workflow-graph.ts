@@ -1064,6 +1064,228 @@ export function readSelectableReturnTargetNodeIds(
     .map((node) => node.id);
 }
 
+/**
+ * Every way the engine skips a node instead of giving it a task, and the
+ * `TOKEN_ADVANCED` payload key each one writes. The engine writes these keys
+ * and reads them back from here, and `readLastApprovedStageApprovals` reads
+ * them to tell that a stage's approval was overtaken by a skip, so there is one
+ * spelling of each key. The two chain settings that can skip a node share one
+ * key.
+ */
+export const STAGE_SKIP_PAYLOADS = {
+  ENTRY_CONDITION: { skippedByEntryCondition: true },
+  INITIATOR: { skippedByInitiatorExclusion: true },
+  MANAGER_CHAIN_REACHED: { skippedByManagerChainReached: true },
+  NODE_ACTORS: { skippedByNodeActorExclusion: true },
+} as const satisfies Readonly<Record<string, Readonly<Record<string, true>>>>;
+
+/** Every `TOKEN_ADVANCED` payload key that says a node was skipped. */
+export const ANY_STAGE_SKIP_PAYLOAD_KEYS: readonly string[] = Object.values(
+  STAGE_SKIP_PAYLOADS,
+).flatMap((payload): readonly string[] => Object.keys(payload));
+
+/**
+ * What `readLastApprovedStageApprovals` needs of an activity log row: the
+ * event type, the node it names, the task it names, and its payload. Both the
+ * engine's entity and the client's record satisfy it.
+ */
+export interface LastApprovedStageLog {
+  readonly eventType: string;
+  readonly nodeId: string | null;
+  readonly payload: Readonly<Record<string, unknown>>;
+  /**
+   * The task the row is about. With the `TASK_CREATED` rows read too, it puts
+   * each decision on its round (see `readLastApprovedStageApprovals`); a row
+   * without it reads as a round of its own that is never the latest.
+   */
+  readonly taskId?: string | null;
+}
+
+/**
+ * The approvals a person gave on a case that still stand, for
+ * `returnBehavior.returnToLastApprovedStage`: the node of each, oldest first.
+ * `logs` are the case's activity logs in write order (`seq`, never
+ * `createdAt`, which is the transaction's start and can disagree with the
+ * order under concurrency). The engine and the dialog both call this, so they
+ * cannot compute different targets. Scanning in order:
+ *
+ * 0. `TASK_CREATED` records the round of its task: `payload.tokenId`, the
+ *    token the task was made on. A round is one node on one token (a token
+ *    never passes a node twice: a return opens a new token, a transfer's or a
+ *    recall's replacement task keeps it), the batch `excludeNodeActors` reads.
+ * 1. `TASK_DECIDED` with `payload.action` `APPROVED` and no `payload.automatic`
+ *    adds an approval, which remembers its `payload.decisionId` and its round.
+ *    One with `payload.automatic` (an SLA timeout approval, not a person
+ *    signing) voids that node's approvals from older rounds instead: the
+ *    stage's latest round went through on the timeout, and an older round's
+ *    signature does not stand in for it (the same rule `excludeNodeActors`
+ *    applies to an unsigned latest batch). An approval a person gave in the
+ *    same round, such as a co-signer on an all-must-approve stage who signed
+ *    before another timed out, stands. Ad-hoc approvals go by their round
+ *    like the rest. An automatic approval whose round is unknown (no
+ *    `taskId`, or no `TASK_CREATED` for it) voids all of the node's
+ *    approvals so far.
+ * 2. `TASK_RECALLED` voids the approval its `payload.decisionId` names: the
+ *    signer took it back, so the stage was not approved after all. A signer who
+ *    approves again after the recall adds a new one.
+ * 3. A `TOKEN_ADVANCED` on a node with one of {@link ANY_STAGE_SKIP_PAYLOAD_KEYS}
+ *    voids that node's approvals so far: the last thing that happened to the
+ *    stage was a skip, which beats an older signature. An approval written
+ *    after the skip stands.
+ * 4. `INSTANCE_RESUBMITTED` with `payload.resubmitStrategy` `RESTART` voids
+ *    every approval so far: the case runs from the start again.
+ *    `FROM_RETURN_POINT` voids nothing, since the stages before the return
+ *    point are not run again.
+ *
+ * Other rows change nothing.
+ */
+export function readLastApprovedStageApprovals(
+  logs: readonly LastApprovedStageLog[],
+): readonly string[] {
+  interface Standing {
+    readonly decisionId: string | null;
+    readonly nodeId: string;
+    /** The token of the approval's task; `null` when the round is unknown. */
+    readonly tokenId: string | null;
+  }
+
+  interface Scan {
+    readonly standing: readonly Standing[];
+    /** `TASK_CREATED` so far: each task's token. */
+    readonly tokenIdByTaskId: ReadonlyMap<string, string>;
+  }
+
+  return logs
+    .reduce<Scan>(
+      (scan, { eventType, nodeId, payload, taskId }) => {
+        const { standing, tokenIdByTaskId } = scan;
+        const keep = (next: readonly Standing[]): Scan => ({
+          standing: next,
+          tokenIdByTaskId,
+        });
+        const tokenId =
+          typeof taskId === 'string'
+            ? (tokenIdByTaskId.get(taskId) ?? null)
+            : null;
+
+        if (eventType === 'TASK_CREATED') {
+          const createdTokenId = payload['tokenId'];
+
+          return typeof taskId === 'string' &&
+            typeof createdTokenId === 'string'
+            ? {
+                standing,
+                tokenIdByTaskId: new Map([
+                  ...tokenIdByTaskId,
+                  [taskId, createdTokenId],
+                ]),
+              }
+            : scan;
+        }
+
+        if (
+          eventType === 'TASK_DECIDED' &&
+          nodeId !== null &&
+          payload['action'] === 'APPROVED' &&
+          payload['automatic'] !== undefined
+        ) {
+          return keep(
+            standing.filter(
+              (approval) =>
+                approval.nodeId !== nodeId ||
+                (tokenId !== null && approval.tokenId === tokenId),
+            ),
+          );
+        }
+
+        if (eventType === 'TASK_DECIDED') {
+          return nodeId !== null &&
+            payload['action'] === 'APPROVED' &&
+            payload['automatic'] === undefined
+            ? keep([
+                ...standing,
+                {
+                  decisionId:
+                    typeof payload['decisionId'] === 'string'
+                      ? payload['decisionId']
+                      : null,
+                  nodeId,
+                  tokenId,
+                },
+              ])
+            : scan;
+        }
+
+        if (eventType === 'TASK_RECALLED') {
+          const decisionId = payload['decisionId'];
+
+          return typeof decisionId === 'string'
+            ? keep(
+                standing.filter(
+                  (approval) => approval.decisionId !== decisionId,
+                ),
+              )
+            : scan;
+        }
+
+        if (eventType === 'TOKEN_ADVANCED') {
+          return nodeId !== null &&
+            ANY_STAGE_SKIP_PAYLOAD_KEYS.some((key) => payload[key] === true)
+            ? keep(standing.filter((approval) => approval.nodeId !== nodeId))
+            : scan;
+        }
+
+        if (eventType === 'INSTANCE_RESUBMITTED') {
+          return payload['resubmitStrategy'] === 'RESTART' ? keep([]) : scan;
+        }
+
+        return scan;
+      },
+      { standing: [], tokenIdByTaskId: new Map<string, string>() },
+    )
+    .standing.map((approval) => approval.nodeId);
+}
+
+/**
+ * The stage a `returnBehavior.returnToLastApprovedStage` return from `nodeId`
+ * goes to: the candidate (a user task before `nodeId`, per
+ * `readSelectableReturnTargetNodeIds`, the start event left out) that appears
+ * last in `approvedNodeIds`, the standing approvals oldest first as
+ * `readLastApprovedStageApprovals` returns them. Approvals on nodes outside the
+ * candidates (a stage after `nodeId`, a gateway) are not considered. With no
+ * candidate approved, the start event comes back, which returns the case to the
+ * applicant: the same target the plain `PREVIOUS` gives at the first stage.
+ *
+ * Throws when the definition has no start event, like the engine's default
+ * return target does.
+ */
+export function readLastApprovedReturnTargetNodeId(
+  definition: WorkflowDefinition,
+  nodeId: string,
+  approvedNodeIds: readonly string[],
+): string {
+  const startNode = definition.nodes.find((node) => node.type === 'startEvent');
+
+  if (!startNode) {
+    throw new Error('Workflow does not include a startEvent');
+  }
+
+  const candidateIds = new Set(
+    readSelectableReturnTargetNodeIds(definition, nodeId).filter(
+      (candidateId) =>
+        definition.nodes.find((node) => node.id === candidateId)?.type ===
+        'userTask',
+    ),
+  );
+
+  return (
+    [...approvedNodeIds]
+      .reverse()
+      .find((approvedNodeId) => candidateIds.has(approvedNodeId)) ??
+    startNode.id
+  );
+}
+
 export function toggleSelectedEdgeId(
   edgeIds: readonly string[],
   edgeId: string,

@@ -1021,6 +1021,49 @@ async function handleReturn(task, targetNodeId) {
 否則引擎回 `BadRequestException`。判斷讀的是 **instance 的 workflow snapshot**，
 因此模板事後才打開此開關，不會影響已在途的案件。省略此欄位等同 `false`。
 
+#### 退回目標：`allowedTargets` 與 `returnToLastApprovedStage`
+
+`returnBehavior.allowedTargets` 決定退回到哪裡：
+
+- `INITIATOR`：退回申請人（start event）。
+- `PREVIOUS`：預設退到範本圖上這個節點第一條入邊的來源，**不看這張單實際走了哪條路**。
+- `ANY`：由簽核者在 `readSelectableReturnTargetNodeIds` 給的名單裡選（申請人，加上排在本關前面的簽核關卡）。
+
+`PREVIOUS` 的預設有個缺點：關卡被略過時不會產生任務（進入條件為否、排除申請人或前面簽核者後沒人、主管鏈起點已達職等），
+退到一個這張單被略過的關卡，token 會直接往下走，回到退回的人自己，等於沒退。
+
+**`returnBehavior.returnToLastApprovedStage: true`**（選用，預設不開，只在 `allowedTargets: 'PREVIOUS'` 時有意義）改成退到
+**這張單前面最近一位真的有人簽核同意的關卡**：
+
+- 候選是 `readSelectableReturnTargetNodeIds(definition, 本關)` 去掉起點，也就是排在本關前面的簽核關卡。
+- 「有簽」由共用函式 `readLastApprovedStageApprovals` 掃這張單的活動紀錄（依 `seq` 由舊到新；用寫入順序，不用 `createdAt`，
+  因為 `createdAt` 是交易開始時間，併發時可能跟寫入順序相反）：
+  1. `TASK_DECIDED`、`payload.action` 是 `APPROVED`、**沒有** `payload.automatic` ⇒ 該 `nodeId` 記一筆有效同意，並記下
+     `payload.decisionId`。逾時自動核准**不算**有簽，而且會讓該關在此之前的同意作廢：那一關最新一輪沒人簽，舊一輪的簽核不拿來代替
+     （跟 `excludeNodeActors` 對「最新一批沒人真的簽」的規則一致）。之後該關又有人簽，照算。
+  2. `TASK_RECALLED` ⇒ 它的 `payload.decisionId` 指到的那筆同意作廢（簽核者取回自己的同意）。取回後同一個人重新同意，是新的一筆。
+  3. `TOKEN_ADVANCED` 且 `nodeId` 是某關、payload 帶任一個略過 key（`skippedByEntryCondition`、`skippedByInitiatorExclusion`、
+     `skippedByManagerChainReached`、`skippedByNodeActorExclusion`，一份清單 `ANY_STAGE_SKIP_PAYLOAD_KEYS`，引擎寫入與這裡讀取都從
+     `@rytass/bpm-core-shared` 取） ⇒ 該關在此之前的同意作廢：最後一次是略過，就蓋過舊的簽核。略過之後該關又有人簽，照算。
+  4. `INSTANCE_RESUBMITTED` 且 `payload.resubmitStrategy` 是 `RESTART` ⇒ 之前所有同意作廢（整張單重跑）；`FROM_RETURN_POINT`
+     不作廢，因為退回點之前的關卡不會重跑。
+- 目標是候選裡「最後一筆有效同意」所在的那一關；最新一輪被略過、被逾時自動核准，或同意被取回的關卡，都不會因舊的同意被選到。
+- **沒有任何前面關卡有有效同意 ⇒ 退回申請人**，案件變 `RETURNED`（跟舊 `PREVIOUS` 在第一關的行為一致）。
+- **加簽與會簽的同意記在哪一關**：臨時會簽（`COUNTERSIGN`）掛在來源任務上，要等 token 到下一個會建任務的 user task 才生出會簽任務
+  （該關被略過就再順延到後一個），所以會簽簽核人的同意記在**那個下一關**的 `nodeId` 上，跟該關自己的任務平行進行，不是記在請求會簽的那一關。
+  前加簽（`PRE_APPROVAL`）當場在來源任務所在的關卡建任務，同意記在該關。兩種同意都算那一關「有人簽」。因為目標只看關卡、不看是誰簽，
+  所以影響只有一種：會簽或前加簽簽核人的同意寫在該關自己的逾時自動核准**之後**時，該關仍算有簽；寫在逾時自動核准**之前**的，會跟著被作廢。
+- **平行分支 join 後退回**：候選包含兩條分支上的關卡，目標只取「同意較晚的那一支」，另一支不會重簽，與 `ANY` 選到其中一支的行為一致。
+- 請求帶 `returnToNodeId` 時必須等於算出來的關卡，否則 409 `can only return to <關卡>`；沒帶就用算出來的關卡。
+- 引擎只有在該節點開了旗標時，才在 decide 交易裡多讀一次這張單的 `TASK_DECIDED`、`TASK_RECALLED`、`TOKEN_ADVANCED`、
+  `INSTANCE_RESUBMITTED` 紀錄（`TOKEN_ADVANCED` 整批讀回，程式內只看帶略過 key 的那幾筆）；沒開旗標的節點查詢不變。
+- 其他 `allowedTargets` 帶這個旗標時忽略，發布檢查不會報錯（跟 `sla.escalateLevelsUp` 在不升級的節點上一樣）；
+  型別不是布林才會被發布檢查擋下。
+- 前端的退回對話框用同一組紀錄與同一個共用函式（`readLastApprovedStageApprovals` 加 `readLastApprovedReturnTargetNodeId`）算出唯一選項。
+  引擎一律自己算，送出時前端對這種節點帶 `returnToNodeId: null`，由引擎決定（`null` 等於沒指定），所以頁面開著期間別人簽核讓目標過期，
+  或宿主沒傳活動紀錄，都不會被 409。畫面上的目標：有活動紀錄時顯示算出來的那一關；沒有時顯示「系統判定：前面最近一位同意的關卡」。
+  設計器沒有這個旗標的控制項，改其他退回設定時旗標會保留。
+
 ### 5.4 轉派
 
 ```typescript
@@ -1284,7 +1327,7 @@ X 維持 `COMPLETED`，D 與它的簽章原樣保留。歷程呈現「核准、�
   若 N 沒再進關，讀排除名單的後段關卡也走不到：發布檢查要求被列的關卡在每條路徑上都在它前面。
 - **`excludeNodeActors`**：直接建任務不重查排除。M 之前的關卡、申請人、代送人都沒變。
 - **取回後新任務被轉簽**：轉簽給同事、同事核准後，M 的最新一批只有同事的核准；X 的 D 在舊 token 那一批，不會被算進去，N 若排除 M 就只排除同事。
-- **取回之後再退回或駁回**：新任務是一般任務；退回目標由流程定義靜態決定，不依賴新 token 的走過紀錄，所以可以照常退回上一關或駁回。
+- **取回之後再退回或駁回**：新任務是一般任務；退回目標由流程定義靜態決定，不依賴新 token 的走過紀錄，所以可以照常退回上一關或駁回（開了 `returnToLastApprovedStage` 的節點例外：它讀這張單的活動紀錄，見 §5.3；取回不會刪紀錄，但 `TASK_RECALLED` 會讓被取回的那筆同意不再算有簽，取回後同一個人重新同意才又算）。
 - **次數不限**：取回、重新核准、再取回都可以；每一輪都會重新通知 N 的人。
 
 ---

@@ -105,7 +105,9 @@ export function readFlowNodeSentence(
         behavior.allowedTargets === 'INITIATOR'
           ? '申請人'
           : behavior.allowedTargets === 'PREVIOUS'
-            ? '上一關'
+            ? behavior.returnToLastApprovedStage === true
+              ? '前面最近一位同意的關卡'
+              : '上一關'
             : '申請人或前面關卡'
       }`
     : '不可退回';

@@ -29,8 +29,11 @@ import {
   readNotifyWebhookStructureIssues,
   readApproverResolverIssue,
   readNotifyWebhookTargetCatalogIssues,
+  readLastApprovedReturnTargetNodeId,
+  readLastApprovedStageApprovals,
   readSelectableReturnTargetNodeIds,
   readWorkflowDefinitionIssue,
+  type LastApprovedStageLog,
 } from './workflow-graph';
 import { FormFieldDefinition } from './form';
 import {
@@ -229,6 +232,399 @@ describe('createWorkflowNode defaults', () => {
         node.data.action.recipients,
     ).toEqual(ONE_MANAGER);
     expect(readNotifyServiceTaskIssue(node)).toBeNull();
+  });
+});
+
+describe('readLastApprovedReturnTargetNodeId', () => {
+  // start → stage_a → stage_b → stage_c → stage_d → end.
+  function createLinearWorkflow(): WorkflowDefinition {
+    const fallback = readFallbackWorkflowDefinition();
+    const stageIds = ['stage_a', 'stage_b', 'stage_c', 'stage_d'];
+    const edge = (source: string, target: string) => ({
+      data: {},
+      id: `${source}->${target}`,
+      source,
+      target,
+      type: 'smoothstep' as const,
+    });
+
+    return {
+      ...fallback,
+      edges: [
+        edge('start', 'stage_a'),
+        edge('stage_a', 'stage_b'),
+        edge('stage_b', 'stage_c'),
+        edge('stage_c', 'stage_d'),
+        edge('stage_d', 'end'),
+      ],
+      nodes: [
+        ...fallback.nodes,
+        ...stageIds.map((id, index) => ({
+          ...createWorkflowNode('userTask', index + 1),
+          id,
+        })),
+      ],
+    } as WorkflowDefinition;
+  }
+
+  it('skips a previous stage nobody approved and goes to the one before it', () => {
+    // stage_c was skipped for this case: it is a candidate but has no approval.
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_d', [
+        'stage_a',
+        'stage_b',
+      ]),
+    ).toBe('stage_b');
+  });
+
+  it('returns the start event when no earlier stage was approved', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_d', []),
+    ).toBe('start');
+  });
+
+  it('returns the start event at the first stage, like PREVIOUS does', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_a', [
+        'stage_b',
+      ]),
+    ).toBe('start');
+  });
+
+  it('takes the latest approval when a stage was approved again after a return', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_d', [
+        'stage_a',
+        'stage_b',
+        'stage_c',
+        // Returned to stage_a and approved again, after stage_c.
+        'stage_a',
+      ]),
+    ).toBe('stage_a');
+  });
+
+  it('goes by the order of the array, not by the stage order in the graph', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_d', [
+        'stage_c',
+        'stage_a',
+      ]),
+    ).toBe('stage_a');
+  });
+
+  it('ignores approvals on stages after the node', () => {
+    // A loop can leave an approval on a later stage; it is not a candidate.
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_b', [
+        'stage_a',
+        'stage_c',
+        'stage_d',
+      ]),
+    ).toBe('stage_a');
+  });
+
+  it('ignores approvals on nodes that are not in the graph', () => {
+    expect(
+      readLastApprovedReturnTargetNodeId(createLinearWorkflow(), 'stage_c', [
+        'stage_a',
+        'deleted_stage',
+      ]),
+    ).toBe('stage_a');
+  });
+
+  it('throws when the workflow has no start event', () => {
+    const definition = createLinearWorkflow();
+
+    expect(() =>
+      readLastApprovedReturnTargetNodeId(
+        {
+          ...definition,
+          nodes: definition.nodes.filter((node) => node.type !== 'startEvent'),
+        },
+        'stage_d',
+        [],
+      ),
+    ).toThrow('Workflow does not include a startEvent');
+  });
+});
+
+describe('readLastApprovedStageApprovals', () => {
+  const approved = (
+    nodeId: string,
+    decisionId: string,
+  ): LastApprovedStageLog => ({
+    eventType: 'TASK_DECIDED',
+    nodeId,
+    payload: { action: 'APPROVED', decisionId },
+  });
+  const recalled = (
+    nodeId: string,
+    decisionId: string,
+  ): LastApprovedStageLog => ({
+    eventType: 'TASK_RECALLED',
+    nodeId,
+    payload: { decisionId },
+  });
+  const skipped = (
+    nodeId: string,
+    key = 'skippedByEntryCondition',
+  ): LastApprovedStageLog => ({
+    eventType: 'TOKEN_ADVANCED',
+    nodeId,
+    payload: { [key]: true },
+  });
+  const resubmitted = (resubmitStrategy: string): LastApprovedStageLog => ({
+    eventType: 'INSTANCE_RESUBMITTED',
+    nodeId: null,
+    payload: { resubmitStrategy },
+  });
+
+  it('lists the approvals a person gave, oldest first', () => {
+    expect(
+      readLastApprovedStageApprovals([
+        approved('stage_a', 'd1'),
+        approved('stage_b', 'd2'),
+        approved('stage_a', 'd3'),
+      ]),
+    ).toEqual(['stage_a', 'stage_b', 'stage_a']);
+  });
+
+  it("lets an automatic approval of a rerun stage void that stage's older signature, not other stages'", () => {
+    const autoApproved = (nodeId: string): LastApprovedStageLog => ({
+      eventType: 'TASK_DECIDED',
+      nodeId,
+      payload: { action: 'APPROVED', automatic: 'SLA_AUTO_APPROVE' },
+    });
+
+    // stage_b was signed in the first round, returned to, then went through
+    // on an SLA timeout: its latest round has no signer.
+    expect(
+      readLastApprovedStageApprovals([
+        approved('stage_a', 'd1'),
+        approved('stage_b', 'd2'),
+        autoApproved('stage_b'),
+      ]),
+    ).toEqual(['stage_a']);
+    // A person signing after the timeout approval counts again.
+    expect(
+      readLastApprovedStageApprovals([
+        approved('stage_b', 'd2'),
+        autoApproved('stage_b'),
+        approved('stage_b', 'd3'),
+      ]),
+    ).toEqual(['stage_b']);
+  });
+
+  describe('an automatic approval with the rounds on record', () => {
+    const created = (
+      nodeId: string,
+      taskId: string,
+      tokenId: string,
+    ): LastApprovedStageLog => ({
+      eventType: 'TASK_CREATED',
+      nodeId,
+      payload: { tokenId },
+      taskId,
+    });
+    const decided = (
+      nodeId: string,
+      taskId: string,
+      decisionId: string,
+      automatic = false,
+    ): LastApprovedStageLog => ({
+      eventType: 'TASK_DECIDED',
+      nodeId,
+      payload: {
+        action: 'APPROVED',
+        decisionId,
+        ...(automatic ? { automatic: 'SLA_AUTO_APPROVE' } : {}),
+      },
+      taskId,
+    });
+
+    it('keeps a co-signer who signed in the same round before another timed out', () => {
+      // stage_n needs both A and B; A signs, B's SLA approves for them.
+      expect(
+        readLastApprovedStageApprovals([
+          created('stage_p', 'task_p', 'token_1'),
+          decided('stage_p', 'task_p', 'd1'),
+          created('stage_n', 'task_a', 'token_2'),
+          created('stage_n', 'task_b', 'token_2'),
+          decided('stage_n', 'task_a', 'd2'),
+          decided('stage_n', 'task_b', 'd3', true),
+        ]),
+      ).toEqual(['stage_p', 'stage_n']);
+    });
+
+    it("still voids the stage's approvals from an older round", () => {
+      // Round 1 on token_2 was signed; the case was returned and round 2 on
+      // token_3 went through on the timeout alone.
+      expect(
+        readLastApprovedStageApprovals([
+          created('stage_p', 'task_p', 'token_1'),
+          decided('stage_p', 'task_p', 'd1'),
+          created('stage_n', 'task_a', 'token_2'),
+          decided('stage_n', 'task_a', 'd2'),
+          created('stage_n', 'task_a2', 'token_3'),
+          decided('stage_n', 'task_a2', 'd3', true),
+        ]),
+      ).toEqual(['stage_p']);
+    });
+
+    it('voids an older round but keeps the same round when both are on record', () => {
+      expect(
+        readLastApprovedStageApprovals([
+          created('stage_n', 'task_a', 'token_2'),
+          decided('stage_n', 'task_a', 'd1'),
+          created('stage_n', 'task_a2', 'token_3'),
+          created('stage_n', 'task_b2', 'token_3'),
+          decided('stage_n', 'task_a2', 'd2'),
+          decided('stage_n', 'task_b2', 'd3', true),
+        ]),
+      ).toEqual(['stage_n']);
+    });
+  });
+
+  it('does not count an automatic approval, a decision that is not an approval, or a row without a node', () => {
+    expect(
+      readLastApprovedStageApprovals([
+        {
+          eventType: 'TASK_DECIDED',
+          nodeId: 'stage_a',
+          payload: { action: 'APPROVED', automatic: 'SLA_AUTO_APPROVE' },
+        },
+        {
+          eventType: 'TASK_DECIDED',
+          nodeId: 'stage_b',
+          payload: { action: 'TRANSFERRED' },
+        },
+        {
+          eventType: 'TASK_DECIDED',
+          nodeId: null,
+          payload: { action: 'APPROVED' },
+        },
+        {
+          eventType: 'TASK_CREATED',
+          nodeId: 'stage_c',
+          payload: { action: 'APPROVED' },
+        },
+      ]),
+    ).toEqual([]);
+  });
+
+  describe('a stage skipped after it was approved', () => {
+    it.each([
+      'skippedByEntryCondition',
+      'skippedByInitiatorExclusion',
+      'skippedByManagerChainReached',
+      'skippedByNodeActorExclusion',
+    ])('is no longer approved after %s', (key) => {
+      expect(
+        readLastApprovedStageApprovals([
+          approved('stage_a', 'd1'),
+          approved('stage_b', 'd2'),
+          skipped('stage_b', key),
+        ]),
+      ).toEqual(['stage_a']);
+    });
+
+    it('only voids the skipped stage, and only what came before the skip', () => {
+      expect(
+        readLastApprovedStageApprovals([
+          approved('stage_a', 'd1'),
+          approved('stage_b', 'd2'),
+          skipped('stage_b'),
+          approved('stage_b', 'd3'),
+        ]),
+      ).toEqual(['stage_a', 'stage_b']);
+    });
+
+    it('does not treat a plain TOKEN_ADVANCED as a skip', () => {
+      expect(
+        readLastApprovedStageApprovals([
+          approved('stage_a', 'd1'),
+          {
+            eventType: 'TOKEN_ADVANCED',
+            nodeId: 'stage_a',
+            payload: { tokenId: 'token-1' },
+          },
+        ]),
+      ).toEqual(['stage_a']);
+    });
+  });
+
+  describe('an approval taken back', () => {
+    it('is no longer approved after the recall', () => {
+      expect(
+        readLastApprovedStageApprovals([
+          approved('stage_a', 'd1'),
+          approved('stage_b', 'd2'),
+          recalled('stage_b', 'd2'),
+        ]),
+      ).toEqual(['stage_a']);
+    });
+
+    it('counts again when the signer approves anew after the recall', () => {
+      expect(
+        readLastApprovedStageApprovals([
+          approved('stage_a', 'd1'),
+          approved('stage_b', 'd2'),
+          recalled('stage_b', 'd2'),
+          approved('stage_b', 'd3'),
+        ]),
+      ).toEqual(['stage_a', 'stage_b']);
+    });
+
+    it('voids only the decision it names', () => {
+      expect(
+        readLastApprovedStageApprovals([
+          approved('stage_b', 'd1'),
+          approved('stage_b', 'd2'),
+          recalled('stage_b', 'd2'),
+        ]),
+      ).toEqual(['stage_b']);
+    });
+
+    it('changes nothing when it names no decision', () => {
+      expect(
+        readLastApprovedStageApprovals([
+          approved('stage_a', 'd1'),
+          { eventType: 'TASK_RECALLED', nodeId: 'stage_a', payload: {} },
+        ]),
+      ).toEqual(['stage_a']);
+    });
+  });
+
+  describe('a resubmission', () => {
+    it('with RESTART voids every approval before it', () => {
+      expect(
+        readLastApprovedStageApprovals([
+          approved('stage_a', 'd1'),
+          approved('stage_b', 'd2'),
+          resubmitted('RESTART'),
+          approved('stage_a', 'd3'),
+        ]),
+      ).toEqual(['stage_a']);
+    });
+
+    it('with FROM_RETURN_POINT keeps the approvals before it', () => {
+      expect(
+        readLastApprovedStageApprovals([
+          approved('stage_a', 'd1'),
+          approved('stage_b', 'd2'),
+          resubmitted('FROM_RETURN_POINT'),
+        ]),
+      ).toEqual(['stage_a', 'stage_b']);
+    });
+  });
+
+  it('goes by the order of the rows it is given', () => {
+    expect(
+      readLastApprovedStageApprovals([
+        approved('stage_b', 'd1'),
+        approved('stage_a', 'd2'),
+      ]),
+    ).toEqual(['stage_b', 'stage_a']);
   });
 });
 

@@ -23,6 +23,7 @@ import {
 import { BPMRootSignatureOptions } from '../signature/signature-options';
 import { BPMInitiatorCustomFieldsResolver } from '../workflow-engine/initiator-custom-fields-resolver.token';
 import { BPMInstanceGuard } from '../workflow-engine/instance-guard.token';
+import type { BPMWorkflowReadPolicy } from '../workflow-engine/workflow-read-policy';
 import { BPMWorkflowServiceTaskDispatcher } from '../workflow-engine/workflow-service-task-dispatcher.token';
 import { BPMRootWorkflowWebhookOptions } from '../workflow-webhook/workflow-webhook-options';
 import { BPMWorkflowWebhookRegistry } from '../workflow-webhook/workflow-webhook.types';
@@ -232,6 +233,32 @@ export interface BPMRootRuntimeOptions
    *    semantic the host should opt into explicitly.
    */
   readonly signerRecallEnabled?: boolean;
+
+  /**
+   * Names the templates whose cases a reader's read-all role or permission
+   * does not open. Read-all is the role `BPM_ADMIN` or the permission `bpm:*`,
+   * `bpm.workflow.read_all`, `bpm:workflow:read_all` or `workflow.read_all`,
+   * and no other string, not even `bpm:admin`. On those templates the reader
+   * is held to participation, like any member. See `BPMWorkflowReadPolicy` for
+   * what it covers.
+   *
+   * Wiring twin: `workflowReadPolicyProvider`. When both are given the provider
+   * wins.
+   *
+   * When omitted, read-all opens every template, as before.
+   */
+  readonly workflowReadPolicy?: BPMWorkflowReadPolicy;
+
+  /**
+   * How long the engine waits for `workflowReadPolicy` to answer, in
+   * milliseconds. A policy that does not answer in time fails the read with a
+   * 503 `BPM_WORKFLOW_READ_POLICY_TIMEOUT`; the read never falls back to
+   * showing the case to a reader who does not take part in it (the single-case
+   * read still opens it for one who does). Default 5000. A value that is not
+   * an integer from 1 to 2147483647 (the most `setTimeout` honours) fails the
+   * boot.
+   */
+  readonly workflowReadPolicyTimeoutMs?: number;
 
   /**
    * Dispatcher for executable workflow service tasks, as a ready instance.

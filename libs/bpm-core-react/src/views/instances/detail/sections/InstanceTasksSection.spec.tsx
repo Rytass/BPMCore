@@ -9,6 +9,7 @@ import {
   searchAdhocTargetPositionOptions,
   searchMembers,
   type AdhocTargetCandidateListRecord,
+  type ActivityLogRecord,
   type ApprovalInstanceRecord,
   type TaskRecord,
 } from '@rytass/bpm-core-client/workflow';
@@ -1461,5 +1462,167 @@ describe('InstanceTasksSection add-signer dialog lookup', () => {
 
       expect(pick<HTMLButtonElement>(addByPositionButton)?.disabled).toBe(true);
     });
+  });
+});
+
+describe('InstanceTasksSection return to the last approved stage', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  // start → manager → band-0 (the viewer's stage). Plain PREVIOUS offers
+  // manager; the flag makes the engine pick the last stage a person approved.
+  function instanceReturning(
+    returnToLastApprovedStage: boolean,
+  ): ApprovalInstanceRecord {
+    const userTask = (
+      id: string,
+      returnBehavior: Readonly<Record<string, unknown>>,
+    ): Readonly<Record<string, unknown>> => ({
+      data: { allowReject: true, label: id, returnBehavior },
+      id,
+      position: { x: 0, y: 0 },
+      type: 'userTask',
+    });
+    const edge = (
+      source: string,
+      target: string,
+    ): Readonly<Record<string, unknown>> => ({
+      data: {},
+      id: `${source}->${target}`,
+      source,
+      target,
+      type: 'smoothstep',
+    });
+
+    return {
+      id: 'instance-1',
+      workflowSnapshot: {
+        edges: [edge('start', 'manager'), edge('manager', 'band-0')],
+        meta: { schemaVersion: 1 },
+        nodes: [
+          {
+            data: { label: '開始' },
+            id: 'start',
+            position: { x: 0, y: 0 },
+            type: 'startEvent',
+          },
+          userTask('manager', {
+            allowReturn: true,
+            allowedTargets: 'PREVIOUS',
+          }),
+          userTask('band-0', {
+            allowReturn: true,
+            allowedTargets: 'PREVIOUS',
+            ...(returnToLastApprovedStage ? { returnToLastApprovedStage } : {}),
+          }),
+        ],
+      },
+    } as unknown as ApprovalInstanceRecord;
+  }
+
+  const managerApproved = [
+    {
+      actorMemberId: 'member-002',
+      createdAt: '2026-10-01T00:00:00.000Z',
+      eventType: 'TASK_DECIDED',
+      id: 'activity-1',
+      nodeId: 'manager',
+      payloadJson: JSON.stringify({ action: 'APPROVED', decisionId: 'd1' }),
+      taskId: 'task-0',
+    },
+  ] as unknown as readonly ActivityLogRecord[];
+
+  beforeEach((): void => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    jest.mocked(decideTask).mockReset();
+    jest
+      .mocked(decideTask)
+      .mockResolvedValue({} as Awaited<ReturnType<typeof decideTask>>);
+  });
+
+  afterEach((): void => {
+    act((): void => root.unmount());
+    container.remove();
+  });
+
+  async function openReturnDialog(
+    returnToLastApprovedStage: boolean,
+    activityLogs?: readonly ActivityLogRecord[],
+  ): Promise<void> {
+    const ref = createRef<InstanceTasksSectionHandle>();
+
+    await act(async (): Promise<void> => {
+      root.render(
+        <InstanceTasksSection
+          activityLogs={activityLogs}
+          adhocDirectives={[]}
+          currentMemberId="member-001"
+          instance={instanceReturning(returnToLastApprovedStage)}
+          memberProfilesById={new Map()}
+          onChanged={jest.fn()}
+          ref={ref}
+          tasks={[task({ id: 'task-1' })]}
+        />,
+      );
+    });
+    await act(async (): Promise<void> => {
+      ref.current?.openReturnModal();
+    });
+  }
+
+  async function confirmReturn(): Promise<void> {
+    await act(async (): Promise<void> => {
+      container
+        .querySelector<HTMLButtonElement>('[data-modal-confirm="退回簽核"]')
+        ?.click();
+    });
+  }
+
+  const shownTarget = (): string | null | undefined =>
+    container.querySelector('[data-select-value]')?.textContent;
+
+  it('sends no target for the flagged node, so the engine decides, and shows the computed stage', async (): Promise<void> => {
+    await openReturnDialog(true, managerApproved);
+
+    expect(shownTarget()).toBe('manager（簽核節點）');
+
+    await confirmReturn();
+
+    expect(decideTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'RETURNED',
+        returnToNodeId: null,
+        taskId: 'task-1',
+      }),
+    );
+  });
+
+  it('shows the system decision and sends no target when no activity logs were passed', async (): Promise<void> => {
+    await openReturnDialog(true);
+
+    expect(shownTarget()).toBe('系統判定：前面最近一位同意的關卡');
+
+    await confirmReturn();
+
+    expect(decideTask).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'RETURNED', returnToNodeId: null }),
+    );
+  });
+
+  it('still sends the chosen stage when the flag is off', async (): Promise<void> => {
+    await openReturnDialog(false, managerApproved);
+
+    expect(shownTarget()).toBe('manager（簽核節點）');
+
+    await confirmReturn();
+
+    expect(decideTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'RETURNED',
+        returnToNodeId: 'manager',
+      }),
+    );
   });
 });

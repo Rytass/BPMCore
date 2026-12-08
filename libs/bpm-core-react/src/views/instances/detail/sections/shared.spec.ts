@@ -2,7 +2,7 @@ import {
   createWorkflowNode,
   readFallbackWorkflowDefinition,
 } from '@rytass/bpm-core-shared/workflow-graph';
-import type { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
+import type { WorkflowDefinition, WorkflowNode } from '@rytass/bpm-core-shared/workflow';
 import type {
   ActivityLogRecord,
   ApprovalInstanceRecord,
@@ -15,6 +15,7 @@ import { readLatestTaskDecisionsByTaskId } from '../../../../lib/task-decision';
 import {
   canMemberActOnTask,
   isAdhocMemberDirectoryUnavailable,
+  isLastApprovedReturnNode,
   isActivityError,
   isUserMeaningfulActivity,
   readActivityDetailParts,
@@ -33,6 +34,7 @@ import {
   readReturnTargetOptions,
   readTaskAssigneeLabel,
   readSequentialActivityPayloadMemberIds,
+  SYSTEM_DECIDED_RETURN_TARGET_ID,
   type MemberOption,
 } from './shared';
 
@@ -1395,6 +1397,229 @@ describe('readReturnTargetOptions', (): void => {
     expect(
       finance ? readReturnTargetOptions(workflow, finance).map((option) => option.id) : null,
     ).toEqual(['start', 'manager']);
+  });
+
+  describe('returning to the last stage a person approved (returnToLastApprovedStage)', (): void => {
+    // The same graph, but 財務簽核 returns to PREVIOUS with the flag on. The
+    // template's previous node of finance is the gateway; plain PREVIOUS would
+    // offer that.
+    function withFlag(
+      workflow: WorkflowDefinition,
+      returnToLastApprovedStage: boolean,
+    ): WorkflowDefinition {
+      return {
+        ...workflow,
+        nodes: workflow.nodes.map((node) =>
+          node.id === 'finance' && node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  returnBehavior: {
+                    ...node.data.returnBehavior,
+                    allowedTargets: 'PREVIOUS' as const,
+                    returnToLastApprovedStage,
+                  },
+                },
+              }
+            : node,
+        ),
+      };
+    }
+    const decided = (
+      index: number,
+      nodeId: string,
+      payload: Readonly<Record<string, unknown>>,
+    ): ActivityLogRecord =>
+      ({
+        actorMemberId: 'member-a',
+        createdAt: `2026-12-01T0${index}:00:00.000Z`,
+        eventType: 'TASK_DECIDED',
+        id: `activity-${index}`,
+        instanceId: 'instance-1',
+        nodeId,
+        payloadJson: JSON.stringify(payload),
+        taskId: `task-${index}`,
+      }) as unknown as ActivityLogRecord;
+    const optionIds = (
+      workflow: WorkflowDefinition,
+      logs?: readonly ActivityLogRecord[],
+    ): readonly string[] | null => {
+      const finance = workflow.nodes.find((node) => node.id === 'finance');
+
+      return finance
+        ? readReturnTargetOptions(workflow, finance, logs).map(
+            (option) => option.id,
+          )
+        : null;
+    };
+
+    it('offers the stage a person approved last as the only option', (): void => {
+      expect(
+        optionIds(withFlag(createWorkflow(), true), [
+          decided(1, 'manager', { action: 'APPROVED' }),
+        ]),
+      ).toEqual(['manager']);
+    });
+
+    it('does not count an automatic approval, nor a decision that is not an approval', (): void => {
+      const created = (
+        index: number,
+        taskIndex: number,
+        tokenId: string,
+      ): ActivityLogRecord => ({
+        ...decided(index, 'manager', { tokenId }),
+        eventType: 'TASK_CREATED',
+        taskId: `task-${taskIndex}`,
+      });
+
+      // A co-signer approved, then another's SLA approved in the same round:
+      // the person's approval stands.
+      expect(
+        optionIds(withFlag(createWorkflow(), true), [
+          created(4, 1, 'token-1'),
+          created(5, 2, 'token-1'),
+          decided(1, 'manager', { action: 'APPROVED' }),
+          decided(2, 'manager', {
+            action: 'APPROVED',
+            automatic: 'SLA_AUTO_APPROVE',
+          }),
+          decided(3, 'manager', { action: 'TRANSFERRED' }),
+        ]),
+      ).toEqual(['manager']);
+      // The automatic approval closed a later round: the older signature
+      // does not stand in for it.
+      expect(
+        optionIds(withFlag(createWorkflow(), true), [
+          created(4, 1, 'token-1'),
+          decided(1, 'manager', { action: 'APPROVED' }),
+          created(5, 2, 'token-2'),
+          decided(2, 'manager', {
+            action: 'APPROVED',
+            automatic: 'SLA_AUTO_APPROVE',
+          }),
+        ]),
+      ).toEqual(['start']);
+      expect(
+        optionIds(withFlag(createWorkflow(), true), [
+          decided(1, 'manager', {
+            action: 'APPROVED',
+            automatic: 'SLA_AUTO_APPROVE',
+          }),
+        ]),
+      ).toEqual(['start']);
+    });
+
+    it('applies the same rule as the engine to a recall, a skip and a restart', (): void => {
+      const event = (
+        index: number,
+        eventType: string,
+        nodeId: string | null,
+        payload: Readonly<Record<string, unknown>>,
+      ): ActivityLogRecord => ({
+        ...decided(index, nodeId ?? '', payload),
+        eventType,
+        nodeId,
+      });
+      const workflow = withFlag(createWorkflow(), true);
+
+      // manager approved, then took the approval back.
+      expect(
+        optionIds(workflow, [
+          decided(1, 'manager', { action: 'APPROVED', decisionId: 'd1' }),
+          event(2, 'TASK_RECALLED', 'manager', { decisionId: 'd1' }),
+        ]),
+      ).toEqual(['start']);
+      // manager approved, then the case skipped that stage.
+      expect(
+        optionIds(workflow, [
+          decided(1, 'manager', { action: 'APPROVED', decisionId: 'd1' }),
+          event(2, 'TOKEN_ADVANCED', 'manager', {
+            skippedByEntryCondition: true,
+          }),
+        ]),
+      ).toEqual(['start']);
+      // manager approved, then the case restarted.
+      expect(
+        optionIds(workflow, [
+          decided(1, 'manager', { action: 'APPROVED', decisionId: 'd1' }),
+          event(2, 'INSTANCE_RESUBMITTED', null, {
+            resubmitStrategy: 'RESTART',
+          }),
+        ]),
+      ).toEqual(['start']);
+      expect(
+        optionIds(workflow, [
+          decided(1, 'manager', { action: 'APPROVED', decisionId: 'd1' }),
+          event(2, 'INSTANCE_RESUBMITTED', null, {
+            resubmitStrategy: 'FROM_RETURN_POINT',
+          }),
+        ]),
+      ).toEqual(['manager']);
+    });
+
+    it('offers the applicant when nobody approved before', (): void => {
+      expect(optionIds(withFlag(createWorkflow(), true), [])).toEqual([
+        'start',
+      ]);
+    });
+
+    it('skips an activity log whose payload does not parse', (): void => {
+      const broken = {
+        ...decided(2, 'manager', { action: 'APPROVED' }),
+        payloadJson: '{not json',
+      } as unknown as ActivityLogRecord;
+
+      expect(
+        optionIds(withFlag(createWorkflow(), true), [
+          broken,
+          decided(1, 'manager', { action: 'APPROVED' }),
+        ]),
+      ).toEqual(['manager']);
+      expect(optionIds(withFlag(createWorkflow(), true), [broken])).toEqual([
+        'start',
+      ]);
+    });
+
+    it('shows the system decision, naming no node, without activity logs', (): void => {
+      const finance = withFlag(createWorkflow(), true).nodes.find(
+        (node) => node.id === 'finance',
+      );
+
+      expect(optionIds(withFlag(createWorkflow(), true))).toEqual([
+        SYSTEM_DECIDED_RETURN_TARGET_ID,
+      ]);
+      expect(
+        finance
+          ? readReturnTargetOptions(
+              withFlag(createWorkflow(), true),
+              finance,
+            )[0].name
+          : null,
+      ).toBe('系統判定：前面最近一位同意的關卡');
+    });
+
+    it('knows which nodes the engine picks the return target for', (): void => {
+      const workflow = withFlag(createWorkflow(), true);
+      const node = (
+        id: string,
+        source: WorkflowDefinition,
+      ): WorkflowNode | undefined =>
+        source.nodes.find((candidate) => candidate.id === id);
+      const finance = node('finance', workflow);
+      const plain = node('finance', withFlag(createWorkflow(), false));
+
+      expect(finance && isLastApprovedReturnNode(finance)).toBe(true);
+      expect(plain && isLastApprovedReturnNode(plain)).toBe(false);
+    });
+
+    it('keeps the template previous node when the flag is off, whatever the logs say', (): void => {
+      expect(
+        optionIds(withFlag(createWorkflow(), false), [
+          decided(1, 'manager', { action: 'APPROVED' }),
+        ]),
+      ).toEqual(['gateway']);
+    });
   });
 });
 

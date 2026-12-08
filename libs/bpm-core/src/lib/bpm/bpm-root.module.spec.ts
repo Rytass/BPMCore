@@ -10,6 +10,10 @@ import { defaultMemberResolverProvider } from '../identity/default-member-resolv
 import { BPM_NOTIFICATION_OPTIONS } from '../notification/notification-options';
 import { BPM_SIGNATURE_OPTIONS } from '../signature/signature-options';
 import {
+  BPM_WORKFLOW_READ_POLICY,
+  BPMWorkflowReadPolicy,
+} from '../workflow-engine/workflow-read-policy';
+import {
   BPM_MEMBER_RESOLVER,
   BPMMemberResolver,
 } from '../identity/member-resolver.interface';
@@ -187,6 +191,31 @@ describe('BPMRootModule', () => {
           importedModule.providers?.includes(
             initiatorCustomFieldsResolverProvider,
           ),
+      ),
+    ).toBe(true);
+  });
+
+  it('passes a host workflow read policy provider to the workflow engine module', (): void => {
+    const workflowReadPolicyProvider: Provider<BPMWorkflowReadPolicy> = {
+      provide: BPM_WORKFLOW_READ_POLICY,
+      useValue: { readAllExcludedTemplateIds: (): readonly string[] => [] },
+    };
+
+    const module = BPMRootModule.forRoot({
+      workflowReadPolicyProvider,
+      memberResolverProvider: {
+        provide: BPM_MEMBER_RESOLVER,
+        useExisting: 'HOST_MEMBER_RESOLVER',
+      },
+    });
+
+    expect(
+      (module.imports ?? []).some(
+        (importedModule) =>
+          typeof importedModule === 'object' &&
+          importedModule !== null &&
+          'providers' in importedModule &&
+          importedModule.providers?.includes(workflowReadPolicyProvider),
       ),
     ).toBe(true);
   });

@@ -246,6 +246,25 @@ Authentication 只回答「誰登入」。BPM domain authorization 仍要在 BPM
 - `processApprovalInstance` 是 system/admin 操作；一般送出與簽核決策會在 service
   內部推進流程，不需要 client 額外呼叫。
 
+### 案件可讀性
+
+讀一個案件（`approvalInstance`，以及先開案件的 tasks、決策、tokens、活動紀錄、臨時指示、表單資料來源查詢、
+`signatures`、`verifySignatureChain`）要符合其中一項，否則回 404：
+
+- **關係人**：申請人、代送人、處理人（含原處理人）、候選人（含原候選人）、決策人。單筆讀取另外認收過該案件通知的人，
+  以及持有可補件職位的人；案件列表（`approvalInstances`、筆數、儀表板）不認這兩種。
+- **read-all**：role `BPM_ADMIN`，或 permission `bpm:*`、`bpm.workflow.read_all`、`bpm:workflow:read_all`、`workflow.read_all`。
+  這是完整集合。`bpm:admin`、`bpm.admin`、`bpm:admin:*` 能通過管理員 guard（`@BPMAdminOnly()`），但**不是** read-all。
+
+宿主可以用 `workflowReadPolicy`（執行期選項）或 `workflowReadPolicyProvider`（接線選項，綁 `BPM_WORKFLOW_READ_POLICY`）
+指定一批範本，在這些範本的案件上 read-all 不放行，讀者改走關係人判斷。policy 每次 service 讀取問一次（一個 GraphQL 請求可能問好幾次），
+失敗、逾時（`workflowReadPolicyTimeoutMs`，預設 5000 ms）或回傳格式錯誤一律回 503
+`BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`（fail closed；單筆案件讀取的關係人例外見 §2g）。用法與限制見 `docs/11-consumer-quickstart.md` §2g。
+
+policy **不涵蓋**管理員維護列表（`stuckApprovalInstances` 等，只露標題與 id，且仍會列出被排除範本的案件，按撤銷則回 404）、
+`workflowWebhookDeliveries`（`lastErrorDetail` 可能回顯接收端回應），也擋不住管理員替自己取得關係人身分
+（把待辦改派給自己，或用 `createDelegationRule` 替任何人建代理規則）。附件下載只認關係人，不受 read-all 影響。
+
 ## 案件事件與決策前檢查
 
 BPM 可在案件狀態改變時寫入事件（outbox），也可在狀態寫入前交給宿主檢查。兩者都是選用功能：

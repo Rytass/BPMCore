@@ -59,6 +59,7 @@ import {
 } from './signer-recall-planner';
 import { BPMAuthContext } from '../bpm-auth';
 import { BPMRootRuntimeOptions } from '../bpm/bpm-root-options';
+import type { BPMWorkflowReadPolicy } from './workflow-read-policy';
 import { AttachmentService } from '../attachment/attachment.service';
 import { BPMSlaScheduleService } from '../calendar/sla-schedule.service';
 import { BPMWeekdayBusinessCalendar } from '../calendar/weekday-business-calendar';
@@ -100,6 +101,7 @@ import {
   OrgUnitTypeEnum,
 } from '../organization/organization.enums';
 import { SignatureEntity } from '../signature/signature.entity';
+import { SignatureQueries } from '../signature/signature.queries';
 import { SignatureService } from '../signature/signature.service';
 import { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
 import { ApprovalTemplateEntity } from '../template/approval-template.entity';
@@ -161,6 +163,11 @@ import {
   BPM_INSTANCE_GUARD_FAILED_CODE,
   BPM_INSTANCE_GUARD_TIMEOUT_CODE,
 } from './instance-guard.runner';
+import {
+  BPM_WORKFLOW_READ_POLICY_FAILED_CODE,
+  BPM_WORKFLOW_READ_POLICY_TIMEOUT_CODE,
+} from './workflow-read-policy.runner';
+import { BPM_WORKFLOW_ENGINE_SERVICE } from './workflow-engine.tokens';
 
 describe('WorkflowEngineService', () => {
   it('submits an approval instance with snapshots, start token, and activity logs', async (): Promise<void> => {
@@ -17586,6 +17593,329 @@ describe('WorkflowEngineService', () => {
     });
   });
 
+  describe('returning to the last stage a person approved (returnToLastApprovedStage)', (): void => {
+    const edge = (
+      source: string,
+      target: string,
+    ): WorkflowDefinition['edges'][number] => ({
+      data: {},
+      id: `edge_${source}_${target}`,
+      source,
+      target,
+      type: 'smoothstep',
+    });
+    const decided = (
+      seq: number,
+      nodeId: string,
+      payload: Readonly<Record<string, unknown>>,
+    ): ActivityLogEntity =>
+      createSequencedActivityLog(seq, {
+        actorMemberId: 'member-finance',
+        eventType: ActivityLogEventTypeEnum.TASK_DECIDED,
+        nodeId,
+        payload,
+        taskId: `task-of-${nodeId}`,
+      });
+
+    // start → task_one → task_two → task_finance → end. Plain PREVIOUS from
+    // task_finance goes to task_two, the source of its first incoming edge.
+    function createStagesFixture(
+      returnBehavior: ReturnBehavior,
+      logs: readonly ActivityLogEntity[],
+    ): ReturnType<typeof createServiceFixture> {
+      const linear = createLinearUserTaskWorkflow({ returnBehavior });
+      const finance = linear.nodes.find((node) => node.id === 'task_finance');
+
+      if (!finance || finance.type !== 'userTask') {
+        throw new Error('The linear workflow has no task_finance user task.');
+      }
+
+      const stage = (id: string): WorkflowDefinition['nodes'][number] => ({
+        ...finance,
+        data: { ...finance.data, label: id },
+        id,
+      });
+
+      return createServiceFixture({
+        currentVersionId: 'template-version-1',
+        decisionTask: createTask({
+          nodeId: 'task_finance',
+          status: TaskStatusEnum.PENDING,
+          tokenId: 'token-1',
+        }),
+        decisionToken: createWorkflowToken({
+          currentNodeId: 'task_finance',
+          status: WorkflowTokenStatusEnum.WAITING,
+        }),
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        processActivityLogs: logs,
+        processWorkflowSnapshot: {
+          ...linear,
+          edges: [
+            edge('start', 'task_one'),
+            edge('task_one', 'task_two'),
+            edge('task_two', 'task_finance'),
+            edge('task_finance', 'end'),
+          ],
+          nodes: [
+            ...linear.nodes.filter((node) => node.id !== 'task_finance'),
+            stage('task_one'),
+            stage('task_two'),
+            finance,
+          ],
+        },
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+    }
+
+    const LAST_APPROVED: ReturnBehavior = {
+      allowReturn: true,
+      allowedTargets: 'PREVIOUS',
+      returnToLastApprovedStage: true,
+    };
+    // task_one was approved by a person; the SLA timeout approved task_two.
+    const APPROVED_ONE_TIMED_OUT_TWO = [
+      decided(1, 'task_one', { action: 'APPROVED' }),
+      decided(2, 'task_two', {
+        action: 'APPROVED',
+        automatic: 'SLA_AUTO_APPROVE',
+      }),
+    ];
+    const returnFromFinance = (
+      fixture: ReturnType<typeof createServiceFixture>,
+      returnToNodeId?: string,
+    ): ReturnType<typeof fixture.service.decideTask> =>
+      fixture.service.decideTask({
+        action: TaskDecisionActionEnum.RETURNED,
+        comment: null,
+        decidedByMemberId: 'member-finance',
+        ...(returnToNodeId ? { returnToNodeId } : {}),
+        taskId: 'task-1',
+      });
+    const countApprovalReads = (
+      fixture: ReturnType<typeof createServiceFixture>,
+    ): number =>
+      fixture.transactionalActivityLogFind.mock.calls.filter(
+        ([options]: readonly [
+          { readonly where?: Readonly<Record<string, unknown>> }?,
+        ]) => {
+          const eventType = options?.where?.['eventType'];
+
+          return eventType instanceof FindOperator
+            ? (eventType.value as readonly unknown[]).includes(
+                ActivityLogEventTypeEnum.TASK_DECIDED,
+              )
+            : eventType === ActivityLogEventTypeEnum.TASK_DECIDED;
+        },
+      ).length;
+    const otherEvent = (
+      seq: number,
+      eventType: ActivityLogEventTypeEnum,
+      nodeId: string | null,
+      payload: Readonly<Record<string, unknown>>,
+    ): ActivityLogEntity =>
+      createSequencedActivityLog(seq, {
+        eventType,
+        nodeId,
+        payload,
+      });
+
+    it('returns to the nearest earlier stage a person approved when the request names none', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        LAST_APPROVED,
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture);
+
+      // An automatic approval is not a signature, so task_two does not count.
+      expect(decision.returnToNodeId).toBe('task_one');
+      expect(countApprovalReads(fixture)).toBe(1);
+    });
+
+    it('returns to the applicant when no earlier stage was approved by a person', async (): Promise<void> => {
+      const fixture = createStagesFixture(LAST_APPROVED, [
+        decided(1, 'task_two', {
+          action: 'APPROVED',
+          automatic: 'SLA_AUTO_APPROVE',
+        }),
+        decided(2, 'task_one', { action: 'RETURNED' }),
+      ]);
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('start');
+      expect(fixture.savedInstance?.state).toBe(
+        ApprovalInstanceStateEnum.RETURNED,
+      );
+    });
+
+    it('takes the stage approved last when a stage was approved again', async (): Promise<void> => {
+      const fixture = createStagesFixture(LAST_APPROVED, [
+        decided(1, 'task_two', { action: 'APPROVED' }),
+        decided(2, 'task_one', { action: 'APPROVED' }),
+      ]);
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('task_one');
+    });
+
+    it('does not return to a stage that was approved and then skipped', async (): Promise<void> => {
+      const fixture = createStagesFixture(LAST_APPROVED, [
+        decided(1, 'task_one', { action: 'APPROVED', decisionId: 'd1' }),
+        decided(2, 'task_two', { action: 'APPROVED', decisionId: 'd2' }),
+        // The last time the case reached task_two it skipped it.
+        otherEvent(3, ActivityLogEventTypeEnum.TOKEN_ADVANCED, 'task_two', {
+          skippedByEntryCondition: true,
+        }),
+      ]);
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('task_one');
+    });
+
+    it('does not return to a stage whose approval was taken back, and does once the signer approves again', async (): Promise<void> => {
+      const approvedTwoThenRecalled = [
+        decided(1, 'task_one', { action: 'APPROVED', decisionId: 'd1' }),
+        decided(2, 'task_two', { action: 'APPROVED', decisionId: 'd2' }),
+        otherEvent(3, ActivityLogEventTypeEnum.TASK_RECALLED, 'task_two', {
+          decisionId: 'd2',
+        }),
+      ];
+
+      const recalled = await returnFromFinance(
+        createStagesFixture(LAST_APPROVED, approvedTwoThenRecalled),
+      );
+      const approvedAgain = await returnFromFinance(
+        createStagesFixture(LAST_APPROVED, [
+          ...approvedTwoThenRecalled,
+          decided(4, 'task_two', { action: 'APPROVED', decisionId: 'd3' }),
+        ]),
+      );
+
+      expect(recalled.returnToNodeId).toBe('task_one');
+      expect(approvedAgain.returnToNodeId).toBe('task_two');
+    });
+
+    it('ignores approvals from before a RESTART resubmission, but not before FROM_RETURN_POINT', async (): Promise<void> => {
+      const approved = decided(1, 'task_two', {
+        action: 'APPROVED',
+        decisionId: 'd1',
+      });
+
+      const restarted = await returnFromFinance(
+        createStagesFixture(LAST_APPROVED, [
+          approved,
+          otherEvent(2, ActivityLogEventTypeEnum.INSTANCE_RESUBMITTED, null, {
+            resubmitStrategy: 'RESTART',
+          }),
+        ]),
+      );
+      const fromReturnPoint = await returnFromFinance(
+        createStagesFixture(LAST_APPROVED, [
+          approved,
+          otherEvent(2, ActivityLogEventTypeEnum.INSTANCE_RESUBMITTED, null, {
+            resubmitStrategy: 'FROM_RETURN_POINT',
+          }),
+        ]),
+      );
+
+      expect(restarted.returnToNodeId).toBe('start');
+      expect(fromReturnPoint.returnToNodeId).toBe('task_two');
+    });
+
+    it('goes by the order the log was written in, not by createdAt', async (): Promise<void> => {
+      // createdAt is the transaction's start, so under concurrency a row
+      // written later can carry an earlier one.
+      const fixture = createStagesFixture(LAST_APPROVED, [
+        Object.assign(decided(1, 'task_two', { action: 'APPROVED' }), {
+          createdAt: new Date('2026-12-02T09:00:00.000Z'),
+        }),
+        Object.assign(decided(2, 'task_one', { action: 'APPROVED' }), {
+          createdAt: new Date('2026-12-01T09:00:00.000Z'),
+        }),
+      ]);
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('task_one');
+    });
+
+    it('accepts a request that names the computed stage', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        LAST_APPROVED,
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture, 'task_one');
+
+      expect(decision.returnToNodeId).toBe('task_one');
+    });
+
+    it('refuses a request that names another stage, even the template previous one', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        LAST_APPROVED,
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      await expect(returnFromFinance(fixture, 'task_two')).rejects.toThrow(
+        new ConflictException(
+          'User task task_finance can only return to task_one',
+        ),
+      );
+    });
+
+    it('keeps the template previous stage and reads no approvals when the flag is off', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        { allowReturn: true, allowedTargets: 'PREVIOUS' },
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('task_two');
+      expect(countApprovalReads(fixture)).toBe(0);
+    });
+
+    it('reads no approvals when the flag is explicitly false', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        { ...LAST_APPROVED, returnToLastApprovedStage: false },
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture, 'task_two');
+
+      expect(decision.returnToNodeId).toBe('task_two');
+      expect(countApprovalReads(fixture)).toBe(0);
+    });
+
+    it('ignores the flag when the approver picks the target (ANY)', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        { ...LAST_APPROVED, allowedTargets: 'ANY' },
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture, 'task_two');
+
+      expect(decision.returnToNodeId).toBe('task_two');
+      expect(countApprovalReads(fixture)).toBe(0);
+    });
+
+    it('ignores the flag when the target is the applicant (INITIATOR)', async (): Promise<void> => {
+      const fixture = createStagesFixture(
+        { ...LAST_APPROVED, allowedTargets: 'INITIATOR' },
+        APPROVED_ONE_TIMED_OUT_TWO,
+      );
+
+      const decision = await returnFromFinance(fixture);
+
+      expect(decision.returnToNodeId).toBe('start');
+      expect(countApprovalReads(fixture)).toBe(0);
+    });
+  });
+
   it('still allows an empty return comment when requireComment is not set', async (): Promise<void> => {
     const fixture = createServiceFixture({
       currentVersionId: 'template-version-1',
@@ -20756,6 +21086,574 @@ describe('WorkflowEngineService', () => {
     ).rejects.toThrow('Approval instance instance-1 was not found');
   });
 
+  describe('read-all narrowed per template (workflowReadPolicy)', () => {
+    // Template ids are uuids: the policy drops anything else, so these have
+    // to be real ones. The case under test belongs to `EXCLUDED_ID`.
+    const EXCLUDED_ID = '2f6a1c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+    const SECOND_EXCLUDED_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+    const OTHER_ID = 'c0a80101-0000-4000-8000-000000000001';
+
+    const PUBLISHED = {
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processTemplateId: EXCLUDED_ID,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    } as const;
+
+    function admin(memberId: string): BPMAuthContext {
+      return { ...createAuthContext(memberId), roles: ['BPM_ADMIN'] };
+    }
+
+    function excluding(
+      ...templateIds: readonly string[]
+    ): jest.Mocked<BPMWorkflowReadPolicy> {
+      return {
+        readAllExcludedTemplateIds: jest.fn<
+          readonly string[],
+          [BPMAuthContext]
+        >(() => templateIds),
+      };
+    }
+
+    function readableFilters(
+      fixture: ReturnType<typeof createServiceFixture>,
+    ): readonly (readonly unknown[])[] {
+      return fixture.rootInstanceQueryBuilder.andWhere.mock.calls.filter(
+        ([sql]) => String(sql).includes(':readableMemberId'),
+      );
+    }
+
+    it('lets an administrator read an unrelated case when no policy is bound', async (): Promise<void> => {
+      const fixture = createServiceFixture(PUBLISHED);
+
+      await expect(
+        fixture.service.getApprovalInstance(
+          'instance-1',
+          admin('member-admin'),
+        ),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+    });
+
+    it('hides a case of an excluded template from an administrator who takes no part in it', async (): Promise<void> => {
+      const policy = excluding(EXCLUDED_ID);
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: policy },
+      });
+
+      await expect(
+        fixture.service.getApprovalInstance(
+          'instance-1',
+          admin('member-admin'),
+        ),
+      ).rejects.toThrow('Approval instance instance-1 was not found');
+      expect(policy.readAllExcludedTemplateIds).toHaveBeenCalledWith(
+        admin('member-admin'),
+      );
+    });
+
+    it('narrows a read-all permission the same way as the role', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: excluding(EXCLUDED_ID) },
+      });
+
+      await expect(
+        fixture.service.getApprovalInstance('instance-1', {
+          ...createAuthContext('member-auditor'),
+          permissions: ['bpm.workflow.read_all'],
+        }),
+      ).rejects.toThrow('Approval instance instance-1 was not found');
+    });
+
+    it('still lets an administrator read an excluded case they take part in', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: excluding(EXCLUDED_ID) },
+      });
+
+      // The applicant.
+      await expect(
+        fixture.service.getApprovalInstance('instance-1', admin('member-001')),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+
+      // An assignee.
+      fixture.rootTaskFind.mockResolvedValueOnce([
+        createTask({ assigneeMemberId: 'member-admin' }),
+      ]);
+
+      await expect(
+        fixture.service.getApprovalInstance(
+          'instance-1',
+          admin('member-admin'),
+        ),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+    });
+
+    it('leaves read-all on the templates the policy does not name', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: excluding(OTHER_ID) },
+      });
+
+      await expect(
+        fixture.service.getApprovalInstance(
+          'instance-1',
+          admin('member-admin'),
+        ),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+    });
+
+    it('does not ask the policy for a reader without read-all', async (): Promise<void> => {
+      const policy = excluding(OTHER_ID);
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: policy },
+      });
+
+      await expect(
+        fixture.service.getApprovalInstance(
+          'instance-1',
+          createAuthContext('member-001'),
+        ),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+      await fixture.service.listApprovalInstances(
+        createAuthContext('member-001'),
+        { view: ApprovalInstanceListViewEnum.ALL },
+      );
+      expect(policy.readAllExcludedTemplateIds).not.toHaveBeenCalled();
+    });
+
+    describe('when the policy cannot give a usable answer', () => {
+      const admin503 = async (
+        readAllExcludedTemplateIds: () =>
+          Promise<readonly string[]> | readonly string[],
+        options: { readonly timeoutMs?: number } = {},
+      ): Promise<{
+        readonly fixture: ReturnType<typeof createServiceFixture>;
+        readonly singleRead: unknown;
+        readonly listRead: unknown;
+      }> => {
+        const fixture = createServiceFixture({
+          ...PUBLISHED,
+          rootOptions: {
+            workflowReadPolicy: { readAllExcludedTemplateIds },
+            workflowReadPolicyTimeoutMs: options.timeoutMs,
+          },
+        });
+        const capture = (promise: Promise<unknown>): Promise<unknown> =>
+          promise.then(
+            (): unknown => undefined,
+            (rejection: unknown): unknown => rejection,
+          );
+
+        return {
+          fixture,
+          listRead: await capture(
+            fixture.service.listApprovalInstances(admin('member-admin'), {
+              view: ApprovalInstanceListViewEnum.ALL,
+            }),
+          ),
+          singleRead: await capture(
+            fixture.service.getApprovalInstance(
+              'instance-1',
+              admin('member-admin'),
+            ),
+          ),
+        };
+      };
+
+      it('answers 503 BPM_WORKFLOW_READ_POLICY_FAILED when it throws, on the single read and on the list, and keeps the cause out of the response', async (): Promise<void> => {
+        const { listRead, singleRead } = await admin503(
+          (): Promise<readonly string[]> =>
+            Promise.reject(new Error('policy down: db password=hunter2')),
+        );
+
+        for (const error of [singleRead, listRead]) {
+          expect(error).toBeInstanceOf(ServiceUnavailableException);
+          expect((error as ServiceUnavailableException).getResponse()).toEqual({
+            code: BPM_WORKFLOW_READ_POLICY_FAILED_CODE,
+            error: 'Service Unavailable',
+            message: 'Workflow read policy failed',
+            statusCode: 503,
+          });
+        }
+      });
+
+      it('lets a reader who takes part open the case when the policy fails, while the list still answers 503', async (): Promise<void> => {
+        const fixture = createServiceFixture({
+          ...PUBLISHED,
+          rootOptions: {
+            workflowReadPolicy: {
+              readAllExcludedTemplateIds: (): Promise<readonly string[]> =>
+                Promise.reject(new Error('policy down')),
+            },
+          },
+        });
+
+        // The applicant, who also holds read-all.
+        await expect(
+          fixture.service.getApprovalInstance(
+            'instance-1',
+            admin('member-001'),
+          ),
+        ).resolves.toMatchObject({ id: 'instance-1' });
+        await expect(
+          fixture.service.listApprovalInstances(admin('member-001'), {
+            view: ApprovalInstanceListViewEnum.ALL,
+          }),
+        ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      });
+
+      it('still answers 503 to a read-all reader who takes no part when the policy fails', async (): Promise<void> => {
+        const { singleRead } = await admin503((): Promise<readonly string[]> =>
+          Promise.reject(new Error('policy down')),
+        );
+
+        expect(singleRead).toBeInstanceOf(ServiceUnavailableException);
+      });
+
+      it('answers 503 BPM_WORKFLOW_READ_POLICY_FAILED when it throws synchronously', async (): Promise<void> => {
+        const { singleRead } = await admin503((): never => {
+          throw new Error('boom');
+        });
+
+        expect(singleRead).toMatchObject({
+          response: { code: BPM_WORKFLOW_READ_POLICY_FAILED_CODE },
+        });
+      });
+
+      it('answers 503 BPM_WORKFLOW_READ_POLICY_TIMEOUT when it does not answer in time', async (): Promise<void> => {
+        const { listRead, singleRead } = await admin503(
+          (): Promise<readonly string[]> =>
+            new Promise<readonly string[]>((): void => undefined),
+          { timeoutMs: 20 },
+        );
+
+        for (const error of [singleRead, listRead]) {
+          expect(error).toBeInstanceOf(ServiceUnavailableException);
+          expect(error).toMatchObject({
+            response: {
+              code: BPM_WORKFLOW_READ_POLICY_TIMEOUT_CODE,
+              statusCode: 503,
+            },
+          });
+        }
+      });
+
+      it.each([
+        ['null', null],
+        ['undefined', undefined],
+        ['a string', EXCLUDED_ID],
+        ['an object', { [EXCLUDED_ID]: true }],
+        ['an array holding a non-string', [EXCLUDED_ID, 7]],
+      ])(
+        'treats %s as a failure instead of showing the case',
+        async (_label: string, answer: unknown): Promise<void> => {
+          const { listRead, singleRead } = await admin503(
+            () => answer as readonly string[],
+          );
+
+          for (const error of [singleRead, listRead]) {
+            expect(error).toMatchObject({
+              response: {
+                code: BPM_WORKFLOW_READ_POLICY_FAILED_CODE,
+                statusCode: 503,
+              },
+            });
+          }
+        },
+      );
+
+      it('ignores a value that is not a uuid instead of binding it to the uuid column', async (): Promise<void> => {
+        const fixture = createServiceFixture({
+          ...PUBLISHED,
+          rootOptions: {
+            workflowReadPolicy: excluding(
+              'template-1',
+              '',
+              EXCLUDED_ID,
+              `${EXCLUDED_ID}-x`,
+              '{2f6a1c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b}',
+            ),
+          },
+        });
+
+        await fixture.service.listApprovalInstances(admin('member-admin'), {
+          view: ApprovalInstanceListViewEnum.ALL,
+        });
+
+        expect(readableFilters(fixture)[0][1]).toEqual({
+          readAllExcludedTemplateIds: [EXCLUDED_ID],
+          readableMemberId: 'member-admin',
+        });
+        // The one real id still holds the single read back.
+        await expect(
+          fixture.service.getApprovalInstance(
+            'instance-1',
+            admin('member-admin'),
+          ),
+        ).rejects.toThrow('Approval instance instance-1 was not found');
+      });
+
+      it('drops the filter altogether when nothing the policy named is a uuid', async (): Promise<void> => {
+        const fixture = createServiceFixture({
+          ...PUBLISHED,
+          rootOptions: { workflowReadPolicy: excluding('template-1') },
+        });
+
+        await fixture.service.listApprovalInstances(admin('member-admin'), {
+          view: ApprovalInstanceListViewEnum.ALL,
+        });
+
+        expect(readableFilters(fixture)).toHaveLength(0);
+      });
+    });
+
+    it('holds an administrator to participation on excluded templates in the case list, and only there', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: {
+          // Duplicates and upper case collapse to one lower-case id, the form
+          // Postgres compares and the single-case read compares too.
+          workflowReadPolicy: excluding(
+            EXCLUDED_ID,
+            SECOND_EXCLUDED_ID,
+            EXCLUDED_ID.toUpperCase(),
+          ),
+        },
+      });
+
+      await fixture.service.listApprovalInstances(admin('member-admin'), {
+        view: ApprovalInstanceListViewEnum.ALL,
+      });
+
+      const filters = readableFilters(fixture);
+
+      expect(filters).toHaveLength(1);
+
+      const [sql, params] = filters[0];
+
+      expect(String(sql)).toContain(
+        '"approvalInstance"."template_id" NOT IN (:...readAllExcludedTemplateIds)',
+      );
+      // The same participation clause a member without read-all gets.
+      expect(String(sql)).toContain(
+        '"approvalInstance"."initiator_member_id" = :readableMemberId',
+      );
+      expect(String(sql)).toContain(
+        '"readableDecision"."decided_by_member_id" = :readableMemberId',
+      );
+      expect(params).toEqual({
+        readAllExcludedTemplateIds: [EXCLUDED_ID, SECOND_EXCLUDED_ID],
+        readableMemberId: 'member-admin',
+      });
+    });
+
+    it('adds no list filter for an administrator when the policy names nothing or none is bound', async (): Promise<void> => {
+      const withEmptyPolicy = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: excluding() },
+      });
+      const withoutPolicy = createServiceFixture(PUBLISHED);
+
+      await withEmptyPolicy.service.listApprovalInstances(
+        admin('member-admin'),
+        { view: ApprovalInstanceListViewEnum.ALL },
+      );
+      await withoutPolicy.service.listApprovalInstances(admin('member-admin'), {
+        view: ApprovalInstanceListViewEnum.ALL,
+      });
+
+      expect(readableFilters(withEmptyPolicy)).toHaveLength(0);
+      expect(readableFilters(withoutPolicy)).toHaveLength(0);
+    });
+
+    it('keeps the plain participation filter for a member without read-all', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...PUBLISHED,
+        rootOptions: { workflowReadPolicy: excluding(EXCLUDED_ID) },
+      });
+
+      await fixture.service.listApprovalInstances(
+        createAuthContext('member-001'),
+        { view: ApprovalInstanceListViewEnum.ALL },
+      );
+
+      const filters = readableFilters(fixture);
+
+      expect(filters).toHaveLength(1);
+      expect(String(filters[0][0])).not.toContain('NOT IN');
+      expect(filters[0][1]).toEqual({ readableMemberId: 'member-001' });
+    });
+  });
+
+  describe('reading the signatures of a case (SignatureQueries)', () => {
+    const EXCLUDED_ID = '2f6a1c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+
+    function admin(memberId: string): BPMAuthContext {
+      return { ...createAuthContext(memberId), roles: ['BPM_ADMIN'] };
+    }
+
+    function excluding(
+      ...templateIds: readonly string[]
+    ): BPMWorkflowReadPolicy {
+      return {
+        readAllExcludedTemplateIds: (): readonly string[] => templateIds,
+      };
+    }
+
+    // The queries get the real engine from the fixture, the way the running
+    // module hands it over through `ModuleRef`: a stubbed engine would answer
+    // the read check for them and prove nothing about it.
+    function createQueries(
+      rootOptions?: BPMRootRuntimeOptions,
+      engine = true,
+    ): {
+      readonly listSignatures: jest.Mock;
+      readonly queries: SignatureQueries;
+      readonly verifyInstanceSignatureChain: jest.Mock;
+    } {
+      const fixture = createServiceFixture({
+        currentVersionId: 'template-version-1',
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        processTemplateId: EXCLUDED_ID,
+        rootOptions,
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+      const listSignatures = jest.fn(() => Promise.resolve([]));
+      const verifyInstanceSignatureChain = jest.fn(() =>
+        Promise.resolve({
+          checkedCount: 0,
+          errors: [],
+          instanceId: 'instance-1',
+          valid: true,
+        }),
+      );
+      const moduleRef = {
+        get: jest.fn((token: unknown): unknown => {
+          if (!engine || token !== BPM_WORKFLOW_ENGINE_SERVICE) {
+            throw new Error('not registered');
+          }
+
+          return fixture.service;
+        }),
+      } as unknown as ModuleRef;
+
+      return {
+        listSignatures,
+        queries: new SignatureQueries(
+          {} as unknown as Repository<SignatureEntity>,
+          {
+            listSignatures,
+            verifyInstanceSignatureChain,
+          } as unknown as SignatureService,
+          moduleRef,
+        ),
+        verifyInstanceSignatureChain,
+      };
+    }
+
+    const NOT_FOUND = 'Approval instance instance-1 was not found';
+
+    it('refuses a member who takes no part in the case, and reads no signature', async (): Promise<void> => {
+      const { listSignatures, queries, verifyInstanceSignatureChain } =
+        createQueries();
+      const stranger = createAuthContext('member-unrelated');
+
+      await expect(queries.signatures('instance-1', stranger)).rejects.toThrow(
+        NOT_FOUND,
+      );
+      await expect(
+        queries.verifySignatureChain('instance-1', stranger),
+      ).rejects.toThrow(NotFoundException);
+      expect(listSignatures).not.toHaveBeenCalled();
+      expect(verifyInstanceSignatureChain).not.toHaveBeenCalled();
+    });
+
+    it('serves a member who takes part in the case', async (): Promise<void> => {
+      const { listSignatures, queries, verifyInstanceSignatureChain } =
+        createQueries();
+      const applicant = createAuthContext('member-001');
+
+      await expect(
+        queries.signatures('instance-1', applicant),
+      ).resolves.toEqual([]);
+      await expect(
+        queries.verifySignatureChain('instance-1', applicant),
+      ).resolves.toMatchObject({ valid: true });
+      expect(listSignatures).toHaveBeenCalledWith(
+        expect.anything(),
+        'instance-1',
+      );
+      expect(verifyInstanceSignatureChain).toHaveBeenCalledWith(
+        expect.anything(),
+        'instance-1',
+      );
+    });
+
+    it('serves a reader with read-all who takes no part', async (): Promise<void> => {
+      const { queries } = createQueries();
+
+      await expect(
+        queries.signatures('instance-1', admin('member-admin')),
+      ).resolves.toEqual([]);
+      await expect(
+        queries.verifySignatureChain('instance-1', admin('member-admin')),
+      ).resolves.toMatchObject({ valid: true });
+    });
+
+    it('refuses a reader with read-all on a template the policy excludes, unless they take part', async (): Promise<void> => {
+      const { listSignatures, queries, verifyInstanceSignatureChain } =
+        createQueries({ workflowReadPolicy: excluding(EXCLUDED_ID) });
+
+      await expect(
+        queries.signatures('instance-1', admin('member-admin')),
+      ).rejects.toThrow(NOT_FOUND);
+      await expect(
+        queries.verifySignatureChain('instance-1', admin('member-admin')),
+      ).rejects.toThrow(NOT_FOUND);
+      expect(listSignatures).not.toHaveBeenCalled();
+      expect(verifyInstanceSignatureChain).not.toHaveBeenCalled();
+
+      // The applicant is an administrator too, and still reads their own case.
+      await expect(
+        queries.signatures('instance-1', admin('member-001')),
+      ).resolves.toEqual([]);
+    });
+
+    it('fails closed when the policy cannot answer, and reads no signature', async (): Promise<void> => {
+      const { listSignatures, queries } = createQueries({
+        workflowReadPolicy: {
+          readAllExcludedTemplateIds: (): Promise<readonly string[]> =>
+            Promise.reject(new Error('policy down')),
+        },
+      });
+
+      await expect(
+        queries.signatures('instance-1', admin('member-admin')),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(listSignatures).not.toHaveBeenCalled();
+    });
+
+    it('serves nothing when no workflow engine is registered', async (): Promise<void> => {
+      const { listSignatures, queries, verifyInstanceSignatureChain } =
+        createQueries(undefined, false);
+
+      await expect(
+        queries.signatures('instance-1', createAuthContext('member-001')),
+      ).rejects.toThrow('not registered');
+      await expect(
+        queries.verifySignatureChain(
+          'instance-1',
+          createAuthContext('member-001'),
+        ),
+      ).rejects.toThrow('not registered');
+      expect(listSignatures).not.toHaveBeenCalled();
+      expect(verifyInstanceSignatureChain).not.toHaveBeenCalled();
+    });
+  });
+
   describe('reading an instance filed on the applicant behalf', () => {
     function createFiledForFixture(): ReturnType<typeof createServiceFixture> {
       return createServiceFixture({
@@ -22319,6 +23217,128 @@ describe('WorkflowEngineService', () => {
         reason: REASON,
         ...overrides,
       });
+
+    describe('with a workflowReadPolicy bound', () => {
+      const POLICY_TEMPLATE_ID = '2f6a1c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+      const OTHER_TEMPLATE_ID = 'c0a80101-0000-4000-8000-000000000001';
+      const createPolicyCancelFixture = (
+        templateIds: readonly string[],
+      ): ServiceFixture =>
+        createServiceFixture({
+          currentVersionId: 'template-version-1',
+          decisionTask: createTask({
+            nodeId: 'task_finance',
+            status: TaskStatusEnum.PENDING,
+            tokenId: 'token-1',
+          }),
+          decisionToken: createWorkflowToken({
+            currentNodeId: 'task_finance',
+            status: WorkflowTokenStatusEnum.WAITING,
+          }),
+          formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+          processTemplateId: POLICY_TEMPLATE_ID,
+          processWorkflowSnapshot: createLinearUserTaskWorkflow(),
+          rollbackFailedTransactions: true,
+          rootOptions: {
+            workflowReadPolicy: {
+              readAllExcludedTemplateIds: (): readonly string[] => templateIds,
+            },
+          },
+          templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        });
+      const ADMIN_SCOPE: BPMAuthContext = {
+        ...createAuthContext('admin-001'),
+        roles: ['BPM_ADMIN'],
+      };
+
+      it('refuses, as not found, a case the administrator could not read, and cancels nothing', async (): Promise<void> => {
+        const fixture = createPolicyCancelFixture([POLICY_TEMPLATE_ID]);
+
+        await expect(
+          fixture.service.adminCancelApprovalInstance(
+            {
+              cancelledByMemberId: 'admin-001',
+              instanceId: 'instance-1',
+              reason: REASON,
+            },
+            ADMIN_SCOPE,
+          ),
+        ).rejects.toThrow('Approval instance instance-1 was not found');
+        expect(readCancellationLogs(fixture)).toHaveLength(0);
+      });
+
+      it('still cancels a case of a template the policy does not name', async (): Promise<void> => {
+        const fixture = createPolicyCancelFixture([OTHER_TEMPLATE_ID]);
+
+        await expect(
+          fixture.service.adminCancelApprovalInstance(
+            {
+              cancelledByMemberId: 'admin-001',
+              instanceId: 'instance-1',
+              reason: REASON,
+            },
+            ADMIN_SCOPE,
+          ),
+        ).resolves.toMatchObject({
+          state: ApprovalInstanceStateEnum.CANCELLED,
+        });
+      });
+
+      describe('an administrator without read-all', () => {
+        // Passes `@BPMAdminOnly()` (`bpm:admin`), yet is not a read-all reader.
+        const adminOnlyScope = (memberId: string): BPMAuthContext => ({
+          ...createAuthContext(memberId),
+          permissions: ['bpm:admin'],
+          roles: [],
+        });
+        const cancelAs = (
+          fixture: ServiceFixture,
+          memberId: string,
+        ): Promise<ApprovalInstanceEntity> =>
+          fixture.service.adminCancelApprovalInstance(
+            {
+              cancelledByMemberId: memberId,
+              instanceId: 'instance-1',
+              reason: REASON,
+            },
+            adminOnlyScope(memberId),
+          );
+
+        it('cancels a case of a template the policy does not name', async (): Promise<void> => {
+          const fixture = createPolicyCancelFixture([OTHER_TEMPLATE_ID]);
+
+          await expect(cancelAs(fixture, 'admin-001')).resolves.toMatchObject({
+            state: ApprovalInstanceStateEnum.CANCELLED,
+          });
+        });
+
+        it('is refused, as not found, on an excluded template they take no part in', async (): Promise<void> => {
+          const fixture = createPolicyCancelFixture([POLICY_TEMPLATE_ID]);
+
+          await expect(cancelAs(fixture, 'admin-001')).rejects.toThrow(
+            'Approval instance instance-1 was not found',
+          );
+          expect(readCancellationLogs(fixture)).toHaveLength(0);
+        });
+
+        it('cancels an excluded case they take part in', async (): Promise<void> => {
+          const fixture = createPolicyCancelFixture([POLICY_TEMPLATE_ID]);
+
+          // The applicant.
+          await expect(cancelAs(fixture, 'member-001')).resolves.toMatchObject({
+            state: ApprovalInstanceStateEnum.CANCELLED,
+          });
+        });
+
+        it('cancels when the policy answers an empty list', async (): Promise<void> => {
+          const fixture = createPolicyCancelFixture([]);
+
+          await expect(cancelAs(fixture, 'admin-001')).resolves.toMatchObject({
+            state: ApprovalInstanceStateEnum.CANCELLED,
+          });
+        });
+      });
+    });
 
     it.each([
       ApprovalInstanceStateEnum.RUNNING,
@@ -30945,6 +31965,7 @@ function createServiceFixture({
   processActivityLogs = [],
   processAdhocDirectives = [],
   processBusinessKey,
+  processTemplateId,
   processTaskCandidates = [],
   processTaskDecisions = [],
   processFormData,
@@ -30997,6 +32018,7 @@ function createServiceFixture({
   readonly processActivityLogs?: readonly ActivityLogEntity[];
   readonly processAdhocDirectives?: readonly AdhocDirectiveEntity[];
   readonly processBusinessKey?: string;
+  readonly processTemplateId?: string;
   readonly processTaskCandidates?: readonly TaskCandidateEntity[];
   // Decisions already on file. Decisions saved inside the transaction join
   // them, so a later read in the same transaction sees what an earlier step
@@ -31114,6 +32136,7 @@ function createServiceFixture({
         initiatorMetadataSnapshot: processInitiatorMetadataSnapshot,
         state: instanceState,
         submittedByMemberId,
+        templateId: processTemplateId,
         updatedAt: rootInstanceUpdatedAt,
         workflowSnapshot: processWorkflowSnapshot,
       }),
@@ -31456,6 +32479,7 @@ function createServiceFixture({
           initiatorMetadataSnapshot: processInitiatorMetadataSnapshot,
           state: instanceState,
           submittedByMemberId,
+          templateId: processTemplateId,
           updatedAt: transactionalInstanceUpdatedAt,
           workflowSnapshot: processWorkflowSnapshot,
         });
@@ -33059,6 +34083,7 @@ function createApprovalInstance({
   initiatorMetadataSnapshot,
   state,
   submittedByMemberId,
+  templateId,
   title,
   updatedAt,
   workflowSnapshot,
@@ -33072,6 +34097,7 @@ function createApprovalInstance({
   readonly initiatorMetadataSnapshot?: Readonly<Record<string, unknown>>;
   readonly state?: ApprovalInstanceStateEnum;
   readonly submittedByMemberId?: string | null;
+  readonly templateId?: string;
   readonly title?: string;
   readonly updatedAt?: Date;
   readonly workflowSnapshot?: WorkflowDefinition;
@@ -33094,7 +34120,7 @@ function createApprovalInstance({
     startedAt: new Date('2026-05-04T09:00:00.000Z'),
     state: state ?? ApprovalInstanceStateEnum.RUNNING,
     submittedByMemberId: submittedByMemberId ?? null,
-    templateId: 'template-1',
+    templateId: templateId ?? 'template-1',
     templateVersionId: 'template-version-1',
     title: title ?? '費用申請',
     updatedAt: updatedAt ?? new Date('2026-05-04T09:00:00.000Z'),

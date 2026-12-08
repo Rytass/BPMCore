@@ -682,6 +682,38 @@ export interface ReturnBehavior {
    */
   readonly requireComment?: boolean;
   readonly resubmitStrategy?: ReturnResubmitStrategy;
+  /**
+   * With `allowedTargets: 'PREVIOUS'`, returns the case to the nearest earlier
+   * stage that a person actually approved on this case, instead of to the
+   * source of the node's first incoming edge on the template graph.
+   *
+   * The candidates are the user tasks before this node
+   * (`readSelectableReturnTargetNodeIds`); of those, the stage whose approval
+   * is the latest wins. An approval is a `TASK_DECIDED` activity log whose
+   * `payload.action` is `APPROVED` and that carries no `payload.automatic` (an
+   * SLA timeout approval does not count), and it stops standing when the case
+   * later takes it back (`TASK_RECALLED` naming its `decisionId`), skips that
+   * stage (`TOKEN_ADVANCED` with a skip key on the node), lets that stage go
+   * through on an SLA timeout approval (an older round's signature does not
+   * stand in for the latest round; a person's approval in that same round, such
+   * as a co-signer who signed before another timed out, still stands) or restarts
+   * (`INSTANCE_RESUBMITTED` with `resubmitStrategy` `RESTART`); `FROM_RETURN_POINT`
+   * keeps the approvals before it. "Latest" is the order the log was written
+   * in (`seq`), not `createdAt`. When no earlier stage has a standing approval,
+   * the case returns to the applicant. The rule is
+   * `readLastApprovedStageApprovals` and the target is computed by
+   * `readLastApprovedReturnTargetNodeId`; the engine and the inbox UI read the
+   * same activity logs through the same functions, so they agree.
+   *
+   * Omitted or `false` keeps the plain `PREVIOUS` behaviour. Ignored for any
+   * other `allowedTargets`, the way `sla.escalateLevelsUp` is ignored unless
+   * the SLA escalates; publishing does not flag it.
+   *
+   * Known limit: after a parallel branch joins, a return goes to the stage on
+   * the branch whose approval is later, and the other branch is not asked to
+   * sign again, the same as returning to a node of one branch with `ANY`.
+   */
+  readonly returnToLastApprovedStage?: boolean;
 }
 
 export type ReturnResubmitStrategy = 'FROM_RETURN_POINT' | 'RESTART';
