@@ -3232,16 +3232,100 @@ export async function retryWorkflowWebhookDelivery(
   return data.retryWorkflowWebhookDelivery;
 }
 
+/**
+ * The title a list shows for a case. A title the submitter wrote (a host that
+ * submits through the API usually names the case after its own document, such
+ * as "Expense EX-001 Alice") is shown as it is. A title the launch view built
+ * from the form (see `isFormDataCaseTitle`) is built again from the field it
+ * was built from, so a data-source value is named from the option snapshot;
+ * an approver-filled field that comes first in the snapshot does not take its
+ * place. An empty title is built from the first field that can title a case.
+ */
 export function readApprovalInstanceCaseTitle(
   instance: ApprovalInstanceRecord,
 ): string {
+  const schema = instance.formDefinitionSnapshot.schema ?? null;
+  const optionSnapshots = instance.formDataOptionSnapshot;
+
+  if (instance.title.trim()) {
+    const titleField = readFormDataCaseTitleField({
+      formData: instance.formData,
+      optionSnapshots,
+      schema,
+      title: instance.title,
+    });
+
+    if (!titleField) {
+      return instance.title;
+    }
+
+    const valueLabel = readFieldValueLabel(
+      titleField,
+      instance.formData[titleField.fieldKey],
+      optionSnapshots[titleField.fieldKey]?.options,
+    );
+
+    return valueLabel ? `${titleField.label}：${valueLabel}` : instance.title;
+  }
+
   return readFormDataCaseTitle({
-    fallbackTitle: instance.title || instance.id,
+    fallbackTitle: instance.id,
     formData: instance.formData,
-    optionSnapshots: instance.formDataOptionSnapshot,
-    schema: instance.formDefinitionSnapshot.schema ?? null,
+    optionSnapshots,
+    schema,
     uiSchema: instance.formDefinitionSnapshot.uiSchema ?? null,
   });
+}
+
+/**
+ * Whether a stored case title is the one `readFormDataCaseTitle` builds from
+ * this form data: exactly `<field label>：<value>` for a field that can title
+ * a case, with the value as the field holds it now. The value may be the
+ * stored one (the launch view has no option snapshot, so it titles a vendor
+ * field "廠商：V-001") or its snapshot label. A title that only starts with a
+ * field label, such as "廠商：健鼎 採購單 PO-001", was written by the
+ * submitter. Any field counts, not only the first one: the launch view builds
+ * the title from the applicant's form, which leaves out approver-filled
+ * fields.
+ */
+export function isFormDataCaseTitle(input: {
+  readonly formData: WorkflowFormData;
+  readonly optionSnapshots?: FormDataSourceValueSnapshots;
+  readonly schema: FormDefinitionSchema | null;
+  readonly title: string;
+}): boolean {
+  return readFormDataCaseTitleField(input) !== null;
+}
+
+/** The field a form-built case title was built from, if it was. */
+function readFormDataCaseTitleField({
+  formData,
+  optionSnapshots,
+  schema,
+  title,
+}: {
+  readonly formData: WorkflowFormData;
+  readonly optionSnapshots?: FormDataSourceValueSnapshots;
+  readonly schema: FormDefinitionSchema | null;
+  readonly title: string;
+}): FormFieldDefinition | null {
+  return (
+    (schema?.fields ?? []).find(
+      (field): boolean =>
+        isCaseTitleField(field) &&
+        [
+          readFieldValueLabel(field, formData[field.fieldKey]),
+          readFieldValueLabel(
+            field,
+            formData[field.fieldKey],
+            optionSnapshots?.[field.fieldKey]?.options,
+          ),
+        ].some(
+          (valueLabel): boolean =>
+            valueLabel !== null && title === `${field.label}：${valueLabel}`,
+        ),
+    ) ?? null
+  );
 }
 
 export function readFormDataCaseTitle({

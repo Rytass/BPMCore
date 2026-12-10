@@ -33,6 +33,7 @@ type FormFieldValue = boolean | number | readonly string[] | string | null;
 
 interface FormFieldRecord {
   readonly fieldKey: string;
+  readonly hidden?: boolean;
   readonly label?: string;
   readonly options?: readonly SelectOptionRecord[];
   readonly type?: string;
@@ -200,21 +201,72 @@ function readApprovalInstanceCaseTitle(
   ) as Readonly<
     Record<string, { readonly options?: readonly SelectOptionRecord[] }>
   >;
-  const firstField = readFirstCaseTitleField(snapshot);
 
-  if (!firstField) {
+  // As in the lib: a title the submitter wrote (the seeded "請款 01：…" cases)
+  // is shown as it is; one that is exactly "<field label>：<value>" for a
+  // field's current value was built from the form on submit and is built
+  // again here from that same field.
+  const titleField = instance.title.trim()
+    ? readFormDataCaseTitleField(
+        instance.title,
+        snapshot,
+        formData,
+        optionSnapshots,
+      )
+    : readFirstCaseTitleField(snapshot);
+
+  if (!titleField) {
     return instance.title || instance.id;
   }
 
   const valueLabel = readFieldValueLabel(
-    firstField,
-    formData[firstField.fieldKey],
-    optionSnapshots[firstField.fieldKey]?.options,
+    titleField,
+    formData[titleField.fieldKey],
+    optionSnapshots[titleField.fieldKey]?.options,
   );
 
   return valueLabel
-    ? `${firstField.label ?? firstField.fieldKey}：${valueLabel}`
+    ? `${titleField.label ?? titleField.fieldKey}：${valueLabel}`
     : instance.title || instance.id;
+}
+
+function readFormDataCaseTitleField(
+  title: string,
+  snapshot: FormDefinitionSnapshotRecord,
+  formData: Readonly<Record<string, FormFieldValue | undefined>>,
+  optionSnapshots: Readonly<
+    Record<string, { readonly options?: readonly SelectOptionRecord[] }>
+  >,
+): FormFieldRecord | null {
+  return (
+    (snapshot.schema?.fields ?? []).find(
+      (field): boolean =>
+        isCaseTitleField(field) &&
+        [
+          readFieldValueLabel(field, formData[field.fieldKey], undefined),
+          readFieldValueLabel(
+            field,
+            formData[field.fieldKey],
+            optionSnapshots[field.fieldKey]?.options,
+          ),
+        ].some(
+          (valueLabel): boolean =>
+            valueLabel !== null &&
+            title === `${field.label ?? field.fieldKey}：${valueLabel}`,
+        ),
+    ) ?? null
+  );
+}
+
+// The lib's isCaseTitleField: a table, member, org unit or hidden field never
+// titles a case.
+function isCaseTitleField(field: FormFieldRecord): boolean {
+  return (
+    !field.hidden &&
+    field.type !== 'table' &&
+    field.type !== 'member' &&
+    field.type !== 'org_unit'
+  );
 }
 
 function readFirstCaseTitleField(
@@ -229,9 +281,12 @@ function readFirstCaseTitleField(
   const fieldsByKey = new Map(fields.map((field) => [field.fieldKey, field]));
   const firstLayoutField = snapshot.uiSchema?.layout
     ?.map((layoutItem) => fieldsByKey.get(layoutItem.fieldKey) ?? null)
-    .find((field): field is FormFieldRecord => Boolean(field));
+    .find(
+      (field): field is FormFieldRecord =>
+        field !== null && isCaseTitleField(field),
+    );
 
-  return firstLayoutField ?? fields[0] ?? null;
+  return firstLayoutField ?? fields.find(isCaseTitleField) ?? null;
 }
 
 function readFieldValueLabel(

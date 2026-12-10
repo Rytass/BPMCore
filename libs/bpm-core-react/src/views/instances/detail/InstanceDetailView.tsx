@@ -73,11 +73,13 @@ import {
   SignatureRecord,
   SignatureVerificationRecord,
   cancelApprovalInstance,
+  isFormDataCaseTitle,
   listAdhocDirectives,
   listAttachments,
   readApprovalInstance,
   readAttachmentDownloadUrl,
   readAttachmentPreviewUrl,
+  readFormDataCaseTitle,
   readInstanceSignatures,
   readRecallableTaskId,
   listWorkflowWebhookDeliveries,
@@ -1080,7 +1082,22 @@ export function InstanceDetailView({
         formData: resubmittedValues,
         initiatorMemberId: currentMemberId,
         instanceId: instance.id,
-        title: instance.title,
+        // A title the launch view built from the form follows the resubmitted
+        // values, as it would on a new submission, so the list keeps telling
+        // it apart from a title the submitter wrote. A written one is kept.
+        title: isFormDataCaseTitle({
+          formData: instance.formData,
+          optionSnapshots: instance.formDataOptionSnapshot,
+          schema: instance.formDefinitionSnapshot.schema ?? null,
+          title: instance.title,
+        })
+          ? readFormDataCaseTitle({
+              fallbackTitle: instance.title,
+              formData: resubmittedValues,
+              schema: applicantSchema,
+              uiSchema: instance.formDefinitionSnapshot.uiSchema ?? null,
+            })
+          : instance.title,
       });
       clearResubmitCommentAfterResubmit(instance.id);
       await refreshInstance();

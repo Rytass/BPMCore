@@ -592,7 +592,8 @@ function readInstance({
     state,
     templateId: TEMPLATE_ID,
     templateVersionId: TEMPLATE_VERSION_ID,
-    title: 'E2E 請假流程',
+    // What the launch view stores: the first field as "<label>：<value>".
+    title: '請假原因：家庭照顧請假',
     workflowSnapshotJson: JSON.stringify(
       readWorkflowDefinition(managerReturnBehavior),
     ),

@@ -1006,7 +1006,8 @@ The same payloads carry `requireApprovalComment: true` when the node has `UserTa
 
 | Name | Purpose |
 |---|---|
-| `readApprovalInstanceCaseTitle(instance)` | Display title from an instance; names data-source values from its option snapshot |
+| `readApprovalInstanceCaseTitle(instance)` | Display title from an instance. A title the submitter wrote is shown as stored; one `isFormDataCaseTitle` recognises as built from the form is built again from the field it was built from (not the first field, which may be approver-filled), and an empty one from the first field that can title a case; data-source values are named from the option snapshot. A case submitted without a title stores the template name, which counts as a written title |
+| `isFormDataCaseTitle({ ... })` | Whether a stored title is exactly `<field label>：<value>` for a field that can title a case, with the field's current value (stored or snapshot label). A title that only starts with a field label is the submitter's. The case page uses it on resubmit to rebuild a form-built title from the resubmitted values |
 | `readFormDataCaseTitle({ ... })` | Display title from form data before submission; skips table, member (人員選擇) and org unit (組織選擇) fields and labels a table value as `N 列`. Optional `optionSnapshots` (an instance's `formDataOptionSnapshot`) names a data-source value; without it the stored value is shown |
 
 ---
