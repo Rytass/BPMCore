@@ -82,12 +82,23 @@ BPM 內部只依賴 `BPMAuthContext`：
 
 ```ts
 export interface BPMAuthContext {
+  readonly impersonatorMemberId?: string | null;
   readonly memberId: string;
   readonly metadata: Readonly<Record<string, unknown>>;
   readonly permissions: readonly string[];
   readonly roles: readonly string[];
 }
 ```
+
+`impersonatorMemberId` 選填：宿主讓管理員「切換成某位成員」操作時，由宿主的
+`authContextFactory` 填入實際按下按鈕的人（管理員本人）；一般登入不填或填 `null`。
+BPM 在權限、待辦歸屬、簽章上一律仍以 `memberId` 身分行事，這個值只會在簽核決議
+（`decideTask`：同意、駁回、退回、轉簽、群簽轉簽）寫進 `TASK_DECIDED` 活動紀錄的
+`payload.impersonatorMemberId`，案件詳情頁歷程顯示為「操作者：<成員>（<實際操作者> 代理操作）」。
+不接受前端輸入；宿主自己在伺服器端呼叫 `WorkflowEngineService.decideTask` 時，改由
+`DecideTaskOptions.impersonatorMemberId` 帶入。空白或等於決議人本人時不寫入。
+`TASK_DECIDED` payload 會轉送給宿主（webhook／活動紀錄讀取），轉送端若對 key 有規則
+（例如把 `…MemberId` 換成外部 id），新 key 也會跟著出現。
 
 宿主系統若使用 `@rytass/member-base-nestjs-module`，應以 adapter 將已驗證的
 member-base user/session 轉成 `BPMAuthContext`。BPM resolver 與 service 不應直接
