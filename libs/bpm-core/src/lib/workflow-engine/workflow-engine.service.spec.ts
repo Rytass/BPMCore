@@ -13189,7 +13189,13 @@ describe('WorkflowEngineService', () => {
             status: WorkflowTokenStatusEnum.WAITING,
           }),
           formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
-          processWorkflowSnapshot: createLinearUserTaskWorkflow({}),
+          processWorkflowSnapshot: createLinearUserTaskWorkflow({
+            returnBehavior: {
+              allowReturn: true,
+              allowedTargets: 'INITIATOR',
+              requireComment: true,
+            },
+          }),
           templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
         });
       const decide = (
@@ -13210,6 +13216,7 @@ describe('WorkflowEngineService', () => {
       it.each([
         TaskDecisionActionEnum.APPROVED,
         TaskDecisionActionEnum.REJECTED,
+        TaskDecisionActionEnum.RETURNED,
       ])(
         'records the impersonator on a %s decision and still decides as the member',
         async (action): Promise<void> => {
