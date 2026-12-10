@@ -2893,10 +2893,10 @@ export class WorkflowEngineService {
           isGroupDecisionPolicy(readDecisionPolicySnapshot(claimedTask))
         ) {
           await this.transferGroupSeat(manager, {
-            impersonatorPayload,
             actorCandidate: claimedCandidate,
             decidedAt,
             decision,
+            impersonatorPayload,
             instance,
             node: taskNode,
             reusableRow:
