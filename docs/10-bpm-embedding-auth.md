@@ -97,8 +97,9 @@ BPM 在權限、待辦歸屬、簽章上一律仍以 `memberId` 身分行事，�
 `payload.impersonatorMemberId`，案件詳情頁歷程顯示為「操作者：<成員>（<實際操作者> 代理操作）」。
 不接受前端輸入；宿主自己在伺服器端呼叫 `WorkflowEngineService.decideTask` 時，改由
 `DecideTaskOptions.impersonatorMemberId` 帶入。空白或等於決議人本人時不寫入。
-`TASK_DECIDED` payload 會轉送給宿主（webhook／活動紀錄讀取），轉送端若對 key 有規則
-（例如把 `…MemberId` 換成外部 id），新 key 也會跟著出現。
+`@BPMCurrentAuthContext()` 拿到的 auth context 會保留這個值（宿主有填才有這個 key）。
+宿主若會讀 `TASK_DECIDED` payload（例如 GraphQL `activityLogs` 或自己轉送活動紀錄），
+代理時會多看到這個 key。
 
 宿主系統若使用 `@rytass/member-base-nestjs-module`，應以 adapter 將已驗證的
 member-base user/session 轉成 `BPMAuthContext`。BPM resolver 與 service 不應直接
