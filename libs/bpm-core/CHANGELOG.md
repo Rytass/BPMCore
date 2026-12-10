@@ -1,3 +1,19 @@
+## 0.28.1 (2026-12-10)
+
+### 🚀 Features
+
+- **client:** show the submitter's case title in lists before the first field ([638bd640](https://github.com/Rytass/BPMCore/commit/638bd640))
+
+### 🩹 Fixes
+
+- **client:** rebuild a form-built case title from the field it came from ([f834c5ae](https://github.com/Rytass/BPMCore/commit/f834c5ae))
+- **client:** tell form-built case titles apart by their exact value ([c8f0d993](https://github.com/Rytass/BPMCore/commit/c8f0d993))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.28.0 (2026-12-08)
 
 ### 🚀 Features
