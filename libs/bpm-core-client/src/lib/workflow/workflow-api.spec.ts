@@ -26,6 +26,7 @@ import {
   requestAdhocPreApproval,
   resubmitApprovalInstance,
   searchAdhocTargetPositionOptions,
+  readApprovalInstanceCaseTitle,
   readFormDataCaseTitle,
   retryWorkflowWebhookDelivery,
   listWorkflowWebhookDeliveries,
@@ -33,6 +34,8 @@ import {
   supplementInstanceAttachment,
   uploadAttachment,
 } from './workflow-api';
+import type { ApprovalInstanceRecord } from './workflow-api';
+import type { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
 
 interface CapturedRequest {
   readonly query: string;
@@ -1608,6 +1611,169 @@ describe('@rytass/bpm-core-client/workflow', () => {
           uiSchema: null,
         }),
       ).toBe('廠商：V-001');
+    });
+  });
+
+  describe('readApprovalInstanceCaseTitle', () => {
+    const companyField: FormFieldDefinition = {
+      fieldKey: 'company',
+      label: '公司別',
+      required: true,
+      type: 'text',
+    };
+    const vendorField: FormFieldDefinition = {
+      dataSource: { bindings: [], key: 'demo.vendors', version: 1 },
+      fieldKey: 'vendor',
+      label: '廠商',
+      required: true,
+      type: 'autocomplete',
+    };
+    const approverNoteField: FormFieldDefinition = {
+      fieldKey: 'approverNote',
+      label: '主管備註',
+      required: false,
+      type: 'text',
+    };
+    const vendorSnapshot = {
+      bindingHash: 'hash',
+      dataSourceKey: 'demo.vendors',
+      dataSourceVersion: 1,
+      options: [{ label: '甲供應商', value: 'V-001' }],
+      validatedAt: '2026-11-11T00:00:00.000Z',
+    };
+
+    function caseWith({
+      formData,
+      optionSnapshot = {},
+      schema,
+      title,
+    }: {
+      readonly formData: Readonly<Record<string, string>>;
+      readonly optionSnapshot?: Readonly<Record<string, typeof vendorSnapshot>>;
+      readonly schema: FormDefinitionSchema;
+      readonly title: string;
+    }): ApprovalInstanceRecord {
+      const formDefinitionSnapshot = { schema };
+      const workflowSnapshot: WorkflowDefinition = {
+        edges: [],
+        meta: { schemaVersion: 1 },
+        nodes: [],
+      };
+
+      return {
+        completedAt: null,
+        formData,
+        formDataJson: JSON.stringify(formData),
+        formDataOptionSnapshot: optionSnapshot,
+        formDataOptionSnapshotJson: JSON.stringify(optionSnapshot),
+        formDefinitionSnapshot,
+        formDefinitionSnapshotJson: JSON.stringify(formDefinitionSnapshot),
+        id: 'instance-1',
+        initiatorMemberId: 'member-1',
+        startedAt: '2026-12-10T00:00:00.000Z',
+        state: 'RUNNING',
+        templateId: 'template-1',
+        templateVersionId: 'template-version-1',
+        title,
+        workflowSnapshot,
+        workflowSnapshotJson: JSON.stringify(workflowSnapshot),
+      };
+    }
+
+    // A host that submits through the API names the case after its own
+    // document; the first form field (a company code) says nothing about
+    // which case it is.
+    it('shows a title the submitter wrote instead of the first field', (): void => {
+      expect(
+        readApprovalInstanceCaseTitle(
+          caseWith({
+            formData: { company: 'C01' },
+            schema: { fields: [companyField], schemaVersion: 1 },
+            title: '員工費用 EX-20261210-001 王小明',
+          }),
+        ),
+      ).toBe('員工費用 EX-20261210-001 王小明');
+    });
+
+    // A full-width colon inside a written title is not enough to treat it as
+    // one built from the form: it must start with a field label.
+    it('keeps a written title that has a colon in it', (): void => {
+      expect(
+        readApprovalInstanceCaseTitle(
+          caseWith({
+            formData: { company: 'C01' },
+            schema: { fields: [companyField], schemaVersion: 1 },
+            title: '稅費代墊單 DA-20261207-001：健鼎科技股份有限公司',
+          }),
+        ),
+      ).toBe('稅費代墊單 DA-20261207-001：健鼎科技股份有限公司');
+    });
+
+    // The launch view stores "廠商：V-001" (it has no option snapshot yet);
+    // the list still names the vendor from the case's snapshot.
+    it('rebuilds a title the launch view built, naming the data-source value', (): void => {
+      expect(
+        readApprovalInstanceCaseTitle(
+          caseWith({
+            formData: { vendor: 'V-001' },
+            optionSnapshot: { vendor: vendorSnapshot },
+            schema: { fields: [vendorField], schemaVersion: 1 },
+            title: '廠商：V-001',
+          }),
+        ),
+      ).toBe('廠商：甲供應商');
+    });
+
+    // A resubmit from the case page keeps the stored title, so the list shows
+    // the field as it stands now.
+    it('rebuilds a launch-view title from the form data after a resubmit', (): void => {
+      expect(
+        readApprovalInstanceCaseTitle(
+          caseWith({
+            formData: { company: 'C02' },
+            schema: { fields: [companyField], schemaVersion: 1 },
+            title: '公司別：C01',
+          }),
+        ),
+      ).toBe('公司別：C02');
+    });
+
+    // The launch view leaves approver-filled fields out, so its title can
+    // come from a field that is not the snapshot's first one.
+    it('treats a title built from a later field as built from the form', (): void => {
+      expect(
+        readApprovalInstanceCaseTitle(
+          caseWith({
+            formData: { approverNote: '同意', company: 'C01' },
+            schema: {
+              fields: [approverNoteField, companyField],
+              schemaVersion: 1,
+            },
+            title: '公司別：C01',
+          }),
+        ),
+      ).toBe('主管備註：同意');
+    });
+
+    it('falls back to the first field, then the id, when the title is empty', (): void => {
+      expect(
+        readApprovalInstanceCaseTitle(
+          caseWith({
+            formData: { company: 'C01' },
+            schema: { fields: [companyField], schemaVersion: 1 },
+            title: '',
+          }),
+        ),
+      ).toBe('公司別：C01');
+      expect(
+        readApprovalInstanceCaseTitle(
+          caseWith({
+            formData: {},
+            schema: { fields: [companyField], schemaVersion: 1 },
+            title: '',
+          }),
+        ),
+      ).toBe('instance-1');
     });
   });
 

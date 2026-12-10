@@ -33,6 +33,7 @@ type FormFieldValue = boolean | number | readonly string[] | string | null;
 
 interface FormFieldRecord {
   readonly fieldKey: string;
+  readonly hidden?: boolean;
   readonly label?: string;
   readonly options?: readonly SelectOptionRecord[];
   readonly type?: string;
@@ -200,6 +201,14 @@ function readApprovalInstanceCaseTitle(
   ) as Readonly<
     Record<string, { readonly options?: readonly SelectOptionRecord[] }>
   >;
+
+  // As in the lib: a title the submitter wrote (the seeded "請款 01：…" cases)
+  // is shown as it is; one shaped "<field label>：<value>" was built from the
+  // form on submit and is built again here.
+  if (isSubmitterCaseTitle(instance.title, snapshot)) {
+    return instance.title;
+  }
+
   const firstField = readFirstCaseTitleField(snapshot);
 
   if (!firstField) {
@@ -215,6 +224,24 @@ function readApprovalInstanceCaseTitle(
   return valueLabel
     ? `${firstField.label ?? firstField.fieldKey}：${valueLabel}`
     : instance.title || instance.id;
+}
+
+function isSubmitterCaseTitle(
+  title: string,
+  snapshot: FormDefinitionSnapshotRecord,
+): boolean {
+  if (!title.trim()) {
+    return false;
+  }
+
+  return !(snapshot.schema?.fields ?? []).some(
+    (field): boolean =>
+      !field.hidden &&
+      field.type !== 'table' &&
+      field.type !== 'member' &&
+      field.type !== 'org_unit' &&
+      title.startsWith(`${field.label ?? field.fieldKey}：`),
+  );
 }
 
 function readFirstCaseTitleField(

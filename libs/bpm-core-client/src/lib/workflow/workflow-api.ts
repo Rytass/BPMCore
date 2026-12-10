@@ -3232,16 +3232,53 @@ export async function retryWorkflowWebhookDelivery(
   return data.retryWorkflowWebhookDelivery;
 }
 
+/**
+ * The title a list shows for a case. A title the submitter wrote (a host that
+ * submits through the API usually names the case after its own document, such
+ * as "Expense EX-001 Alice") is shown as it is. A title shaped
+ * `<field label>：<value>` is the one `readFormDataCaseTitle` built when the
+ * case was submitted from the launch view, so it is built again from the
+ * case's form data instead: that names a data-source value from the option
+ * snapshot and shows the value as it stands after a resubmit. An empty title
+ * falls back the same way.
+ */
 export function readApprovalInstanceCaseTitle(
   instance: ApprovalInstanceRecord,
 ): string {
+  const schema = instance.formDefinitionSnapshot.schema ?? null;
+
+  if (isSubmitterCaseTitle(instance.title, schema)) {
+    return instance.title;
+  }
+
   return readFormDataCaseTitle({
     fallbackTitle: instance.title || instance.id,
     formData: instance.formData,
     optionSnapshots: instance.formDataOptionSnapshot,
-    schema: instance.formDefinitionSnapshot.schema ?? null,
+    schema,
     uiSchema: instance.formDefinitionSnapshot.uiSchema ?? null,
   });
+}
+
+/**
+ * Whether a stored case title was written by the submitter rather than built
+ * from the form. Any title-eligible field counts, not only the first one: the
+ * launch view builds the title from the applicant's form, which leaves out
+ * approver-filled fields, so its first field can be a later one in the
+ * snapshot.
+ */
+function isSubmitterCaseTitle(
+  title: string,
+  schema: FormDefinitionSchema | null,
+): boolean {
+  if (!title.trim()) {
+    return false;
+  }
+
+  return !(schema?.fields ?? []).some(
+    (field): boolean =>
+      isCaseTitleField(field) && title.startsWith(`${field.label}：`),
+  );
 }
 
 export function readFormDataCaseTitle({
