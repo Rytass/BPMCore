@@ -236,11 +236,19 @@ function isSubmitterCaseTitle(
 
   return !(snapshot.schema?.fields ?? []).some(
     (field): boolean =>
-      !field.hidden &&
-      field.type !== 'table' &&
-      field.type !== 'member' &&
-      field.type !== 'org_unit' &&
+      isCaseTitleField(field) &&
       title.startsWith(`${field.label ?? field.fieldKey}：`),
+  );
+}
+
+// The lib's isCaseTitleField: a table, member, org unit or hidden field never
+// titles a case.
+function isCaseTitleField(field: FormFieldRecord): boolean {
+  return (
+    !field.hidden &&
+    field.type !== 'table' &&
+    field.type !== 'member' &&
+    field.type !== 'org_unit'
   );
 }
 
@@ -256,9 +264,12 @@ function readFirstCaseTitleField(
   const fieldsByKey = new Map(fields.map((field) => [field.fieldKey, field]));
   const firstLayoutField = snapshot.uiSchema?.layout
     ?.map((layoutItem) => fieldsByKey.get(layoutItem.fieldKey) ?? null)
-    .find((field): field is FormFieldRecord => Boolean(field));
+    .find(
+      (field): field is FormFieldRecord =>
+        field !== null && isCaseTitleField(field),
+    );
 
-  return firstLayoutField ?? fields[0] ?? null;
+  return firstLayoutField ?? fields.find(isCaseTitleField) ?? null;
 }
 
 function readFieldValueLabel(

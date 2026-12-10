@@ -1755,6 +1755,30 @@ describe('@rytass/bpm-core-client/workflow', () => {
       ).toBe('主管備註：同意');
     });
 
+    // A member field never titles a case, so a title starting with its label
+    // cannot have been built from the form.
+    it('keeps a written title that starts with a label of a field that never titles a case', (): void => {
+      const memberField: FormFieldDefinition = {
+        fieldKey: 'reviewer',
+        label: '審核人',
+        required: true,
+        type: 'member',
+      };
+
+      expect(
+        readApprovalInstanceCaseTitle(
+          caseWith({
+            formData: { company: 'C01', reviewer: 'member-uuid-1' },
+            schema: {
+              fields: [memberField, companyField],
+              schemaVersion: 1,
+            },
+            title: '審核人：王小明 的覆核案',
+          }),
+        ),
+      ).toBe('審核人：王小明 的覆核案');
+    });
+
     it('falls back to the first field, then the id, when the title is empty', (): void => {
       expect(
         readApprovalInstanceCaseTitle(

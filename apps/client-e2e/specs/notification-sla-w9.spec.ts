@@ -383,7 +383,8 @@ function readApprovalInstance(): Readonly<Record<string, unknown>> {
     state: 'RUNNING',
     templateId: 'template-1',
     templateVersionId: 'template-version-1',
-    title: 'W9 SLA 測試',
+    // What the launch view stores: the first field as "<label>：<value>".
+    title: '申請事由：W9 SLA 測試',
     workflowSnapshotJson: JSON.stringify({
       edges: [],
       meta: { schemaVersion: 1 },
