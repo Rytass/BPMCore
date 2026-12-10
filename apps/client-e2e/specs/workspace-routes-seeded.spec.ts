@@ -203,56 +203,58 @@ function readApprovalInstanceCaseTitle(
   >;
 
   // As in the lib: a title the submitter wrote (the seeded "請款 01：…" cases)
-  // is shown as it is; one that is exactly "<field label>：<value>" for the
+  // is shown as it is; one that is exactly "<field label>：<value>" for a
   // field's current value was built from the form on submit and is built
-  // again here.
-  if (
-    instance.title.trim() &&
-    !isFormDataCaseTitle(instance.title, snapshot, formData, optionSnapshots)
-  ) {
-    return instance.title;
-  }
+  // again here from that same field.
+  const titleField = instance.title.trim()
+    ? readFormDataCaseTitleField(
+        instance.title,
+        snapshot,
+        formData,
+        optionSnapshots,
+      )
+    : readFirstCaseTitleField(snapshot);
 
-  const firstField = readFirstCaseTitleField(snapshot);
-
-  if (!firstField) {
+  if (!titleField) {
     return instance.title || instance.id;
   }
 
   const valueLabel = readFieldValueLabel(
-    firstField,
-    formData[firstField.fieldKey],
-    optionSnapshots[firstField.fieldKey]?.options,
+    titleField,
+    formData[titleField.fieldKey],
+    optionSnapshots[titleField.fieldKey]?.options,
   );
 
   return valueLabel
-    ? `${firstField.label ?? firstField.fieldKey}：${valueLabel}`
+    ? `${titleField.label ?? titleField.fieldKey}：${valueLabel}`
     : instance.title || instance.id;
 }
 
-function isFormDataCaseTitle(
+function readFormDataCaseTitleField(
   title: string,
   snapshot: FormDefinitionSnapshotRecord,
   formData: Readonly<Record<string, FormFieldValue | undefined>>,
   optionSnapshots: Readonly<
     Record<string, { readonly options?: readonly SelectOptionRecord[] }>
   >,
-): boolean {
-  return (snapshot.schema?.fields ?? []).some(
-    (field): boolean =>
-      isCaseTitleField(field) &&
-      [
-        readFieldValueLabel(field, formData[field.fieldKey], undefined),
-        readFieldValueLabel(
-          field,
-          formData[field.fieldKey],
-          optionSnapshots[field.fieldKey]?.options,
+): FormFieldRecord | null {
+  return (
+    (snapshot.schema?.fields ?? []).find(
+      (field): boolean =>
+        isCaseTitleField(field) &&
+        [
+          readFieldValueLabel(field, formData[field.fieldKey], undefined),
+          readFieldValueLabel(
+            field,
+            formData[field.fieldKey],
+            optionSnapshots[field.fieldKey]?.options,
+          ),
+        ].some(
+          (valueLabel): boolean =>
+            valueLabel !== null &&
+            title === `${field.label ?? field.fieldKey}：${valueLabel}`,
         ),
-      ].some(
-        (valueLabel): boolean =>
-          valueLabel !== null &&
-          title === `${field.label ?? field.fieldKey}：${valueLabel}`,
-      ),
+    ) ?? null
   );
 }
 

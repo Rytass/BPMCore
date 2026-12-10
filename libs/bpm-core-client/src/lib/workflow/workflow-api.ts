@@ -3236,31 +3236,42 @@ export async function retryWorkflowWebhookDelivery(
  * The title a list shows for a case. A title the submitter wrote (a host that
  * submits through the API usually names the case after its own document, such
  * as "Expense EX-001 Alice") is shown as it is. A title the launch view built
- * from the form (see `isFormDataCaseTitle`) is built again from the case's
- * form data instead, so a data-source value is named from the option
- * snapshot. An empty title falls back the same way.
+ * from the form (see `isFormDataCaseTitle`) is built again from the field it
+ * was built from, so a data-source value is named from the option snapshot;
+ * an approver-filled field that comes first in the snapshot does not take its
+ * place. An empty title is built from the first field that can title a case.
  */
 export function readApprovalInstanceCaseTitle(
   instance: ApprovalInstanceRecord,
 ): string {
   const schema = instance.formDefinitionSnapshot.schema ?? null;
+  const optionSnapshots = instance.formDataOptionSnapshot;
 
-  if (
-    instance.title.trim() &&
-    !isFormDataCaseTitle({
+  if (instance.title.trim()) {
+    const titleField = readFormDataCaseTitleField({
       formData: instance.formData,
-      optionSnapshots: instance.formDataOptionSnapshot,
+      optionSnapshots,
       schema,
       title: instance.title,
-    })
-  ) {
-    return instance.title;
+    });
+
+    if (!titleField) {
+      return instance.title;
+    }
+
+    const valueLabel = readFieldValueLabel(
+      titleField,
+      instance.formData[titleField.fieldKey],
+      optionSnapshots[titleField.fieldKey]?.options,
+    );
+
+    return valueLabel ? `${titleField.label}：${valueLabel}` : instance.title;
   }
 
   return readFormDataCaseTitle({
-    fallbackTitle: instance.title || instance.id,
+    fallbackTitle: instance.id,
     formData: instance.formData,
-    optionSnapshots: instance.formDataOptionSnapshot,
+    optionSnapshots,
     schema,
     uiSchema: instance.formDefinitionSnapshot.uiSchema ?? null,
   });
@@ -3277,7 +3288,17 @@ export function readApprovalInstanceCaseTitle(
  * the title from the applicant's form, which leaves out approver-filled
  * fields.
  */
-export function isFormDataCaseTitle({
+export function isFormDataCaseTitle(input: {
+  readonly formData: WorkflowFormData;
+  readonly optionSnapshots?: FormDataSourceValueSnapshots;
+  readonly schema: FormDefinitionSchema | null;
+  readonly title: string;
+}): boolean {
+  return readFormDataCaseTitleField(input) !== null;
+}
+
+/** The field a form-built case title was built from, if it was. */
+function readFormDataCaseTitleField({
   formData,
   optionSnapshots,
   schema,
@@ -3287,21 +3308,23 @@ export function isFormDataCaseTitle({
   readonly optionSnapshots?: FormDataSourceValueSnapshots;
   readonly schema: FormDefinitionSchema | null;
   readonly title: string;
-}): boolean {
-  return (schema?.fields ?? []).some(
-    (field): boolean =>
-      isCaseTitleField(field) &&
-      [
-        readFieldValueLabel(field, formData[field.fieldKey]),
-        readFieldValueLabel(
-          field,
-          formData[field.fieldKey],
-          optionSnapshots?.[field.fieldKey]?.options,
+}): FormFieldDefinition | null {
+  return (
+    (schema?.fields ?? []).find(
+      (field): boolean =>
+        isCaseTitleField(field) &&
+        [
+          readFieldValueLabel(field, formData[field.fieldKey]),
+          readFieldValueLabel(
+            field,
+            formData[field.fieldKey],
+            optionSnapshots?.[field.fieldKey]?.options,
+          ),
+        ].some(
+          (valueLabel): boolean =>
+            valueLabel !== null && title === `${field.label}：${valueLabel}`,
         ),
-      ].some(
-        (valueLabel): boolean =>
-          valueLabel !== null && title === `${field.label}：${valueLabel}`,
-      ),
+    ) ?? null
   );
 }
 

@@ -1768,8 +1768,9 @@ describe('@rytass/bpm-core-client/workflow', () => {
     });
 
     // The launch view leaves approver-filled fields out, so its title can
-    // come from a field that is not the snapshot's first one.
-    it('treats a title built from a later field as built from the form', (): void => {
+    // come from a field that is not the snapshot's first one. The list keeps
+    // that field once the approver fills in the earlier one.
+    it('rebuilds a title from the field it was built from, not the first one', (): void => {
       expect(
         readApprovalInstanceCaseTitle(
           caseWith({
@@ -1781,7 +1782,7 @@ describe('@rytass/bpm-core-client/workflow', () => {
             title: '公司別：C01',
           }),
         ),
-      ).toBe('主管備註：同意');
+      ).toBe('公司別：C01');
     });
 
     // A member field never titles a case, so a title starting with its label
