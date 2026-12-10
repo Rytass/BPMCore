@@ -210,8 +210,12 @@ function renderActivityDescriptionPart(
     return part.text;
   }
 
+  const impersonatorSuffix = isPresentText(part.impersonatorLabel ?? null)
+    ? `（${part.impersonatorLabel} 代理操作）`
+    : '';
+
   if (!part.email?.trim()) {
-    return `${part.prefix}：${part.label}`;
+    return `${part.prefix}：${part.label}${impersonatorSuffix}`;
   }
 
   return (
@@ -234,6 +238,7 @@ function renderActivityDescriptionPart(
           </span>
         )}
       </Tooltip>
+      {impersonatorSuffix}
     </>
   );
 }

@@ -98,7 +98,12 @@ export class WorkflowEngineMutations {
       },
       // The signed-in approver's own context: data-source providers see who
       // is deciding, so an approver-filled option is judged as their pick.
-      { approverAuthContext: authContext },
+      {
+        approverAuthContext: authContext,
+        // From the host's auth context, never from the input: a client cannot
+        // name someone else as the one who pressed the button.
+        impersonatorMemberId: authContext.impersonatorMemberId ?? null,
+      },
     );
   }
 

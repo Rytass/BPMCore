@@ -91,6 +91,11 @@ export type ActivityStepDescriptionPart =
   | Readonly<{ text: string; type: 'text' }>
   | Readonly<{
       email: string | null;
+      /**
+       * Who actually pressed the button while signed in as this member, by
+       * name (or id when the profile is not found). Absent when no one did.
+       */
+      impersonatorLabel?: string | null;
       label: string;
       memberId: string | null;
       prefix: string;
@@ -855,8 +860,12 @@ function readMemberDescriptionPart(
   memberId: string | null,
   memberProfilesById: ReadonlyMap<string, MemberProfileRecord>,
   fallbackLabel: string,
+  impersonatorMemberId: string | null = null,
 ): ActivityStepDescriptionPart {
   const profile = memberId ? memberProfilesById.get(memberId) : null;
+  const impersonatorProfile = isPresentText(impersonatorMemberId)
+    ? memberProfilesById.get(impersonatorMemberId)
+    : null;
 
   return {
     email: profile?.email ?? null,
@@ -864,7 +873,28 @@ function readMemberDescriptionPart(
     memberId,
     prefix,
     type: 'member',
+    ...(isPresentText(impersonatorMemberId)
+      ? {
+          impersonatorLabel: impersonatorProfile
+            ? readMemberName(impersonatorProfile, impersonatorMemberId)
+            : impersonatorMemberId,
+        }
+      : {}),
   };
+}
+
+/**
+ * Who actually pressed the button when a host let someone sign in as the
+ * actor (`payload.impersonatorMemberId`, written by the engine on a task
+ * decision). Null for every ordinary activity.
+ */
+export function readActivityImpersonatorMemberId(
+  activityLog: ActivityLogRecord,
+): string | null {
+  return readStringField(
+    readActivityPayload(activityLog),
+    'impersonatorMemberId',
+  );
 }
 
 /**
@@ -1745,6 +1775,7 @@ export function readActivityStepRecords(
           activityLog.actorMemberId,
           memberProfilesById,
           '系統',
+          readStringField(payload, 'impersonatorMemberId'),
         ),
         readTextDescriptionPart(
           `時間：${formatActivityDateTime(activityLog.createdAt)}`,

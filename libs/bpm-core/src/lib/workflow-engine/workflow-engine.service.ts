@@ -809,6 +809,32 @@ export interface DecideTaskOptions {
    * act as the decider's member id only.
    */
   readonly approverAuthContext?: BPMAuthContext;
+  /**
+   * Who actually pressed the button when it was not the decider themselves —
+   * a host administrator signed in as the decider (see
+   * {@link BPMAuthContext.impersonatorMemberId}). The GraphQL mutation passes
+   * the auth context's value; a host deciding on the server passes its own.
+   * Recorded as `impersonatorMemberId` on the TASK_DECIDED activity payload
+   * only: the decision row, the signature and every permission check still
+   * use `decidedByMemberId`. Blank, or the decider's own id, records nothing.
+   */
+  readonly impersonatorMemberId?: string | null;
+}
+
+/**
+ * The `impersonatorMemberId` part of a TASK_DECIDED payload, as an object to
+ * spread: empty when there is nothing to record, so a decision made without
+ * it keeps exactly the payload it had before the key existed.
+ */
+export function readImpersonatorActivityPayload(
+  impersonatorMemberId: string | null | undefined,
+  decidedByMemberId: string,
+): Readonly<{ impersonatorMemberId?: string }> {
+  const trimmed = impersonatorMemberId?.trim() ?? '';
+
+  return trimmed && trimmed !== decidedByMemberId
+    ? { impersonatorMemberId: trimmed }
+    : {};
 }
 
 interface ReturnedInstanceContext {
@@ -2853,6 +2879,14 @@ export class WorkflowEngineService {
           }),
         );
 
+        // Spread into every TASK_DECIDED this decision writes (the transfer
+        // paths write their own). Empty unless someone else acted as the
+        // decider, so an ordinary decision's payload is unchanged.
+        const impersonatorPayload = readImpersonatorActivityPayload(
+          options.impersonatorMemberId,
+          input.decidedByMemberId,
+        );
+
         if (
           input.action === TaskDecisionActionEnum.TRANSFERRED &&
           transferToMemberId !== null &&
@@ -2862,6 +2896,7 @@ export class WorkflowEngineService {
             actorCandidate: claimedCandidate,
             decidedAt,
             decision,
+            impersonatorPayload,
             instance,
             node: taskNode,
             reusableRow:
@@ -2893,6 +2928,7 @@ export class WorkflowEngineService {
             decidedAt,
             claimedCandidate,
             options.transferReason ?? MANUAL_TRANSFER_DELEGATION_REASON,
+            impersonatorPayload,
           );
 
           await this.notificationService.resolveTaskNotifications({
@@ -2948,6 +2984,7 @@ export class WorkflowEngineService {
               // Keys only: this payload is forwarded to hosts, and the values
               // can be tax IDs or amounts.
               ...(changedFieldKeys.length > 0 ? { changedFieldKeys } : {}),
+              ...impersonatorPayload,
             },
             taskId: completedTask.id,
           }),
@@ -8720,6 +8757,7 @@ export class WorkflowEngineService {
     decidedAt: Date,
     actorCandidate: TaskCandidateEntity | null,
     transferReason: string,
+    impersonatorPayload: Readonly<{ impersonatorMemberId?: string }>,
   ): Promise<void> {
     if (!transferToMemberId) {
       throw new BadRequestException('Transfer target member is required');
@@ -8887,6 +8925,7 @@ export class WorkflowEngineService {
           signatureId: signature.id,
           signedPayloadHash: signature.signedPayloadHash,
           transferToMemberId,
+          ...impersonatorPayload,
         },
         taskId: transferredTask.id,
       }),
@@ -9698,6 +9737,7 @@ export class WorkflowEngineService {
       actorCandidate,
       decidedAt,
       decision,
+      impersonatorPayload,
       instance,
       node,
       reusableRow,
@@ -9710,6 +9750,8 @@ export class WorkflowEngineService {
       readonly actorCandidate: TaskCandidateEntity | null;
       readonly decidedAt: Date;
       readonly decision: TaskDecisionEntity;
+      /** See {@link readImpersonatorActivityPayload}. */
+      readonly impersonatorPayload: Readonly<{ impersonatorMemberId?: string }>;
       readonly instance: ApprovalInstanceEntity;
       readonly node: UserTaskNode;
       readonly reusableRow: TaskCandidateEntity | null;
@@ -9765,6 +9807,7 @@ export class WorkflowEngineService {
           signatureId: signature.id,
           signedPayloadHash: signature.signedPayloadHash,
           transferToMemberId: toMemberId,
+          ...impersonatorPayload,
         },
         taskId: task.id,
       }),
