@@ -203,9 +203,13 @@ function readApprovalInstanceCaseTitle(
   >;
 
   // As in the lib: a title the submitter wrote (the seeded "請款 01：…" cases)
-  // is shown as it is; one shaped "<field label>：<value>" was built from the
-  // form on submit and is built again here.
-  if (isSubmitterCaseTitle(instance.title, snapshot)) {
+  // is shown as it is; one that is exactly "<field label>：<value>" for the
+  // field's current value was built from the form on submit and is built
+  // again here.
+  if (
+    instance.title.trim() &&
+    !isFormDataCaseTitle(instance.title, snapshot, formData, optionSnapshots)
+  ) {
     return instance.title;
   }
 
@@ -226,18 +230,29 @@ function readApprovalInstanceCaseTitle(
     : instance.title || instance.id;
 }
 
-function isSubmitterCaseTitle(
+function isFormDataCaseTitle(
   title: string,
   snapshot: FormDefinitionSnapshotRecord,
+  formData: Readonly<Record<string, FormFieldValue | undefined>>,
+  optionSnapshots: Readonly<
+    Record<string, { readonly options?: readonly SelectOptionRecord[] }>
+  >,
 ): boolean {
-  if (!title.trim()) {
-    return false;
-  }
-
-  return !(snapshot.schema?.fields ?? []).some(
+  return (snapshot.schema?.fields ?? []).some(
     (field): boolean =>
       isCaseTitleField(field) &&
-      title.startsWith(`${field.label ?? field.fieldKey}：`),
+      [
+        readFieldValueLabel(field, formData[field.fieldKey], undefined),
+        readFieldValueLabel(
+          field,
+          formData[field.fieldKey],
+          optionSnapshots[field.fieldKey]?.options,
+        ),
+      ].some(
+        (valueLabel): boolean =>
+          valueLabel !== null &&
+          title === `${field.label ?? field.fieldKey}：${valueLabel}`,
+      ),
   );
 }
 

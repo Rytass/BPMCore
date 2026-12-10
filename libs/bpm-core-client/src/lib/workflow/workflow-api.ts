@@ -3235,19 +3235,25 @@ export async function retryWorkflowWebhookDelivery(
 /**
  * The title a list shows for a case. A title the submitter wrote (a host that
  * submits through the API usually names the case after its own document, such
- * as "Expense EX-001 Alice") is shown as it is. A title shaped
- * `<field label>：<value>` is the one `readFormDataCaseTitle` built when the
- * case was submitted from the launch view, so it is built again from the
- * case's form data instead: that names a data-source value from the option
- * snapshot and shows the value as it stands after a resubmit. An empty title
- * falls back the same way.
+ * as "Expense EX-001 Alice") is shown as it is. A title the launch view built
+ * from the form (see `isFormDataCaseTitle`) is built again from the case's
+ * form data instead, so a data-source value is named from the option
+ * snapshot. An empty title falls back the same way.
  */
 export function readApprovalInstanceCaseTitle(
   instance: ApprovalInstanceRecord,
 ): string {
   const schema = instance.formDefinitionSnapshot.schema ?? null;
 
-  if (isSubmitterCaseTitle(instance.title, schema)) {
+  if (
+    instance.title.trim() &&
+    !isFormDataCaseTitle({
+      formData: instance.formData,
+      optionSnapshots: instance.formDataOptionSnapshot,
+      schema,
+      title: instance.title,
+    })
+  ) {
     return instance.title;
   }
 
@@ -3261,23 +3267,41 @@ export function readApprovalInstanceCaseTitle(
 }
 
 /**
- * Whether a stored case title was written by the submitter rather than built
- * from the form. Any title-eligible field counts, not only the first one: the
- * launch view builds the title from the applicant's form, which leaves out
- * approver-filled fields, so its first field can be a later one in the
- * snapshot.
+ * Whether a stored case title is the one `readFormDataCaseTitle` builds from
+ * this form data: exactly `<field label>：<value>` for a field that can title
+ * a case, with the value as the field holds it now. The value may be the
+ * stored one (the launch view has no option snapshot, so it titles a vendor
+ * field "廠商：V-001") or its snapshot label. A title that only starts with a
+ * field label, such as "廠商：健鼎 採購單 PO-001", was written by the
+ * submitter. Any field counts, not only the first one: the launch view builds
+ * the title from the applicant's form, which leaves out approver-filled
+ * fields.
  */
-function isSubmitterCaseTitle(
-  title: string,
-  schema: FormDefinitionSchema | null,
-): boolean {
-  if (!title.trim()) {
-    return false;
-  }
-
-  return !(schema?.fields ?? []).some(
+export function isFormDataCaseTitle({
+  formData,
+  optionSnapshots,
+  schema,
+  title,
+}: {
+  readonly formData: WorkflowFormData;
+  readonly optionSnapshots?: FormDataSourceValueSnapshots;
+  readonly schema: FormDefinitionSchema | null;
+  readonly title: string;
+}): boolean {
+  return (schema?.fields ?? []).some(
     (field): boolean =>
-      isCaseTitleField(field) && title.startsWith(`${field.label}：`),
+      isCaseTitleField(field) &&
+      [
+        readFieldValueLabel(field, formData[field.fieldKey]),
+        readFieldValueLabel(
+          field,
+          formData[field.fieldKey],
+          optionSnapshots?.[field.fieldKey]?.options,
+        ),
+      ].some(
+        (valueLabel): boolean =>
+          valueLabel !== null && title === `${field.label}：${valueLabel}`,
+      ),
   );
 }
 

@@ -26,6 +26,7 @@ import {
   requestAdhocPreApproval,
   resubmitApprovalInstance,
   searchAdhocTargetPositionOptions,
+  isFormDataCaseTitle,
   readApprovalInstanceCaseTitle,
   readFormDataCaseTitle,
   retryWorkflowWebhookDelivery,
@@ -1724,9 +1725,37 @@ describe('@rytass/bpm-core-client/workflow', () => {
       ).toBe('廠商：甲供應商');
     });
 
-    // A resubmit from the case page keeps the stored title, so the list shows
-    // the field as it stands now.
-    it('rebuilds a launch-view title from the form data after a resubmit', (): void => {
+    // A host title that happens to start with a field label is still the
+    // host's: the value after the colon is not the field's value.
+    it('keeps a written title that starts with a field label', (): void => {
+      expect(
+        readApprovalInstanceCaseTitle(
+          caseWith({
+            formData: { vendor: 'V-001' },
+            optionSnapshot: { vendor: vendorSnapshot },
+            schema: { fields: [vendorField], schemaVersion: 1 },
+            title: '廠商：健鼎 採購單 PO-001',
+          }),
+        ),
+      ).toBe('廠商：健鼎 採購單 PO-001');
+    });
+
+    // A title stored as the snapshot label counts as built from the form too.
+    it('treats a title naming the snapshot label as built from the form', (): void => {
+      expect(
+        isFormDataCaseTitle({
+          formData: { vendor: 'V-001' },
+          optionSnapshots: { vendor: vendorSnapshot },
+          schema: { fields: [vendorField], schemaVersion: 1 },
+          title: '廠商：甲供應商',
+        }),
+      ).toBe(true);
+    });
+
+    // The case page rewrites a form-built title on resubmit; one it left
+    // behind (a case resubmitted before that) no longer matches the form and
+    // is shown as stored.
+    it('shows a form-built title that no longer matches the form as stored', (): void => {
       expect(
         readApprovalInstanceCaseTitle(
           caseWith({
@@ -1735,7 +1764,7 @@ describe('@rytass/bpm-core-client/workflow', () => {
             title: '公司別：C01',
           }),
         ),
-      ).toBe('公司別：C02');
+      ).toBe('公司別：C01');
     });
 
     // The launch view leaves approver-filled fields out, so its title can
