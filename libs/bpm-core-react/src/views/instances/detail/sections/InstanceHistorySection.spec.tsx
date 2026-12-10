@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type {
   ActivityLogRecord,
   ApprovalInstanceRecord,
+  MemberProfileRecord,
   TaskDecisionRecord,
 } from '@rytass/bpm-core-client/workflow';
 import { InstanceHistorySection } from './InstanceHistorySection';
@@ -46,8 +47,20 @@ jest.mock('@mezzanine-ui/react', () => {
     return <div>{props.children as ReactNode}</div>;
   }
 
+  // The section passes a render function, as the real Tooltip expects; call
+  // it so the name inside reaches the DOM.
   function MockTooltip(props: Readonly<Record<string, unknown>>): ReactElement {
-    return <span>{props.children as ReactNode}</span>;
+    const { children } = props;
+
+    return (
+      <span>
+        {typeof children === 'function'
+          ? (children as (payload: { ref: () => void }) => ReactNode)({
+              ref: (): void => undefined,
+            })
+          : (children as ReactNode)}
+      </span>
+    );
   }
 
   return {
@@ -256,5 +269,107 @@ describe('InstanceHistorySection comment rendering', () => {
     );
 
     expect(container.textContent?.match(/協理意見/g)).toHaveLength(1);
+  });
+});
+
+describe('InstanceHistorySection actor acted for by someone else', () => {
+  let container: HTMLElement;
+  let root: Root | null = null;
+  const profile = (
+    memberId: string,
+    name: string,
+    email: string,
+  ): MemberProfileRecord =>
+    ({ customFieldsJson: '{}', email, memberId, name }) as MemberProfileRecord;
+  const decisionBy = (
+    payload: Readonly<Record<string, unknown>>,
+  ): ActivityLogRecord => ({
+    ...createDecisionActivityLog('i1', 'APPROVED', ''),
+    payloadJson: JSON.stringify({ action: 'APPROVED', ...payload }),
+  });
+  const render = (
+    activityLog: ActivityLogRecord,
+    profiles: readonly MemberProfileRecord[],
+  ): void => {
+    root = createRoot(container);
+    act((): void => {
+      root?.render(
+        (
+          <InstanceHistorySection
+            activityLogs={[activityLog]}
+            instanceState={'RUNNING' as ApprovalInstanceRecord['state']}
+            memberProfilesById={
+              new Map(profiles.map((item) => [item.memberId, item]))
+            }
+            signatureVerification={null}
+            signaturesById={new Map()}
+            taskDecisionsByTaskId={new Map()}
+            tasks={[]}
+            workflowSnapshot={null}
+            workflowTokens={[]}
+          />
+        ) as ReactElement,
+      );
+    });
+  };
+  const approver = profile(
+    'member-approver',
+    'zz-agent-finance-staging',
+    'finance@example.com',
+  );
+  const admin = profile('member-admin', 'System Admin', 'admin@example.com');
+
+  beforeEach((): void => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+
+  afterEach((): void => {
+    if (root) {
+      act((): void => {
+        root?.unmount();
+      });
+
+      root = null;
+    }
+
+    container.remove();
+  });
+
+  it('names who acted after the actor', (): void => {
+    render(decisionBy({ impersonatorMemberId: 'member-admin' }), [
+      approver,
+      admin,
+    ]);
+
+    expect(container.textContent).toContain(
+      '操作者：zz-agent-finance-staging（System Admin 代理操作）',
+    );
+  });
+
+  it('adds nothing to an ordinary decision', (): void => {
+    render(decisionBy({}), [approver, admin]);
+
+    expect(container.textContent).toContain('操作者：zz-agent-finance-staging');
+    expect(container.textContent).not.toContain('代理操作');
+  });
+
+  it('falls back to the id when the one who acted has no profile', (): void => {
+    render(decisionBy({ impersonatorMemberId: 'member-admin' }), [approver]);
+
+    expect(container.textContent).toContain(
+      '操作者：zz-agent-finance-staging（member-admin 代理操作）',
+    );
+  });
+
+  it('names who acted when the actor has no e-mail to show', (): void => {
+    render(decisionBy({ impersonatorMemberId: 'member-admin' }), [
+      profile('member-approver', 'zz-agent-finance-staging', ''),
+      admin,
+    ]);
+
+    expect(container.textContent).toContain(
+      '操作者：zz-agent-finance-staging（System Admin 代理操作）',
+    );
   });
 });
