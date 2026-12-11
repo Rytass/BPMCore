@@ -1293,6 +1293,97 @@ describe('form schema validator', () => {
     });
   });
 
+  describe('table masterDetail', () => {
+    function lintTableWithMasterDetail(masterDetail: unknown): {
+      readonly errors: readonly string[];
+      readonly valid: boolean;
+    } {
+      return lintFormSchemaJson(
+        JSON.stringify({
+          fields: [
+            {
+              columns: [
+                {
+                  fieldKey: 'name',
+                  label: 'Name',
+                  required: true,
+                  type: 'text',
+                },
+                {
+                  fieldKey: 'qty',
+                  label: 'Qty',
+                  required: false,
+                  type: 'number',
+                },
+                {
+                  fieldKey: 'memo',
+                  label: 'Memo',
+                  required: false,
+                  type: 'text',
+                },
+              ],
+              fieldKey: 'items',
+              label: 'Items',
+              masterDetail,
+              required: false,
+              type: 'table',
+            },
+          ],
+          schemaVersion: 1,
+        }),
+        JSON.stringify({
+          layout: [{ fieldKey: 'items', width: 'FULL' }],
+          schemaVersion: 1,
+        }),
+      );
+    }
+
+    it('accepts summary columns that name the table columns', (): void => {
+      const result = lintTableWithMasterDetail({
+        summaryColumnKeys: ['qty', 'name'],
+      });
+
+      expect(result.errors).toEqual([]);
+      expect(result.valid).toBe(true);
+    });
+
+    it('names the summary column that is not a column of the table', (): void => {
+      const result = lintTableWithMasterDetail({
+        summaryColumnKeys: ['name', 'amount'],
+      });
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys refers to a column that does not exist: amount',
+      ]);
+    });
+
+    it('rejects an empty, repeated or malformed summary list', (): void => {
+      expect(
+        lintTableWithMasterDetail({ summaryColumnKeys: [] }).errors,
+      ).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys must contain at least one column key',
+      ]);
+      expect(lintTableWithMasterDetail({}).errors).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys must contain at least one column key',
+      ]);
+      expect(
+        lintTableWithMasterDetail({ summaryColumnKeys: ['name', 'name'] })
+          .errors,
+      ).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys is duplicated: name',
+      ]);
+      expect(
+        lintTableWithMasterDetail({ summaryColumnKeys: ['name', 3] }).errors,
+      ).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys[1] must be a string',
+      ]);
+      expect(lintTableWithMasterDetail('name').errors).toEqual([
+        'schema.fields[0].masterDetail must be an object',
+      ]);
+    });
+  });
+
   describe('display options (hidden, displayAs)', () => {
     const lintFields = (
       fields: readonly Record<string, unknown>[],
