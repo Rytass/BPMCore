@@ -184,11 +184,20 @@ jest.mock('@mezzanine-ui/react', () => {
           readonly render: (row: unknown) => readonly unknown[];
         }
       | undefined;
+    const rowSelection = props.rowSelection as
+      | {
+          readonly mode: string;
+          readonly onChange: (key: string, row: unknown) => void;
+          readonly selectedRowKey: string | undefined;
+        }
+      | undefined;
+    const scroll = props.scroll as { readonly y?: unknown } | undefined;
 
     return (
       <div
         data-mock-table=""
         data-mock-table-actions-fixed={String(actions?.fixed ?? '')}
+        data-mock-table-scroll-y={String(scroll?.y ?? '')}
         data-mock-table-column-min-widths={columns
           .map((column) =>
             String((column as { readonly minWidth?: unknown }).minWidth ?? ''),
@@ -198,11 +207,31 @@ jest.mock('@mezzanine-ui/react', () => {
         {rows.map((row, rowIndex): ReactElement => (
           <div
             data-mock-table-row={String(rowIndex)}
+            // Mezzanine puts the row key on each row element as well.
+            data-row-key={String(
+              (row as { readonly key?: unknown }).key ?? rowIndex,
+            )}
             // The row's own key, the way Mezzanine's Table uses it: the
             // ephemeral row id is what keeps per-row state (from P3, each
             // cell's DataSource state) attached to the right row.
             key={String((row as { readonly key?: unknown }).key ?? rowIndex)}
           >
+            {rowSelection ? (
+              <input
+                checked={
+                  rowSelection.selectedRowKey ===
+                  String((row as { readonly key?: unknown }).key)
+                }
+                data-mock-table-select={String(rowIndex)}
+                onChange={(): void =>
+                  rowSelection.onChange(
+                    String((row as { readonly key?: unknown }).key),
+                    row,
+                  )
+                }
+                type={rowSelection.mode}
+              />
+            ) : null}
             {columns.map((column, columnIndex): ReactElement => {
               const entry = column as {
                 readonly key: string;
@@ -1435,6 +1464,412 @@ describe('FormRenderer org unit field', () => {
   });
 });
 
+describe('FormRenderer table master-detail', () => {
+  function createMasterDetailSchema({
+    maxRows,
+    minRows,
+  }: {
+    readonly maxRows?: number;
+    readonly minRows?: number;
+  } = {}): FormDefinitionSchema {
+    return {
+      fields: [
+        {
+          columns: [
+            { fieldKey: 'name', label: '品項', required: true, type: 'text' },
+            { fieldKey: 'qty', label: '數量', required: false, type: 'number' },
+            {
+              fieldKey: 'category',
+              label: '類別',
+              options: [
+                { label: '文具', value: 'stationery' },
+                { label: '五金', value: 'hardware' },
+              ],
+              required: false,
+              type: 'select',
+            },
+            {
+              defaultValue: false,
+              fieldKey: 'inStock',
+              label: '有庫存',
+              required: false,
+              type: 'boolean',
+            },
+          ],
+          fieldKey: 'items',
+          label: '請購明細',
+          masterDetail: { summaryColumnKeys: ['category', 'name'] },
+          ...(typeof maxRows === 'number' ? { maxRows } : {}),
+          ...(typeof minRows === 'number' ? { minRows } : {}),
+          required: false,
+          type: 'table',
+        },
+      ],
+      schemaVersion: 1,
+    };
+  }
+
+  function readShownEditors(container: HTMLElement): readonly string[] {
+    return Array.from(
+      container.querySelectorAll<HTMLElement>('[data-form-table-row-editor]'),
+    )
+      .filter((editor) => !editor.hidden)
+      .map((editor) => editor.dataset.formTableRowEditor ?? '');
+  }
+
+  function readSummaryText(
+    container: HTMLElement,
+    rowIndex: number,
+    columnKey: string,
+  ): string {
+    return (
+      container.querySelector(
+        `[data-mock-table-row="${rowIndex}"] [data-mock-table-cell="${columnKey}"]`,
+      )?.textContent ?? ''
+    );
+  }
+
+  function readEditorInput(
+    container: HTMLElement,
+    path: string,
+  ): HTMLInputElement {
+    const input = container.querySelector<HTMLInputElement>(
+      `[data-form-table-row-editor] [data-form-field-key="${path}"] input`,
+    );
+
+    if (!input) {
+      throw new Error(`Editor input ${path} was not rendered.`);
+    }
+
+    return input;
+  }
+
+  function typeIntoEditor(
+    container: HTMLElement,
+    path: string,
+    value: string,
+  ): void {
+    const input = readEditorInput(container, path);
+
+    act((): void => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )?.set?.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  function pickRowByRadio(container: HTMLElement, rowIndex: number): void {
+    const radio = container.querySelector<HTMLInputElement>(
+      `[data-mock-table-select="${rowIndex}"]`,
+    );
+
+    if (!radio) {
+      throw new Error(`Row ${rowIndex} has no selection radio.`);
+    }
+
+    act((): void => {
+      radio.click();
+    });
+  }
+
+  function clickSummaryCell(
+    container: HTMLElement,
+    rowIndex: number,
+    columnKey: string,
+  ): void {
+    const cell = container.querySelector(
+      `[data-form-table-summary-cell="items[${rowIndex}].${columnKey}"]`,
+    );
+
+    if (!cell) {
+      throw new Error(
+        `Summary cell ${columnKey} of row ${rowIndex} is missing.`,
+      );
+    }
+
+    act((): void => {
+      cell.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+  }
+
+  it('lists only the summary columns, in their order, and shows every column of the picked row above', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: createMasterDetailSchema(),
+      value: {
+        items: [
+          { category: 'stationery', inStock: true, name: 'Pen', qty: 3 },
+          { inStock: false, name: 'Bolt' },
+        ],
+      },
+    });
+
+    try {
+      const firstRow = harness.container.querySelector(
+        '[data-mock-table-row="0"]',
+      );
+
+      expect(
+        Array.from(
+          firstRow?.querySelectorAll<HTMLElement>('[data-mock-table-cell]') ??
+            [],
+        ).map((cell) => cell.dataset.mockTableCell),
+      ).toEqual(['category', 'name']);
+      expect(readSummaryText(harness.container, 0, 'category')).toBe('文具');
+      expect(readSummaryText(harness.container, 0, 'name')).toBe('Pen');
+      // A summary cell is text, not a control.
+      expect(
+        firstRow?.querySelector('[data-mock-table-cell] input'),
+      ).toBeNull();
+      expect(readShownEditors(harness.container)).toEqual(['0']);
+      expect(
+        Array.from(
+          harness.container.querySelectorAll<HTMLElement>(
+            '[data-form-table-row-editor="0"] [data-mock-form-field]',
+          ),
+        ).map((formField) => formField.dataset.mockFormField),
+      ).toEqual([
+        'items[0].name',
+        'items[0].qty',
+        'items[0].category',
+        'items[0].inStock',
+      ]);
+      expect(readEditorInput(harness.container, 'items[0].name').value).toBe(
+        'Pen',
+      );
+      expect(
+        harness.container.querySelector<HTMLElement>('[data-mock-table]')
+          ?.dataset.mockTableScrollY,
+      ).toBe('400');
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('renders the plain grid when the table has no masterDetail', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: createTableSchema({ minRows: 1 }),
+    });
+
+    try {
+      expect(
+        harness.container.querySelector('[data-form-table-master-detail]'),
+      ).toBeNull();
+      expect(
+        harness.container.querySelector('[data-form-table-row-editor]'),
+      ).toBeNull();
+      expect(
+        harness.container.querySelector(
+          '[data-mock-table-row="0"] [data-mock-table-cell="name"] input',
+        ),
+      ).not.toBeNull();
+      expect(
+        harness.container.querySelector('[data-mock-table-select]'),
+      ).toBeNull();
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('picks a row from its radio or the row itself and writes edits into that row only', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: createMasterDetailSchema({ minRows: 2 }),
+    });
+
+    try {
+      pickRowByRadio(harness.container, 1);
+      expect(readShownEditors(harness.container)).toEqual(['1']);
+
+      typeIntoEditor(harness.container, 'items[1].name', 'Bolt');
+      expect(harness.readValues().items).toEqual([
+        { inStock: false },
+        { inStock: false, name: 'Bolt' },
+      ]);
+      expect(readSummaryText(harness.container, 1, 'name')).toBe('Bolt');
+
+      clickSummaryCell(harness.container, 0, 'name');
+      expect(readShownEditors(harness.container)).toEqual(['0']);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('picks an added row and, when the picked row is removed, the row that takes its place', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: createMasterDetailSchema({ maxRows: 3, minRows: 1 }),
+    });
+
+    try {
+      expect(readShownEditors(harness.container)).toEqual(['0']);
+      expect(readTableAction(harness.container, '刪除此列', 0)?.disabled).toBe(
+        true,
+      );
+
+      clickRendererButton(harness.container, '新增一列');
+      expect(readRowCount(harness.container)).toBe(2);
+      expect(readShownEditors(harness.container)).toEqual(['1']);
+
+      clickRendererButton(harness.container, '新增一列');
+      expect(readShownEditors(harness.container)).toEqual(['2']);
+      expect(readAddRowButton(harness.container)?.disabled).toBe(true);
+
+      typeIntoEditor(harness.container, 'items[2].name', 'Last');
+      pickRowByRadio(harness.container, 1);
+      typeIntoEditor(harness.container, 'items[1].name', 'Middle');
+
+      clickTableAction(harness.container, '刪除此列', 1);
+      expect(readRowCount(harness.container)).toBe(2);
+      expect(readShownEditors(harness.container)).toEqual(['1']);
+      expect(readEditorInput(harness.container, 'items[1].name').value).toBe(
+        'Last',
+      );
+      expect(harness.readValues().items).toEqual([
+        { inStock: false },
+        { inStock: false, name: 'Last' },
+      ]);
+
+      clickTableAction(harness.container, '刪除此列', 1);
+      expect(readRowCount(harness.container)).toBe(1);
+      expect(readShownEditors(harness.container)).toEqual(['0']);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('shows no editor when the table has no rows', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: createMasterDetailSchema({ minRows: 0 }),
+    });
+
+    try {
+      expect(readRowCount(harness.container)).toBe(0);
+      expect(readShownEditors(harness.container)).toEqual([]);
+      expect(readAddRowButton(harness.container)).not.toBeNull();
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('shows the picked row read-only without row actions in a readonly form', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      readonly: true,
+      schema: createMasterDetailSchema(),
+      value: { items: [{ inStock: false, name: 'Pen' }] },
+    });
+
+    try {
+      expect(readAddRowButton(harness.container)).toBeNull();
+      expect(readTableAction(harness.container, '刪除此列', 0)).toBeNull();
+      expect(readShownEditors(harness.container)).toEqual(['0']);
+      expect(readEditorInput(harness.container, 'items[0].name').readOnly).toBe(
+        true,
+      );
+      expect(readSummaryText(harness.container, 0, 'name')).toBe('Pen');
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('opens only the granted columns in the editor and keeps rows locked', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: createMasterDetailSchema({ minRows: 1 }),
+      tableAccess: {
+        items: { editableColumns: ['qty'], lockRows: true },
+      },
+    });
+
+    try {
+      expect(readAddRowButton(harness.container)).toBeNull();
+      expect(readTableAction(harness.container, '刪除此列', 0)).toBeNull();
+      expect(readEditorInput(harness.container, 'items[0].name').readOnly).toBe(
+        true,
+      );
+      expect(readEditorInput(harness.container, 'items[0].qty').readOnly).toBe(
+        false,
+      );
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('marks the rows that have errors and shows the first of them', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      errors: { 'items[1].qty': '數量必須大於 0。' },
+      schema: createMasterDetailSchema({ minRows: 2 }),
+    });
+
+    try {
+      expect(readSummaryText(harness.container, 1, 'category')).toContain(
+        '此列有錯',
+      );
+      expect(readSummaryText(harness.container, 0, 'category')).not.toContain(
+        '此列有錯',
+      );
+      expect(readShownEditors(harness.container)).toEqual(['1']);
+      expect(
+        harness.container.querySelector('[data-form-table-row-editor="1"]')
+          ?.textContent,
+      ).toContain('數量必須大於 0。');
+
+      // Picking another row afterwards is not undone.
+      pickRowByRadio(harness.container, 0);
+      expect(readShownEditors(harness.container)).toEqual(['0']);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('keeps a row reporting its DataSource state after another row is picked', async (): Promise<void> => {
+    const reported = new Map<string, { readonly hasValue: boolean }>();
+    const vendorColumn = {
+      ...createDynamicField('select', 'vendor'),
+      label: '廠商',
+    } as unknown as FormDefinitionSchema['fields'][number];
+    const harness = await mountRenderer({
+      onDataSourceStateChange: (path, state): void => {
+        reported.set(path, state);
+      },
+      schema: {
+        fields: [
+          {
+            columns: [
+              {
+                fieldKey: 'name',
+                label: '品項',
+                required: false,
+                type: 'text',
+              },
+              vendorColumn,
+            ],
+            fieldKey: 'items',
+            label: '請購明細',
+            masterDetail: { summaryColumnKeys: ['vendor'] },
+            required: false,
+            type: 'table',
+          } as FormDefinitionSchema['fields'][number],
+        ],
+        schemaVersion: 1,
+      },
+      value: { items: [{ vendor: 'v1' }, { vendor: 'v2' }] },
+    });
+
+    try {
+      expect(reported.get('items[0].vendor')?.hasValue).toBe(true);
+      // Without loaded options or a snapshot, the list shows the stored value.
+      expect(readSummaryText(harness.container, 0, 'vendor')).toBe('v1');
+
+      pickRowByRadio(harness.container, 1);
+
+      expect(readShownEditors(harness.container)).toEqual(['1']);
+      expect(reported.get('items[0].vendor')?.hasValue).toBe(true);
+      expect(reported.get('items[1].vendor')?.hasValue).toBe(true);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+});
+
 interface RendererHarness {
   readonly container: HTMLElement;
   readonly readValues: () => FormRendererValues;
@@ -1445,6 +1880,7 @@ async function mountRenderer({
   errors,
   fieldAccess,
   maxWidth,
+  onDataSourceStateChange,
   readonly,
   schema,
   singleColumn,
@@ -1456,6 +1892,10 @@ async function mountRenderer({
     Record<string, { readonly editable: boolean; readonly visible: boolean }>
   >;
   readonly maxWidth?: number;
+  readonly onDataSourceStateChange?: (
+    fieldKey: string,
+    state: { readonly hasValue: boolean; readonly status: string },
+  ) => void;
   readonly readonly?: boolean;
   readonly schema: FormDefinitionSchema;
   readonly singleColumn?: boolean;
@@ -1476,6 +1916,7 @@ async function mountRenderer({
         onChange={(nextValues): void => {
           latest = nextValues;
         }}
+        {...(onDataSourceStateChange ? { onDataSourceStateChange } : {})}
         readonly={readonly ?? false}
         schema={schema}
         {...(singleColumn ? { singleColumn: true } : {})}

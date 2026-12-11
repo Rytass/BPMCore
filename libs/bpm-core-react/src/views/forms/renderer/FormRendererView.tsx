@@ -3,7 +3,9 @@
 import {
   ChangeEvent,
   CSSProperties,
+  MouseEvent,
   ReactElement,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -31,6 +33,7 @@ import {
   FormDataSourceValueSnapshots,
   FormDefinitionSchema,
   FormFieldDefinition,
+  FormFieldOption,
   FormFieldValue,
   FormTableRowValue,
   FormUiSchema,
@@ -373,6 +376,7 @@ export function FormRenderer({
           errors={errors}
           fields={schema.fields}
           key={field.fieldKey}
+          narrow={narrow}
           labelMarker={
             fieldLabelMarkers !== undefined &&
             Object.prototype.hasOwnProperty.call(
@@ -474,6 +478,7 @@ function FormRendererField({
   fields,
   fileUpload,
   labelMarker,
+  narrow = false,
   onChange,
   onDataSourceStateChange,
   optionSnapshots,
@@ -498,6 +503,8 @@ function FormRendererField({
   readonly field: FormFieldDefinition;
   readonly fields: readonly FormFieldDefinition[];
   readonly labelMarker?: string;
+  /** The form is narrower than `NARROW_FORM_WIDTH`. */
+  readonly narrow?: boolean;
   readonly onChange: (
     fieldKey: string,
     value: FormFieldValue | undefined,
@@ -575,7 +582,26 @@ function FormRendererField({
         name={field.fieldKey}
         required={required}
       >
-        {isTableFieldDefinition(field) ? (
+        {isTableFieldDefinition(field) &&
+        readTableSummaryColumns(field) !== null ? (
+          <FormTableMasterDetailField
+            dataSourceContext={dataSourceContext}
+            dataSourceInitialValues={dataSourceInitialValues}
+            errors={errors}
+            field={field}
+            narrow={narrow}
+            onChange={onChange}
+            onDataSourceStateChange={onDataSourceStateChange}
+            optionSnapshots={optionSnapshots}
+            readonly={fieldReadonly}
+            schema={schema}
+            summaryColumns={readTableSummaryColumns(field) ?? []}
+            tableAccess={tableAccess}
+            uiSchema={uiSchema}
+            value={value}
+            values={values}
+          />
+        ) : isTableFieldDefinition(field) ? (
           <FormTableField
             dataSourceContext={dataSourceContext}
             dataSourceInitialValues={dataSourceInitialValues}
@@ -890,6 +916,497 @@ function FormTableField({
   );
 }
 
+/**
+ * The summary columns a table opts into master-detail display with, in the
+ * order `masterDetail.summaryColumnKeys` lists them. `null` means the table
+ * renders as the plain grid: no `masterDetail`, or none of its keys names a
+ * column (the schema lint refuses that, so it only guards older or hand-made
+ * schemas).
+ */
+function readTableSummaryColumns(
+  field: TableFieldDefinition,
+): readonly TableColumnDefinition[] | null {
+  const summaryColumnKeys = field.masterDetail?.summaryColumnKeys;
+
+  if (!Array.isArray(summaryColumnKeys)) {
+    return null;
+  }
+
+  const columns = [...new Set(summaryColumnKeys)].flatMap(
+    (columnKey): readonly TableColumnDefinition[] =>
+      field.columns.filter((column) => column.fieldKey === columnKey),
+  );
+
+  return columns.length > 0 ? columns : null;
+}
+
+const MASTER_DETAIL_LIST_MAX_HEIGHT = 400;
+
+const MASTER_DETAIL_EDITOR_STYLE: CSSProperties = {
+  border: '1px solid var(--mzn-color-border-neutral-faint)',
+  borderRadius: 8,
+  display: 'grid',
+  gap: 12,
+  minWidth: 0,
+  padding: 12,
+};
+
+const MASTER_DETAIL_EDITOR_GRID_STYLE: CSSProperties = {
+  alignItems: 'start',
+  display: 'grid',
+  gap: 12,
+  gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+  minWidth: 0,
+};
+
+const MASTER_DETAIL_EDITOR_NARROW_GRID_STYLE: CSSProperties = {
+  ...MASTER_DETAIL_EDITOR_GRID_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr)',
+};
+
+const MASTER_DETAIL_SUMMARY_CELL_STYLE: CSSProperties = {
+  display: 'grid',
+  gap: 2,
+  minWidth: 0,
+  overflowWrap: 'anywhere',
+};
+
+/**
+ * A click on the row list picks the row, unless it lands on something that
+ * acts on its own: a button (row actions), a link, or an input the viewer can
+ * type in (the selection radio included — it has its own handler).
+ */
+function isRowPickIgnored(target: Element): boolean {
+  if (target.closest('button, a, textarea, select') !== null) {
+    return true;
+  }
+
+  const input = target.closest('input');
+
+  return input !== null && !input.readOnly && !input.disabled;
+}
+
+/**
+ * A table with `masterDetail`: the row list below shows the summary columns
+ * only, and an editor above shows every column of the picked row. Display is
+ * all that changes — the value, the per-cell paths and errors, the DataSource
+ * state and the row rules (`minRows`, `maxRows`, `tableAccess`) are the plain
+ * table's.
+ *
+ * Every row's editor stays mounted and only the picked one is shown. A cell
+ * reports its DataSource state while mounted and clears it on unmount (so a
+ * deleted row stops blocking the submit); mounting only the picked row would
+ * clear a row's INVALID state the moment another row is picked.
+ */
+function FormTableMasterDetailField({
+  dataSourceContext,
+  dataSourceInitialValues,
+  errors,
+  field,
+  narrow,
+  onChange,
+  onDataSourceStateChange,
+  optionSnapshots,
+  readonly,
+  schema,
+  summaryColumns,
+  tableAccess,
+  uiSchema,
+  value,
+  values,
+}: {
+  readonly dataSourceContext?: FormRendererDataSourceContext;
+  readonly dataSourceInitialValues?: FormRendererValues;
+  readonly errors: Readonly<Record<string, string>>;
+  readonly field: TableFieldDefinition;
+  readonly narrow: boolean;
+  readonly onChange: (
+    fieldKey: string,
+    value: FormFieldValue | undefined,
+  ) => void;
+  readonly onDataSourceStateChange?: (
+    fieldKey: string,
+    state: Pick<
+      FormDataSourceFieldState,
+      'hasValue' | 'invalidValues' | 'selectionExpired' | 'status'
+    >,
+  ) => void;
+  readonly optionSnapshots?: FormDataSourceValueSnapshots;
+  readonly readonly: boolean;
+  readonly schema: FormDefinitionSchema;
+  readonly summaryColumns: readonly TableColumnDefinition[];
+  readonly tableAccess?: FormRendererTableAccess;
+  readonly uiSchema: FormUiSchema;
+  readonly value: FormFieldValue | undefined;
+  readonly values: FormRendererValues;
+}): ReactElement {
+  const rows = readFormTableRows(value);
+  const bounds = readFormTableRowBounds(field);
+  const rowsLocked = tableAccess?.lockRows === true;
+  const isColumnEditable = (columnKey: string): boolean =>
+    tableAccess === undefined ||
+    tableAccess.editableColumns.includes(columnKey);
+  const rowIdSequenceRef = useRef(0);
+  const [rowIds, setRowIds] = useState<readonly string[]>(() =>
+    rows.map((): string => createRowId(rowIdSequenceRef)),
+  );
+  const [pickedRowId, setPickedRowId] = useState<string | null>(null);
+  const [cellOptions, setCellOptions] = useState<
+    Readonly<Record<string, readonly FormFieldOption[]>>
+  >({});
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const scrollToRowIdRef = useRef<string | null>(null);
+
+  // Same rule as the plain table: re-mint ids only when the value changes
+  // from outside. The pick then no longer matches and falls back to row 1.
+  useEffect((): void => {
+    if (rowIds.length === rows.length) {
+      return;
+    }
+
+    setRowIds(rows.map((): string => createRowId(rowIdSequenceRef)));
+  }, [rowIds.length, rows.length]);
+
+  const pickedIndex = readPickedRowIndex(rowIds, pickedRowId, rows.length);
+  const rowHasError = (rowIndex: number): boolean =>
+    field.columns.some((column) =>
+      Object.prototype.hasOwnProperty.call(
+        errors,
+        readFormTableCellPath(field.fieldKey, rowIndex, column.fieldKey),
+      ),
+    );
+  const errorRowIndexes = rows
+    .map((_, rowIndex) => rowIndex)
+    .filter((rowIndex) => rowHasError(rowIndex));
+  const errorRowSignature = errorRowIndexes.join(',');
+
+  // When a submit marks rows with errors and the picked row is not one of
+  // them, show the first row that has one. Keyed by which rows have errors,
+  // so picking another row afterwards is not undone on the next render.
+  useEffect((): void => {
+    const firstErrorRowIndex = errorRowIndexes[0];
+
+    if (
+      firstErrorRowIndex === undefined ||
+      errorRowIndexes.includes(pickedIndex)
+    ) {
+      return;
+    }
+
+    setPickedRowId(rowIds[firstErrorRowIndex] ?? null);
+  }, [errorRowSignature]);
+
+  // Bring a newly added row into view inside the list's own scroller.
+  useEffect((): void => {
+    const rowId = scrollToRowIdRef.current;
+
+    if (rowId === null) {
+      return;
+    }
+
+    scrollToRowIdRef.current = null;
+    listRef.current
+      ?.querySelector(`[data-row-key="${rowId}"]`)
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [rowIds]);
+
+  function commitRows(nextRows: readonly FormTableRowValue[]): void {
+    onChange(field.fieldKey, nextRows);
+  }
+
+  function handleAddRow(): void {
+    const rowId = createRowId(rowIdSequenceRef);
+
+    scrollToRowIdRef.current = rowId;
+    setRowIds([...rowIds, rowId]);
+    setPickedRowId(rowId);
+    commitRows([...rows, createFormTableRow(field.columns)]);
+  }
+
+  function handleRemoveRow(rowIndex: number): void {
+    if (rowIndex === pickedIndex) {
+      setPickedRowId(rowIds[rowIndex + 1] ?? rowIds[rowIndex - 1] ?? null);
+    }
+
+    setRowIds(rowIds.filter((_, index) => index !== rowIndex));
+    commitRows(rows.filter((_, index) => index !== rowIndex));
+  }
+
+  function handleCellChange(
+    rowIndex: number,
+    columnKey: string,
+    cellValue: FormFieldValue | undefined,
+  ): void {
+    commitRows(
+      rows.map((row, index) =>
+        index === rowIndex ? readNextTableRow(row, columnKey, cellValue) : row,
+      ),
+    );
+  }
+
+  function handlePickRow(rowId: string | undefined | null): void {
+    if (rowId && rowIds.includes(rowId)) {
+      setPickedRowId(rowId);
+    }
+  }
+
+  function handleListClick(event: MouseEvent<HTMLDivElement>): void {
+    const target = event.target instanceof Element ? event.target : null;
+
+    if (target === null || isRowPickIgnored(target)) {
+      return;
+    }
+
+    handlePickRow(
+      target.closest('[data-row-key]')?.getAttribute('data-row-key'),
+    );
+  }
+
+  const handleOptionsChange = useCallback(
+    (path: string, options: readonly FormFieldOption[]): void => {
+      setCellOptions((current) => ({ ...current, [path]: options }));
+    },
+    [],
+  );
+
+  const dataSource: readonly FormTableRowRecord[] = rows.map((row, index) => ({
+    ...row,
+    index,
+    key: rowIds[index] ?? `row-${index}`,
+  }));
+  const columns: TableColumn<FormTableRowRecord>[] = summaryColumns.map(
+    (column, columnIndex) => ({
+      key: column.fieldKey,
+      minWidth: TABLE_COLUMN_MIN_WIDTH,
+      render: (row): ReactElement => {
+        const path = readFormTableCellPath(
+          field.fieldKey,
+          row.index,
+          column.fieldKey,
+        );
+
+        return (
+          <div
+            data-form-table-summary-cell={path}
+            style={MASTER_DETAIL_SUMMARY_CELL_STYLE}
+          >
+            <Typography variant="body">
+              {readTableCellDisplayText(
+                column,
+                readTableCellValue(rows[row.index], column.fieldKey),
+                cellOptions[path] ?? optionSnapshots?.[path]?.options ?? [],
+              )}
+            </Typography>
+            {columnIndex === 0 && rowHasError(row.index) ? (
+              <Typography color="text-error" variant="caption">
+                此列有錯
+              </Typography>
+            ) : null}
+          </div>
+        );
+      },
+      title: column.label || column.fieldKey,
+    }),
+  );
+  const actions: TableActions<FormTableRowRecord> | undefined =
+    readonly || rowsLocked
+      ? undefined
+      : {
+          render: (
+            row,
+          ): ReturnType<TableActions<FormTableRowRecord>['render']> => [
+            {
+              disabled: (): boolean => rows.length <= bounds.minRows,
+              icon: TrashIcon,
+              iconType: 'icon-only',
+              name: '刪除此列',
+              onClick: (): void => handleRemoveRow(row.index),
+              variant: 'destructive-ghost',
+            },
+          ],
+          fixed: 'end',
+          width: 56,
+        };
+
+  return (
+    <div
+      data-form-table-master-detail={field.fieldKey}
+      style={TABLE_FIELD_STYLE}
+    >
+      {rows.map((row, rowIndex) => {
+        const rowId = rowIds[rowIndex] ?? `row-${rowIndex}`;
+
+        return (
+          <div
+            data-form-table-row-editor={String(rowIndex)}
+            hidden={rowIndex !== pickedIndex}
+            key={rowId}
+            style={MASTER_DETAIL_EDITOR_STYLE}
+          >
+            <Typography variant="h3">第 {rowIndex + 1} 列</Typography>
+            <div
+              style={
+                narrow
+                  ? MASTER_DETAIL_EDITOR_NARROW_GRID_STYLE
+                  : MASTER_DETAIL_EDITOR_GRID_STYLE
+              }
+            >
+              {field.columns.map((column) => {
+                const path = readFormTableCellPath(
+                  field.fieldKey,
+                  rowIndex,
+                  column.fieldKey,
+                );
+
+                return (
+                  <BPMFormField
+                    key={`${rowId}-${column.fieldKey}`}
+                    label={column.label || column.fieldKey}
+                    layout={FormFieldLayout.VERTICAL}
+                    name={path}
+                    required={column.required}
+                  >
+                    <FormTableCell
+                      column={column}
+                      dataSourceContext={dataSourceContext}
+                      error={errors[path] ?? null}
+                      fieldPath={`${field.fieldKey}.${column.fieldKey}`}
+                      formData={values}
+                      initialFormData={dataSourceInitialValues}
+                      initialRowValues={readInitialTableRow(
+                        dataSourceInitialValues?.[field.fieldKey],
+                        rowIndex,
+                      )}
+                      onChange={(cellValue): void =>
+                        handleCellChange(rowIndex, column.fieldKey, cellValue)
+                      }
+                      onDataSourceStateChange={onDataSourceStateChange}
+                      onOptionsChange={handleOptionsChange}
+                      optionSnapshots={optionSnapshots}
+                      path={path}
+                      readonly={readonly || !isColumnEditable(column.fieldKey)}
+                      rowValues={row}
+                      schema={schema}
+                      uiSchema={uiSchema}
+                    />
+                  </BPMFormField>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+      {/* The click handler sits on a wrapper: Mezzanine `Table` has no row
+          click prop, and its rows carry `data-row-key`. */}
+      <div onClick={handleListClick} ref={listRef}>
+        <Table
+          {...(actions ? { actions } : {})}
+          columns={columns}
+          dataSource={[...dataSource]}
+          rowSelection={{
+            mode: 'radio',
+            onChange: (rowKey): void => handlePickRow(rowKey),
+            selectedRowKey: pickedIndex >= 0 ? rowIds[pickedIndex] : undefined,
+          }}
+          scroll={{ y: MASTER_DETAIL_LIST_MAX_HEIGHT }}
+          showHeader
+          size="sub"
+        />
+      </div>
+      {readonly || rowsLocked ? null : (
+        <div style={TABLE_FIELD_ACTIONS_STYLE}>
+          <Button
+            disabled={rows.length >= bounds.maxRows}
+            icon={PlusIcon}
+            iconType="leading"
+            onClick={handleAddRow}
+            size="sub"
+            type="button"
+            variant="base-secondary"
+          >
+            {field.addRowLabel || '新增一列'}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The picked row's index: the picked id while it is still a row, otherwise
+ * the first row; -1 when there are no rows.
+ */
+function readPickedRowIndex(
+  rowIds: readonly string[],
+  pickedRowId: string | null,
+  rowCount: number,
+): number {
+  if (rowCount === 0) {
+    return -1;
+  }
+
+  const index = pickedRowId === null ? -1 : rowIds.indexOf(pickedRowId);
+
+  return index >= 0 && index < rowCount ? index : 0;
+}
+
+/**
+ * A cell's value as plain text for the row list: option labels for a select
+ * or autocomplete, 是／否 for a boolean, local date and time for a datetime.
+ * A DataSource value is labelled from the options its editor cell has loaded
+ * or from its saved snapshot; without either it shows the stored value.
+ */
+function readTableCellDisplayText(
+  column: TableColumnDefinition,
+  value: FormFieldValue | undefined,
+  dataSourceOptions: readonly FormFieldOption[],
+): string {
+  if (value === undefined || value === null || value === '') {
+    return '';
+  }
+
+  if (column.type === 'boolean') {
+    return value === true ? '是' : '否';
+  }
+
+  if (column.type === 'select' || column.type === 'autocomplete') {
+    const options = isFormStaticOptionFieldDefinition(column)
+      ? column.options
+      : dataSourceOptions;
+    const selectedValues = Array.isArray(value)
+      ? value.map(String)
+      : [String(value)];
+
+    return selectedValues
+      .map(
+        (selectedValue) =>
+          options.find((option) => option.value === selectedValue)?.label ??
+          selectedValue,
+      )
+      .join('、');
+  }
+
+  if (column.type === 'datetime' && typeof value === 'string') {
+    return formatLocalDateTime(value);
+  }
+
+  return String(value);
+}
+
+function formatLocalDateTime(value: string): string {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  const pad = (part: number): string => String(part).padStart(2, '0');
+
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate(),
+  )} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function FormTableCell({
   column,
   dataSourceContext,
@@ -900,6 +1417,7 @@ function FormTableCell({
   initialRowValues,
   onChange,
   onDataSourceStateChange,
+  onOptionsChange,
   optionSnapshots,
   path,
   readonly,
@@ -921,6 +1439,15 @@ function FormTableCell({
       FormDataSourceFieldState,
       'hasValue' | 'invalidValues' | 'selectionExpired' | 'status'
     >,
+  ) => void;
+  /**
+   * Hears the options a DataSource cell has loaded, so another view of the
+   * same cell (the master-detail row list) can label its value without a
+   * query of its own. Only DataSource columns report.
+   */
+  readonly onOptionsChange?: (
+    path: string,
+    options: readonly FormFieldOption[],
   ) => void;
   readonly optionSnapshots?: FormDataSourceValueSnapshots;
   readonly path: string;
@@ -978,6 +1505,16 @@ function FormTableCell({
       });
     };
   }, [onDataSourceStateChange, path, stateSignature]);
+
+  const optionsSignature = JSON.stringify(dataSourceState.options);
+
+  useEffect((): void => {
+    if (!onOptionsChange || !isFormDataSourceFieldDefinition(column)) {
+      return;
+    }
+
+    onOptionsChange(path, dataSourceState.options);
+  }, [onOptionsChange, optionsSignature, path]);
 
   return (
     <div data-form-field-key={path} style={TABLE_CELL_STYLE}>
