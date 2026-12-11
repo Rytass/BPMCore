@@ -1212,8 +1212,9 @@ function FormTableMasterDetailField({
               {readTableCellDisplayText(
                 column,
                 readTableCellValue(rows[row.index], column.fieldKey),
-                // Loaded options first, then the saved snapshot: a cell that
-                // has loaded nothing yet reports an empty list.
+                // The options the editor cell reported (they already include
+                // its snapshot), then the snapshot itself for a cell that has
+                // not reported yet.
                 [
                   ...(cellOptions[path] ?? []),
                   ...(optionSnapshots?.[path]?.options ?? []),
