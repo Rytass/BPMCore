@@ -476,7 +476,8 @@ Form-schema definitions.
 | `ATTACHMENT_NOT_BINDABLE_ERROR_CODE` | const | Leads the server message refusing a `file_upload` value that names an attachment the case may not take |
 | `MemberFieldDefinition` | type | 人員選擇 field — stores a member id, or an array of ids when `multiple` is true |
 | `OrgUnitFieldDefinition` | type | 組織選擇 field — stores a single organization unit id string; `multiple` is not supported and it is not a table column type |
-| `TableFieldDefinition` | type | Repeating-row table field (columns, row bounds, add-row label) |
+| `TableFieldDefinition` | type | Repeating-row table field (columns, row bounds, add-row label, optional `masterDetail` display) |
+| `TableMasterDetailDefinition` | interface | Opt-in master-detail display of a table field: `summaryColumnKeys` lists the columns the row list shows, in order; the picked row's every column is edited above the list |
 | `TableColumnDefinition` | type | Union of the field types a table column may use |
 | `TABLE_COLUMN_FIELD_TYPES` | const | Field types the structural lint accepts as a column |
 | `FORM_TABLE_MAX_ROWS` | const | Hard ceiling (100) on table rows |

@@ -937,7 +937,61 @@ function lintTableField(
     ...duplicatedColumnKeys.map(
       (columnKey) => `${path}.columns fieldKey is duplicated: ${columnKey}`,
     ),
+    ...lintTableMasterDetail(field, path, new Set(columnKeys)),
   ];
+}
+
+/**
+ * `masterDetail` is optional. When set, its summary columns must name the
+ * table's own columns: a renamed or removed column would otherwise leave the
+ * row list showing nothing for it, so the error names the missing key.
+ */
+function lintTableMasterDetail(
+  field: Readonly<Record<string, unknown>>,
+  path: string,
+  columnKeys: ReadonlySet<string>,
+): readonly string[] {
+  if (!Object.prototype.hasOwnProperty.call(field, 'masterDetail')) {
+    return [];
+  }
+
+  const masterDetail = field.masterDetail;
+  const masterDetailPath = `${path}.masterDetail`;
+
+  if (!isRecord(masterDetail)) {
+    return [`${masterDetailPath} must be an object`];
+  }
+
+  const summaryColumnKeys = masterDetail.summaryColumnKeys;
+  const summaryPath = `${masterDetailPath}.summaryColumnKeys`;
+
+  if (!Array.isArray(summaryColumnKeys) || summaryColumnKeys.length === 0) {
+    return [`${summaryPath} must contain at least one column key`];
+  }
+
+  const nonStringErrors = summaryColumnKeys.flatMap((columnKey, index) =>
+    typeof columnKey === 'string'
+      ? []
+      : [`${summaryPath}[${index}] must be a string`],
+  );
+  const stringKeys = summaryColumnKeys.filter(
+    (columnKey): columnKey is string => typeof columnKey === 'string',
+  );
+  const missingErrors = stringKeys
+    .filter((columnKey) => !columnKeys.has(columnKey))
+    .map(
+      (columnKey) =>
+        `${summaryPath} refers to a column that does not exist: ${columnKey}`,
+    );
+  const duplicatedErrors = [
+    ...new Set(
+      stringKeys.filter(
+        (columnKey, index) => stringKeys.indexOf(columnKey) !== index,
+      ),
+    ),
+  ].map((columnKey) => `${summaryPath} is duplicated: ${columnKey}`);
+
+  return [...nonStringErrors, ...missingErrors, ...duplicatedErrors];
 }
 
 function lintTableRowBounds(

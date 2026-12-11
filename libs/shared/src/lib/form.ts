@@ -284,6 +284,20 @@ export const TABLE_COLUMN_FIELD_TYPES: readonly TableColumnDefinition['type'][] 
  */
 export const FORM_TABLE_MAX_ROWS = 100;
 
+/**
+ * Opt-in master-detail display for a table field. The table below lists only
+ * the summary columns; picking a row shows every column of that row in an
+ * editor above it. Only display changes: the value, validation and paths are
+ * the same as the plain table's.
+ */
+export interface TableMasterDetailDefinition {
+  /**
+   * Column `fieldKey`s the row list shows, in this order. Must be non-empty,
+   * each must name a column of the table, and none may repeat.
+   */
+  readonly summaryColumnKeys: readonly string[];
+}
+
 export type TableFieldDefinition = BaseFormFieldDefinition<'table'> & {
   readonly addRowLabel?: string;
   readonly columns: readonly TableColumnDefinition[];
@@ -292,6 +306,11 @@ export type TableFieldDefinition = BaseFormFieldDefinition<'table'> & {
    * multiplied by each column's own `defaultValue`.
    */
   readonly defaultValue?: never;
+  /**
+   * Show the table as a row list plus an editor for the picked row. Without
+   * it the table renders as one grid of editable cells, as before.
+   */
+  readonly masterDetail?: TableMasterDetailDefinition;
   readonly maxRows?: number;
   readonly minRows?: number;
 };
