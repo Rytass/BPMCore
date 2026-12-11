@@ -7,6 +7,7 @@ import {
 import { createRoot } from 'react-dom/client';
 import type {
   FormDataSourceOptionFieldDefinition,
+  FormDataSourceValueSnapshots,
   FormDefinitionSchema,
   FormUiSchema,
 } from '@rytass/bpm-core-shared/form';
@@ -1513,7 +1514,9 @@ describe('FormRenderer table master-detail', () => {
     return Array.from(
       container.querySelectorAll<HTMLElement>('[data-form-table-row-editor]'),
     )
-      .filter((editor) => !editor.hidden)
+      // The inline display, not `hidden`: an inline `display` would override
+      // the user-agent `[hidden]` rule in a browser, and jsdom applies none.
+      .filter((editor) => editor.style.display !== 'none')
       .map((editor) => editor.dataset.formTableRowEditor ?? '');
   }
 
@@ -1782,6 +1785,7 @@ describe('FormRenderer table master-detail', () => {
     try {
       expect(readAddRowButton(harness.container)).toBeNull();
       expect(readTableAction(harness.container, '刪除此列', 0)).toBeNull();
+      expect(readShownEditors(harness.container)).toEqual(['0']);
       expect(readEditorInput(harness.container, 'items[0].name').readOnly).toBe(
         true,
       );
@@ -1815,6 +1819,69 @@ describe('FormRenderer table master-detail', () => {
       // Picking another row afterwards is not undone.
       pickRowByRadio(harness.container, 0);
       expect(readShownEditors(harness.container)).toEqual(['0']);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('keeps the pick when a row that is not picked is removed', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: createMasterDetailSchema({ minRows: 1 }),
+    });
+
+    try {
+      clickRendererButton(harness.container, '新增一列');
+      clickRendererButton(harness.container, '新增一列');
+      pickRowByRadio(harness.container, 0);
+      pickRowByRadio(harness.container, 2);
+      typeIntoEditor(harness.container, 'items[2].name', 'Kept');
+
+      clickTableAction(harness.container, '刪除此列', 0);
+
+      expect(readRowCount(harness.container)).toBe(2);
+      expect(readShownEditors(harness.container)).toEqual(['1']);
+      expect(readEditorInput(harness.container, 'items[1].name').value).toBe(
+        'Kept',
+      );
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('names a DataSource value in the row list from its saved snapshot', async (): Promise<void> => {
+    const vendorColumn = {
+      ...createDynamicField('select', 'vendor'),
+      label: '廠商',
+    } as unknown as FormDefinitionSchema['fields'][number];
+    const harness = await mountRenderer({
+      optionSnapshots: {
+        'items[0].vendor': {
+          bindingHash: 'hash',
+          dataSourceKey: 'demo.options',
+          dataSourceVersion: 1,
+          options: [{ label: '甲廠商', value: 'v1' }],
+          validatedAt: '2026-12-12T00:00:00.000Z',
+        },
+      },
+      readonly: true,
+      schema: {
+        fields: [
+          {
+            columns: [vendorColumn],
+            fieldKey: 'items',
+            label: '請購明細',
+            masterDetail: { summaryColumnKeys: ['vendor'] },
+            required: false,
+            type: 'table',
+          } as FormDefinitionSchema['fields'][number],
+        ],
+        schemaVersion: 1,
+      },
+      value: { items: [{ vendor: 'v1' }] },
+    });
+
+    try {
+      expect(readSummaryText(harness.container, 0, 'vendor')).toBe('甲廠商');
     } finally {
       await unmountRenderer(harness);
     }
@@ -1881,6 +1948,7 @@ async function mountRenderer({
   fieldAccess,
   maxWidth,
   onDataSourceStateChange,
+  optionSnapshots,
   readonly,
   schema,
   singleColumn,
@@ -1896,6 +1964,7 @@ async function mountRenderer({
     fieldKey: string,
     state: { readonly hasValue: boolean; readonly status: string },
   ) => void;
+  readonly optionSnapshots?: FormDataSourceValueSnapshots;
   readonly readonly?: boolean;
   readonly schema: FormDefinitionSchema;
   readonly singleColumn?: boolean;
@@ -1917,6 +1986,7 @@ async function mountRenderer({
           latest = nextValues;
         }}
         {...(onDataSourceStateChange ? { onDataSourceStateChange } : {})}
+        {...(optionSnapshots ? { optionSnapshots } : {})}
         readonly={readonly ?? false}
         schema={schema}
         {...(singleColumn ? { singleColumn: true } : {})}

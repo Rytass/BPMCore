@@ -951,6 +951,10 @@ const MASTER_DETAIL_EDITOR_STYLE: CSSProperties = {
   padding: 12,
 };
 
+const MASTER_DETAIL_EDITOR_HIDDEN_STYLE: CSSProperties = {
+  display: 'none',
+};
+
 const MASTER_DETAIL_EDITOR_GRID_STYLE: CSSProperties = {
   alignItems: 'start',
   display: 'grid',
@@ -1081,9 +1085,23 @@ function FormTableMasterDetailField({
   const errorRowSignature = errorRowIndexes.join(',');
 
   // When a submit marks rows with errors and the picked row is not one of
-  // them, show the first row that has one. Keyed by which rows have errors,
-  // so picking another row afterwards is not undone on the next render.
+  // them, show the first row that has one — once per change in which rows
+  // have errors, so picking another row afterwards is not undone. The pick
+  // waits for the row ids to match the rows: a host that replaces the value
+  // and the errors together re-mints the ids in this same commit.
+  const errorPickPendingRef = useRef(false);
+
   useEffect((): void => {
+    errorPickPendingRef.current = true;
+  }, [errorRowSignature]);
+
+  useEffect((): void => {
+    if (!errorPickPendingRef.current || rowIds.length !== rows.length) {
+      return;
+    }
+
+    errorPickPendingRef.current = false;
+
     const firstErrorRowIndex = errorRowIndexes[0];
 
     if (
@@ -1094,7 +1112,7 @@ function FormTableMasterDetailField({
     }
 
     setPickedRowId(rowIds[firstErrorRowIndex] ?? null);
-  }, [errorRowSignature]);
+  }, [errorRowSignature, rowIds]);
 
   // Bring a newly added row into view inside the list's own scroller.
   useEffect((): void => {
@@ -1194,7 +1212,12 @@ function FormTableMasterDetailField({
               {readTableCellDisplayText(
                 column,
                 readTableCellValue(rows[row.index], column.fieldKey),
-                cellOptions[path] ?? optionSnapshots?.[path]?.options ?? [],
+                // Loaded options first, then the saved snapshot: a cell that
+                // has loaded nothing yet reports an empty list.
+                [
+                  ...(cellOptions[path] ?? []),
+                  ...(optionSnapshots?.[path]?.options ?? []),
+                ],
               )}
             </Typography>
             {columnIndex === 0 && rowHasError(row.index) ? (
@@ -1241,7 +1264,13 @@ function FormTableMasterDetailField({
             data-form-table-row-editor={String(rowIndex)}
             hidden={rowIndex !== pickedIndex}
             key={rowId}
-            style={MASTER_DETAIL_EDITOR_STYLE}
+            // `hidden` alone is not enough: the inline `display: grid` of a
+            // shown editor would override the user-agent `[hidden]` rule.
+            style={
+              rowIndex === pickedIndex
+                ? MASTER_DETAIL_EDITOR_STYLE
+                : MASTER_DETAIL_EDITOR_HIDDEN_STYLE
+            }
           >
             <Typography variant="h3">第 {rowIndex + 1} 列</Typography>
             <div
@@ -1506,10 +1535,16 @@ function FormTableCell({
     };
   }, [onDataSourceStateChange, path, stateSignature]);
 
-  const optionsSignature = JSON.stringify(dataSourceState.options);
+  const reportsOptions =
+    onOptionsChange !== undefined && isFormDataSourceFieldDefinition(column);
+  // Only serialised when someone listens: the plain table passes no
+  // `onOptionsChange` and should not pay for it on every render.
+  const optionsSignature = reportsOptions
+    ? JSON.stringify(dataSourceState.options)
+    : '';
 
   useEffect((): void => {
-    if (!onOptionsChange || !isFormDataSourceFieldDefinition(column)) {
+    if (!reportsOptions || !onOptionsChange) {
       return;
     }
 
