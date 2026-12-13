@@ -55,11 +55,7 @@ interface BaseFormFieldDefinition<TType extends string> {
  * `{ value, label }` in stored form data" rule holds inside tables too.
  */
 export type FormTableCellValue =
-  | boolean
-  | number
-  | string
-  | readonly string[]
-  | null;
+  boolean | number | string | readonly string[] | null;
 
 /**
  * One table row. Keys are column keys; rows carry no identity of their own —
@@ -536,7 +532,8 @@ export const TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH = 200;
 
 const REPEATING_QUANTIFIER = /^(?:([*+])|\{(\d+)(,(\d*))?\})\??/;
 const BRACED_ESCAPE = /^\\[pPu]\{[^}]*\}/;
-const FIXED_ESCAPE = /^\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|c[A-Za-z]|k<[^>]*>)/;
+const FIXED_ESCAPE =
+  /^\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|c[A-Za-z]|k<[^>]*>)/;
 
 /**
  * Length of the quantifier at `index` when it lets the preceding atom repeat

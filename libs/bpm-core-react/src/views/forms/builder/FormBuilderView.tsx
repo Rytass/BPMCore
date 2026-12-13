@@ -1011,7 +1011,9 @@ export interface FormBuilderViewProps {
   readonly onSelectedFieldKeyChange?: (fieldKey: string | null) => void;
   /** The canvas view (設計／桌機預覽／手機預覽), mirrored like the selection. */
   readonly viewMode?: 'design' | 'desktop' | 'mobile';
-  readonly onViewModeChange?: (viewMode: 'design' | 'desktop' | 'mobile') => void;
+  readonly onViewModeChange?: (
+    viewMode: 'design' | 'desktop' | 'mobile',
+  ) => void;
   /**
    * Field keys the assistant's latest turn added or changed: the design
    * canvas outlines them with an AI tag, like the flow canvas does for nodes.
@@ -1449,13 +1451,11 @@ export function FormBuilderView({
         (element) =>
           element.dataset['formBuilderFieldKey'] !== draggingFieldKey,
       )
-      .map(
-        (element): CanvasDropItem => ({
-          fieldKey: element.dataset['formBuilderFieldKey'] ?? '',
-          index: Number(element.dataset['formBuilderFieldIndex']),
-          rect: element.getBoundingClientRect(),
-        }),
-      );
+      .map((element): CanvasDropItem => ({
+        fieldKey: element.dataset['formBuilderFieldKey'] ?? '',
+        index: Number(element.dataset['formBuilderFieldIndex']),
+        rect: element.getBoundingClientRect(),
+      }));
 
     return readCanvasDropTarget({ x, y }, items, schema.fields.length);
   }
@@ -2433,7 +2433,9 @@ export function FormBuilderView({
     const motionStyle: CSSProperties = isDragging
       ? {
           ...providedStyle,
-          ...(snapshot.isDropAnimating ? { transitionDuration: '0.001s' } : null),
+          ...(snapshot.isDropAnimating
+            ? { transitionDuration: '0.001s' }
+            : null),
         }
       : { ...providedStyle, transform: undefined, transition: undefined };
     const indicatorSide =

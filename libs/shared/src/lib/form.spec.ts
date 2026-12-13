@@ -63,30 +63,32 @@ describe('form table contracts', () => {
     const table = normalized.fields[0];
 
     expect(table && isTableFieldDefinition(table)).toBe(true);
-    expect(table && isTableFieldDefinition(table) ? table.columns : []).toEqual([
-      {
-        fieldKey: 'kind',
-        label: 'Kind',
-        mode: 'single',
-        options: [{ label: 'A', value: 'a' }],
-        required: false,
-        type: 'select',
-      },
-      {
-        fieldKey: 'vendor',
-        label: 'Vendor',
-        mode: 'multiple',
-        options: [{ label: 'A', value: 'a' }],
-        required: false,
-        type: 'autocomplete',
-      },
-      {
-        fieldKey: 'qty',
-        label: 'Quantity',
-        required: true,
-        type: 'number',
-      },
-    ]);
+    expect(table && isTableFieldDefinition(table) ? table.columns : []).toEqual(
+      [
+        {
+          fieldKey: 'kind',
+          label: 'Kind',
+          mode: 'single',
+          options: [{ label: 'A', value: 'a' }],
+          required: false,
+          type: 'select',
+        },
+        {
+          fieldKey: 'vendor',
+          label: 'Vendor',
+          mode: 'multiple',
+          options: [{ label: 'A', value: 'a' }],
+          required: false,
+          type: 'autocomplete',
+        },
+        {
+          fieldKey: 'qty',
+          label: 'Quantity',
+          required: true,
+          type: 'number',
+        },
+      ],
+    );
   });
 
   it('leaves a table-free schema byte-identical after normalization', (): void => {
@@ -285,9 +287,9 @@ describe('hasRepeatedTextFieldPatternGroup', () => {
     expect(hasRepeatedTextFieldPatternGroup('\\p{L)+}')).toBe(false);
     expect(hasRepeatedTextFieldPatternGroup('\\u{4)+}')).toBe(false);
     expect(hasRepeatedTextFieldPatternGroup('(?<a>x)\\k<a)+>')).toBe(false);
-    expect(hasRepeatedTextFieldPatternGroup('\\u{41}+\\x41+\\u0041+\\cA+')).toBe(
-      false,
-    );
+    expect(
+      hasRepeatedTextFieldPatternGroup('\\u{41}+\\x41+\\u0041+\\cA+'),
+    ).toBe(false);
   });
 
   it('is conservative: it also refuses repeated groups that are safe', () => {
@@ -319,7 +321,10 @@ describe('readTextFieldValueIssue', () => {
 
   it('falls back to no message when none is configured', () => {
     expect(
-      readTextFieldValueIssue({ pattern: '[0-9]+', patternErrorMessage: '  ' }, 'abc'),
+      readTextFieldValueIssue(
+        { pattern: '[0-9]+', patternErrorMessage: '  ' },
+        'abc',
+      ),
     ).toEqual({ kind: 'pattern', message: null });
   });
 
@@ -338,20 +343,35 @@ describe('readTextFieldValueIssue', () => {
 
   it('checks length before format', () => {
     expect(
-      readTextFieldValueIssue({ ...invoiceNumber, maxLength: 10 }, 'AB123456789'),
+      readTextFieldValueIssue(
+        { ...invoiceNumber, maxLength: 10 },
+        'AB123456789',
+      ),
     ).toEqual({ kind: 'maxLength', limit: 10 });
   });
 
   it('leaves an empty value to the required check', () => {
-    expect(readTextFieldValueIssue({ ...invoiceNumber, minLength: 10 }, '')).toBeNull();
-    expect(readTextFieldValueIssue({ ...invoiceNumber, minLength: 10 }, null)).toBeNull();
-    expect(readTextFieldValueIssue({ ...invoiceNumber, minLength: 10 }, undefined)).toBeNull();
+    expect(
+      readTextFieldValueIssue({ ...invoiceNumber, minLength: 10 }, ''),
+    ).toBeNull();
+    expect(
+      readTextFieldValueIssue({ ...invoiceNumber, minLength: 10 }, null),
+    ).toBeNull();
+    expect(
+      readTextFieldValueIssue({ ...invoiceNumber, minLength: 10 }, undefined),
+    ).toBeNull();
   });
 
   it('reports a value that is not text when the field has a rule to apply', () => {
-    expect(readTextFieldValueIssue(invoiceNumber, 1234567890)).toEqual({ kind: 'type' });
-    expect(readTextFieldValueIssue({ maxLength: 3 }, ['ab'])).toEqual({ kind: 'type' });
-    expect(readTextFieldValueIssue({ minLength: 1 }, true)).toEqual({ kind: 'type' });
+    expect(readTextFieldValueIssue(invoiceNumber, 1234567890)).toEqual({
+      kind: 'type',
+    });
+    expect(readTextFieldValueIssue({ maxLength: 3 }, ['ab'])).toEqual({
+      kind: 'type',
+    });
+    expect(readTextFieldValueIssue({ minLength: 1 }, true)).toEqual({
+      kind: 'type',
+    });
     // A field without rules accepts what it accepted before.
     expect(readTextFieldValueIssue({}, 1234567890)).toBeNull();
   });
