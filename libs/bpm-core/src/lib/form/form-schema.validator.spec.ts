@@ -95,14 +95,18 @@ describe('form schema validator', () => {
     );
 
     expect(result.valid).toBe(false);
-    expect(result.errors).toContain('schema.fields fieldKey is duplicated: amount');
+    expect(result.errors).toContain(
+      'schema.fields fieldKey is duplicated: amount',
+    );
     expect(result.errors).toContain(
       'uiSchema.layout[0].fieldKey does not match a schema field',
     );
   });
 
   describe('text field format', (): void => {
-    function lintText(settings: Readonly<Record<string, unknown>>): readonly string[] {
+    function lintText(
+      settings: Readonly<Record<string, unknown>>,
+    ): readonly string[] {
       return lintFormSchemaJson(
         JSON.stringify({
           fields: [
@@ -323,7 +327,9 @@ describe('form schema validator', () => {
     expect(result.errors).toContain(
       'schema.fields[0].minLength must be less than or equal to schema.fields[0].maxLength',
     );
-    expect(result.errors).toContain('schema.fields[0].placeholder must be a string');
+    expect(result.errors).toContain(
+      'schema.fields[0].placeholder must be a string',
+    );
     expect(result.errors).toContain(
       'schema.fields[0].defaultValue has invalid type for field type',
     );
@@ -668,7 +674,10 @@ describe('form schema validator', () => {
           dataSource: {
             bindings: [
               { from: { fieldKey: 'code', kind: 'FIELD' }, parameter: 'code' },
-              { from: { kind: 'CONSTANT', value: 'active' }, parameter: 'state' },
+              {
+                from: { kind: 'CONSTANT', value: 'active' },
+                parameter: 'state',
+              },
             ],
             key: 'vendors',
             version: 1,
@@ -710,7 +719,10 @@ describe('form schema validator', () => {
           dataSource: {
             bindings: [
               { from: { fieldKey: 'code', kind: 'FIELD' }, parameter: 'code' },
-              { from: { kind: 'CONSTANT', value: 'active' }, parameter: 'state' },
+              {
+                from: { kind: 'CONSTANT', value: 'active' },
+                parameter: 'state',
+              },
             ],
             key: 'vendors',
             version: 1,
@@ -1224,7 +1236,12 @@ describe('form schema validator', () => {
           fields: [
             {
               columns: [
-                { fieldKey: 'qty', label: 'Qty', required: false, type: 'number' },
+                {
+                  fieldKey: 'qty',
+                  label: 'Qty',
+                  required: false,
+                  type: 'number',
+                },
               ],
               fieldKey: 'items',
               label: 'Items',
@@ -1270,7 +1287,12 @@ describe('form schema validator', () => {
           fields: [
             {
               columns: [
-                { fieldKey: 'qty', label: 'Qty', required: false, type: 'number' },
+                {
+                  fieldKey: 'qty',
+                  label: 'Qty',
+                  required: false,
+                  type: 'number',
+                },
               ],
               fieldKey: 'items',
               label: 'Items',
@@ -1290,6 +1312,141 @@ describe('form schema validator', () => {
       expect(result.errors).toEqual([
         'uiSchema.layout[0].width must be FULL for table fields',
       ]);
+    });
+  });
+
+  describe('table masterDetail', () => {
+    function lintTableWithMasterDetail(masterDetail: unknown): {
+      readonly errors: readonly string[];
+      readonly valid: boolean;
+    } {
+      return lintFormSchemaJson(
+        JSON.stringify({
+          fields: [
+            {
+              columns: [
+                {
+                  fieldKey: 'name',
+                  label: 'Name',
+                  required: true,
+                  type: 'text',
+                },
+                {
+                  fieldKey: 'qty',
+                  label: 'Qty',
+                  required: false,
+                  type: 'number',
+                },
+                {
+                  fieldKey: 'memo',
+                  label: 'Memo',
+                  required: false,
+                  type: 'text',
+                },
+              ],
+              fieldKey: 'items',
+              label: 'Items',
+              masterDetail,
+              required: false,
+              type: 'table',
+            },
+          ],
+          schemaVersion: 1,
+        }),
+        JSON.stringify({
+          layout: [{ fieldKey: 'items', width: 'FULL' }],
+          schemaVersion: 1,
+        }),
+      );
+    }
+
+    it('accepts summary columns that name the table columns', (): void => {
+      const result = lintTableWithMasterDetail({
+        summaryColumnKeys: ['qty', 'name'],
+      });
+
+      expect(result.errors).toEqual([]);
+      expect(result.valid).toBe(true);
+    });
+
+    it('names the summary column that is not a column of the table', (): void => {
+      const result = lintTableWithMasterDetail({
+        summaryColumnKeys: ['name', 'amount'],
+      });
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys refers to a column that does not exist: amount',
+      ]);
+    });
+
+    it('rejects an empty, repeated or malformed summary list', (): void => {
+      expect(
+        lintTableWithMasterDetail({ summaryColumnKeys: [] }).errors,
+      ).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys must contain at least one column key',
+      ]);
+      expect(lintTableWithMasterDetail({}).errors).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys must be an array of column keys',
+      ]);
+      expect(
+        lintTableWithMasterDetail({ summaryColumnKeys: 'name' }).errors,
+      ).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys must be an array of column keys',
+      ]);
+      expect(
+        lintTableWithMasterDetail({ summaryColumnKeys: ['name', 'name'] })
+          .errors,
+      ).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys is duplicated: name',
+      ]);
+      expect(
+        lintTableWithMasterDetail({ summaryColumnKeys: ['name', 3] }).errors,
+      ).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys[1] must be a string',
+      ]);
+      expect(lintTableWithMasterDetail('name').errors).toEqual([
+        'schema.fields[0].masterDetail must be an object',
+      ]);
+    });
+
+    it('names a missing key once, even when it repeats', (): void => {
+      expect(
+        lintTableWithMasterDetail({ summaryColumnKeys: ['amount', 'amount'] })
+          .errors,
+      ).toEqual([
+        'schema.fields[0].masterDetail.summaryColumnKeys refers to a column that does not exist: amount',
+        'schema.fields[0].masterDetail.summaryColumnKeys is duplicated: amount',
+      ]);
+    });
+
+    it('reports a malformed masterDetail beside a table without columns', (): void => {
+      const result = lintFormSchemaJson(
+        JSON.stringify({
+          fields: [
+            {
+              columns: [],
+              fieldKey: 'items',
+              label: 'Items',
+              masterDetail: { summaryColumnKeys: [] },
+              required: false,
+              type: 'table',
+            },
+          ],
+          schemaVersion: 1,
+        }),
+        JSON.stringify({
+          layout: [{ fieldKey: 'items', width: 'FULL' }],
+          schemaVersion: 1,
+        }),
+      );
+
+      expect(result.errors).toEqual(
+        expect.arrayContaining([
+          'schema.fields[0].columns must contain at least one column',
+          'schema.fields[0].masterDetail.summaryColumnKeys must contain at least one column key',
+        ]),
+      );
     });
   });
 
@@ -1367,9 +1524,7 @@ describe('form schema validator', () => {
         },
       ]);
 
-      expect(result.errors).toEqual([
-        'schema.fields[0].hidden 必須是布林值',
-      ]);
+      expect(result.errors).toEqual(['schema.fields[0].hidden 必須是布林值']);
     });
 
     it('rejects displayAs on non-text fields and unknown displayAs values', (): void => {
@@ -1405,7 +1560,12 @@ describe('form schema validator', () => {
         version: 1,
       });
       const result = lintFields([
-        { fieldKey: 'company', label: 'Company', required: false, type: 'text' },
+        {
+          fieldKey: 'company',
+          label: 'Company',
+          required: false,
+          type: 'text',
+        },
         {
           fieldKey: 'secret',
           hidden: true,
@@ -1459,7 +1619,12 @@ describe('form schema validator', () => {
 
     it('rejects a hidden table whose column DataSource reads a displayed field', (): void => {
       const result = lintFields([
-        { fieldKey: 'company', label: 'Company', required: false, type: 'text' },
+        {
+          fieldKey: 'company',
+          label: 'Company',
+          required: false,
+          type: 'text',
+        },
         {
           columns: [
             {
@@ -1715,8 +1880,18 @@ describe('form schema validator', () => {
       const result = lintFormSchemaJson(
         JSON.stringify({
           fields: [
-            { fieldKey: 'unit', label: '申請部門', required: true, type: 'org_unit' },
-            { fieldKey: 'backupUnit', label: '備援部門', required: false, type: 'org_unit' },
+            {
+              fieldKey: 'unit',
+              label: '申請部門',
+              required: true,
+              type: 'org_unit',
+            },
+            {
+              fieldKey: 'backupUnit',
+              label: '備援部門',
+              required: false,
+              type: 'org_unit',
+            },
           ],
           schemaVersion: 1,
         }),
@@ -1806,7 +1981,12 @@ describe('form schema validator', () => {
           fields: [
             {
               columns: [
-                { fieldKey: 'unit', label: '部門', required: false, type: 'org_unit' },
+                {
+                  fieldKey: 'unit',
+                  label: '部門',
+                  required: false,
+                  type: 'org_unit',
+                },
               ],
               fieldKey: 'items',
               label: 'Items',
@@ -1830,7 +2010,9 @@ describe('form schema validator', () => {
     it('still rejects a type that is not supported at all (反向控制)', (): void => {
       const result = lintFormSchemaJson(
         JSON.stringify({
-          fields: [{ fieldKey: 'x', label: 'X', required: false, type: 'org_unitt' }],
+          fields: [
+            { fieldKey: 'x', label: 'X', required: false, type: 'org_unitt' },
+          ],
           schemaVersion: 1,
         }),
         layoutFor('x'),
@@ -1894,9 +2076,7 @@ describe('form schema validator', () => {
           required: false,
           type: 'file_upload',
         }),
-      ).toEqual([
-        'schema.fields[0].filterable 不支援 file_upload 型別的欄位',
-      ]);
+      ).toEqual(['schema.fields[0].filterable 不支援 file_upload 型別的欄位']);
     });
 
     it('rejects filterable on the table field itself', (): void => {
@@ -1904,7 +2084,14 @@ describe('form schema validator', () => {
         JSON.stringify({
           fields: [
             {
-              columns: [{ fieldKey: 'name', label: '品項', required: false, type: 'text' }],
+              columns: [
+                {
+                  fieldKey: 'name',
+                  label: '品項',
+                  required: false,
+                  type: 'text',
+                },
+              ],
               fieldKey: 'items',
               filterable: true,
               label: '明細',
@@ -1969,10 +2156,34 @@ describe('form schema validator', () => {
           fields: [
             {
               columns: [
-                { fieldKey: 'name', filterable: true, label: '品項', required: false, type: 'text' },
-                { fieldKey: 'qty', filterable: true, label: '數量', required: false, type: 'number' },
-                { fieldKey: 'price', filterable: true, label: '單價', required: false, type: 'money' },
-                { fieldKey: 'submittedAt', filterable: true, label: '時間', required: false, type: 'datetime' },
+                {
+                  fieldKey: 'name',
+                  filterable: true,
+                  label: '品項',
+                  required: false,
+                  type: 'text',
+                },
+                {
+                  fieldKey: 'qty',
+                  filterable: true,
+                  label: '數量',
+                  required: false,
+                  type: 'number',
+                },
+                {
+                  fieldKey: 'price',
+                  filterable: true,
+                  label: '單價',
+                  required: false,
+                  type: 'money',
+                },
+                {
+                  fieldKey: 'submittedAt',
+                  filterable: true,
+                  label: '時間',
+                  required: false,
+                  type: 'datetime',
+                },
               ],
               fieldKey: 'items',
               label: '明細',
@@ -1994,7 +2205,13 @@ describe('form schema validator', () => {
           fields: [
             {
               columns: [
-                { fieldKey: 'qty', filterable: 1, label: '數量', required: false, type: 'number' },
+                {
+                  fieldKey: 'qty',
+                  filterable: 1,
+                  label: '數量',
+                  required: false,
+                  type: 'number',
+                },
               ],
               fieldKey: 'items',
               label: '明細',

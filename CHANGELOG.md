@@ -1,3 +1,26 @@
+## 0.28.2 (2026-12-13)
+
+### 🚀 Features
+
+- **react:** render a master-detail table field as a row list and an editor ([6691d73b](https://github.com/Rytass/BPMCore/commit/6691d73b))
+- **react:** sync master-detail summary columns when the designer edits columns ([32d97f45](https://github.com/Rytass/BPMCore/commit/32d97f45))
+- **shared:** let a table field opt into master-detail display ([e9301bb2](https://github.com/Rytass/BPMCore/commit/e9301bb2))
+- **shared:** keep master-detail summary columns in step with table columns ([f495b2ed](https://github.com/Rytass/BPMCore/commit/f495b2ed))
+
+### 🩹 Fixes
+
+- **form:** sharpen the masterDetail lint messages ([634e3b64](https://github.com/Rytass/BPMCore/commit/634e3b64))
+- **react:** hide the editors of rows that are not picked ([533a00f1](https://github.com/Rytass/BPMCore/commit/533a00f1))
+- **react:** group summary digits and keep option names with moved rows ([b9d5fd60](https://github.com/Rytass/BPMCore/commit/b9d5fd60))
+- **react:** keep every stored decimal in a summary number ([a9449c51](https://github.com/Rytass/BPMCore/commit/a9449c51))
+- **shared:** follow a table column the assistant renames in place ([817effa8](https://github.com/Rytass/BPMCore/commit/817effa8))
+- **shared:** follow each summary entry by its column, not its key ([2216609d](https://github.com/Rytass/BPMCore/commit/2216609d))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.28.1 (2026-12-10)
 
 ### 🚀 Features

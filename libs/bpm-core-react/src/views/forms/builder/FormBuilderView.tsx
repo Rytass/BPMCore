@@ -97,6 +97,7 @@ import {
   isTableColumnFieldType,
   isTableFieldDefinition,
   readFormFieldSelectionMode,
+  syncTableMasterDetailColumns,
   type FormLayoutItem,
 } from '@rytass/bpm-core-shared/form';
 import {
@@ -1010,7 +1011,9 @@ export interface FormBuilderViewProps {
   readonly onSelectedFieldKeyChange?: (fieldKey: string | null) => void;
   /** The canvas view (設計／桌機預覽／手機預覽), mirrored like the selection. */
   readonly viewMode?: 'design' | 'desktop' | 'mobile';
-  readonly onViewModeChange?: (viewMode: 'design' | 'desktop' | 'mobile') => void;
+  readonly onViewModeChange?: (
+    viewMode: 'design' | 'desktop' | 'mobile',
+  ) => void;
   /**
    * Field keys the assistant's latest turn added or changed: the design
    * canvas outlines them with an AI tag, like the flow canvas does for nodes.
@@ -1448,13 +1451,11 @@ export function FormBuilderView({
         (element) =>
           element.dataset['formBuilderFieldKey'] !== draggingFieldKey,
       )
-      .map(
-        (element): CanvasDropItem => ({
-          fieldKey: element.dataset['formBuilderFieldKey'] ?? '',
-          index: Number(element.dataset['formBuilderFieldIndex']),
-          rect: element.getBoundingClientRect(),
-        }),
-      );
+      .map((element): CanvasDropItem => ({
+        fieldKey: element.dataset['formBuilderFieldKey'] ?? '',
+        index: Number(element.dataset['formBuilderFieldIndex']),
+        rect: element.getBoundingClientRect(),
+      }));
 
     return readCanvasDropTarget({ x, y }, items, schema.fields.length);
   }
@@ -1691,14 +1692,17 @@ export function FormBuilderView({
         ),
       };
 
-      return typeof previousColumnKey === 'string' &&
-        previousColumnKey !== nextColumn.fieldKey
-        ? renameFormTableColumnBindings(
-            nextField,
-            previousColumnKey,
-            nextColumn.fieldKey,
-          )
-        : nextField;
+      return syncTableMasterDetailColumns(
+        typeof previousColumnKey === 'string' &&
+          previousColumnKey !== nextColumn.fieldKey
+          ? renameFormTableColumnBindings(
+              nextField,
+              previousColumnKey,
+              nextColumn.fieldKey,
+            )
+          : nextField,
+        currentField.columns,
+      );
     });
   }
 
@@ -1717,10 +1721,17 @@ export function FormBuilderView({
    * lint catches that later), and filtering by key would delete both.
    */
   function applyRemoveTableColumn(fieldKey: string, columnIndex: number): void {
-    updateTableField(fieldKey, (currentField) => ({
-      ...currentField,
-      columns: currentField.columns.filter((_, index) => index !== columnIndex),
-    }));
+    updateTableField(fieldKey, (currentField) =>
+      syncTableMasterDetailColumns(
+        {
+          ...currentField,
+          columns: currentField.columns.filter(
+            (_, index) => index !== columnIndex,
+          ),
+        },
+        currentField.columns,
+      ),
+    );
     // Removing the open column leaves its neighbour open rather than closing
     // everything, so the panel does not collapse under the designer.
     setSelectedColumnIndex((current) =>
@@ -2425,7 +2436,9 @@ export function FormBuilderView({
     const motionStyle: CSSProperties = isDragging
       ? {
           ...providedStyle,
-          ...(snapshot.isDropAnimating ? { transitionDuration: '0.001s' } : null),
+          ...(snapshot.isDropAnimating
+            ? { transitionDuration: '0.001s' }
+            : null),
         }
       : { ...providedStyle, transform: undefined, transition: undefined };
     const indicatorSide =
