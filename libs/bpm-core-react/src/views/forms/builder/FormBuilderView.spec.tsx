@@ -1484,6 +1484,43 @@ describe('FormBuilderView field settings', () => {
     }
   });
 
+  it('keeps the master-detail summary columns in step when a column is renamed or removed', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        {
+          columns: [
+            { fieldKey: 'name', label: '品項', required: true, type: 'text' },
+            { fieldKey: 'memo', label: '備註', required: false, type: 'text' },
+          ],
+          fieldKey: 'items',
+          label: '請購明細',
+          masterDetail: { summaryColumnKeys: ['memo', 'name'] },
+          minRows: 1,
+          required: false,
+          type: 'table',
+        },
+      ]),
+    );
+
+    try {
+      expandTableRow(harness.container, 0);
+      typeIntoExpandedSetting(harness.container, 0, 'columnFieldKey', 'title');
+
+      expect(readField(harness.readSchema(), 'items').masterDetail).toEqual({
+        summaryColumnKeys: ['memo', 'title'],
+      });
+
+      clickTableAction(harness.container, '移除此欄', 1);
+      confirmModal(harness.container);
+
+      expect(readField(harness.readSchema(), 'items').masterDetail).toEqual({
+        summaryColumnKeys: ['title'],
+      });
+    } finally {
+      await unmount(harness);
+    }
+  });
+
   it('renames a field key and keeps the ui schema layout aligned', async (): Promise<void> => {
     const harness = await mountBuilder(
       createSchema([

@@ -97,6 +97,7 @@ import {
   isTableColumnFieldType,
   isTableFieldDefinition,
   readFormFieldSelectionMode,
+  syncTableMasterDetailColumns,
   type FormLayoutItem,
 } from '@rytass/bpm-core-shared/form';
 import {
@@ -1693,10 +1694,13 @@ export function FormBuilderView({
 
       return typeof previousColumnKey === 'string' &&
         previousColumnKey !== nextColumn.fieldKey
-        ? renameFormTableColumnBindings(
-            nextField,
-            previousColumnKey,
-            nextColumn.fieldKey,
+        ? syncTableMasterDetailColumns(
+            renameFormTableColumnBindings(
+              nextField,
+              previousColumnKey,
+              nextColumn.fieldKey,
+            ),
+            { from: previousColumnKey, to: nextColumn.fieldKey },
           )
         : nextField;
     });
@@ -1717,10 +1721,14 @@ export function FormBuilderView({
    * lint catches that later), and filtering by key would delete both.
    */
   function applyRemoveTableColumn(fieldKey: string, columnIndex: number): void {
-    updateTableField(fieldKey, (currentField) => ({
-      ...currentField,
-      columns: currentField.columns.filter((_, index) => index !== columnIndex),
-    }));
+    updateTableField(fieldKey, (currentField) =>
+      syncTableMasterDetailColumns({
+        ...currentField,
+        columns: currentField.columns.filter(
+          (_, index) => index !== columnIndex,
+        ),
+      }),
+    );
     // Removing the open column leaves its neighbour open rather than closing
     // everything, so the panel does not collapse under the designer.
     setSelectedColumnIndex((current) =>
