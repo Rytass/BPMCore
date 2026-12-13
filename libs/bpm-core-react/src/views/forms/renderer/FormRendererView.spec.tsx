@@ -3,6 +3,7 @@ import {
   type ChangeEvent,
   type ReactElement,
   type ReactNode,
+  useState,
 } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
@@ -1933,6 +1934,124 @@ describe('FormRenderer table master-detail', () => {
       expect(reported.get('items[1].vendor')?.hasValue).toBe(true);
     } finally {
       await unmountRenderer(harness);
+    }
+  });
+
+  it('groups the digits of a number in the row list', async (): Promise<void> => {
+    const schema = createMasterDetailSchema();
+    const [table] = schema.fields;
+    const harness = await mountRenderer({
+      schema: {
+        ...schema,
+        fields: [
+          {
+            ...table,
+            masterDetail: { summaryColumnKeys: ['qty'] },
+          } as FormDefinitionSchema['fields'][number],
+        ],
+      },
+      value: { items: [{ name: 'Pen', qty: 1234567.5 }] },
+    });
+
+    try {
+      expect(readSummaryText(harness.container, 0, 'qty')).toBe('1,234,567.5');
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('names a DataSource value from the options its editor loaded, and keeps the name with its row when a row above is removed', async (): Promise<void> => {
+    previewOptionsMock.mockImplementation(
+      async (input): Promise<FormDataSourceOptionsResultRecord> => {
+        const unit = String(input.rowValues?.['unit'] ?? '');
+
+        return {
+          dataSourceKey: 'demo.products',
+          dataSourceVersion: 1,
+          nextCursor: null,
+          options: [{ label: `${unit} 品項 P1`, value: 'P1' }],
+          waitingForFieldKeys: [],
+        };
+      },
+    );
+
+    const schema = {
+      fields: [
+        {
+          columns: [
+            { fieldKey: 'unit', label: '單位', required: false, type: 'text' },
+            {
+              dataSource: {
+                bindings: [
+                  {
+                    from: { columnKey: 'unit', kind: 'ROW_FIELD' },
+                    parameter: 'unit',
+                  },
+                ],
+                key: 'demo.products',
+                version: 1,
+              },
+              fieldKey: 'product',
+              label: '品項',
+              mode: 'single',
+              required: false,
+              type: 'select',
+            },
+          ],
+          fieldKey: 'items',
+          label: '明細',
+          masterDetail: { summaryColumnKeys: ['product'] },
+          required: false,
+          type: 'table',
+        },
+      ],
+      schemaVersion: 1,
+    } as FormDefinitionSchema;
+
+    function ControlledRenderer(): ReactElement {
+      const [values, setValues] = useState<FormRendererValues>({
+        items: [
+          { product: 'P1', unit: 'BOX' },
+          { product: 'P1', unit: 'KG' },
+        ],
+      });
+
+      return (
+        <FormRenderer
+          dataSourceContext={{ kind: 'preview' }}
+          onChange={setValues}
+          schema={schema}
+          uiSchema={createUiSchema()}
+          value={values}
+        />
+      );
+    }
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async (): Promise<void> => {
+        root.render(<ControlledRenderer />);
+      });
+
+      await waitForCondition(
+        (): boolean =>
+          readSummaryText(container, 0, 'product') === 'BOX 品項 P1' &&
+          readSummaryText(container, 1, 'product') === 'KG 品項 P1',
+      );
+
+      clickTableAction(container, '刪除此列', 0);
+
+      expect(readRowCount(container)).toBe(1);
+      expect(readSummaryText(container, 0, 'product')).toBe('KG 品項 P1');
+    } finally {
+      await act(async (): Promise<void> => {
+        root.unmount();
+      });
+      container.remove();
+      jest.clearAllMocks();
     }
   });
 });

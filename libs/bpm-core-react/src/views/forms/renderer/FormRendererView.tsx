@@ -1147,6 +1147,40 @@ function FormTableMasterDetailField({
     }
 
     setRowIds(rowIds.filter((_, index) => index !== rowIndex));
+    // Options are kept by cell path, and every row after the removed one
+    // moves up a path. Shift them in the same update, so the row list never
+    // names a moved row's value from the options of the row it replaced.
+    setCellOptions((current) =>
+      Object.fromEntries(
+        rows.slice(0, -1).flatMap((_, index) =>
+          field.columns.flatMap(
+            (column): readonly [string, readonly FormFieldOption[]][] => {
+              const options =
+                current[
+                  readFormTableCellPath(
+                    field.fieldKey,
+                    index < rowIndex ? index : index + 1,
+                    column.fieldKey,
+                  )
+                ];
+
+              return options === undefined
+                ? []
+                : [
+                    [
+                      readFormTableCellPath(
+                        field.fieldKey,
+                        index,
+                        column.fieldKey,
+                      ),
+                      options,
+                    ],
+                  ];
+            },
+          ),
+        ),
+      ),
+    );
     commitRows(rows.filter((_, index) => index !== rowIndex));
   }
 
@@ -1382,7 +1416,8 @@ function readPickedRowIndex(
 
 /**
  * A cell's value as plain text for the row list: option labels for a select
- * or autocomplete, 是／否 for a boolean, local date and time for a datetime.
+ * or autocomplete, 是／否 for a boolean, local date and time for a datetime
+ * (as its picker shows it), digit grouping for a number or money.
  * A DataSource value is labelled from the options its editor cell has loaded
  * or from its saved snapshot; without either it shows the stored value.
  */
@@ -1418,6 +1453,15 @@ function readTableCellDisplayText(
 
   if (column.type === 'datetime' && typeof value === 'string') {
     return formatLocalDateTime(value);
+  }
+
+  // Grouped as the instance summaries group a table's totals.
+  if (
+    (column.type === 'number' || column.type === 'money') &&
+    typeof value === 'number' &&
+    Number.isFinite(value)
+  ) {
+    return value.toLocaleString('zh-TW');
   }
 
   return String(value);
