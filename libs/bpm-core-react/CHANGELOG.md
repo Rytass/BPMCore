@@ -1,3 +1,18 @@
+## 0.28.3 (2026-12-13)
+
+### 🚀 Features
+
+- **react:** name who acted for the actor in the instance history ([f69d4c23](https://github.com/Rytass/BPMCore/commit/f69d4c23))
+
+### 🩹 Fixes
+
+- **react:** name no impersonator for a blank id or the actor's own ([61092c2c](https://github.com/Rytass/BPMCore/commit/61092c2c))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.28.2 (2026-12-13)
 
 ### 🚀 Features
