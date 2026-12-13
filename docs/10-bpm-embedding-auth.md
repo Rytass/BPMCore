@@ -97,6 +97,7 @@ BPM 在權限、待辦歸屬、簽章上一律仍以 `memberId` 身分行事，�
 `payload.impersonatorMemberId`，案件詳情頁歷程顯示為「操作者：<成員>（<實際操作者> 代理操作）」。
 不接受前端輸入；宿主自己在伺服器端呼叫 `WorkflowEngineService.decideTask` 時，改由
 `DecideTaskOptions.impersonatorMemberId` 帶入。空白或等於決議人本人時不寫入。
+送出、重送、撤回、抽單、取消等其他動作不記錄這個值，歷程仍只顯示成員本人。
 `@BPMCurrentAuthContext()` 拿到的 auth context 會保留這個值（宿主有填才有這個 key）。
 宿主若會讀 `TASK_DECIDED` payload（例如 GraphQL `activityLogs` 或自己轉送活動紀錄），
 代理時會多看到這個 key。
