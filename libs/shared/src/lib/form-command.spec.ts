@@ -441,6 +441,44 @@ describe('applyFormCommand updateField', () => {
       { fieldKey: 'qty', label: '數量', required: false, type: 'number' },
     ]);
   });
+
+  it('drops master-detail summary keys the new columns no longer have', () => {
+    const added = run(empty(), {
+      fieldType: 'table',
+      key: 'rows',
+      label: '明細',
+      type: 'addField',
+    });
+    const withMasterDetail: FormDesignerState = {
+      ...added,
+      schema: {
+        ...added.schema,
+        fields: added.schema.fields.map(
+          (current): FormFieldDefinition =>
+            current.type === 'table'
+              ? {
+                  ...current,
+                  columns: [
+                    { fieldKey: 'qty', label: '數量', required: false, type: 'number' },
+                    { fieldKey: 'memo', label: '備註', required: false, type: 'text' },
+                  ],
+                  masterDetail: { summaryColumnKeys: ['memo', 'qty'] },
+                }
+              : current,
+        ),
+      },
+    };
+    const state = run(withMasterDetail, {
+      key: 'rows',
+      patch: { columns: [{ key: 'qty', label: '數量', type: 'number' }] },
+      type: 'updateField',
+    });
+    const table = field(state, 'rows');
+
+    expect(table.type === 'table' && table.masterDetail).toEqual({
+      summaryColumnKeys: ['qty'],
+    });
+  });
 });
 
 describe('applyFormCommand moveField', () => {

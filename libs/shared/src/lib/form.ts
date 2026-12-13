@@ -315,6 +315,61 @@ export type TableFieldDefinition = BaseFormFieldDefinition<'table'> & {
   readonly minRows?: number;
 };
 
+/**
+ * Keeps `masterDetail.summaryColumnKeys` in step with a table's columns after
+ * the designer edits them: a renamed column keeps its place in the list, a
+ * removed one leaves it, repeats collapse, and a list left empty drops
+ * `masterDetail`, so the table renders as the plain grid. A table without
+ * `masterDetail`, or whose list already matches, is returned as given.
+ *
+ * `renamed` follows a column key change. While another column still carries
+ * the old key (two columns can share one mid-edit), the entry stays with it.
+ */
+export function syncTableMasterDetailColumns(
+  field: TableFieldDefinition,
+  renamed?: { readonly from: string; readonly to: string },
+): TableFieldDefinition {
+  const summaryColumnKeys = field.masterDetail?.summaryColumnKeys;
+
+  if (!Array.isArray(summaryColumnKeys)) {
+    return field;
+  }
+
+  const columnKeys = new Set(field.columns.map((column) => column.fieldKey));
+  const renameApplies =
+    renamed !== undefined &&
+    renamed.from !== renamed.to &&
+    !columnKeys.has(renamed.from);
+  const nextKeys = [
+    ...new Set(
+      summaryColumnKeys
+        .map((columnKey) =>
+          renameApplies && columnKey === renamed.from ? renamed.to : columnKey,
+        )
+        .filter((columnKey) => columnKeys.has(columnKey)),
+    ),
+  ];
+
+  if (
+    nextKeys.length === summaryColumnKeys.length &&
+    nextKeys.every((columnKey, index) => columnKey === summaryColumnKeys[index])
+  ) {
+    return field;
+  }
+
+  if (nextKeys.length === 0) {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { masterDetail: _removed, ...rest } = field;
+
+    return rest;
+  }
+
+  return {
+    ...field,
+    masterDetail: { ...field.masterDetail, summaryColumnKeys: nextKeys },
+  };
+}
+
 export interface FormUiSchema {
   readonly layout: readonly FormLayoutItem[];
   readonly schemaVersion: 1;

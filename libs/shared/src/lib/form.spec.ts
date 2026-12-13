@@ -18,6 +18,8 @@ import {
   hasRepeatedTextFieldPatternGroup,
   readTextFieldValueIssue,
   splitFormConditionClauses,
+  syncTableMasterDetailColumns,
+  TableFieldDefinition,
   TABLE_COLUMN_FIELD_TYPES,
 } from './form';
 
@@ -519,5 +521,64 @@ describe('requiredErrorMessage', () => {
     });
 
     expect(schema.fields[0]?.requiredErrorMessage).toBe('請選擇假別');
+  });
+});
+
+describe('syncTableMasterDetailColumns', () => {
+  const table = (
+    columnKeys: readonly string[],
+    summaryColumnKeys?: readonly string[],
+  ): TableFieldDefinition => ({
+    columns: columnKeys.map((fieldKey) => ({
+      fieldKey,
+      label: fieldKey,
+      required: false,
+      type: 'text' as const,
+    })),
+    fieldKey: 'items',
+    label: 'Items',
+    required: false,
+    type: 'table',
+    ...(summaryColumnKeys ? { masterDetail: { summaryColumnKeys } } : {}),
+  });
+
+  it('returns a table without masterDetail, or with a matching list, as given', () => {
+    const plain = table(['a', 'b']);
+    const matching = table(['a', 'b'], ['b', 'a']);
+
+    expect(syncTableMasterDetailColumns(plain)).toBe(plain);
+    expect(syncTableMasterDetailColumns(matching)).toBe(matching);
+  });
+
+  it('keeps a renamed column in its place', () => {
+    expect(
+      syncTableMasterDetailColumns(table(['a', 'c'], ['b', 'a']), {
+        from: 'b',
+        to: 'c',
+      }).masterDetail,
+    ).toEqual({ summaryColumnKeys: ['c', 'a'] });
+  });
+
+  it('leaves the entry with a column that still carries the old key', () => {
+    expect(
+      syncTableMasterDetailColumns(table(['a', 'a'], ['a']), {
+        from: 'a',
+        to: 'a2',
+      }).masterDetail,
+    ).toEqual({ summaryColumnKeys: ['a'] });
+  });
+
+  it('drops a removed column and collapses repeats', () => {
+    expect(
+      syncTableMasterDetailColumns(table(['a', 'b'], ['a', 'gone', 'b', 'a']))
+        .masterDetail,
+    ).toEqual({ summaryColumnKeys: ['a', 'b'] });
+  });
+
+  it('drops masterDetail once no summary column is left', () => {
+    const synced = syncTableMasterDetailColumns(table(['a'], ['gone']));
+
+    expect(synced).not.toHaveProperty('masterDetail');
+    expect(synced.columns.map((column) => column.fieldKey)).toEqual(['a']);
   });
 });

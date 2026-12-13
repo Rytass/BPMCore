@@ -14,7 +14,9 @@ import {
   isFormIdentifierKey,
   isFormOptionFieldDefinition,
   isTableColumnFieldType,
+  isTableFieldDefinition,
   splitFormConditionClauses,
+  syncTableMasterDetailColumns,
 } from './form';
 
 /**
@@ -1169,9 +1171,23 @@ function applyUpdateField(
   const updated = applyEntries(asDraft(field), entries);
   const withProps = applyProps(updated, field.type, patch.props);
 
-  return withProps.ok === false
-    ? refuse(state, withProps.error)
-    : commit(state, replaceField(state, command.key, asField(withProps.value)));
+  if (withProps.ok === false) {
+    return refuse(state, withProps.error);
+  }
+
+  const nextField = asField(withProps.value);
+
+  // New columns can drop a key the master-detail row list names.
+  return commit(
+    state,
+    replaceField(
+      state,
+      command.key,
+      isTableFieldDefinition(nextField)
+        ? syncTableMasterDetailColumns(nextField)
+        : nextField,
+    ),
+  );
 }
 
 function applyMoveField(
