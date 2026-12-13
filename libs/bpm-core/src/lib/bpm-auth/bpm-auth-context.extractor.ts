@@ -83,7 +83,13 @@ function readBPMAuthContext(value: unknown): BPMAuthContext | null {
     return null;
   }
 
+  const impersonatorMemberId = value.impersonatorMemberId;
+
   return {
+    // Kept only when the host set one, so an ordinary session keeps the same shape.
+    ...(typeof impersonatorMemberId === 'string'
+      ? { impersonatorMemberId }
+      : {}),
     memberId,
     metadata: readRecord(value.metadata),
     permissions: readStringArray(value.permissions),

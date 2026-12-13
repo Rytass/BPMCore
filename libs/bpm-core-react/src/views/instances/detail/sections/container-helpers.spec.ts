@@ -45,6 +45,31 @@ describe('readMemberProfilesForTimeline', () => {
     );
   });
 
+  it('loads the member who acted as a decider, so the history can name them', async () => {
+    const resolve = jest.mocked(resolveMemberProfiles);
+
+    resolve.mockClear();
+    resolve.mockResolvedValue([] as readonly MemberProfileRecord[]);
+
+    await readMemberProfilesForTimeline({
+      activityLogs: [
+        {
+          actorMemberId: 'member-approver',
+          eventType: 'TASK_DECIDED',
+          payloadJson: JSON.stringify({
+            action: 'APPROVED',
+            impersonatorMemberId: 'member-admin',
+          }),
+        },
+      ] as unknown as readonly ActivityLogRecord[],
+      tasks: [],
+    });
+
+    expect([...(resolve.mock.calls[0][0] as readonly string[])].sort()).toEqual(
+      ['member-admin', 'member-approver'],
+    );
+  });
+
   it('loads the applicant and the member who filed on their behalf for the header', async () => {
     const resolve = jest.mocked(resolveMemberProfiles);
 

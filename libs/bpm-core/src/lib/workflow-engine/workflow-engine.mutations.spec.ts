@@ -251,7 +251,31 @@ describe('WorkflowEngineMutations decideTask', () => {
         expectedFormDataFingerprint: 'fingerprint-1',
         formDataJson: '{"financeItems":[]}',
       }),
-      { approverAuthContext: approver },
+      { approverAuthContext: approver, impersonatorMemberId: null },
+    );
+  });
+
+  it('takes who is acting as the approver from the auth context, not the input', async (): Promise<void> => {
+    const { decideTask, mutations } = createMutations();
+    const impersonated = {
+      ...approver,
+      impersonatorMemberId: 'member-admin',
+    } as BPMAuthContext;
+
+    await mutations.decideTask(
+      input({
+        impersonatorMemberId: 'member-forged-admin',
+      } as Partial<DecideTaskInput>),
+      'member-current',
+      impersonated,
+    );
+
+    expect(decideTask).toHaveBeenCalledWith(
+      expect.objectContaining({ decidedByMemberId: 'member-current' }),
+      {
+        approverAuthContext: impersonated,
+        impersonatorMemberId: 'member-admin',
+      },
     );
   });
 

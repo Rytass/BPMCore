@@ -16,6 +16,7 @@ import {
 } from '@rytass/bpm-core-client/workflow';
 import {
   isPresentText,
+  readActivityImpersonatorMemberId,
   readDelegationChain as _readDelegationChain,
   readSequentialActivityPayloadMemberIds,
 } from './shared';
@@ -53,6 +54,8 @@ export async function readMemberProfilesForTimeline({
         instance?.initiatorMemberId ?? null,
         instance?.submittedByMemberId ?? null,
         ...activityLogs.map((activityLog) => activityLog.actorMemberId),
+        // Named next to the actor when someone else acted as them.
+        ...activityLogs.map(readActivityImpersonatorMemberId),
         ...attachments.map((attachment) => attachment.uploaderMemberId),
         ...activityLogs.flatMap(readSequentialActivityPayloadMemberIds),
         ...tasks.map((task) => task.assigneeMemberId),

@@ -62,6 +62,48 @@ describe('BPMAuthModule', () => {
     }
   });
 
+  it.each([
+    [
+      'set by the factory',
+      'member-admin',
+      { impersonatorMemberId: 'member-admin' },
+    ],
+    ['left out by the factory', undefined, {}],
+  ])(
+    'carries impersonatorMemberId from the factory to the current auth context when %s',
+    async (_label, impersonatorMemberId, expected): Promise<void> => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [
+          BPMAuthModule.forRoot({
+            contextFactory: () => ({
+              ...(impersonatorMemberId ? { impersonatorMemberId } : {}),
+              memberId: 'member-from-factory',
+              metadata: {},
+              permissions: [],
+              roles: [],
+            }),
+          }),
+        ],
+      }).compile();
+
+      try {
+        const guard = moduleRef.get(BPMAuthenticatedGuard);
+        const executionContext = createGraphQLExecutionContext({});
+
+        await expect(guard.canActivate(executionContext)).resolves.toBe(true);
+        expect(extractBPMAuthContext(executionContext)).toEqual({
+          ...expected,
+          memberId: 'member-from-factory',
+          metadata: {},
+          permissions: [],
+          roles: [],
+        });
+      } finally {
+        await moduleRef.close();
+      }
+    },
+  );
+
   it('keeps the auth context accessor injectable for direct host integrations', async (): Promise<void> => {
     const moduleRef = await Test.createTestingModule({
       imports: [BPMAuthModule.forRoot()],

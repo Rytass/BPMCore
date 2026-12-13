@@ -146,6 +146,7 @@ import {
   StuckApprovalInstanceRecord,
   TaskReassignmentResult,
   WorkflowEngineService,
+  readImpersonatorActivityPayload,
 } from './workflow-engine.service';
 import { readUnresolvedInstanceFailures } from './stuck-approval-instance.query';
 import {
@@ -13140,6 +13141,135 @@ describe('WorkflowEngineService', () => {
           ),
         ).toBe(true);
       });
+
+      it('records who acted as the transferring member', async (): Promise<void> => {
+        const fixture = createTransferFixture();
+
+        await transferTo(fixture, 'member-colleague', {
+          impersonatorMemberId: 'member-admin',
+        });
+
+        expect(readDecidedLogs(fixture)).toEqual([
+          expect.objectContaining({
+            actorMemberId: 'member-finance',
+            payload: expect.objectContaining({
+              action: TaskDecisionActionEnum.TRANSFERRED,
+              impersonatorMemberId: 'member-admin',
+            }),
+          }),
+        ]);
+      });
+
+      it('writes no impersonator key on an ordinary transfer', async (): Promise<void> => {
+        const fixture = createTransferFixture();
+
+        await transferTo(fixture, 'member-colleague');
+
+        expect(readDecidedLogs(fixture)).toHaveLength(1);
+        expect(readDecidedLogs(fixture)[0]?.payload).not.toHaveProperty(
+          'impersonatorMemberId',
+        );
+      });
+    });
+
+    describe('recording who acted as the decider', () => {
+      const createDecisionFixture = (): ReturnType<
+        typeof createServiceFixture
+      > =>
+        createServiceFixture({
+          currentVersionId: 'template-version-1',
+          decisionTask: createTask({
+            assigneeMemberId: 'member-finance',
+            nodeId: 'task_finance',
+            status: TaskStatusEnum.PENDING,
+            tokenId: 'token-1',
+          }),
+          decisionToken: createWorkflowToken({
+            currentNodeId: 'task_finance',
+            status: WorkflowTokenStatusEnum.WAITING,
+          }),
+          formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+          processWorkflowSnapshot: createLinearUserTaskWorkflow({
+            returnBehavior: {
+              allowReturn: true,
+              allowedTargets: 'INITIATOR',
+              requireComment: true,
+            },
+          }),
+          templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        });
+      const decide = (
+        fixture: ReturnType<typeof createServiceFixture>,
+        action: TaskDecisionActionEnum,
+        options?: Parameters<typeof fixture.service.decideTask>[1],
+      ): Promise<unknown> =>
+        fixture.service.decideTask(
+          {
+            action,
+            comment: '已確認',
+            decidedByMemberId: 'member-finance',
+            taskId: 'task-1',
+          },
+          options,
+        );
+
+      it.each([
+        TaskDecisionActionEnum.APPROVED,
+        TaskDecisionActionEnum.REJECTED,
+        TaskDecisionActionEnum.RETURNED,
+      ])(
+        'records the impersonator on a %s decision and still decides as the member',
+        async (action): Promise<void> => {
+          const fixture = createDecisionFixture();
+
+          await decide(fixture, action, {
+            impersonatorMemberId: 'member-admin',
+          });
+
+          expect(readDecidedLogs(fixture)).toEqual([
+            expect.objectContaining({
+              actorMemberId: 'member-finance',
+              payload: expect.objectContaining({
+                action,
+                impersonatorMemberId: 'member-admin',
+              }),
+            }),
+          ]);
+          expect(fixture.savedDecision).toEqual(
+            expect.objectContaining({ decidedByMemberId: 'member-finance' }),
+          );
+        },
+      );
+
+      it.each([
+        ['left out', undefined],
+        ['null', null],
+        ['blank', '   '],
+        ['the decider themselves', 'member-finance'],
+      ])(
+        'keeps the payload keys unchanged when the impersonator is %s',
+        async (_label, impersonatorMemberId): Promise<void> => {
+          const fixture = createDecisionFixture();
+
+          await decide(
+            fixture,
+            TaskDecisionActionEnum.APPROVED,
+            impersonatorMemberId === undefined
+              ? undefined
+              : { impersonatorMemberId },
+          );
+
+          expect(
+            Object.keys(readDecidedLogs(fixture)[0]?.payload ?? {}).sort(),
+          ).toEqual([
+            'action',
+            'comment',
+            'decisionId',
+            'signatureId',
+            'signedPayloadHash',
+          ]);
+        },
+      );
     });
 
     describe('activating a sequential candidate', () => {
@@ -27842,6 +27972,46 @@ describe('administrator task reassignment', (): void => {
       expect(latest?.delegationChain ?? []).toEqual([]);
     });
 
+    it('records who acted as the member handing over the seat, and nothing when no one did', async (): Promise<void> => {
+      const impersonated = createOpenTaskFixture({
+        candidates: seedsFor(),
+        decisionPolicy: { type: 'PARALLEL_ALL' },
+        task: { assigneeMemberId: null },
+      }).fixture;
+      const ordinary = createOpenTaskFixture({
+        candidates: seedsFor(),
+        decisionPolicy: { type: 'PARALLEL_ALL' },
+        task: { assigneeMemberId: null },
+      }).fixture;
+
+      await impersonated.service.decideTask(
+        {
+          action: TaskDecisionActionEnum.TRANSFERRED,
+          comment: '交給同事處理',
+          decidedByMemberId: 'member-b',
+          taskId: 'task-1',
+          transferToMemberId: 'member-d',
+        },
+        { impersonatorMemberId: 'member-admin' },
+      );
+      await transfer(ordinary, 'member-b', 'member-d');
+
+      expect(readDecidedLogs(impersonated)).toEqual([
+        expect.objectContaining({
+          actorMemberId: 'member-b',
+          payload: expect.objectContaining({
+            action: TaskDecisionActionEnum.TRANSFERRED,
+            impersonatorMemberId: 'member-admin',
+            transferToMemberId: 'member-d',
+          }),
+        }),
+      ]);
+      expect(readDecidedLogs(ordinary)).toHaveLength(1);
+      expect(readDecidedLogs(ordinary)[0]?.payload).not.toHaveProperty(
+        'impersonatorMemberId',
+      );
+    });
+
     it('keeps a PARALLEL_ALL stage open and moves only the transferring seat', async (): Promise<void> => {
       const seeds = seedsFor();
       const { fixture } = createOpenTaskFixture({
@@ -35285,6 +35455,21 @@ function createLegacySequentialFixture({
   });
 }
 
+/**
+ * The TASK_DECIDED rows a decision wrote: the main path saves its row on its
+ * own, the transfer path saves it in a batch with the task it creates.
+ */
+function readDecidedLogs(
+  fixture: ServiceFixture,
+): readonly ActivityLogEntity[] {
+  return [
+    ...new Set([
+      ...fixture.savedSingleActivityLogs,
+      ...fixture.savedActivityLogs,
+    ]),
+  ].filter((log) => log.eventType === ActivityLogEventTypeEnum.TASK_DECIDED);
+}
+
 /** Last write per row wins, in the order each row first appeared. */
 function readLatestRows<TRow extends { readonly id: string }>(
   rows: readonly TRow[],
@@ -36941,4 +37126,21 @@ describe('instance event recording (ADR 27 P4)', (): void => {
       expect(fixture.membershipFind).not.toHaveBeenCalled();
     });
   });
+});
+
+describe('readImpersonatorActivityPayload', () => {
+  it('records a trimmed id of someone other than the decider', (): void => {
+    expect(
+      readImpersonatorActivityPayload('  member-admin ', 'member-finance'),
+    ).toEqual({ impersonatorMemberId: 'member-admin' });
+  });
+
+  it.each([undefined, null, '', '   ', 'member-finance'])(
+    'records nothing for %p',
+    (impersonatorMemberId): void => {
+      expect(
+        readImpersonatorActivityPayload(impersonatorMemberId, 'member-finance'),
+      ).toEqual({});
+    },
+  );
 });

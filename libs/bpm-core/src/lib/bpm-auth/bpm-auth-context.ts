@@ -10,6 +10,16 @@ import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
  * in `libs/bpm-core/README.md` for the exact strings.
  */
 export interface BPMAuthContext {
+  /**
+   * Optional. Set when the signed-in session is someone else acting as
+   * `memberId` — for example a host administrator who switched into this
+   * member's identity. BPM still acts as `memberId` in every respect
+   * (permissions, task ownership, signatures); this id is only recorded next
+   * to the decision so the history can say who actually pressed the button.
+   * Leave it out (or null) for an ordinary session. Only the host's
+   * `authContextFactory` sets it; no client input reaches it.
+   */
+  readonly impersonatorMemberId?: string | null;
   readonly memberId: string;
   readonly metadata: Readonly<Record<string, unknown>>;
   readonly permissions: readonly string[];
