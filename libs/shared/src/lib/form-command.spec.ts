@@ -453,18 +453,27 @@ describe('applyFormCommand updateField', () => {
       ...added,
       schema: {
         ...added.schema,
-        fields: added.schema.fields.map(
-          (current): FormFieldDefinition =>
-            current.type === 'table'
-              ? {
-                  ...current,
-                  columns: [
-                    { fieldKey: 'qty', label: '數量', required: false, type: 'number' },
-                    { fieldKey: 'memo', label: '備註', required: false, type: 'text' },
-                  ],
-                  masterDetail: { summaryColumnKeys: ['memo', 'qty'] },
-                }
-              : current,
+        fields: added.schema.fields.map((current): FormFieldDefinition =>
+          current.type === 'table'
+            ? {
+                ...current,
+                columns: [
+                  {
+                    fieldKey: 'qty',
+                    label: '數量',
+                    required: false,
+                    type: 'number',
+                  },
+                  {
+                    fieldKey: 'memo',
+                    label: '備註',
+                    required: false,
+                    type: 'text',
+                  },
+                ],
+                masterDetail: { summaryColumnKeys: ['memo', 'qty'] },
+              }
+            : current,
         ),
       },
     };
@@ -477,6 +486,58 @@ describe('applyFormCommand updateField', () => {
 
     expect(table.type === 'table' && table.masterDetail).toEqual({
       summaryColumnKeys: ['qty'],
+    });
+  });
+
+  it('follows a column the new columns rename in place', () => {
+    const added = run(empty(), {
+      fieldType: 'table',
+      key: 'rows',
+      label: '明細',
+      type: 'addField',
+    });
+    const withMasterDetail: FormDesignerState = {
+      ...added,
+      schema: {
+        ...added.schema,
+        fields: added.schema.fields.map((current): FormFieldDefinition =>
+          current.type === 'table'
+            ? {
+                ...current,
+                columns: [
+                  {
+                    fieldKey: 'name',
+                    label: '品名',
+                    required: false,
+                    type: 'text',
+                  },
+                  {
+                    fieldKey: 'qty',
+                    label: '數量',
+                    required: false,
+                    type: 'number',
+                  },
+                ],
+                masterDetail: { summaryColumnKeys: ['name'] },
+              }
+            : current,
+        ),
+      },
+    };
+    const state = run(withMasterDetail, {
+      key: 'rows',
+      patch: {
+        columns: [
+          { key: 'title', label: '品名', type: 'text' },
+          { key: 'qty', label: '數量', type: 'number' },
+        ],
+      },
+      type: 'updateField',
+    });
+    const table = field(state, 'rows');
+
+    expect(table.type === 'table' && table.masterDetail).toEqual({
+      summaryColumnKeys: ['title'],
     });
   });
 });
