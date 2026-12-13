@@ -354,6 +354,21 @@ describe('InstanceHistorySection actor acted for by someone else', () => {
     expect(container.textContent).not.toContain('代理操作');
   });
 
+  it("names no one else when the id is the actor's own", (): void => {
+    render(decisionBy({ impersonatorMemberId: 'member-approver' }), [
+      approver,
+      admin,
+    ]);
+
+    expect(container.textContent).not.toContain('代理操作');
+  });
+
+  it('names no one else for a blank id', (): void => {
+    render(decisionBy({ impersonatorMemberId: '   ' }), [approver, admin]);
+
+    expect(container.textContent).not.toContain('代理操作');
+  });
+
   it('falls back to the id when the one who acted has no profile', (): void => {
     render(decisionBy({ impersonatorMemberId: 'member-admin' }), [approver]);
 

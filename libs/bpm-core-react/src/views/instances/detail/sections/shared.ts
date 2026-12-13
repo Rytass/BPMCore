@@ -17,7 +17,10 @@ import {
   TaskRecord,
   WorkflowTokenRecord,
 } from '@rytass/bpm-core-client/workflow';
-import { WorkflowDefinition, WorkflowNode } from '@rytass/bpm-core-shared/workflow';
+import {
+  WorkflowDefinition,
+  WorkflowNode,
+} from '@rytass/bpm-core-shared/workflow';
 import {
   readLastApprovedReturnTargetNodeId,
   readLastApprovedStageApprovals,
@@ -151,7 +154,9 @@ function readDelegationChainStep(
   };
 }
 
-export function readDelegationChain(value: string): readonly DelegationChainStep[] {
+export function readDelegationChain(
+  value: string,
+): readonly DelegationChainStep[] {
   try {
     const parsed = JSON.parse(value) as unknown;
 
@@ -208,7 +213,9 @@ export function isPresentText(value: string | null): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+export function isRecord(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null;
 }
 
@@ -344,7 +351,9 @@ export function readTaskAssigneeLabel(
   if (!task.assigneeMemberId) {
     return task.candidateMemberIds.length
       ? `候選 ${task.candidateMemberIds
-          .map((memberId) => readMemberDisplayText(memberId, memberProfilesById))
+          .map((memberId) =>
+            readMemberDisplayText(memberId, memberProfilesById),
+          )
           .join('、')}`
       : '未指定';
   }
@@ -863,8 +872,13 @@ function readMemberDescriptionPart(
   impersonatorMemberId: string | null = null,
 ): ActivityStepDescriptionPart {
   const profile = memberId ? memberProfilesById.get(memberId) : null;
-  const impersonatorProfile = isPresentText(impersonatorMemberId)
-    ? memberProfilesById.get(impersonatorMemberId)
+  // Same rule as the engine's `readImpersonatorActivityPayload`: a blank id,
+  // or the actor's own, names no one else (only a hand-written row has one).
+  const impersonatorId = impersonatorMemberId?.trim() ?? '';
+  const shownImpersonatorId =
+    impersonatorId && impersonatorId !== memberId ? impersonatorId : null;
+  const impersonatorProfile = shownImpersonatorId
+    ? memberProfilesById.get(shownImpersonatorId)
     : null;
 
   return {
@@ -873,11 +887,11 @@ function readMemberDescriptionPart(
     memberId,
     prefix,
     type: 'member',
-    ...(isPresentText(impersonatorMemberId)
+    ...(shownImpersonatorId
       ? {
           impersonatorLabel: impersonatorProfile
-            ? readMemberName(impersonatorProfile, impersonatorMemberId)
-            : impersonatorMemberId,
+            ? readMemberName(impersonatorProfile, shownImpersonatorId)
+            : shownImpersonatorId,
         }
       : {}),
   };
@@ -942,7 +956,9 @@ export function readCurrentActivityStep(
     : firstPendingStepIndex;
 }
 
-export function isUserMeaningfulActivity(activityLog: ActivityLogRecord): boolean {
+export function isUserMeaningfulActivity(
+  activityLog: ActivityLogRecord,
+): boolean {
   return (
     activityLog.eventType === 'INSTANCE_STARTED' ||
     activityLog.eventType === 'INSTANCE_CANCELLED' ||
@@ -1350,12 +1366,7 @@ export function readActivityDetailParts(
   if (activityLog.eventType !== 'TASK_DECIDED') {
     return [
       readTextDescriptionPart(
-        readActivityDetail(
-          activityLog,
-          payload,
-          workflow,
-          memberProfilesById,
-        ),
+        readActivityDetail(activityLog, payload, workflow, memberProfilesById),
       ),
     ].filter(isActivityDescriptionPart);
   }
@@ -1473,8 +1484,10 @@ function readDecisionClosestTo(
     const byDistance = readDistance(decision) - readDistance(closest);
 
     // NaN when the log time or both decision times do not parse.
-    return byDistance < 0 ||
-      (!(byDistance > 0) && compareTaskDecisionDesc(decision, closest) < 0);
+    return (
+      byDistance < 0 ||
+      (!(byDistance > 0) && compareTaskDecisionDesc(decision, closest) < 0)
+    );
   };
 
   return decisions.reduce<TaskDecisionRecord | null>(
@@ -1802,8 +1815,9 @@ export function readActivityStepRecords(
         title: readActivityEventLabel(activityLog.eventType, payload),
       };
     });
-  const pendingTaskSteps = tasks.filter(isPendingTask).map(
-    (task): ActivityStepRecord => ({
+  const pendingTaskSteps = tasks
+    .filter(isPendingTask)
+    .map((task): ActivityStepRecord => ({
       descriptionParts: [
         readTextDescriptionPart(
           `節點：${readNodeDisplayLabel(task.nodeId, workflow)}`,
@@ -1822,8 +1836,7 @@ export function readActivityStepRecords(
       error: false,
       id: `pending-task-${task.id}`,
       title: task.status === 'IN_PROGRESS' ? '簽核處理中' : '等待簽核處理',
-    }),
-  );
+    }));
   const representedNodeIds = new Set(
     [
       ...activityLogs
@@ -1839,19 +1852,15 @@ export function readActivityStepRecords(
         tokens,
         instanceState,
         representedNodeIds,
-      ).map(
-        (node): ActivityStepRecord => ({
-          descriptionParts: [
-            readTextDescriptionPart(
-              `${readNodeKindLabel(node.type)} · 尚未抵達`,
-            ),
-          ].filter(isActivityDescriptionPart),
-          error: false,
-          forcePending: true,
-          id: `future-node-${node.id}`,
-          title: readFutureNodeStepTitle(node),
-        }),
-      )
+      ).map((node): ActivityStepRecord => ({
+        descriptionParts: [
+          readTextDescriptionPart(`${readNodeKindLabel(node.type)} · 尚未抵達`),
+        ].filter(isActivityDescriptionPart),
+        error: false,
+        forcePending: true,
+        id: `future-node-${node.id}`,
+        title: readFutureNodeStepTitle(node),
+      }))
     : [];
 
   return [...historySteps, ...pendingTaskSteps, ...futureNodeSteps];
@@ -1861,7 +1870,8 @@ export function readActivityStepRecords(
 // Node runtime state (used by flow canvas AND history)
 // ---------------------------------------------------------------------------
 
-type RuntimeTone = 'cancelled' | 'completed' | 'current' | 'neutral' | 'waiting';
+type RuntimeTone =
+  'cancelled' | 'completed' | 'current' | 'neutral' | 'waiting';
 
 const END_EVENT_STATUS: Readonly<
   Record<string, Readonly<{ statusLabel: string; tone: RuntimeTone }>>
