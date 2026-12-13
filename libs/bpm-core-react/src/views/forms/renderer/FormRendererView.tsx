@@ -225,8 +225,7 @@ interface FormRendererFileUpload {
   readonly attachments: readonly FormRendererAttachment[] | undefined;
   readonly onDownloadAttachment: ((attachmentId: string) => void) | undefined;
   readonly onStateChange:
-    | ((fieldKey: string, state: FileUploadFieldState) => void)
-    | undefined;
+    ((fieldKey: string, state: FileUploadFieldState) => void) | undefined;
   readonly onUploadAttachment:
     | ((
         field: FormFieldDefinition,
@@ -401,8 +400,7 @@ export function FormRenderer({
             // A ⅓ or ½ field has no room for a label column beside its
             // input, so its label goes above it; a full-width row keeps the
             // column. Below 600px every field is stacked.
-            narrow ||
-            (!stacked && readFieldColumnSpan(field, uiSchema) < 12)
+            narrow || (!stacked && readFieldColumnSpan(field, uiSchema) < 12)
           }
           tableAccess={readOwnTableAccess(tableAccess, field.fieldKey)}
           style={{
@@ -410,9 +408,7 @@ export function FormRenderer({
             gridColumn: `span ${
               stacked ? 12 : readFieldColumnSpan(field, uiSchema)
             }`,
-            ...(stacked && !isTableFieldDefinition(field)
-              ? { maxWidth }
-              : {}),
+            ...(stacked && !isTableFieldDefinition(field) ? { maxWidth } : {}),
           }}
           value={values[field.fieldKey]}
           values={values}
@@ -542,9 +538,8 @@ function FormRendererField({
     schema,
     uiSchema,
   });
-  const dataSourceStatusMessage = readFormDataSourceFieldStatusMessage(
-    dataSourceState,
-  );
+  const dataSourceStatusMessage =
+    readFormDataSourceFieldStatusMessage(dataSourceState);
   const dataSourceStateSignature = JSON.stringify({
     hasValue: dataSourceState.hasValue,
     invalidValues: dataSourceState.invalidValues,
@@ -563,11 +558,7 @@ function FormRendererField({
       selectionExpired: dataSourceState.selectionExpired === true,
       status: dataSourceState.status,
     });
-  }, [
-    dataSourceStateSignature,
-    field.fieldKey,
-    onDataSourceStateChange,
-  ]);
+  }, [dataSourceStateSignature, field.fieldKey, onDataSourceStateChange]);
 
   return (
     <div data-form-field-key={field.fieldKey} style={style}>
@@ -647,7 +638,8 @@ function FormRendererField({
           >
             {dataSourceStatusMessage}
           </Typography>
-          {dataSourceState.status === 'UNAVAILABLE' && dataSourceState.canRetry ? (
+          {dataSourceState.status === 'UNAVAILABLE' &&
+          dataSourceState.canRetry ? (
             <Button
               onClick={dataSourceState.retry}
               size="sub"
@@ -805,9 +797,7 @@ function FormTableField({
   ): void {
     commitRows(
       rows.map((row, index) =>
-        index === rowIndex
-          ? readNextTableRow(row, columnKey, cellValue)
-          : row,
+        index === rowIndex ? readNextTableRow(row, columnKey, cellValue) : row,
       ),
     );
   }
@@ -1461,7 +1451,8 @@ function readTableCellDisplayText(
     typeof value === 'number' &&
     Number.isFinite(value)
   ) {
-    return value.toLocaleString('zh-TW');
+    // Every stored decimal is kept: the default would round to three.
+    return value.toLocaleString('zh-TW', { maximumFractionDigits: 20 });
   }
 
   return String(value);
@@ -1809,9 +1800,7 @@ function renderStaticControl(
         onChange={(options): void =>
           onChange(
             field.fieldKey,
-            options?.length
-              ? options.map((option) => option.id)
-              : undefined,
+            options?.length ? options.map((option) => option.id) : undefined,
           )
         }
         options={options}

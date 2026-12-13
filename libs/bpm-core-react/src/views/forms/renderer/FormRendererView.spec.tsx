@@ -17,10 +17,7 @@ import {
   type FormDataSourceOptionsResultRecord,
   type FormRendererValues,
 } from '@rytass/bpm-core-client/form';
-import {
-  FormRenderer,
-  type FormRendererTableAccess,
-} from './FormRendererView';
+import { FormRenderer, type FormRendererTableAccess } from './FormRendererView';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -51,9 +48,7 @@ jest.mock('@mezzanine-ui/react', () => {
     return <span>{props.children as ReactNode}</span>;
   }
 
-  function MockButton(
-    props: Readonly<Record<string, unknown>>,
-  ): ReactElement {
+  function MockButton(props: Readonly<Record<string, unknown>>): ReactElement {
     return (
       <button
         data-mock-button={String(props.children ?? '')}
@@ -246,25 +241,27 @@ jest.mock('@mezzanine-ui/react', () => {
                 </span>
               );
             })}
-            {(actions?.render(row) ?? []).map((action, actionIndex): ReactElement => {
-              const entry = action as {
-                readonly disabled?: () => boolean;
-                readonly name: string;
-                readonly onClick: () => void;
-              };
+            {(actions?.render(row) ?? []).map(
+              (action, actionIndex): ReactElement => {
+                const entry = action as {
+                  readonly disabled?: () => boolean;
+                  readonly name: string;
+                  readonly onClick: () => void;
+                };
 
-              return (
-                <button
-                  data-mock-table-action={entry.name}
-                  disabled={entry.disabled?.() === true}
-                  key={actionIndex}
-                  onClick={entry.onClick}
-                  type="button"
-                >
-                  {entry.name}
-                </button>
-              );
-            })}
+                return (
+                  <button
+                    data-mock-table-action={entry.name}
+                    disabled={entry.disabled?.() === true}
+                    key={actionIndex}
+                    onClick={entry.onClick}
+                    type="button"
+                  >
+                    {entry.name}
+                  </button>
+                );
+              },
+            )}
           </div>
         ))}
       </div>
@@ -291,21 +288,26 @@ jest.mock('@mezzanine-ui/react', () => {
   };
 });
 
-jest.mock('@rytass/bpm-core-client/form', (): typeof import('@rytass/bpm-core-client/form') => {
-  const actual = jest.requireActual(
-    '@rytass/bpm-core-client/form',
-  ) as typeof import('@rytass/bpm-core-client/form');
+jest.mock(
+  '@rytass/bpm-core-client/form',
+  (): typeof import('@rytass/bpm-core-client/form') => {
+    const actual = jest.requireActual(
+      '@rytass/bpm-core-client/form',
+    ) as typeof import('@rytass/bpm-core-client/form');
 
-  return {
-    ...actual,
-    previewFormFieldOptions: jest.fn(),
-  };
-});
+    return {
+      ...actual,
+      previewFormFieldOptions: jest.fn(),
+    };
+  },
+);
 
 // The picker itself is covered by member-field.spec.tsx; here only the wiring
 // from a `member` field definition to its props is under test.
 jest.mock('./member-field', () => ({
-  MemberFieldControl: (props: Readonly<Record<string, unknown>>): ReactElement => (
+  MemberFieldControl: (
+    props: Readonly<Record<string, unknown>>,
+  ): ReactElement => (
     <div
       data-mock-member-field={String(props.name)}
       data-mock-member-multiple={String(props.multiple)}
@@ -438,7 +440,9 @@ describe('FormRenderer DataSource controls', () => {
         container.querySelector('[data-form-field-key="autocomplete"]'),
       ).not.toBeNull();
       expect(
-        container.querySelector('[data-form-field-key="radio"] input[type="radio"]'),
+        container.querySelector(
+          '[data-form-field-key="radio"] input[type="radio"]',
+        ),
       ).not.toBeNull();
       expect(
         container.querySelector(
@@ -547,7 +551,9 @@ describe('FormRenderer DataSource controls', () => {
 
       const readDisabled = (fieldKey: string): string | null =>
         container
-          .querySelector(`[data-form-field-key="${fieldKey}"] [data-mock-disabled]`)
+          .querySelector(
+            `[data-form-field-key="${fieldKey}"] [data-mock-disabled]`,
+          )
           ?.getAttribute('data-mock-disabled') ?? null;
 
       expect(readDisabled('autocomplete')).toBe('false');
@@ -561,7 +567,6 @@ describe('FormRenderer DataSource controls', () => {
       container.remove();
     }
   });
-
 });
 
 describe('FormRenderer table field', () => {
@@ -584,16 +589,16 @@ describe('FormRenderer table field', () => {
 
     try {
       expect(readRowCount(harness.container)).toBe(1);
-      expect(
-        readTableAction(harness.container, '刪除此列', 0)?.disabled,
-      ).toBe(true);
+      expect(readTableAction(harness.container, '刪除此列', 0)?.disabled).toBe(
+        true,
+      );
 
       clickRendererButton(harness.container, '新增一列');
       expect(readRowCount(harness.container)).toBe(2);
       expect(readAddRowButton(harness.container)?.disabled).toBe(true);
-      expect(
-        readTableAction(harness.container, '刪除此列', 0)?.disabled,
-      ).toBe(false);
+      expect(readTableAction(harness.container, '刪除此列', 0)?.disabled).toBe(
+        false,
+      );
 
       clickTableAction(harness.container, '刪除此列', 0);
       expect(readRowCount(harness.container)).toBe(1);
@@ -650,7 +655,9 @@ describe('FormRenderer table field', () => {
 
     try {
       expect(
-        harness.container.querySelector('[data-form-field-key="items[1].name"]'),
+        harness.container.querySelector(
+          '[data-form-field-key="items[1].name"]',
+        ),
       ).not.toBeNull();
       expect(harness.container.textContent).toContain('品項為必填欄位。');
     } finally {
@@ -685,9 +692,8 @@ describe('FormRenderer table field', () => {
       // Each column keeps a 160px floor, so a wide table scrolls inside the
       // Table's own scroller instead of squeezing its columns, and the row
       // actions stay pinned to the end of it.
-      const table = harness.container.querySelector<HTMLElement>(
-        '[data-mock-table]',
-      );
+      const table =
+        harness.container.querySelector<HTMLElement>('[data-mock-table]');
 
       expect(table?.dataset.mockTableColumnMinWidths).toBe('160,160');
       expect(table?.dataset.mockTableActionsFixed).toBe('end');
@@ -972,28 +978,33 @@ describe('FormRenderer hidden fields', () => {
   it.each([
     ['fill-in', false],
     ['read-only', true],
-  ])('renders no hidden field in %s mode', async (_mode, readonly): Promise<void> => {
-    const harness = await mountRenderer({
-      readonly,
-      schema,
-      value: stored,
-    });
+  ])(
+    'renders no hidden field in %s mode',
+    async (_mode, readonly): Promise<void> => {
+      const harness = await mountRenderer({
+        readonly,
+        schema,
+        value: stored,
+      });
 
-    try {
-      expect(
-        harness.container.querySelector('[data-form-field-key="reason"]'),
-      ).not.toBeNull();
-      expect(
-        harness.container.querySelector('[data-form-field-key="sourceDocId"]'),
-      ).toBeNull();
-      expect(
-        harness.container.querySelector('[data-form-field-key="docVersion"]'),
-      ).toBeNull();
-      expect(harness.container.textContent).not.toContain('來源單據');
-    } finally {
-      await unmountRenderer(harness);
-    }
-  });
+      try {
+        expect(
+          harness.container.querySelector('[data-form-field-key="reason"]'),
+        ).not.toBeNull();
+        expect(
+          harness.container.querySelector(
+            '[data-form-field-key="sourceDocId"]',
+          ),
+        ).toBeNull();
+        expect(
+          harness.container.querySelector('[data-form-field-key="docVersion"]'),
+        ).toBeNull();
+        expect(harness.container.textContent).not.toContain('來源單據');
+      } finally {
+        await unmountRenderer(harness);
+      }
+    },
+  );
 
   // A resubmit mounts the renderer on the stored form data; the hidden values
   // must come back out of the very next edit instead of being dropped.
@@ -1031,7 +1042,12 @@ describe('FormRenderer field access', () => {
   const schema: FormDefinitionSchema = {
     fields: [
       { fieldKey: 'reason', label: '事由', required: false, type: 'text' },
-      { fieldKey: 'invoiceNo', label: '發票號碼', required: false, type: 'text' },
+      {
+        fieldKey: 'invoiceNo',
+        label: '發票號碼',
+        required: false,
+        type: 'text',
+      },
       {
         fieldKey: 'constructor',
         label: '原型鍵',
@@ -1266,7 +1282,12 @@ describe('FormRenderer link display', () => {
       readonly: true,
       schema: {
         fields: [
-          { fieldKey: 'source', label: '來源單據', required: false, type: 'text' },
+          {
+            fieldKey: 'source',
+            label: '來源單據',
+            required: false,
+            type: 'text',
+          },
         ],
         schemaVersion: 1,
       },
@@ -1285,7 +1306,12 @@ describe('FormRenderer member field', () => {
   function createMemberSchema(): FormDefinitionSchema {
     return {
       fields: [
-        { fieldKey: 'reviewer', label: '審核人', required: true, type: 'member' },
+        {
+          fieldKey: 'reviewer',
+          label: '審核人',
+          required: true,
+          type: 'member',
+        },
         {
           fieldKey: 'watchers',
           label: '關注者',
@@ -1458,7 +1484,9 @@ describe('FormRenderer org unit field', () => {
         harness.container.querySelector('[data-mock-member-field="reviewer"]'),
       ).not.toBeNull();
       expect(
-        harness.container.querySelector('[data-mock-org-unit-field="reviewer"]'),
+        harness.container.querySelector(
+          '[data-mock-org-unit-field="reviewer"]',
+        ),
       ).toBeNull();
     } finally {
       await unmountRenderer(harness);
@@ -1512,13 +1540,15 @@ describe('FormRenderer table master-detail', () => {
   }
 
   function readShownEditors(container: HTMLElement): readonly string[] {
-    return Array.from(
-      container.querySelectorAll<HTMLElement>('[data-form-table-row-editor]'),
-    )
-      // The inline display, not `hidden`: an inline `display` would override
-      // the user-agent `[hidden]` rule in a browser, and jsdom applies none.
-      .filter((editor) => editor.style.display !== 'none')
-      .map((editor) => editor.dataset.formTableRowEditor ?? '');
+    return (
+      Array.from(
+        container.querySelectorAll<HTMLElement>('[data-form-table-row-editor]'),
+      )
+        // The inline display, not `hidden`: an inline `display` would override
+        // the user-agent `[hidden]` rule in a browser, and jsdom applies none.
+        .filter((editor) => editor.style.display !== 'none')
+        .map((editor) => editor.dataset.formTableRowEditor ?? '')
+    );
   }
 
   function readSummaryText(
@@ -1950,11 +1980,13 @@ describe('FormRenderer table master-detail', () => {
           } as FormDefinitionSchema['fields'][number],
         ],
       },
-      value: { items: [{ name: 'Pen', qty: 1234567.5 }] },
+      value: { items: [{ name: 'Pen', qty: 1234567.1234 }] },
     });
 
     try {
-      expect(readSummaryText(harness.container, 0, 'qty')).toBe('1,234,567.5');
+      expect(readSummaryText(harness.container, 0, 'qty')).toBe(
+        '1,234,567.1234',
+      );
     } finally {
       await unmountRenderer(harness);
     }
