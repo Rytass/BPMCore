@@ -1184,41 +1184,10 @@ function applyUpdateField(
       state,
       command.key,
       isTableFieldDefinition(field) && isTableFieldDefinition(nextField)
-        ? syncTableMasterDetailColumns(
-            nextField,
-            readRenamedTableColumn(field.columns, nextField.columns),
-          )
+        ? syncTableMasterDetailColumns(nextField, field.columns)
         : nextField,
     ),
   );
-}
-
-/**
- * The column key a replacement renamed: same column count, and exactly one
- * position whose key changed to one the old columns did not have. Anything
- * else (columns added, removed or reshuffled) is not read as a rename.
- */
-function readRenamedTableColumn(
-  previous: readonly TableColumnDefinition[],
-  next: readonly TableColumnDefinition[],
-): { readonly from: string; readonly to: string } | undefined {
-  if (previous.length !== next.length) {
-    return undefined;
-  }
-
-  const previousKeys = new Set(previous.map((column) => column.fieldKey));
-  const changed = next.flatMap((column, index) => {
-    const from = previous[index]?.fieldKey;
-
-    return from !== undefined && from !== column.fieldKey
-      ? [{ from, to: column.fieldKey }]
-      : [];
-  });
-  const [only] = changed;
-
-  return changed.length === 1 && only && !previousKeys.has(only.to)
-    ? only
-    : undefined;
 }
 
 function applyMoveField(

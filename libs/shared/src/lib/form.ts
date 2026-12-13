@@ -313,17 +313,19 @@ export type TableFieldDefinition = BaseFormFieldDefinition<'table'> & {
 
 /**
  * Keeps `masterDetail.summaryColumnKeys` in step with a table's columns after
- * the designer edits them: a renamed column keeps its place in the list, a
- * removed one leaves it, repeats collapse, and a list left empty drops
- * `masterDetail`, so the table renders as the plain grid. A table without
- * `masterDetail`, or whose list already matches, is returned as given.
- *
- * `renamed` follows a column key change. While another column still carries
- * the old key (two columns can share one mid-edit), the entry stays with it.
+ * they change from `previousColumns` (default: the table's own columns) to
+ * `field.columns`. Each summary entry follows its column, not its key: a
+ * renamed column keeps its place in the list, a removed one leaves it, an
+ * entry naming no column is dropped, two entries for one column collapse, and
+ * a list left empty drops `masterDetail`, so the table renders as the plain
+ * grid. Two columns may share a key mid-edit; their entries stay apart and
+ * follow each column on, though while the keys are equal the two may trade
+ * places in the list. A table without `masterDetail`, or whose list
+ * already matches, is returned as given.
  */
 export function syncTableMasterDetailColumns(
   field: TableFieldDefinition,
-  renamed?: { readonly from: string; readonly to: string },
+  previousColumns: readonly TableColumnDefinition[] = field.columns,
 ): TableFieldDefinition {
   const summaryColumnKeys = field.masterDetail?.summaryColumnKeys;
 
@@ -331,20 +333,29 @@ export function syncTableMasterDetailColumns(
     return field;
   }
 
-  const columnKeys = new Set(field.columns.map((column) => column.fieldKey));
-  const renameApplies =
-    renamed !== undefined &&
-    renamed.from !== renamed.to &&
-    !columnKeys.has(renamed.from);
-  const nextKeys = [
-    ...new Set(
-      summaryColumnKeys
-        .map((columnKey) =>
-          renameApplies && columnKey === renamed.from ? renamed.to : columnKey,
-        )
-        .filter((columnKey) => columnKeys.has(columnKey)),
-    ),
-  ];
+  const columnMap = mapTableColumns(previousColumns, field.columns);
+  const nextIndexes = summaryColumnKeys.reduce<readonly number[]>(
+    (picked, columnKey, entryIndex) => {
+      const occurrence = summaryColumnKeys
+        .slice(0, entryIndex)
+        .filter((earlierKey) => earlierKey === columnKey).length;
+      const previousIndex = previousColumns
+        .map((column, index) => (column.fieldKey === columnKey ? index : -1))
+        .filter((index) => index >= 0)[occurrence];
+      const nextIndex =
+        previousIndex === undefined ? undefined : columnMap[previousIndex];
+
+      return nextIndex === undefined ||
+        nextIndex === null ||
+        picked.includes(nextIndex)
+        ? picked
+        : [...picked, nextIndex];
+    },
+    [],
+  );
+  const nextKeys = nextIndexes.map(
+    (index) => field.columns[index]?.fieldKey ?? '',
+  );
 
   if (
     nextKeys.length === summaryColumnKeys.length &&
@@ -364,6 +375,51 @@ export function syncTableMasterDetailColumns(
     ...field,
     masterDetail: { ...field.masterDetail, summaryColumnKeys: nextKeys },
   };
+}
+
+/**
+ * Where each previous column went, by index (`null`: removed). A column is
+ * found by identity first (the designer keeps an untouched column's object),
+ * then by key, then — when the count is unchanged — at its own position,
+ * which is how an edited column, a rename included, is followed.
+ */
+function mapTableColumns(
+  previous: readonly TableColumnDefinition[],
+  next: readonly TableColumnDefinition[],
+): readonly (number | null)[] {
+  const assign = (
+    current: readonly (number | null)[],
+    match: (
+      column: TableColumnDefinition,
+      index: number,
+      mapped: readonly (number | null)[],
+    ) => number,
+  ): readonly (number | null)[] =>
+    previous.reduce<readonly (number | null)[]>((mapped, column, index) => {
+      if (mapped[index] !== null) {
+        return mapped;
+      }
+
+      const found = match(column, index, mapped);
+
+      return found < 0 || mapped.includes(found)
+        ? mapped
+        : mapped.map((value, position) => (position === index ? found : value));
+    }, current);
+  const byIdentity = assign(
+    previous.map((): number | null => null),
+    (column) => next.indexOf(column),
+  );
+  const byKey = assign(byIdentity, (column, _, mapped) =>
+    next.findIndex(
+      (candidate, index) =>
+        candidate.fieldKey === column.fieldKey && !mapped.includes(index),
+    ),
+  );
+
+  return previous.length === next.length
+    ? assign(byKey, (_, index) => index)
+    : byKey;
 }
 
 export interface FormUiSchema {

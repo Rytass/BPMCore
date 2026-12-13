@@ -1692,17 +1692,17 @@ export function FormBuilderView({
         ),
       };
 
-      return typeof previousColumnKey === 'string' &&
-        previousColumnKey !== nextColumn.fieldKey
-        ? syncTableMasterDetailColumns(
-            renameFormTableColumnBindings(
+      return syncTableMasterDetailColumns(
+        typeof previousColumnKey === 'string' &&
+          previousColumnKey !== nextColumn.fieldKey
+          ? renameFormTableColumnBindings(
               nextField,
               previousColumnKey,
               nextColumn.fieldKey,
-            ),
-            { from: previousColumnKey, to: nextColumn.fieldKey },
-          )
-        : nextField;
+            )
+          : nextField,
+        currentField.columns,
+      );
     });
   }
 
@@ -1722,12 +1722,15 @@ export function FormBuilderView({
    */
   function applyRemoveTableColumn(fieldKey: string, columnIndex: number): void {
     updateTableField(fieldKey, (currentField) =>
-      syncTableMasterDetailColumns({
-        ...currentField,
-        columns: currentField.columns.filter(
-          (_, index) => index !== columnIndex,
-        ),
-      }),
+      syncTableMasterDetailColumns(
+        {
+          ...currentField,
+          columns: currentField.columns.filter(
+            (_, index) => index !== columnIndex,
+          ),
+        },
+        currentField.columns,
+      ),
     );
     // Removing the open column leaves its neighbour open rather than closing
     // everything, so the panel does not collapse under the designer.

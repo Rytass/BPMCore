@@ -1510,6 +1510,17 @@ describe('FormBuilderView field settings', () => {
         summaryColumnKeys: ['memo', 'title'],
       });
 
+      // Typing a key through another column's key keeps both entries. While
+      // the keys are equal the list cannot tell which entry is whose, so the
+      // two may trade places, but neither is lost.
+      expandTableRow(harness.container, 1);
+      typeIntoExpandedSetting(harness.container, 1, 'columnFieldKey', 'title');
+      typeIntoExpandedSetting(harness.container, 1, 'columnFieldKey', 'memo2');
+
+      expect(readField(harness.readSchema(), 'items').masterDetail).toEqual({
+        summaryColumnKeys: ['title', 'memo2'],
+      });
+
       clickTableAction(harness.container, '移除此欄', 1);
       confirmModal(harness.container);
 

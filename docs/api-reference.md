@@ -479,7 +479,7 @@ Form-schema definitions.
 | `OrgUnitFieldDefinition` | type | 組織選擇 field — stores a single organization unit id string; `multiple` is not supported and it is not a table column type |
 | `TableFieldDefinition` | type | Repeating-row table field (columns, row bounds, add-row label, optional `masterDetail` display) |
 | `TableMasterDetailDefinition` | interface | Opt-in master-detail display of a table field: `summaryColumnKeys` lists the columns the row list shows, in order; the picked row's every column is edited above the list |
-| `syncTableMasterDetailColumns()` | function | Keep `masterDetail.summaryColumnKeys` in step after a table's columns change: follows a renamed key, drops removed keys and repeats, and drops `masterDetail` once the list is empty |
+| `syncTableMasterDetailColumns(field, previousColumns?)` | function | Keep `masterDetail.summaryColumnKeys` in step after a table's columns change from `previousColumns`: each entry follows its column (by identity, then key, then position when the count is unchanged), so a rename keeps its place, a removed column's entry leaves, repeats collapse, and `masterDetail` is dropped once the list is empty |
 | `TableColumnDefinition` | type | Union of the field types a table column may use |
 | `TABLE_COLUMN_FIELD_TYPES` | const | Field types the structural lint accepts as a column |
 | `FORM_TABLE_MAX_ROWS` | const | Hard ceiling (100) on table rows |
