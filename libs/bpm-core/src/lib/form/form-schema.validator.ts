@@ -137,10 +137,7 @@ export function lintFormSchemaJson(
         errors: [],
         value: EMPTY_FORM_UI_SCHEMA,
       };
-  const parseErrors = [
-    ...schema.errors,
-    ...uiSchema.errors,
-  ];
+  const parseErrors = [...schema.errors, ...uiSchema.errors];
 
   if (parseErrors.length) {
     return {
@@ -423,9 +420,7 @@ function lintFilterableFlag(
     placement === 'top-level' &&
     typeof field.fieldKey === 'string' &&
     isApprovalInstanceSortTimeField(field.fieldKey)
-      ? [
-          `${path}.fieldKey 為保留字（${field.fieldKey}），不可宣告為可篩選欄位`,
-        ]
+      ? [`${path}.fieldKey 為保留字（${field.fieldKey}），不可宣告為可篩選欄位`]
       : [];
 
   return [...typeErrors, ...keyErrors];
@@ -496,8 +491,10 @@ function lintTextField(
     ...lengthRangeErrors,
     ...displayAsErrors,
     ...lintTextFieldPattern(field, path),
-    ...lintOptionalDefaultValue(field.defaultValue, path, (value) =>
-      typeof value === 'string' || value === null,
+    ...lintOptionalDefaultValue(
+      field.defaultValue,
+      path,
+      (value) => typeof value === 'string' || value === null,
     ),
   ];
 }
@@ -570,8 +567,10 @@ function lintNumberField(
     ...minimumErrors,
     ...maximumErrors,
     ...rangeErrors,
-    ...lintOptionalDefaultValue(field.defaultValue, path, (value) =>
-      typeof value === 'number' || value === null,
+    ...lintOptionalDefaultValue(
+      field.defaultValue,
+      path,
+      (value) => typeof value === 'number' || value === null,
     ),
   ];
 }
@@ -580,8 +579,10 @@ function lintDateField(
   field: Readonly<Record<string, unknown>>,
   path: string,
 ): readonly string[] {
-  return lintOptionalDefaultValue(field.defaultValue, path, (value) =>
-    typeof value === 'string' || value === null,
+  return lintOptionalDefaultValue(
+    field.defaultValue,
+    path,
+    (value) => typeof value === 'string' || value === null,
   );
 }
 
@@ -620,9 +621,7 @@ function lintOptionSource(
   const sourceShapeErrors =
     sourceCount === 1
       ? []
-      : [
-          `${path} must contain exactly one of options or dataSource`,
-        ];
+      : [`${path} must contain exactly one of options or dataSource`];
   const modeErrors = lintOptionMode(field, type, path);
 
   if (sourceCount !== 1) {
@@ -735,10 +734,7 @@ function lintDataSourceBinding(
   }
 
   if (from.kind === 'CONSTANT') {
-    return [
-      ...errors,
-      ...lintConstantValue(from.value, `${path}.from.value`),
-    ];
+    return [...errors, ...lintConstantValue(from.value, `${path}.from.value`)];
   }
 
   if (from.kind === 'ROW_FIELD') {
@@ -808,7 +804,6 @@ function lintFieldBindingTarget(
     : [`${path} does not match a schema field`];
 }
 
-
 function lintConstantValue(value: unknown, path: string): readonly string[] {
   return value === null ||
     typeof value === 'string' ||
@@ -848,8 +843,10 @@ function lintBooleanField(
   field: Readonly<Record<string, unknown>>,
   path: string,
 ): readonly string[] {
-  return lintOptionalDefaultValue(field.defaultValue, path, (value) =>
-    typeof value === 'boolean' || value === null,
+  return lintOptionalDefaultValue(
+    field.defaultValue,
+    path,
+    (value) => typeof value === 'boolean' || value === null,
   );
 }
 
@@ -869,7 +866,8 @@ function lintMemberField(
     ...lintOptionalDefaultValue(
       field.defaultValue,
       path,
-      (value) => value === null || isFormMemberValue(value, field.multiple === true),
+      (value) =>
+        value === null || isFormMemberValue(value, field.multiple === true),
     ),
   ];
 }
@@ -910,7 +908,13 @@ function lintTableField(
   const columns = field.columns;
 
   if (!Array.isArray(columns) || columns.length === 0) {
-    return [...structureErrors, `${path}.columns must contain at least one column`];
+    return [
+      ...structureErrors,
+      `${path}.columns must contain at least one column`,
+      // Reported with the column error, so one publish shows both; whether a
+      // key names a column waits until there are columns to name.
+      ...lintTableMasterDetail(field, path, null),
+    ];
   }
 
   const columnKeys = columns
@@ -945,11 +949,12 @@ function lintTableField(
  * `masterDetail` is optional. When set, its summary columns must name the
  * table's own columns: a renamed or removed column would otherwise leave the
  * row list showing nothing for it, so the error names the missing key.
+ * `columnKeys` is `null` when the table has no usable columns to check against.
  */
 function lintTableMasterDetail(
   field: Readonly<Record<string, unknown>>,
   path: string,
-  columnKeys: ReadonlySet<string>,
+  columnKeys: ReadonlySet<string> | null,
 ): readonly string[] {
   if (!Object.prototype.hasOwnProperty.call(field, 'masterDetail')) {
     return [];
@@ -965,7 +970,11 @@ function lintTableMasterDetail(
   const summaryColumnKeys = masterDetail.summaryColumnKeys;
   const summaryPath = `${masterDetailPath}.summaryColumnKeys`;
 
-  if (!Array.isArray(summaryColumnKeys) || summaryColumnKeys.length === 0) {
+  if (!Array.isArray(summaryColumnKeys)) {
+    return [`${summaryPath} must be an array of column keys`];
+  }
+
+  if (summaryColumnKeys.length === 0) {
     return [`${summaryPath} must contain at least one column key`];
   }
 
@@ -977,8 +986,8 @@ function lintTableMasterDetail(
   const stringKeys = summaryColumnKeys.filter(
     (columnKey): columnKey is string => typeof columnKey === 'string',
   );
-  const missingErrors = stringKeys
-    .filter((columnKey) => !columnKeys.has(columnKey))
+  const missingErrors = [...new Set(stringKeys)]
+    .filter((columnKey) => columnKeys !== null && !columnKeys.has(columnKey))
     .map(
       (columnKey) =>
         `${summaryPath} refers to a column that does not exist: ${columnKey}`,
@@ -998,13 +1007,19 @@ function lintTableRowBounds(
   field: Readonly<Record<string, unknown>>,
   path: string,
 ): readonly string[] {
-  const minRowsErrors = lintOptionalInteger(field.minRows, `${path}.minRows`, 0);
-  const maxRowsErrors = lintOptionalInteger(field.maxRows, `${path}.maxRows`, 1);
+  const minRowsErrors = lintOptionalInteger(
+    field.minRows,
+    `${path}.minRows`,
+    0,
+  );
+  const maxRowsErrors = lintOptionalInteger(
+    field.maxRows,
+    `${path}.maxRows`,
+    1,
+  );
   const ceilingErrors =
     typeof field.maxRows === 'number' && field.maxRows > FORM_TABLE_MAX_ROWS
-      ? [
-          `${path}.maxRows must be less than or equal to ${FORM_TABLE_MAX_ROWS}`,
-        ]
+      ? [`${path}.maxRows must be less than or equal to ${FORM_TABLE_MAX_ROWS}`]
       : [];
   const rangeErrors =
     typeof field.minRows === 'number' &&
@@ -1016,9 +1031,7 @@ function lintTableRowBounds(
     typeof field.minRows === 'number' &&
     typeof field.maxRows === 'undefined' &&
     field.minRows > FORM_TABLE_MAX_ROWS
-      ? [
-          `${path}.minRows must be less than or equal to ${FORM_TABLE_MAX_ROWS}`,
-        ]
+      ? [`${path}.minRows must be less than or equal to ${FORM_TABLE_MAX_ROWS}`]
       : [];
 
   return [
@@ -1071,10 +1084,7 @@ function lintTableColumn(
   ];
 }
 
-function lintTableColumnType(
-  type: unknown,
-  path: string,
-): readonly string[] {
+function lintTableColumnType(type: unknown, path: string): readonly string[] {
   if (type === 'table') {
     return [`${path}.type must not be a nested table`];
   }
@@ -1108,8 +1118,10 @@ function lintFileUploadField(
       field.acceptedMimeTypes,
       `${path}.acceptedMimeTypes`,
     ),
-    ...lintOptionalDefaultValue(field.defaultValue, path, (value) =>
-      isStringArray(value) || value === null,
+    ...lintOptionalDefaultValue(
+      field.defaultValue,
+      path,
+      (value) => isStringArray(value) || value === null,
     ),
   ];
 }
@@ -1125,8 +1137,12 @@ function lintFieldOptions(value: unknown, path: string): readonly string[] {
   const duplicatedValues = value
     .filter(isRecord)
     .map((option) => option.value)
-    .filter((optionValue): optionValue is string => typeof optionValue === 'string')
-    .filter((optionValue, index, values) => values.indexOf(optionValue) !== index);
+    .filter(
+      (optionValue): optionValue is string => typeof optionValue === 'string',
+    )
+    .filter(
+      (optionValue, index, values) => values.indexOf(optionValue) !== index,
+    );
 
   return [
     ...optionErrors,
@@ -1136,10 +1152,7 @@ function lintFieldOptions(value: unknown, path: string): readonly string[] {
   ];
 }
 
-function lintFieldOption(
-  option: unknown,
-  path: string,
-): readonly string[] {
+function lintFieldOption(option: unknown, path: string): readonly string[] {
   if (!isRecord(option)) {
     return [`${path} must be an object`];
   }
@@ -1243,7 +1256,9 @@ function lintLayoutItem(
   ];
 }
 
-function readDuplicateFieldKeyErrors(fields: readonly unknown[]): readonly string[] {
+function readDuplicateFieldKeyErrors(
+  fields: readonly unknown[],
+): readonly string[] {
   const keys = fields
     .filter(isRecord)
     .map((field) => field.fieldKey)
@@ -1251,7 +1266,9 @@ function readDuplicateFieldKeyErrors(fields: readonly unknown[]): readonly strin
   const duplicated = keys.filter((key, index) => keys.indexOf(key) !== index);
   const uniqueDuplicated = [...new Set(duplicated)];
 
-  return uniqueDuplicated.map((key) => `schema.fields fieldKey is duplicated: ${key}`);
+  return uniqueDuplicated.map(
+    (key) => `schema.fields fieldKey is duplicated: ${key}`,
+  );
 }
 
 /**
@@ -1272,7 +1289,9 @@ function lintFieldDependencyGraph(
     .map((cycle) => cycle.map(readDependencyNodeLabel).join(' -> '));
   const uniqueCycles = [...new Set(cycles)];
 
-  return uniqueCycles.map((cycle) => `schema.fields dependency cycle: ${cycle}`);
+  return uniqueCycles.map(
+    (cycle) => `schema.fields dependency cycle: ${cycle}`,
+  );
 }
 
 /**
@@ -1377,7 +1396,9 @@ function readTopLevelBindingDependencies(
   }
 
   if (from.kind === 'EXPRESSION' && typeof from.expression === 'string') {
-    return readExpressionBindingDependencies(from.expression)?.formFieldKeys ?? [];
+    return (
+      readExpressionBindingDependencies(from.expression)?.formFieldKeys ?? []
+    );
   }
 
   return [];
@@ -1401,9 +1422,7 @@ function readColumnDependencyNode(
     return dependencies
       ? [
           ...dependencies.formFieldKeys.map((key) => `top:${key}`),
-          ...dependencies.rowColumnKeys.map(
-            (key) => `col:${tableKey}.${key}`,
-          ),
+          ...dependencies.rowColumnKeys.map((key) => `col:${tableKey}.${key}`),
         ]
       : [];
   }
@@ -1480,11 +1499,10 @@ function readFieldKeySetBy(
   );
 }
 
-function lintRequiredString(
-  value: unknown,
-  path: string,
-): readonly string[] {
-  return typeof value === 'string' && value.trim() ? [] : [`${path} is required`];
+function lintRequiredString(value: unknown, path: string): readonly string[] {
+  return typeof value === 'string' && value.trim()
+    ? []
+    : [`${path} is required`];
 }
 
 function lintOptionalString(value: unknown, path: string): readonly string[] {
@@ -1510,7 +1528,11 @@ function lintOptionalInteger(
     return [];
   }
 
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < minimum) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < minimum
+  ) {
     return [`${path} must be an integer greater than or equal to ${minimum}`];
   }
 
@@ -1522,7 +1544,9 @@ function lintRequiredInteger(
   path: string,
   minimum: number,
 ): readonly string[] {
-  return typeof value === 'number' && Number.isInteger(value) && value >= minimum
+  return typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= minimum
     ? []
     : [`${path} must be an integer greater than or equal to ${minimum}`];
 }
@@ -1550,7 +1574,9 @@ function isSupportedFieldType(
 }
 
 function isUiWidth(value: unknown): value is FormLayoutItem['width'] {
-  return typeof value === 'string' && UI_WIDTHS.has(value as FormLayoutItem['width']);
+  return (
+    typeof value === 'string' && UI_WIDTHS.has(value as FormLayoutItem['width'])
+  );
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -1558,7 +1584,9 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 function isStringArray(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+  return (
+    Array.isArray(value) && value.every((item) => typeof item === 'string')
+  );
 }
 
 function readErrorMessage(error: unknown): string {
