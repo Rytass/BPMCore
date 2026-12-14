@@ -1565,6 +1565,29 @@ describe('form schema validator', () => {
       expect(result.valid).toBe(true);
     });
 
+    it('keeps readonly through parseAndValidateFormSchemas, the path a template save takes', (): void => {
+      const parsed = parseAndValidateFormSchemas(
+        JSON.stringify({
+          fields: [
+            {
+              fieldKey: 'applicant',
+              label: 'Applicant',
+              readonly: true,
+              required: false,
+              type: 'text',
+            },
+          ],
+          schemaVersion: 1,
+        }),
+        JSON.stringify({
+          layout: [{ fieldKey: 'applicant', width: 'FULL' }],
+          schemaVersion: 1,
+        }),
+      );
+
+      expect(parsed.schema.fields[0]).toMatchObject({ readonly: true });
+    });
+
     it('rejects a non-boolean readonly', (): void => {
       const result = lintFields([
         {
