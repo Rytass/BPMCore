@@ -31,8 +31,6 @@ const REFUSAL_MESSAGES: Readonly<Record<InitiatorRecallErrorCode, string>> = {
     '這張單的範本已停用，收回後無法重送，所以不能收回。',
   [INITIATOR_RECALL_ERROR_CODES.ALREADY_ACTED]:
     '已經有人處理過這張單了，無法收回。',
-  [INITIATOR_RECALL_ERROR_CODES.CANNOT_RESUBMIT]:
-    '這張單收回後無法重新送出（範本已停用或不開放申請人送出），無法收回。',
 };
 
 type RecallOutcome =

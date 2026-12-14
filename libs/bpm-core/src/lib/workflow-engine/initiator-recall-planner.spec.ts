@@ -227,24 +227,24 @@ describe('planInitiatorRecall', (): void => {
     ['deactivated', { templateActive: false }],
     ['soft-deleted', { templateDeleted: true }],
   ] as const)(
-    'refuses as CANNOT_RESUBMIT when the template is %s, since the resubmission would be refused',
+    'refuses as TEMPLATE_DEACTIVATED when the template is %s, since the resubmission would be refused',
     async (_label, options): Promise<void> => {
       await expect(refusalOf(scenario(options))).resolves.toBe(
-        INITIATOR_RECALL_ERROR_CODES.CANNOT_RESUBMIT,
+        INITIATOR_RECALL_ERROR_CODES.TEMPLATE_DEACTIVATED,
       );
       // The host calling directly cannot resubmit a deactivated template either.
       await expect(
         refusalOf(scenario(options), { ...ask, endUser: false }),
-      ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.CANNOT_RESUBMIT);
+      ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.TEMPLATE_DEACTIVATED);
     },
   );
 
-  it('refuses an end user as CANNOT_RESUBMIT on a HOST_ONLY version', async (): Promise<void> => {
+  it('refuses an end user as DISABLED on a HOST_ONLY version, which only the host may resubmit', async (): Promise<void> => {
     await expect(
       refusalOf(
         scenario({ launchMode: ApprovalTemplateLaunchModeEnum.HOST_ONLY }),
       ),
-    ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.CANNOT_RESUBMIT);
+    ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.DISABLED);
   });
 
   it('lets the host itself recall on a HOST_ONLY version, since the host may resubmit it', async (): Promise<void> => {
