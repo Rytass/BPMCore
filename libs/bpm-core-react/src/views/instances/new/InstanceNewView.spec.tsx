@@ -305,7 +305,7 @@ describe('InstanceNewView date rules', () => {
                 },
               ],
               fieldKey: 'items',
-              label: '請假明細',
+              label: '申請明細',
               minRows: 1,
               required: false,
               type: 'table',
@@ -318,7 +318,7 @@ describe('InstanceNewView date rules', () => {
           schemaVersion: 1,
         },
       },
-      template: { id: 'template-1', name: '請假單' },
+      template: { id: 'template-1', name: '申請單' },
       templateVersion: { workflowDefinition: createWorkflowDefinition([]) },
     } as unknown as Awaited<ReturnType<typeof readLaunchContext>>);
     submitMock.mockResolvedValue('instance-1');

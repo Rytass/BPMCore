@@ -2073,7 +2073,7 @@ describe('FormBuilderView date rules', () => {
     type: 'datetime',
     ...extra,
   });
-  const leaveFields = (): readonly unknown[] => [
+  const dateFields = (): readonly unknown[] => [
     dateTime('startAt', '開始日期時間'),
     dateTime('endAt', '結束日期時間'),
     { fieldKey: 'reason', label: '事由', required: false, type: 'text' },
@@ -2084,7 +2084,7 @@ describe('FormBuilderView date rules', () => {
       type: 'date',
     },
   ];
-  const overtimeTable = (
+  const entriesTable = (
     extra: Readonly<Record<string, unknown>> = {},
   ): Readonly<Record<string, unknown>> => ({
     columns: [
@@ -2108,7 +2108,7 @@ describe('FormBuilderView date rules', () => {
   });
 
   it('sets 必須晚於 from the fields of the same type, with 可以相等 and a message', async (): Promise<void> => {
-    const harness = await mountBuilder(createSchema(leaveFields()));
+    const harness = await mountBuilder(createSchema(dateFields()));
 
     try {
       selectField(harness.container, 'endAt');
@@ -2150,7 +2150,7 @@ describe('FormBuilderView date rules', () => {
   });
 
   it('sets 最早可選 in months and days, and drops it when both are cleared', async (): Promise<void> => {
-    const harness = await mountBuilder(createSchema(leaveFields()));
+    const harness = await mountBuilder(createSchema(dateFields()));
 
     try {
       selectField(harness.container, 'startAt');
@@ -2185,7 +2185,7 @@ describe('FormBuilderView date rules', () => {
   });
 
   it('holds 最早可選 to the most the schema allows', async (): Promise<void> => {
-    const harness = await mountBuilder(createSchema(leaveFields()));
+    const harness = await mountBuilder(createSchema(dateFields()));
 
     try {
       selectField(harness.container, 'startAt');
@@ -2230,7 +2230,7 @@ describe('FormBuilderView date rules', () => {
   });
 
   it('turns 各列時間不可重疊 on with the first two date columns, and sets group, start, end and message', async (): Promise<void> => {
-    const harness = await mountBuilder(createSchema([overtimeTable()]));
+    const harness = await mountBuilder(createSchema([entriesTable()]));
 
     try {
       openTab(harness.container, 'validation');
@@ -2309,7 +2309,7 @@ describe('FormBuilderView date rules', () => {
   it('keeps the rule through a column rename and removal', async (): Promise<void> => {
     const harness = await mountBuilder(
       createSchema([
-        overtimeTable({
+        entriesTable({
           noOverlap: {
             endColumnKey: 'to',
             groupColumnKeys: ['who'],
@@ -2352,7 +2352,7 @@ describe('FormBuilderView date rules', () => {
   it('brings an end column of the same type along when the start moves to another date type', async (): Promise<void> => {
     const harness = await mountBuilder(
       createSchema([
-        overtimeTable({
+        entriesTable({
           columns: [
             { fieldKey: 'who', label: '申請人', required: false, type: 'text' },
             dateTime('from', '開始日期時間'),
@@ -2386,7 +2386,7 @@ describe('FormBuilderView date rules', () => {
   it('names the date rules a retype discards, and drops them once confirmed', async (): Promise<void> => {
     const harness = await mountBuilder(
       createSchema([
-        overtimeTable({
+        entriesTable({
           columns: [
             { fieldKey: 'who', label: '申請人', required: false, type: 'text' },
             dateTime('from', '開始日期時間'),
@@ -2426,7 +2426,7 @@ describe('FormBuilderView date rules', () => {
   });
 
   it('sets 必須晚於 on a table column from the other columns of the table, and follows a rename', async (): Promise<void> => {
-    const harness = await mountBuilder(createSchema([overtimeTable()]));
+    const harness = await mountBuilder(createSchema([entriesTable()]));
 
     try {
       expandTableRow(harness.container, 2);

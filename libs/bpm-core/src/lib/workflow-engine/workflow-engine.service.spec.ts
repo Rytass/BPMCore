@@ -2393,7 +2393,7 @@ describe('WorkflowEngineService', () => {
       jest.useRealTimers();
     });
 
-    const leaveSchema: FormDefinitionSchema = {
+    const rangeSchema: FormDefinitionSchema = {
       fields: [
         {
           fieldKey: 'from',
@@ -2468,7 +2468,7 @@ describe('WorkflowEngineService', () => {
     ): Promise<unknown> =>
       createServiceFixture({
         currentVersionId: 'template-version-1',
-        formSchema: leaveSchema,
+        formSchema: rangeSchema,
         formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
         templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
       }).service.submitApprovalInstance({
@@ -3223,8 +3223,8 @@ describe('WorkflowEngineService', () => {
     const scopedSchema: FormDefinitionSchema = {
       fields: [
         {
-          fieldKey: 'leaveTaker',
-          label: '請假人',
+          fieldKey: 'subject',
+          label: '對象',
           multiple: true,
           required: true,
           selectableMembers: {
@@ -3308,21 +3308,21 @@ describe('WorkflowEngineService', () => {
 
     it('accepts the filler and people of the filler unit and the units below it', async (): Promise<void> => {
       await expect(
-        submit({ leaveTaker: ['member-001', 'member-peer'] }),
+        submit({ subject: ['member-001', 'member-peer'] }),
       ).resolves.toMatchObject({ id: 'instance-1' });
     });
 
     it('refuses someone outside the allowed people as OUT_OF_SCOPE', async (): Promise<void> => {
       const refusal = submit({
-        leaveTaker: ['member-peer', 'member-outsider'],
+        subject: ['member-peer', 'member-outsider'],
       });
 
-      await expect(refusal).rejects.toThrow('欄位「請假人」不在可選範圍內');
+      await expect(refusal).rejects.toThrow('欄位「對象」不在可選範圍內');
       await expect(refusal).rejects.toMatchObject({
         response: {
           formDataErrors: [
             expect.objectContaining({
-              path: 'leaveTaker',
+              path: 'subject',
               reason: 'OUT_OF_SCOPE',
             }),
           ],
@@ -3405,20 +3405,20 @@ describe('WorkflowEngineService', () => {
 
     it('does not limit a member field without the setting', async (): Promise<void> => {
       await expect(
-        submit({ anyone: 'member-outsider', leaveTaker: ['member-001'] }),
+        submit({ anyone: 'member-outsider', subject: ['member-001'] }),
       ).resolves.toMatchObject({ id: 'instance-1' });
     });
 
     it('allows nobody when every source is of an unknown type', async (): Promise<void> => {
       await expect(
         submit(
-          { leaveTaker: ['member-001'] },
+          { subject: ['member-001'] },
           {
             ...scopedSchema,
             fields: [
               {
-                fieldKey: 'leaveTaker',
-                label: '請假人',
+                fieldKey: 'subject',
+                label: '對象',
                 multiple: true,
                 required: true,
                 selectableMembers: {
@@ -3433,7 +3433,7 @@ describe('WorkflowEngineService', () => {
             ],
           },
         ),
-      ).rejects.toThrow('欄位「請假人」不在可選範圍內');
+      ).rejects.toThrow('欄位「對象」不在可選範圍內');
     });
 
     it('does not judge again on a resubmit an id the returned case already held', async (): Promise<void> => {
@@ -3441,8 +3441,8 @@ describe('WorkflowEngineService', () => {
       // has changed since); keeping it is not a new pick.
       await expect(
         resubmit(
-          { leaveTaker: ['member-outsider', 'member-peer'] },
-          { leaveTaker: ['member-outsider'] },
+          { subject: ['member-outsider', 'member-peer'] },
+          { subject: ['member-outsider'] },
         ),
       ).resolves.toMatchObject({ id: 'instance-1' });
     });
@@ -3450,10 +3450,10 @@ describe('WorkflowEngineService', () => {
     it('judges an id added on a resubmit', async (): Promise<void> => {
       await expect(
         resubmit(
-          { leaveTaker: ['member-001', 'member-outsider'] },
-          { leaveTaker: ['member-001'] },
+          { subject: ['member-001', 'member-outsider'] },
+          { subject: ['member-001'] },
         ),
-      ).rejects.toThrow('欄位「請假人」不在可選範圍內');
+      ).rejects.toThrow('欄位「對象」不在可選範圍內');
     });
   });
 
