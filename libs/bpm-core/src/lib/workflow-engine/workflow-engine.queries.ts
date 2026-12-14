@@ -668,7 +668,8 @@ export class WorkflowEngineQueries {
     description:
       'Whether the signed-in member could take this case back right now with ' +
       'recallApprovalInstance (they are its initiator, its snapshot sets ' +
-      'allowInitiatorRecall, it is running and nobody has acted on it since ' +
+      'allowInitiatorRecall, it is running, its template is still active and ' +
+      'nobody has acted on it since ' +
       'it was last submitted). It reads without the instance lock, so ' +
       'recallApprovalInstance judges again.',
   })
