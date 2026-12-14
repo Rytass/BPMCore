@@ -162,6 +162,8 @@ export const FORM_FIELD_VALIDATION_KEYS: Readonly<
  * Type-specific settings that are not validation. `null` clears one.
  *
  * - `hidden`: store-only field, never rendered (any type); cannot be required.
+ * - `readonly`: always read-only on the form (any type); clears
+ *   `readonlyWhen`, and cannot be required unless the field has a default.
  * - `displayAs`: `'link'` — text / textarea read-only display as a link.
  * - `mode`: `single` / `multiple` — select / autocomplete only.
  * - `multiple`: member picker takes several people.
@@ -173,27 +175,28 @@ export interface FormFieldProps {
   readonly hidden?: boolean | null;
   readonly mode?: 'multiple' | 'single' | null;
   readonly multiple?: boolean | null;
+  readonly readonly?: boolean | null;
 }
 
 /** Props each field type accepts. */
 export const FORM_FIELD_PROP_KEYS: Readonly<
   Record<FormFieldType, readonly (keyof FormFieldProps)[]>
 > = {
-  autocomplete: ['hidden', 'mode'],
-  boolean: ['hidden'],
-  checkbox: ['hidden'],
-  date: ['hidden'],
-  datetime: ['hidden'],
-  file_upload: ['hidden'],
-  member: ['hidden', 'multiple'],
-  money: ['hidden'],
-  number: ['hidden'],
-  org_unit: ['hidden'],
-  radio: ['hidden'],
-  select: ['hidden', 'mode'],
-  table: ['addRowLabel', 'hidden'],
-  text: ['displayAs', 'hidden'],
-  textarea: ['displayAs', 'hidden'],
+  autocomplete: ['hidden', 'mode', 'readonly'],
+  boolean: ['hidden', 'readonly'],
+  checkbox: ['hidden', 'readonly'],
+  date: ['hidden', 'readonly'],
+  datetime: ['hidden', 'readonly'],
+  file_upload: ['hidden', 'readonly'],
+  member: ['hidden', 'multiple', 'readonly'],
+  money: ['hidden', 'readonly'],
+  number: ['hidden', 'readonly'],
+  org_unit: ['hidden', 'readonly'],
+  radio: ['hidden', 'readonly'],
+  select: ['hidden', 'mode', 'readonly'],
+  table: ['addRowLabel', 'hidden', 'readonly'],
+  text: ['displayAs', 'hidden', 'readonly'],
+  textarea: ['displayAs', 'hidden', 'readonly'],
 };
 
 /**
@@ -602,17 +605,36 @@ function applyProps(
 
   const next = applyEntries(field, { ...props });
 
-  // `multiple: false` / `hidden: false` are the defaults: keep the JSON lean.
+  // `multiple: false` / `hidden: false` / `readonly: false` are the defaults:
+  // keep the JSON lean.
   const lean = Object.fromEntries(
     Object.entries(next).filter(
       ([key, value]) =>
-        !((key === 'multiple' || key === 'hidden') && value === false),
+        !(
+          (key === 'multiple' || key === 'hidden' || key === 'readonly') &&
+          value === false
+        ),
     ),
   );
 
-  return lean['hidden'] === true && lean['required'] === true
-    ? fail('只存不顯示（hidden）的欄位不能設為必填。')
-    : succeed(lean);
+  if (lean['hidden'] === true && lean['required'] === true) {
+    return fail('只存不顯示（hidden）的欄位不能設為必填。');
+  }
+
+  if (
+    lean['readonly'] === true &&
+    lean['required'] === true &&
+    lean['defaultValue'] === undefined
+  ) {
+    return fail('一律唯讀（readonly）的欄位沒有預設值時不能設為必填。');
+  }
+
+  // Always read-only replaces the conditional one, as in the designer.
+  return succeed(
+    lean['readonly'] === true
+      ? applyEntries(lean, { readonlyWhen: null })
+      : lean,
+  );
 }
 
 function isIntegerAtLeast(value: unknown, minimum: number): value is number {

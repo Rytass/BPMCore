@@ -102,6 +102,11 @@ const PROPS_SCHEMA: JsonSchema = objectSchema(
       description: '人員選擇可複選（僅 member）。',
       type: ['boolean', 'null'],
     },
+    readonly: {
+      description:
+        '一律唯讀：填單與重送都不能改（例如系統自動帶入的欄位）；會清掉條件唯讀；沒有預設值時不可同時必填。',
+      type: ['boolean', 'null'],
+    },
   },
   [],
 );
@@ -372,6 +377,7 @@ export interface FormFieldSnapshot {
     readonly value: string;
   }[];
   readonly placeholder?: string;
+  readonly readonly: boolean;
   readonly readonlyWhen: string | null;
   readonly required: boolean;
   readonly requiredWhen: string | null;
@@ -434,6 +440,7 @@ export function readFormSnapshot(state: FormDesignerState): FormSnapshot {
         index,
         key: field.fieldKey,
         label: field.label,
+        readonly: field.readonly === true,
         readonlyWhen: field.readonlyWhen ?? null,
         required: field.required,
         requiredWhen: field.requiredWhen ?? null,

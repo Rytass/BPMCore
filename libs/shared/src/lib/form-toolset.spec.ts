@@ -252,6 +252,28 @@ describe('executeFormTool mutations', () => {
     });
   });
 
+  it('sets always-read-only through props and shows it in the snapshot', async () => {
+    const listed = await call(empty(), 'list_field_types', {});
+
+    expect(listed.ok && listed.kind === 'query' && listed.data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          props: expect.arrayContaining(['readonly']),
+          type: 'text',
+        }),
+      ]),
+    );
+
+    const state = await mutate(await withFields(), 'update_form_field', {
+      fieldKey: 'note',
+      props: { readonly: true },
+    });
+
+    expect(readFormSnapshot(state).fields.map((item) => item.readonly)).toEqual(
+      [false, true, false],
+    );
+  });
+
   it('sets and clears a visibility condition', async () => {
     const base = await withFields();
     const set = await mutate(base, 'set_field_visibility_condition', {

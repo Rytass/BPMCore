@@ -39,6 +39,18 @@ interface BaseFormFieldDefinition<TType extends string> {
   readonly hidden?: boolean;
   readonly label: string;
   readonly placeholder?: string;
+  /**
+   * 一律唯讀：申請人填單與退回重送時都不能改這個欄位的值（例如由系統自動帶入
+   * 的欄位）。其餘行為與 `readonlyWhen` 成立時完全一樣：簽核人補填畫面也一併
+   * 鎖住，所以被簽核關卡開成補填（`fieldAccess` FILL）的欄位不能設
+   * `readonly: true`（發布時檢查，同 `readonlyWhen`）。不可與 `readonlyWhen`
+   * 並用；不可與 `required: true` 並用，除非有 `defaultValue`（否則申請人填
+   * 不了、必填又送不出去）；不支援 table 欄。設計器不寫 `readonly: false`。
+   *
+   * 只是畫面上唯讀，不是權限邊界：與 `readonlyWhen` 一樣，伺服器不檢查，直接
+   * 呼叫 API 的人仍可送出不同的值。
+   */
+  readonly readonly?: boolean;
   readonly readonlyWhen?: string;
   readonly required: boolean;
   /**

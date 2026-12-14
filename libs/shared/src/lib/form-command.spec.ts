@@ -373,6 +373,92 @@ describe('applyFormCommand updateField', () => {
     ).not.toHaveProperty('hidden');
   });
 
+  it('sets readonly, keeps readonly: false out of the JSON and drops readonlyWhen', () => {
+    const withCondition: FormDesignerState = {
+      ...seeded(),
+      schema: {
+        ...seeded().schema,
+        fields: seeded().schema.fields.map((item) =>
+          item.fieldKey === 'name'
+            ? { ...item, readonlyWhen: 'form.urgent == true' }
+            : item,
+        ),
+      },
+    };
+    const readonly = run(withCondition, {
+      key: 'name',
+      patch: { props: { readonly: true } },
+      type: 'updateField',
+    });
+
+    expect(field(readonly, 'name')).toMatchObject({ readonly: true });
+    expect(field(readonly, 'name')).not.toHaveProperty('readonlyWhen');
+
+    const cleared = run(readonly, {
+      key: 'name',
+      patch: { props: { readonly: false } },
+      type: 'updateField',
+    });
+
+    expect(field(cleared, 'name')).not.toHaveProperty('readonly');
+    expect(
+      field(
+        run(seeded(), {
+          key: 'amount',
+          patch: { props: { readonly: false } },
+          type: 'updateField',
+        }),
+        'amount',
+      ),
+    ).not.toHaveProperty('readonly');
+  });
+
+  it('refuses required on a readonly field without a default, and allows it with one', () => {
+    const readonly = run(seeded(), {
+      key: 'name',
+      patch: { props: { readonly: true } },
+      type: 'updateField',
+    });
+
+    expect(
+      applyFormCommand(readonly, {
+        key: 'name',
+        patch: { required: true },
+        type: 'updateField',
+      }).error,
+    ).toContain('readonly');
+    expect(
+      applyFormCommand(seeded(), {
+        key: 'name',
+        patch: { props: { readonly: true }, required: true },
+        type: 'updateField',
+      }).error,
+    ).toContain('readonly');
+
+    const withDefault: FormDesignerState = {
+      ...readonly,
+      schema: {
+        ...readonly.schema,
+        fields: readonly.schema.fields.map((item) =>
+          item.fieldKey === 'name'
+            ? ({ ...item, defaultValue: '系統帶入' } as FormFieldDefinition)
+            : item,
+        ),
+      },
+    };
+
+    expect(
+      field(
+        run(withDefault, {
+          key: 'name',
+          patch: { required: true },
+          type: 'updateField',
+        }),
+        'name',
+      ),
+    ).toMatchObject({ readonly: true, required: true });
+  });
+
   it('refuses unknown fields, options on a non-option field and blank labels', () => {
     const state = seeded();
 
