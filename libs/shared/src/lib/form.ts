@@ -93,7 +93,45 @@ export type NumberFieldDefinition = BaseFormFieldDefinition<
   readonly minimum?: number;
 };
 
-export type DateFieldDefinition = BaseFormFieldDefinition<'date' | 'datetime'>;
+/**
+ * 日期順序：此欄的值必須晚於同一層另一個日期欄的值（頂層欄指向頂層欄，
+ * 表格欄指向同表的另一欄）。兩欄必須同型（都是 `date` 或都是 `datetime`），
+ * 且不可指向自己。任一邊沒填或無法解析時不檢查，空值交給 `required`。
+ * 送出時前後端都會檢查（{@link isDateAfterViolated}）。
+ */
+export interface DateAfterDefinition {
+  /**
+   * 同為 `true` 時相等可以過；預設嚴格晚於（同一天時開始時間不早於結束時間
+   * 就擋）。
+   */
+  readonly allowEqual?: boolean;
+  /** 不符合時給填寫者看的訊息；沒填時顯示預設訊息。 */
+  readonly errorMessage?: string;
+  /** 被比較的欄位 key。 */
+  readonly fieldKey: string;
+}
+
+/**
+ * 最早可選日期：值的日期不可早於「今天 − `monthsAgo` 個月 − `daysAgo` 天」。
+ * 兩個都是非負整數，至少給一個且不全為 0。`datetime` 先換成組織時區的日期
+ * 再比，`date` 直接用；月份相減遇月底取該月最後一天。送出、退回重送與簽核人
+ * 補填都用當下的今天檢查（{@link readDateEarliestViolation}）。
+ */
+export interface DateEarliestDefinition {
+  readonly daysAgo?: number;
+  /** 不符合時給填寫者看的訊息；沒填時顯示預設訊息。 */
+  readonly errorMessage?: string;
+  readonly monthsAgo?: number;
+}
+
+export type DateFieldDefinition = BaseFormFieldDefinition<
+  'date' | 'datetime'
+> & {
+  /** 必須晚於同一層的另一個日期欄；見 {@link DateAfterDefinition}。 */
+  readonly after?: DateAfterDefinition;
+  /** 不可早於「今天往前推」的日期；見 {@link DateEarliestDefinition}。 */
+  readonly earliest?: DateEarliestDefinition;
+};
 
 export type FormSelectionMode = 'multiple' | 'single';
 
@@ -294,6 +332,28 @@ export interface TableMasterDetailDefinition {
   readonly summaryColumnKeys: readonly string[];
 }
 
+/**
+ * 各列時間不可重疊：同一組（`groupColumnKeys` 的值都相同）的列，開始～結束的
+ * 區間不能互相重疊。`startColumnKey`／`endColumnKey` 必須是本表同型的 `date`
+ * 或 `datetime` 欄；`groupColumnKeys` 可以是空的（所有列互比），每個 key 都要
+ * 是本表的欄，且不可與開始／結束欄重複。
+ *
+ * - `datetime`：半開區間 [開始, 結束)，首尾相接不算重疊，跨日照實際時間比。
+ * - `date`：整天、含頭尾 [開始, 結束]，同一天算重疊。
+ * - 分組格是空的、缺開始或結束、無法解析、結束不晚於開始（`datetime`）或結束
+ *   早於開始（`date`）的列不參與，各自由必填與日期順序規則回報。
+ *
+ * 送出時前後端都會檢查（{@link findTableRowOverlaps}）。
+ */
+export interface TableNoOverlapDefinition {
+  /** 不符合時給填寫者看的訊息；沒填時顯示預設訊息。 */
+  readonly errorMessage?: string;
+  readonly endColumnKey: string;
+  /** 分組欄（例如申請人）；空陣列＝所有列互比。 */
+  readonly groupColumnKeys: readonly string[];
+  readonly startColumnKey: string;
+}
+
 export type TableFieldDefinition = BaseFormFieldDefinition<'table'> & {
   readonly addRowLabel?: string;
   readonly columns: readonly TableColumnDefinition[];
@@ -309,6 +369,8 @@ export type TableFieldDefinition = BaseFormFieldDefinition<'table'> & {
   readonly masterDetail?: TableMasterDetailDefinition;
   readonly maxRows?: number;
   readonly minRows?: number;
+  /** 各列時間不可重疊；見 {@link TableNoOverlapDefinition}。 */
+  readonly noOverlap?: TableNoOverlapDefinition;
 };
 
 /**
@@ -912,6 +974,9 @@ export const FORM_DATA_ISSUE_REASONS = [
   'MAX_FILES',
   'HOST_RULE',
   'VALUE_NOT_RESOLVED',
+  'OVERLAP',
+  'NOT_AFTER',
+  'TOO_EARLY',
 ] as const;
 
 export type FormDataIssueReason = (typeof FORM_DATA_ISSUE_REASONS)[number];
@@ -997,3 +1062,5 @@ export function splitFormConditionClauses(
 
   return clauses;
 }
+
+export * from './form-value-rules';
