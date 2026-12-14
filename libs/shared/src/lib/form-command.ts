@@ -926,14 +926,19 @@ function readDateEarliestError(field: Draft): string | null {
     return 'earliest.monthsAgo／daysAgo 必須是 0 以上的整數。';
   }
 
+  // Narrow with typeof, not `?? 0`: apps/api compiles this file with
+  // strict: false, where the isIntegerAtLeast guard does not reach `??`.
+  const months = typeof monthsAgo === 'number' ? monthsAgo : 0;
+  const days = typeof daysAgo === 'number' ? daysAgo : 0;
+
   if (
-    (monthsAgo ?? 0) > FORM_DATE_EARLIEST_MAX_MONTHS_AGO ||
-    (daysAgo ?? 0) > FORM_DATE_EARLIEST_MAX_DAYS_AGO
+    months > FORM_DATE_EARLIEST_MAX_MONTHS_AGO ||
+    days > FORM_DATE_EARLIEST_MAX_DAYS_AGO
   ) {
     return `earliest.monthsAgo 不可超過 ${FORM_DATE_EARLIEST_MAX_MONTHS_AGO}、daysAgo 不可超過 ${FORM_DATE_EARLIEST_MAX_DAYS_AGO}。`;
   }
 
-  return (monthsAgo ?? 0) === 0 && (daysAgo ?? 0) === 0
+  return months === 0 && days === 0
     ? 'earliest.monthsAgo 或 daysAgo 至少要有一個大於 0。'
     : readRuleMessageError(earliest, 'earliest');
 }
