@@ -316,6 +316,18 @@ describe('readSubmittedDateRuleErrors', () => {
       ).toEqual(['rows[1].mine:TOO_EARLY']);
     });
 
+    it('still judges a stored old date that a row inserted in front pushes down', () => {
+      // The inserted row repeats the stored date at position 0 and is skipped,
+      // but the stored row now sits where nothing was stored, so the old date
+      // is judged there: the skipped values never outnumber the stored ones.
+      expect(
+        readScoped(
+          { rows: [{ mine: OLD }, { mine: OLD }] },
+          { previousFormData: { rows: [{ mine: OLD }] } },
+        ),
+      ).toEqual(['rows[1].mine:TOO_EARLY']);
+    });
+
     it('skips the cells of a column the actor may not write, though they changed', () => {
       expect(
         readScoped(
