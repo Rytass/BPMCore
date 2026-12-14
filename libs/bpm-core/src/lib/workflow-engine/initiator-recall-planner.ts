@@ -180,7 +180,8 @@ export async function planInitiatorRecall(
 
 /**
  * Whether an end user may resubmit this case: its version is not HOST_ONLY
- * (`assertEndUserMayResubmit`). A version that is gone counts as no.
+ * (`assertEndUserMayResubmit`). A version that is gone counts as yes, as it
+ * does there, so a recall is never refused for a resubmit that would pass.
  */
 async function isOpenToEndUsers(
   manager: EntityManager,
@@ -193,8 +194,5 @@ async function isOpenToEndUsers(
       where: { id: instance.templateVersionId },
     });
 
-  return (
-    version !== null &&
-    version.launchMode !== ApprovalTemplateLaunchModeEnum.HOST_ONLY
-  );
+  return version?.launchMode !== ApprovalTemplateLaunchModeEnum.HOST_ONLY;
 }

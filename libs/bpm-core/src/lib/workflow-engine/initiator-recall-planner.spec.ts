@@ -124,6 +124,8 @@ interface Scenario {
   readonly launchMode?: ApprovalTemplateLaunchModeEnum;
   readonly templateActive?: boolean;
   readonly templateDeleted?: boolean;
+  /** Leave the case's version row out, as if it had been removed. */
+  readonly versionMissing?: boolean;
 }
 
 /**
@@ -165,11 +167,15 @@ function scenario(options: Scenario = {}): EntityManager {
         ApprovalTemplateVersionEntity,
         [
           { id: 'v-decoy', launchMode: ApprovalTemplateLaunchModeEnum.OPEN },
-          {
-            id: 'v-1',
-            launchMode:
-              options.launchMode ?? ApprovalTemplateLaunchModeEnum.OPEN,
-          },
+          ...(options.versionMissing
+            ? []
+            : [
+                {
+                  id: 'v-1',
+                  launchMode:
+                    options.launchMode ?? ApprovalTemplateLaunchModeEnum.OPEN,
+                },
+              ]),
         ],
       ],
       [
@@ -248,6 +254,12 @@ describe('planInitiatorRecall', (): void => {
         scenario({ launchMode: ApprovalTemplateLaunchModeEnum.HOST_ONLY }),
       ),
     ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.DISABLED);
+  });
+
+  it('lets an end user recall when the version row is gone, as a resubmit would pass then', async (): Promise<void> => {
+    await expect(
+      refusalOf(scenario({ versionMissing: true })),
+    ).resolves.toBeNull();
   });
 
   it('lets the host itself recall on a HOST_ONLY version, since the host may resubmit it', async (): Promise<void> => {
