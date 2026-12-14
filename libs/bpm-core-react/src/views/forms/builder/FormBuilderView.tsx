@@ -210,6 +210,12 @@ type ConditionRuleConfig = Readonly<{
   conditionalLabel: string;
   label: string;
   name: string;
+  /**
+   * A third choice that sets the field's `readonly` flag instead of an
+   * expression: the rule holds for every value, so there is no condition row.
+   * Only 「何時唯讀」 has one.
+   */
+  readonlyLabel?: string;
   target: ConditionRuleTarget;
 }>;
 
@@ -926,12 +932,14 @@ const CONDITION_RULE_CONFIGS: readonly ConditionRuleConfig[] = [
     conditionalLabel: '符合條件時唯讀',
     label: '何時唯讀',
     name: 'fieldReadonlyWhen',
+    readonlyLabel: '一律唯讀',
     target: 'readonlyWhen',
   },
 ];
 
 const CONDITION_MODE_ALWAYS = 'always';
 const CONDITION_MODE_CONDITIONAL = 'conditional';
+const CONDITION_MODE_READONLY = 'readonly';
 
 const LIBRARY_GROUPS: readonly LibraryGroup[] = [
   { title: '文字與數字', types: ['text', 'textarea', 'number', 'money'] },
@@ -2607,6 +2615,9 @@ export function FormBuilderView({
           ) : null}
           {field.hidden ? (
             <Badge size="sub" text="只存不顯示" variant="dot-inactive" />
+          ) : null}
+          {field.readonly === true ? (
+            <Badge size="sub" text="一律唯讀" variant="dot-inactive" />
           ) : null}
         </div>
         <div
@@ -4814,10 +4825,18 @@ export function FormBuilderView({
     );
 
     if (!conditionFieldOptions.length) {
+      // 「一律唯讀」 needs no other field, so that choice stays available.
       return (
-        <Typography color="text-neutral" variant="body">
-          目前沒有其他欄位可作為條件來源。新增更多欄位後即可設定條件規則。
-        </Typography>
+        <div style={FIELD_SETTINGS_FORM_STYLE}>
+          <Typography color="text-neutral" variant="body">
+            目前沒有其他欄位可作為條件來源。新增更多欄位後即可設定條件規則。
+          </Typography>
+          {CONDITION_RULE_CONFIGS.filter(
+            (config) => config.readonlyLabel !== undefined,
+          ).map((config) =>
+            renderConditionRule(field, config, conditionFieldOptions),
+          )}
+        </div>
       );
     }
 
@@ -4840,7 +4859,9 @@ export function FormBuilderView({
     config: ConditionRuleConfig,
     conditionFieldOptions: readonly FormFieldDefinition[],
   ): ReactElement {
-    const expression = field[config.target];
+    const alwaysReadonly =
+      config.readonlyLabel !== undefined && field.readonly === true;
+    const expression = alwaysReadonly ? undefined : field[config.target];
     const rules = expression ? parseConditionRules(expression) : null;
     const enabled = Boolean(expression);
     const unsupportedRule =
@@ -4854,7 +4875,12 @@ export function FormBuilderView({
         ));
     const modeOptions = [
       { id: CONDITION_MODE_ALWAYS, name: config.alwaysLabel },
-      { id: CONDITION_MODE_CONDITIONAL, name: config.conditionalLabel },
+      ...(config.readonlyLabel === undefined
+        ? []
+        : [{ id: CONDITION_MODE_READONLY, name: config.readonlyLabel }]),
+      ...(conditionFieldOptions.length
+        ? [{ id: CONDITION_MODE_CONDITIONAL, name: config.conditionalLabel }]
+        : []),
     ];
     const defaultRule = readDefaultConditionRule(conditionFieldOptions);
 
@@ -4868,21 +4894,39 @@ export function FormBuilderView({
           fullWidth
           inputProps={{ 'aria-label': config.label }}
           onChange={(option): void =>
-            updateSelectedConditionRule(
-              config.target,
-              option?.id === CONDITION_MODE_CONDITIONAL
-                ? buildConditionRules(field, conditionFieldOptions, [
+            config.readonlyLabel === undefined
+              ? updateSelectedConditionRule(
+                  config.target,
+                  option?.id === CONDITION_MODE_CONDITIONAL
+                    ? buildConditionRules(field, conditionFieldOptions, [
+                        defaultRule,
+                      ])
+                    : undefined,
+                )
+              : updateSelectedReadonlyMode(
+                  option?.id,
+                  buildConditionRules(field, conditionFieldOptions, [
                     defaultRule,
-                  ])
-                : undefined,
-            )
+                  ]),
+                )
           }
           options={modeOptions}
           value={readSelectOption(
             modeOptions,
-            enabled ? CONDITION_MODE_CONDITIONAL : CONDITION_MODE_ALWAYS,
+            alwaysReadonly
+              ? CONDITION_MODE_READONLY
+              : enabled
+                ? CONDITION_MODE_CONDITIONAL
+                : CONDITION_MODE_ALWAYS,
           )}
         />
+        {alwaysReadonly &&
+        field.required &&
+        field.defaultValue === undefined ? (
+          <Typography color="text-warning" variant="caption">
+            這個欄位設為必填但沒有預設值，申請人無法填寫，表單會送不出去。請先設預設值，或取消必填。
+          </Typography>
+        ) : null}
         {enabled ? (
           unsupportedRule || !rules ? (
             <div style={CONDITION_RULES_BOX_STYLE}>
@@ -5120,6 +5164,35 @@ export function FormBuilderView({
     expression: string | undefined,
   ): void {
     updateSelectedField({ [target]: expression });
+  }
+
+  /**
+   * 「何時唯讀」: the three choices are exclusive, so each one writes its own
+   * key and removes the other two. `readonly: false` is never written, so a
+   * field that is not read-only saves exactly as it did before.
+   */
+  function updateSelectedReadonlyMode(
+    mode: string | undefined,
+    conditionalExpression: string | undefined,
+  ): void {
+    updateSelectedFieldWith((current) => {
+      const cleared = removeFieldKey(
+        removeFieldKey(current, 'readonly'),
+        'readonlyWhen',
+      );
+
+      if (mode === CONDITION_MODE_READONLY) {
+        return { ...cleared, readonly: true } as FormFieldDefinition;
+      }
+
+      return mode === CONDITION_MODE_CONDITIONAL &&
+        conditionalExpression !== undefined
+        ? ({
+            ...cleared,
+            readonlyWhen: conditionalExpression,
+          } as FormFieldDefinition)
+        : cleared;
+    });
   }
 
   function renderConditionValueControl(
@@ -6033,7 +6106,13 @@ function convertTableColumnType(
  */
 function removeFieldKey(
   field: FormFieldDefinition,
-  key: 'displayAs' | 'filterable' | 'hidden' | 'requiredErrorMessage',
+  key:
+    | 'displayAs'
+    | 'filterable'
+    | 'hidden'
+    | 'readonly'
+    | 'readonlyWhen'
+    | 'requiredErrorMessage',
 ): FormFieldDefinition {
   return Object.fromEntries(
     Object.entries(field).filter(([entryKey]) => entryKey !== key),

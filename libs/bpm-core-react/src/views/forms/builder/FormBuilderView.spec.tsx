@@ -120,8 +120,16 @@ jest.mock('@mezzanine-ui/react', () => {
       ? (props.value as readonly { readonly id: string }[])
       : [];
 
+    const selected = props.value as { readonly id?: string } | undefined;
+    const inputProps = props.inputProps as
+      Readonly<Record<string, string>> | undefined;
+
     return (
-      <div data-mock-select="">
+      <div
+        data-mock-select=""
+        data-mock-select-label={inputProps?.['aria-label']}
+        data-mock-select-value={selected?.id}
+      >
         {options.map((option): ReactElement => {
           const entry = option as {
             readonly id: string;
@@ -2789,6 +2797,37 @@ function clickConditionSelect(
   });
 }
 
+/** The select a 「何時…」 group renders, found by its aria-label. */
+function readRuleSelect(container: HTMLElement, label: string): HTMLElement {
+  const select = container.querySelector<HTMLElement>(
+    `[data-mock-select-label="${label}"]`,
+  );
+
+  if (!select) {
+    throw new Error(`Select ${label} was not rendered.`);
+  }
+
+  return select;
+}
+
+function clickRuleOption(
+  container: HTMLElement,
+  label: string,
+  optionId: string,
+): void {
+  const option = readRuleSelect(container, label).querySelector<HTMLElement>(
+    `[data-mock-select-option="${optionId}"]`,
+  );
+
+  if (!option) {
+    throw new Error(`Option ${optionId} of ${label} is missing.`);
+  }
+
+  act((): void => {
+    option.click();
+  });
+}
+
 describe('FormBuilderView three-pane layout', () => {
   beforeEach((): void => {
     listDataSourcesMock.mockResolvedValue([]);
@@ -3127,6 +3166,176 @@ describe('FormBuilderView three-pane layout', () => {
         harness.container.querySelectorAll('[data-condition-rule]'),
       ).toHaveLength(1);
       expect(harness.container.textContent).not.toContain('不是目前 UI 支援');
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('offers 一律唯讀 only in 何時唯讀, between 不唯讀 and 符合條件時唯讀', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        textField('note', '備註'),
+        { fieldKey: 'days', label: '天數', required: false, type: 'number' },
+      ]),
+    );
+
+    try {
+      openTab(harness.container, 'condition');
+
+      const optionIds = (label: string): readonly (string | null)[] =>
+        [
+          ...readRuleSelect(harness.container, label).querySelectorAll(
+            '[data-mock-select-option]',
+          ),
+        ].map((option) => option.getAttribute('data-mock-select-option'));
+
+      expect(optionIds('何時唯讀')).toEqual([
+        'always',
+        'readonly',
+        'conditional',
+      ]);
+      expect(optionIds('何時顯示')).toEqual(['always', 'conditional']);
+      expect(optionIds('何時必填')).toEqual(['always', 'conditional']);
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('switches 何時唯讀 between the three choices and keeps only one of them in the schema', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        textField('note', '備註'),
+        { fieldKey: 'days', label: '天數', required: false, type: 'number' },
+      ]),
+    );
+
+    try {
+      openTab(harness.container, 'condition');
+
+      clickRuleOption(harness.container, '何時唯讀', 'readonly');
+      expect(readField(harness.readSchema(), 'note')).toMatchObject({
+        readonly: true,
+      });
+      expect(readField(harness.readSchema(), 'note')).not.toHaveProperty(
+        'readonlyWhen',
+      );
+      expect(
+        readRuleSelect(harness.container, '何時唯讀').getAttribute(
+          'data-mock-select-value',
+        ),
+      ).toBe('readonly');
+      expect(
+        harness.container.querySelectorAll('[data-condition-rule]'),
+      ).toHaveLength(0);
+
+      clickRuleOption(harness.container, '何時唯讀', 'conditional');
+      expect(readField(harness.readSchema(), 'note')).toMatchObject({
+        readonlyWhen: 'form.days > 0',
+      });
+      expect(readField(harness.readSchema(), 'note')).not.toHaveProperty(
+        'readonly',
+      );
+
+      clickRuleOption(harness.container, '何時唯讀', 'readonly');
+      clickRuleOption(harness.container, '何時唯讀', 'always');
+
+      // Not read-only: neither key is written, and no `readonly: false`.
+      expect(JSON.stringify(harness.readSchema())).not.toContain('readonly');
+      expect(
+        readRuleSelect(harness.container, '何時唯讀').getAttribute(
+          'data-mock-select-value',
+        ),
+      ).toBe('always');
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('shows a saved readonly: true as 一律唯讀 and a saved readonlyWhen as 符合條件時唯讀', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        { ...textField('note', '備註'), readonly: true },
+        {
+          ...textField('memo', '附註'),
+          readonlyWhen: 'form.days > 1',
+        },
+        { fieldKey: 'days', label: '天數', required: false, type: 'number' },
+      ]),
+    );
+
+    try {
+      const readMode = (): string | null =>
+        readRuleSelect(harness.container, '何時唯讀').getAttribute(
+          'data-mock-select-value',
+        );
+
+      selectField(harness.container, 'note');
+      openTab(harness.container, 'condition');
+      expect(readMode()).toBe('readonly');
+
+      selectField(harness.container, 'memo');
+      openTab(harness.container, 'condition');
+      expect(readMode()).toBe('conditional');
+
+      selectField(harness.container, 'days');
+      openTab(harness.container, 'condition');
+      expect(readMode()).toBe('always');
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('lets a form with a single field be set to 一律唯讀', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([textField('note', '備註')]),
+    );
+
+    try {
+      openTab(harness.container, 'condition');
+
+      expect(harness.container.textContent).toContain(
+        '目前沒有其他欄位可作為條件來源',
+      );
+      expect(
+        [
+          ...readRuleSelect(harness.container, '何時唯讀').querySelectorAll(
+            '[data-mock-select-option]',
+          ),
+        ].map((option) => option.getAttribute('data-mock-select-option')),
+      ).toEqual(['always', 'readonly']);
+
+      clickRuleOption(harness.container, '何時唯讀', 'readonly');
+      expect(readField(harness.readSchema(), 'note')).toMatchObject({
+        readonly: true,
+      });
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('warns when a read-only field is required and has no default value', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        { ...textField('note', '備註'), readonly: true, required: true },
+        {
+          ...textField('site', '據點'),
+          defaultValue: 'HQ',
+          readonly: true,
+          required: true,
+        },
+      ]),
+    );
+
+    try {
+      selectField(harness.container, 'note');
+      openTab(harness.container, 'condition');
+      expect(harness.container.textContent).toContain('設為必填但沒有預設值');
+
+      selectField(harness.container, 'site');
+      openTab(harness.container, 'condition');
+      expect(harness.container.textContent).not.toContain(
+        '設為必填但沒有預設值',
+      );
     } finally {
       await unmount(harness);
     }
