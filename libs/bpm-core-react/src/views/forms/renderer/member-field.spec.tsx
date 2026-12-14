@@ -301,4 +301,27 @@ describe('MemberFieldControl', () => {
       await unmount(harness);
     }
   });
+
+  it('searches only the people the field allows when it sets selectableMembers', async (): Promise<void> => {
+    searchMembersMock.mockResolvedValue([BOB]);
+    const selectableMembers = {
+      sources: [{ type: 'SELF' as const }, { type: 'DIRECT_REPORTS' as const }],
+    };
+    const harness = await mount({ selectableMembers });
+
+    try {
+      await act(async (): Promise<void> => {
+        readProps().onSearch('b');
+      });
+
+      expect(searchMembersMock).toHaveBeenCalledWith('b', {
+        selectableMembers,
+      });
+      expect(readProps().options).toEqual([
+        { id: 'm2', name: 'Bob (bob@example.com)' },
+      ]);
+    } finally {
+      await unmount(harness);
+    }
+  });
 });
