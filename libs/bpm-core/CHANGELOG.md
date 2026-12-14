@@ -1,3 +1,21 @@
+## 0.28.5 (2026-12-14)
+
+### 🚀 Features
+
+- **workflow-engine:** gate initiator recall on a host switch and refuse a recall that could not be resubmitted ([00c25039](https://github.com/Rytass/BPMCore/commit/00c25039))
+- **workflow-engine:** let the initiator take a case back before anyone acts on it ([0cd8aef9](https://github.com/Rytass/BPMCore/commit/0cd8aef9))
+- **shared:** add the allowInitiatorRecall switch and its refusal codes ([37b3e719](https://github.com/Rytass/BPMCore/commit/37b3e719))
+
+### 🩹 Fixes
+
+- **workflow-engine:** let a recall pass when the case's version is gone, as a resubmit does ([7d70800d](https://github.com/Rytass/BPMCore/commit/7d70800d))
+- **workflow-engine:** refuse an initiator recall on a deactivated template ([2fc32968](https://github.com/Rytass/BPMCore/commit/2fc32968))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.28.4 (2026-12-14)
 
 ### 🚀 Features

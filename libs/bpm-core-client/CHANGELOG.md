@@ -1,3 +1,18 @@
+## 0.28.5 (2026-12-14)
+
+### 🚀 Features
+
+- **react:** offer the initiator a recall button and a designer switch for it ([cffaa655](https://github.com/Rytass/BPMCore/commit/cffaa655))
+
+### 🩹 Fixes
+
+- **workflow-engine:** refuse an initiator recall on a deactivated template ([2fc32968](https://github.com/Rytass/BPMCore/commit/2fc32968))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.28.4 (2026-12-14)
 
 ### 🚀 Features

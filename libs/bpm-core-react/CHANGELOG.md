@@ -1,3 +1,21 @@
+## 0.28.5 (2026-12-14)
+
+### 🚀 Features
+
+- **react:** word the cannot-resubmit refusal and note the host switch in the designer ([96b7b096](https://github.com/Rytass/BPMCore/commit/96b7b096))
+- **react:** offer the initiator a recall button and a designer switch for it ([cffaa655](https://github.com/Rytass/BPMCore/commit/cffaa655))
+
+### 🩹 Fixes
+
+- **react:** hide the recall buttons when the case cannot be reloaded ([475a8cdf](https://github.com/Rytass/BPMCore/commit/475a8cdf))
+- **react:** keep the recall button usable after an error that is not a recall refusal ([92a0be05](https://github.com/Rytass/BPMCore/commit/92a0be05))
+- **workflow-engine:** refuse an initiator recall on a deactivated template ([2fc32968](https://github.com/Rytass/BPMCore/commit/2fc32968))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.28.4 (2026-12-14)
 
 ### 🚀 Features
