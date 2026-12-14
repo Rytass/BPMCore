@@ -116,6 +116,7 @@ import {
 } from '@rytass/bpm-core-shared/form';
 import {
   describeFormCondition,
+  isFormDataValueEmpty,
   readFilterableFieldPaths,
 } from '@rytass/bpm-core-shared';
 import {
@@ -5053,7 +5054,8 @@ export function FormBuilderView({
         />
         {alwaysReadonly &&
         field.required &&
-        field.defaultValue === undefined ? (
+        // The same emptiness the publish lint refuses (null, '', []).
+        isFormDataValueEmpty(field.defaultValue) ? (
           <Typography color="text-warning" variant="caption">
             這個欄位設為必填但沒有預設值，申請人無法填寫，表單會送不出去。請先設預設值，或取消必填。
           </Typography>

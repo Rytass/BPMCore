@@ -3626,6 +3626,12 @@ describe('FormBuilderView three-pane layout', () => {
       createSchema([
         { ...textField('note', '備註'), readonly: true, required: true },
         {
+          ...textField('code', '代碼'),
+          defaultValue: '',
+          readonly: true,
+          required: true,
+        },
+        {
           ...textField('site', '據點'),
           defaultValue: 'HQ',
           readonly: true,
@@ -3636,6 +3642,11 @@ describe('FormBuilderView three-pane layout', () => {
 
     try {
       selectField(harness.container, 'note');
+      openTab(harness.container, 'condition');
+      expect(harness.container.textContent).toContain('設為必填但沒有預設值');
+
+      // An empty default is no default, as the publish lint reads it.
+      selectField(harness.container, 'code');
       openTab(harness.container, 'condition');
       expect(harness.container.textContent).toContain('設為必填但沒有預設值');
 
