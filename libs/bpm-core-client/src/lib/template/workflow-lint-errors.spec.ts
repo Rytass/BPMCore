@@ -604,6 +604,11 @@ describe('readWorkflowLintMessage: approver-filled fields', (): void => {
       'The field "invoiceKind" is filled in by an approver, so the form cannot set "Visible when" (條件顯示) on it.',
     ],
     [
+      'formData.invoiceKind is filled in by an approver, so the form cannot set readonly on it',
+      '欄位「invoiceKind」由簽核人補填，表單不能設定「一律唯讀」。',
+      'The field "invoiceKind" is filled in by an approver, so the form cannot set "Always read-only" (一律唯讀) on it.',
+    ],
+    [
       'formData.invoiceKind is filled in by an approver, so the form cannot set readonlyWhen on it',
       '欄位「invoiceKind」由簽核人補填，表單不能設定「條件唯讀」。',
       'The field "invoiceKind" is filled in by an approver, so the form cannot set "Read-only when" (條件唯讀) on it.',

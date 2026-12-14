@@ -367,6 +367,35 @@ describe('readFormFieldFillIssues', () => {
       readFormFieldFillIssues(field('x', 'text', { hidden: false })),
     ).toEqual([]));
 
+  it('reports readonly: true as a form rule, like readonlyWhen, and not readonly: false', () => {
+    const issues = (
+      overrides: Record<string, unknown>,
+    ): readonly { code: string; message: string }[] =>
+      readFormFieldFillIssues(field('x', 'text', overrides)).map(
+        ({ code, message }) => ({ code, message }),
+      );
+
+    expect(issues({ readonly: true })).toEqual([
+      {
+        code: 'approverFilledFieldFormRule',
+        message: WORKFLOW_LINT_MESSAGES.approverFilledFieldFormRule(
+          'x',
+          'readonly',
+        ),
+      },
+    ]);
+    expect(issues({ readonlyWhen: 'form.a == 1' })).toEqual([
+      {
+        code: 'approverFilledFieldFormRule',
+        message: WORKFLOW_LINT_MESSAGES.approverFilledFieldFormRule(
+          'x',
+          'readonlyWhen',
+        ),
+      },
+    ]);
+    expect(issues({ readonly: false })).toEqual([]);
+  });
+
   it('reports only the form rule on a file upload (ADR 29 §1)', () =>
     expect(
       readFormFieldFillIssues(

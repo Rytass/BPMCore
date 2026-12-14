@@ -155,6 +155,7 @@ const WORKFLOW_LINT_COPY: Readonly<
     approverFilledFormRuleLabels: {
       defaultValue: '"Default value" (預設值)',
       hidden: '"Store only, not shown" (只存不顯示)',
+      readonly: '"Always read-only" (一律唯讀)',
       readonlyWhen: '"Read-only when" (條件唯讀)',
       required: '"Required" (必填)',
       requiredWhen: '"Required when" (條件必填)',
@@ -311,6 +312,7 @@ const WORKFLOW_LINT_COPY: Readonly<
     approverFilledFormRuleLabels: {
       defaultValue: '「預設值」',
       hidden: '「只存不顯示」',
+      readonly: '「一律唯讀」',
       readonlyWhen: '「條件唯讀」',
       required: '「必填」',
       requiredWhen: '「條件必填」',

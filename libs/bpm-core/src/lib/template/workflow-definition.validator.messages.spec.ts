@@ -72,6 +72,7 @@ describe('workflow lint message wording', (): void => {
       'required',
       'requiredWhen',
       'visibleWhen',
+      'readonly',
       'readonlyWhen',
       'hidden',
       'defaultValue',
