@@ -3488,7 +3488,7 @@ export function FormBuilderView({
             field.minLength,
             (value): void => commit({ ...field, minLength: value }),
             '例如：2',
-            { max: FORM_DATE_EARLIEST_MAX_MONTHS_AGO, min: 0 },
+            { min: 0 },
           ),
         )}
         {renderSettingsFormRow(
@@ -3713,7 +3713,7 @@ export function FormBuilderView({
                 withDateEarliest(field, { ...earliest, monthsAgo: value }),
               ),
             '例如：2',
-            { min: 0 },
+            { max: FORM_DATE_EARLIEST_MAX_MONTHS_AGO, min: 0 },
           ),
           false,
           {

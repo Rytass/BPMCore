@@ -89,6 +89,9 @@ jest.mock('@mezzanine-ui/react', () => {
     return (
       <input
         data-mock-input=""
+        data-mock-max={
+          typeof props.max === 'number' ? String(props.max) : undefined
+        }
         disabled={props.disabled === true}
         onChange={props.onChange as never}
         readOnly={false}
@@ -470,6 +473,25 @@ describe('FormBuilderView field settings', () => {
         maxLength: 20,
         minLength: 2,
       });
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('does not cap a text field min length at the earliest date limit', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        { fieldKey: 'reason', label: '事由', required: false, type: 'text' },
+      ]),
+    );
+
+    try {
+      openTab(harness.container, 'validation');
+      typeInto(harness.container, 'fieldMinLength', '2000');
+      expect(readField(harness.readSchema(), 'reason')).toMatchObject({
+        minLength: 2000,
+      });
+      expect(readControlMax(harness.container, 'fieldMinLength')).toBeNull();
     } finally {
       await unmount(harness);
     }
@@ -2197,6 +2219,12 @@ describe('FormBuilderView date rules', () => {
         daysAgo: 36_500,
         monthsAgo: 1200,
       });
+      expect(readControlMax(harness.container, 'fieldEarliestMonthsAgo')).toBe(
+        '1200',
+      );
+      expect(readControlMax(harness.container, 'fieldEarliestDaysAgo')).toBe(
+        '36500',
+      );
     } finally {
       await unmount(harness);
     }
@@ -2788,6 +2816,21 @@ function typeInto(
   }
 
   setControlValue(input, value);
+}
+
+function readControlMax(
+  container: HTMLElement,
+  fieldName: string,
+): string | null {
+  const input = container.querySelector(
+    `[data-mock-form-field="${fieldName}"] input`,
+  ) as HTMLInputElement | null;
+
+  if (!input) {
+    throw new Error(`Settings control ${fieldName} was not rendered.`);
+  }
+
+  return input.getAttribute('data-mock-max');
 }
 
 function toggleSetting(container: HTMLElement, fieldName: string): void {
