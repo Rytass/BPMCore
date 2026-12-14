@@ -32450,12 +32450,18 @@ describe('signer recall', (): void => {
             readonly order?: Readonly<Record<string, unknown>>;
             readonly where?: Readonly<Record<string, unknown>>;
           }): Promise<ActivityLogEntity | null> => {
-            // Only plain equality on the where side and the newest row on the
-            // order side are understood; anything else is refused loudly
-            // rather than answered as if it had been understood.
+            // Only plain equality or `In([...])` on the where side and the
+            // newest row on the order side are understood; anything else is
+            // refused loudly rather than answered as if it had been understood.
+            const isIn = (value: unknown): value is FindOperator<unknown> =>
+              value instanceof FindOperator &&
+              value.type === 'in' &&
+              Array.isArray(value.value);
+
             Object.values(options?.where ?? {}).forEach((value): void => {
               if (
                 value !== null &&
+                !isIn(value) &&
                 !['bigint', 'boolean', 'number', 'string'].includes(
                   typeof value,
                 )
@@ -32483,9 +32489,17 @@ describe('signer recall', (): void => {
               )
                 .filter((log): boolean =>
                   Object.entries(options?.where ?? {}).every(
-                    ([key, value]): boolean =>
-                      (log as unknown as Record<string, unknown>)[key] ===
-                      value,
+                    ([key, value]): boolean => {
+                      const logValue = (
+                        log as unknown as Record<string, unknown>
+                      )[key];
+
+                      return isIn(value)
+                        ? (value.value as readonly unknown[]).includes(
+                            logValue,
+                          )
+                        : logValue === value;
+                    },
                   ),
                 )
                 .at(-1) ?? null
