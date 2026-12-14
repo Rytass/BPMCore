@@ -10,6 +10,7 @@ import {
   buildFormRendererValues,
   formatDatePickerValue,
   formatDateTimePickerValue,
+  isFormRendererFieldReadonly,
   isFormRendererFieldRequired,
   isFormRendererFieldVisible,
   joinConditionClauses,
@@ -728,6 +729,55 @@ describe('multi-rule conditions', () => {
         leaveType: 'sick',
       }),
     ).toBe(false);
+  });
+});
+
+describe('read-only fields in the renderer', () => {
+  const flagField: FormFieldDefinition = {
+    fieldKey: 'flag',
+    label: '旗標',
+    required: false,
+    type: 'boolean',
+  };
+  const field = (extra: Partial<FormFieldDefinition>): FormFieldDefinition =>
+    ({
+      fieldKey: 'site',
+      label: '據點',
+      required: false,
+      type: 'text',
+      ...extra,
+    }) as FormFieldDefinition;
+
+  it('locks a readonly field whatever the values are', (): void => {
+    const target = field({ readonly: true });
+
+    expect(isFormRendererFieldReadonly(target, [target], {})).toBe(true);
+    expect(
+      isFormRendererFieldReadonly(target, [flagField, target], {
+        flag: true,
+        site: 'x',
+      }),
+    ).toBe(true);
+  });
+
+  it('does not lock a field with readonly: false or no flag', (): void => {
+    const off = field({ readonly: false });
+    const absent = field({});
+
+    expect(isFormRendererFieldReadonly(off, [off], {})).toBe(false);
+    expect(isFormRendererFieldReadonly(absent, [absent], {})).toBe(false);
+  });
+
+  it('still locks a field by readonlyWhen only when the condition holds', (): void => {
+    const target = field({ readonlyWhen: 'form.flag == true' });
+    const fields = [flagField, target];
+
+    expect(isFormRendererFieldReadonly(target, fields, { flag: true })).toBe(
+      true,
+    );
+    expect(isFormRendererFieldReadonly(target, fields, { flag: false })).toBe(
+      false,
+    );
   });
 });
 

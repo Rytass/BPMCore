@@ -576,6 +576,12 @@ export function isFormRendererFieldReadonly(
   fields: readonly FormFieldDefinition[],
   values: FormRendererValues,
 ): boolean {
+  // `readonly` is the unconditional form of `readonlyWhen`: the same lock, in
+  // the same places, whatever the values are.
+  if (field.readonly === true) {
+    return true;
+  }
+
   return field.readonlyWhen
     ? evaluateConditionExpression(field.readonlyWhen, fields, values, false)
     : false;

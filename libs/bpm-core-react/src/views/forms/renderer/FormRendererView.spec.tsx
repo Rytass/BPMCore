@@ -1172,6 +1172,92 @@ describe('FormRenderer field access', () => {
   });
 });
 
+describe('FormRenderer always read-only fields', () => {
+  const schemaWith = (
+    rule: Readonly<Record<string, unknown>>,
+  ): FormDefinitionSchema => ({
+    fields: [
+      { fieldKey: 'mode', label: '模式', required: false, type: 'text' },
+      {
+        fieldKey: 'site',
+        label: '據點',
+        required: false,
+        type: 'text',
+        ...rule,
+      } as unknown as FormDefinitionSchema['fields'][number],
+      { fieldKey: 'note', label: '備註', required: false, type: 'text' },
+    ],
+    schemaVersion: 1,
+  });
+
+  function isReadOnly(container: HTMLElement, fieldKey: string): boolean {
+    const input = container.querySelector<HTMLInputElement>(
+      `[data-form-field-key="${fieldKey}"] [data-mock-input]`,
+    );
+
+    if (!input) {
+      throw new Error(`Field ${fieldKey} rendered no input.`);
+    }
+
+    return input.readOnly;
+  }
+
+  it('locks a readonly field in an editable form and leaves the others editable', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: schemaWith({ readonly: true }),
+      value: { site: 'HQ' },
+    });
+
+    try {
+      expect(isReadOnly(harness.container, 'site')).toBe(true);
+      expect(isReadOnly(harness.container, 'mode')).toBe(false);
+      expect(isReadOnly(harness.container, 'note')).toBe(false);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('does not lock a field with readonly: false', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: schemaWith({ readonly: false }),
+    });
+
+    try {
+      expect(isReadOnly(harness.container, 'site')).toBe(false);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  // The approver's fill screen opens a field with `fieldAccess` editable: true.
+  // A locked field must stay locked there exactly as one whose readonlyWhen
+  // holds does: `readonly` is the same lock, not a second rule.
+  it.each([
+    ['readonly: true', { readonly: true }],
+    ['readonlyWhen holding', { readonlyWhen: 'form.mode == "locked"' }],
+  ] as const)(
+    'keeps a field locked for %s even where field access opens it',
+    async (_name, rule): Promise<void> => {
+      const harness = await mountRenderer({
+        fieldAccess: {
+          note: { editable: true, visible: true },
+          site: { editable: true, visible: true },
+        },
+        readonly: true,
+        schema: schemaWith(rule),
+        value: { mode: 'locked' },
+      });
+
+      try {
+        expect(isReadOnly(harness.container, 'site')).toBe(true);
+        expect(isReadOnly(harness.container, 'note')).toBe(false);
+      } finally {
+        await unmountRenderer(harness);
+      }
+    },
+  );
+});
+
 describe('FormRenderer link display', () => {
   function createLinkSchema(
     overrides: Readonly<Record<string, unknown>> = {},
