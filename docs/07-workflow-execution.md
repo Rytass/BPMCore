@@ -1351,7 +1351,7 @@ X 維持 `COMPLETED`，D 與它的簽章原樣保留。歷程呈現「核准、�
   4. 案件改 `RETURNED`、`completedAt` 清空，在 start event 開一個 `ACTIVE` token（和退回申請人時的形狀一樣）。
   5. activity `INSTANCE_RECALLED`：`actorMemberId` 是發起人、`nodeId`／`taskId` 為 `null`，payload `{ cancelledTaskIds, comment }`；接著一筆 `TOKEN_CREATED`（payload 帶 `recalledByInitiator: true`、`tokenId`）。
   6. 宿主事件 `INSTANCE_RECALLED`（`{ actorMemberId }`）。
-- **重送**：`readLatestReturnedInstanceContext` 同時讀 `INSTANCE_RETURNED` 與 `INSTANCE_RECALLED`，最新的是收回時回 `null`，重送一律 `RESTART`。不這樣做的話，「曾被以 `FROM_RETURN_POINT` 退回 → 重送 → 收回 → 重送」會讀到上一輪的退回點，略過前面的關卡。
+- **重送**：`readLatestReturnedInstanceContext` 同時讀 `INSTANCE_RETURNED` 與 `INSTANCE_RECALLED`，最新的是收回時回 `null`，重送一律 `RESTART`。不這樣做的話，「曾被以 `FROM_RETURN_POINT` 退回 → 重送 → 收回 → 重送」會讀到上一輪的退回點，略過前面的關卡。從起點重跑和 `RESTART` 退回後重送一樣：路線上的知會節點與 webhook 會再觸發一次，接收端要能處理同一張單的重複通知。
 - **查詢**：`canRecallApprovalInstance(instanceId)` 用同一套規則回答登入者現在能不能收回；不拿鎖，真正收回時再判一次。
 
 ## 6. SLA 與 Boundary Timer Event
