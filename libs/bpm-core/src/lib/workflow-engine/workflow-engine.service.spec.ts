@@ -38476,6 +38476,7 @@ describe('initiator recall', (): void => {
       readonly activityLogs?: readonly ActivityLogEntity[];
       readonly instanceEventObserver?: BPMInstanceEventObserver;
       readonly instanceState?: ApprovalInstanceStateEnum;
+      readonly launchMode?: ApprovalTemplateLaunchModeEnum;
       readonly rootOptions?: BPMRootRuntimeOptions;
       readonly workflow?: WorkflowDefinition;
     } = {},
@@ -38483,6 +38484,9 @@ describe('initiator recall', (): void => {
     createServiceFixture({
       currentVersionId: 'template-version-1',
       rootOptions: options.rootOptions ?? { initiatorRecallEnabled: true },
+      ...(options.launchMode === undefined
+        ? {}
+        : { templateLaunchMode: options.launchMode }),
       decisionTask: createTask({
         id: 'task-1',
         nodeId: 'task_finance',
@@ -38653,6 +38657,41 @@ describe('initiator recall', (): void => {
       await expect(
         recallAs(buildSubmittedState(), 'member-finance'),
       ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.NOT_THE_INITIATOR);
+    });
+
+    it('refuses an end user on a HOST_ONLY version as DISABLED, since they could not resubmit it', async (): Promise<void> => {
+      const fixture = buildSubmittedState({
+        launchMode: ApprovalTemplateLaunchModeEnum.HOST_ONLY,
+      });
+
+      await expect(
+        readRefusalCode(
+          fixture.service.recallApprovalInstance({
+            endUserSubmission: true,
+            initiatorMemberId: INITIATOR,
+            instanceId: 'instance-1',
+          }),
+        ),
+      ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.DISABLED);
+      await expect(
+        fixture.service.canRecallApprovalInstance(
+          'instance-1',
+          INITIATOR,
+          undefined,
+          { endUserSubmission: true },
+        ),
+      ).resolves.toBe(false);
+    });
+
+    it('lets the host recall a HOST_ONLY version, since the host may resubmit it', async (): Promise<void> => {
+      const fixture = buildSubmittedState({
+        launchMode: ApprovalTemplateLaunchModeEnum.HOST_ONLY,
+      });
+
+      await expect(
+        fixture.service.canRecallApprovalInstance('instance-1', INITIATOR),
+      ).resolves.toBe(true);
+      await expect(recallAs(fixture)).resolves.toBeUndefined();
     });
 
     it('refuses a case whose snapshot does not allow it, though the rest would', async (): Promise<void> => {

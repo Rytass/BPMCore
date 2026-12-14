@@ -102,7 +102,9 @@ function matches(row: Row, where: Row): boolean {
 }
 
 /** A manager over in-memory rows per entity that honours `where`. */
-function fakeManager(tables: ReadonlyMap<unknown, readonly Row[]>): EntityManager {
+function fakeManager(
+  tables: ReadonlyMap<unknown, readonly Row[]>,
+): EntityManager {
   const repository = (entity: unknown): object => {
     const rows = tables.get(entity) ?? [];
 
@@ -165,7 +167,8 @@ function scenario(options: Scenario = {}): EntityManager {
           { id: 'v-decoy', launchMode: ApprovalTemplateLaunchModeEnum.OPEN },
           {
             id: 'v-1',
-            launchMode: options.launchMode ?? ApprovalTemplateLaunchModeEnum.OPEN,
+            launchMode:
+              options.launchMode ?? ApprovalTemplateLaunchModeEnum.OPEN,
           },
         ],
       ],
