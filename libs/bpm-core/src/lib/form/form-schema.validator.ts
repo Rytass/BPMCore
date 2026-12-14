@@ -9,6 +9,7 @@ import {
   isFormDateRuleFieldType,
   isFormIdentifierKey,
   isFormMemberValue,
+  isMemberSelectableSourceType,
   isTableColumnFieldType,
   normalizeFormDefinitionSchema,
   TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH,
@@ -270,8 +271,73 @@ function lintFieldDefinition(
     ...basicErrors,
     ...lintDisplayAsTarget(field, type, path),
     ...lintDateRuleTargets(field, type, path),
+    ...lintSelectableMembersTarget(field, type, path),
     ...lintFieldTypeSpecifics(field, type, path, scope),
   ];
+}
+
+/**
+ * `selectableMembers` is a member-field option; any other type (a table column
+ * included, which is never a member field) must not carry it, or a limit the
+ * designer set would be silently ignored.
+ */
+function lintSelectableMembersTarget(
+  field: Readonly<Record<string, unknown>>,
+  type: FormFieldDefinition['type'],
+  path: string,
+): readonly string[] {
+  return type === 'member' ||
+    !Object.prototype.hasOwnProperty.call(field, 'selectableMembers')
+    ? []
+    : [`${path}.selectableMembers 只能用在人員欄位`];
+}
+
+/**
+ * A member field's `selectableMembers`: an object whose `sources` is a
+ * non-empty list of `{ type }` objects of known types, each type once. An
+ * unknown type is refused here even though the engine reads it as adding
+ * nobody: a template must not be saved with a source this version cannot
+ * read.
+ */
+function lintSelectableMembers(
+  field: Readonly<Record<string, unknown>>,
+  path: string,
+): readonly string[] {
+  if (!Object.prototype.hasOwnProperty.call(field, 'selectableMembers')) {
+    return [];
+  }
+
+  const selectableMembers = field.selectableMembers;
+  const sourcesPath = `${path}.selectableMembers.sources`;
+
+  if (!isRecord(selectableMembers)) {
+    return [`${path}.selectableMembers must be an object`];
+  }
+
+  const sources = selectableMembers.sources;
+
+  if (!Array.isArray(sources) || sources.length === 0) {
+    return [`${sourcesPath} must be a non-empty array`];
+  }
+
+  return sources.flatMap((source: unknown, index): readonly string[] => {
+    const type = isRecord(source) ? source.type : undefined;
+
+    if (!isMemberSelectableSourceType(type)) {
+      return [
+        `${sourcesPath}[${index}].type must be SELF, OWN_ORG_UNITS, MANAGED_ORG_UNITS or DIRECT_REPORTS`,
+      ];
+    }
+
+    return sources
+      .slice(0, index)
+      .some(
+        (earlier: unknown): boolean =>
+          isRecord(earlier) && earlier.type === type,
+      )
+      ? [`${sourcesPath}[${index}].type ${type} is repeated`]
+      : [];
+  });
 }
 
 /**
@@ -1044,6 +1110,7 @@ function lintMemberField(
 
   return [
     ...multipleErrors,
+    ...lintSelectableMembers(field, path),
     // Submit rejects blank member ids, so a default of `''` / `['']` would make
     // every untouched form unsubmittable.
     ...lintOptionalDefaultValue(
@@ -1362,6 +1429,7 @@ function lintTableColumn(
     ...basicErrors,
     ...lintTextOnlyKeys(column, type, path, ['pattern', 'patternErrorMessage']),
     ...lintDateRuleTargets(column, type, path),
+    ...lintSelectableMembersTarget(column, type, path),
     ...lintFieldTypeSpecifics(column, type, path, scope),
   ];
 }

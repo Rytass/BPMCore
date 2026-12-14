@@ -2648,4 +2648,85 @@ describe('form schema validator', () => {
       ]);
     });
   });
+
+  describe('member field selectableMembers', (): void => {
+    function lintMember(
+      extra: Readonly<Record<string, unknown>>,
+    ): readonly string[] {
+      return lintFormSchemaJson(
+        JSON.stringify({
+          fields: [
+            {
+              fieldKey: 'who',
+              label: 'Who',
+              required: false,
+              type: 'member',
+              ...extra,
+            },
+          ],
+          schemaVersion: 1,
+        }),
+        JSON.stringify({ layout: [], schemaVersion: 1 }),
+      ).errors;
+    }
+
+    it('accepts known sources, each once', (): void => {
+      expect(
+        lintMember({
+          selectableMembers: {
+            sources: [
+              { type: 'SELF' },
+              { type: 'OWN_ORG_UNITS' },
+              { type: 'MANAGED_ORG_UNITS' },
+              { type: 'DIRECT_REPORTS' },
+            ],
+          },
+        }),
+      ).toEqual([]);
+      expect(lintMember({})).toEqual([]);
+    });
+
+    it('refuses an empty, unknown or repeated source', (): void => {
+      expect(lintMember({ selectableMembers: { sources: [] } })).toEqual([
+        'schema.fields[0].selectableMembers.sources must be a non-empty array',
+      ]);
+      expect(lintMember({ selectableMembers: 'SELF' })).toEqual([
+        'schema.fields[0].selectableMembers must be an object',
+      ]);
+      expect(
+        lintMember({
+          selectableMembers: {
+            sources: [
+              { type: 'SELF' },
+              { type: 'HOST_PROVIDED' },
+              { type: 'SELF' },
+            ],
+          },
+        }),
+      ).toEqual([
+        'schema.fields[0].selectableMembers.sources[1].type must be SELF, OWN_ORG_UNITS, MANAGED_ORG_UNITS or DIRECT_REPORTS',
+        'schema.fields[0].selectableMembers.sources[2].type SELF is repeated',
+      ]);
+    });
+
+    it('refuses the setting on a field that is not a member field', (): void => {
+      expect(
+        lintFormSchemaJson(
+          JSON.stringify({
+            fields: [
+              {
+                fieldKey: 'note',
+                label: 'Note',
+                required: false,
+                selectableMembers: { sources: [{ type: 'SELF' }] },
+                type: 'text',
+              },
+            ],
+            schemaVersion: 1,
+          }),
+          JSON.stringify({ layout: [], schemaVersion: 1 }),
+        ).errors,
+      ).toEqual(['schema.fields[0].selectableMembers 只能用在人員欄位']);
+    });
+  });
 });
