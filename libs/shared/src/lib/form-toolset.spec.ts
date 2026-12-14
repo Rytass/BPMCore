@@ -213,6 +213,45 @@ describe('executeFormTool mutations', () => {
     });
   });
 
+  it('lists the date rules and noOverlap as settable validation, and shows them in the snapshot', async () => {
+    const listed = await call(empty(), 'list_field_types', {});
+
+    expect(listed.ok && listed.kind === 'query' && listed.data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'datetime',
+          validation: ['after', 'earliest'],
+        }),
+        expect.objectContaining({
+          type: 'table',
+          validation: ['minRows', 'maxRows', 'noOverlap'],
+        }),
+      ]),
+    );
+
+    const added = await mutate(empty(), 'add_form_field', {
+      fieldType: 'datetime',
+      key: 'from',
+      label: '開始',
+    });
+    const withEnd = await mutate(added, 'add_form_field', {
+      fieldType: 'datetime',
+      key: 'to',
+      label: '結束',
+    });
+    const result = await call(withEnd, 'set_field_validation', {
+      fieldKey: 'to',
+      validation: { after: { fieldKey: 'from' }, earliest: { monthsAgo: 2 } },
+    });
+
+    expect(
+      result.ok && result.kind === 'mutation' && result.snapshot.fields[1],
+    ).toMatchObject({
+      key: 'to',
+      validation: { after: { fieldKey: 'from' }, earliest: { monthsAgo: 2 } },
+    });
+  });
+
   it('sets and clears a visibility condition', async () => {
     const base = await withFields();
     const set = await mutate(base, 'set_field_visibility_condition', {

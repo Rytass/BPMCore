@@ -818,6 +818,236 @@ describe('applyFormCommand setFieldValidation', () => {
   });
 });
 
+describe('applyFormCommand date rules and noOverlap', () => {
+  const withDates = (): FormDesignerState =>
+    run(
+      seeded(),
+      { fieldType: 'datetime', key: 'from', label: '開始', type: 'addField' },
+      { fieldType: 'datetime', key: 'to', label: '結束', type: 'addField' },
+      { fieldType: 'date', key: 'day', label: '日期', type: 'addField' },
+    );
+  const withTable = (): FormDesignerState =>
+    run(seeded(), {
+      columns: [
+        { key: 'who', label: '申請人', type: 'text' },
+        { key: 'start', label: '開始', type: 'datetime' },
+        { key: 'end', label: '結束', type: 'datetime' },
+        { key: 'day', label: '日期', type: 'date' },
+      ],
+      fieldType: 'table',
+      key: 'rows',
+      label: '明細',
+      type: 'addField',
+    });
+  const noOverlap = {
+    endColumnKey: 'end',
+    groupColumnKeys: ['who'],
+    startColumnKey: 'start',
+  };
+
+  it('sets and clears after and earliest on a date field', () => {
+    const set = run(withDates(), {
+      key: 'to',
+      type: 'setFieldValidation',
+      validation: {
+        after: { fieldKey: 'from' },
+        earliest: { monthsAgo: 2 },
+      },
+    });
+
+    expect(field(set, 'to')).toMatchObject({
+      after: { fieldKey: 'from' },
+      earliest: { monthsAgo: 2 },
+    });
+
+    const cleared = run(set, {
+      key: 'to',
+      type: 'setFieldValidation',
+      validation: { after: null, earliest: null },
+    });
+
+    expect(field(cleared, 'to')).not.toHaveProperty('after');
+    expect(field(cleared, 'to')).not.toHaveProperty('earliest');
+  });
+
+  it('accepts the rules on addField', () => {
+    const state = run(withDates(), {
+      fieldType: 'datetime',
+      key: 'end2',
+      label: '結束二',
+      type: 'addField',
+      validation: { after: { allowEqual: true, fieldKey: 'to' } },
+    });
+
+    expect(field(state, 'end2')).toMatchObject({
+      after: { allowEqual: true, fieldKey: 'to' },
+    });
+  });
+
+  it.each<[string, FormCommand, string]>([
+    [
+      'after itself',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { after: { fieldKey: 'to' } },
+      },
+      '不能指向欄位自己',
+    ],
+    [
+      'after a missing field',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { after: { fieldKey: 'zzz' } },
+      },
+      '不是表單裡的欄位',
+    ],
+    [
+      'after a field of another date type',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { after: { fieldKey: 'day' } },
+      },
+      '必須是 datetime 欄位',
+    ],
+    [
+      'an empty earliest',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { earliest: { daysAgo: 0 } },
+      },
+      '至少要有一個大於 0',
+    ],
+    [
+      'a fractional earliest',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { earliest: { monthsAgo: 1.5 } },
+      },
+      '整數',
+    ],
+    [
+      'after on a text field',
+      {
+        key: 'name',
+        type: 'setFieldValidation',
+        validation: { after: { fieldKey: 'from' } },
+      },
+      '不支援驗證',
+    ],
+  ])('refuses %s', (_name, command, message) => {
+    expect(applyFormCommand(withDates(), command).error).toContain(message);
+  });
+
+  it('sets and clears noOverlap on a table', () => {
+    const set = run(withTable(), {
+      key: 'rows',
+      type: 'setFieldValidation',
+      validation: { noOverlap },
+    });
+
+    expect(field(set, 'rows')).toMatchObject({ noOverlap });
+
+    const cleared = run(set, {
+      key: 'rows',
+      type: 'setFieldValidation',
+      validation: { noOverlap: null },
+    });
+
+    expect(field(cleared, 'rows')).not.toHaveProperty('noOverlap');
+  });
+
+  it.each<[string, unknown, string]>([
+    ['a missing column', { ...noOverlap, endColumnKey: 'zzz' }, 'endColumnKey'],
+    [
+      'one column for both ends',
+      { ...noOverlap, endColumnKey: 'start' },
+      '不能是同一欄',
+    ],
+    ['ends of different types', { ...noOverlap, endColumnKey: 'day' }, '同型'],
+    ['a text start column', { ...noOverlap, startColumnKey: 'who' }, '同型'],
+    [
+      'a group that is the start column',
+      { ...noOverlap, groupColumnKeys: ['start'] },
+      'groupColumnKeys',
+    ],
+    [
+      'a repeated group column',
+      { ...noOverlap, groupColumnKeys: ['who', 'who'] },
+      'groupColumnKeys',
+    ],
+    [
+      'no group list',
+      { endColumnKey: 'end', startColumnKey: 'start' },
+      'groupColumnKeys',
+    ],
+  ])('refuses noOverlap with %s', (_name, rule, message) => {
+    expect(
+      applyFormCommand(withTable(), {
+        key: 'rows',
+        type: 'setFieldValidation',
+        validation: { noOverlap: rule as never },
+      }).error,
+    ).toContain(message);
+  });
+
+  it('drops an after rule when the field it compares with is deleted', () => {
+    const state = run(
+      withDates(),
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { after: { fieldKey: 'from' } },
+      },
+      { key: 'from', type: 'deleteField' },
+    );
+
+    expect(field(state, 'to')).not.toHaveProperty('after');
+  });
+
+  it('keeps noOverlap in step when the table columns are replaced', () => {
+    const set = run(withTable(), {
+      key: 'rows',
+      type: 'setFieldValidation',
+      validation: { noOverlap },
+    });
+    const ungrouped = run(set, {
+      key: 'rows',
+      patch: {
+        columns: [
+          { key: 'start', label: '開始', type: 'datetime' },
+          { key: 'end', label: '結束', type: 'datetime' },
+        ],
+      },
+      type: 'updateField',
+    });
+    const brokenEnds = run(set, {
+      key: 'rows',
+      patch: {
+        columns: [
+          { key: 'who', label: '申請人', type: 'text' },
+          { key: 'start', label: '開始', type: 'datetime' },
+          { key: 'end', label: '結束', type: 'date' },
+        ],
+      },
+      type: 'updateField',
+    });
+
+    expect(field(ungrouped, 'rows')).toMatchObject({
+      noOverlap: {
+        endColumnKey: 'end',
+        groupColumnKeys: [],
+        startColumnKey: 'start',
+      },
+    });
+    expect(field(brokenEnds, 'rows')).not.toHaveProperty('noOverlap');
+  });
+});
+
 describe('applyFormCommand setFieldVisibilityCondition', () => {
   it('writes the same expression the builder writes', () => {
     const state = run(

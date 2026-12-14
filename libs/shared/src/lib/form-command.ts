@@ -1,4 +1,6 @@
 import {
+  DateAfterDefinition,
+  DateEarliestDefinition,
   FORM_TABLE_MAX_ROWS,
   FormDefinitionSchema,
   FormFieldDefinition,
@@ -8,9 +10,12 @@ import {
   TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH,
   TEXT_FIELD_PATTERN_MAX_LENGTH,
   TableColumnDefinition,
+  TableFieldDefinition,
+  TableNoOverlapDefinition,
   compileTextFieldPattern,
   hasRepeatedTextFieldPatternGroup,
   isFormDataSourceFieldDefinition,
+  isFormDateRuleFieldType,
   isFormIdentifierKey,
   isFormOptionFieldDefinition,
   isTableColumnFieldType,
@@ -122,6 +127,10 @@ export interface FormTableColumnInput {
  */
 export interface FormFieldValidation {
   readonly acceptedMimeTypes?: readonly string[] | null;
+  /** date / datetime only: must be later than another date field. */
+  readonly after?: DateAfterDefinition | null;
+  /** date / datetime only: not earlier than today minus a span. */
+  readonly earliest?: DateEarliestDefinition | null;
   readonly maxFiles?: number | null;
   readonly maxLength?: number | null;
   readonly maxRows?: number | null;
@@ -129,6 +138,8 @@ export interface FormFieldValidation {
   readonly minLength?: number | null;
   readonly minRows?: number | null;
   readonly minimum?: number | null;
+  /** table only: rows of one group may not overlap in time. */
+  readonly noOverlap?: TableNoOverlapDefinition | null;
   readonly pattern?: string | null;
   readonly patternErrorMessage?: string | null;
 }
@@ -137,10 +148,12 @@ export interface FormFieldValidation {
 export const FORM_FIELD_VALIDATION_KEYS: Readonly<
   Partial<Record<FormFieldType, readonly (keyof FormFieldValidation)[]>>
 > = {
+  date: ['after', 'earliest'],
+  datetime: ['after', 'earliest'],
   file_upload: ['maxFiles', 'acceptedMimeTypes'],
   money: ['minimum', 'maximum'],
   number: ['minimum', 'maximum'],
-  table: ['minRows', 'maxRows'],
+  table: ['minRows', 'maxRows', 'noOverlap'],
   text: ['minLength', 'maxLength', 'pattern', 'patternErrorMessage'],
   textarea: ['minLength', 'maxLength', 'pattern', 'patternErrorMessage'],
 };
@@ -608,7 +621,11 @@ function isIntegerAtLeast(value: unknown, minimum: number): value is number {
   );
 }
 
-function readValidationError(field: Draft, type: FormFieldType): string | null {
+function readValidationError(
+  field: Draft,
+  type: FormFieldType,
+  siblings: readonly FormFieldDefinition[],
+): string | null {
   const minLength = field['minLength'];
   const maxLength = field['maxLength'];
   const pattern = field['pattern'];
@@ -701,7 +718,22 @@ function readValidationError(field: Draft, type: FormFieldType): string | null {
     }
   }
 
+  if (isFormDateRuleFieldType(type)) {
+    const dateError =
+      readDateAfterError(field, type, siblings) ?? readDateEarliestError(field);
+
+    if (dateError !== null) {
+      return dateError;
+    }
+  }
+
   if (type === 'table') {
+    const noOverlapError = readNoOverlapError(field);
+
+    if (noOverlapError !== null) {
+      return noOverlapError;
+    }
+
     const minRows = field['minRows'];
     const maxRows = field['maxRows'];
 
@@ -727,10 +759,196 @@ function readValidationError(field: Draft, type: FormFieldType): string | null {
   return null;
 }
 
+function isPlainRecord(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readRuleMessageError(
+  rule: Readonly<Record<string, unknown>>,
+  name: string,
+): string | null {
+  const message = rule['errorMessage'];
+
+  return message === undefined ||
+    (typeof message === 'string' &&
+      message.length <= TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH)
+    ? null
+    : `${name}.errorMessage 必須是文字，最多 ${TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH} 個字元。`;
+}
+
+/** `after` names another top-level field of the same date type, not itself. */
+function readDateAfterError(
+  field: Draft,
+  type: FormFieldType,
+  siblings: readonly FormFieldDefinition[],
+): string | null {
+  const after = field['after'];
+
+  if (after === undefined) {
+    return null;
+  }
+
+  if (!isPlainRecord(after)) {
+    return 'after 必須是 { fieldKey, allowEqual?, errorMessage? }。';
+  }
+
+  const target = after['fieldKey'];
+
+  if (!isNonBlank(target)) {
+    return 'after.fieldKey 不能是空字串。';
+  }
+
+  if (target === field['fieldKey']) {
+    return 'after.fieldKey 不能指向欄位自己。';
+  }
+
+  const targetField = siblings.find((sibling) => sibling.fieldKey === target);
+
+  if (targetField === undefined) {
+    return `after.fieldKey「${target}」不是表單裡的欄位。`;
+  }
+
+  if (targetField.type !== type) {
+    return `after.fieldKey「${target}」必須是 ${type} 欄位，和本欄同型。`;
+  }
+
+  if (
+    after['allowEqual'] !== undefined &&
+    typeof after['allowEqual'] !== 'boolean'
+  ) {
+    return 'after.allowEqual 必須是 true 或 false。';
+  }
+
+  return readRuleMessageError(after, 'after');
+}
+
+/** `earliest` is a span of whole months and days, at least one above zero. */
+function readDateEarliestError(field: Draft): string | null {
+  const earliest = field['earliest'];
+
+  if (earliest === undefined) {
+    return null;
+  }
+
+  if (!isPlainRecord(earliest)) {
+    return 'earliest 必須是 { monthsAgo?, daysAgo?, errorMessage? }。';
+  }
+
+  const { daysAgo, monthsAgo } = earliest;
+
+  if (
+    (monthsAgo !== undefined && !isIntegerAtLeast(monthsAgo, 0)) ||
+    (daysAgo !== undefined && !isIntegerAtLeast(daysAgo, 0))
+  ) {
+    return 'earliest.monthsAgo／daysAgo 必須是 0 以上的整數。';
+  }
+
+  return (monthsAgo ?? 0) === 0 && (daysAgo ?? 0) === 0
+    ? 'earliest.monthsAgo 或 daysAgo 至少要有一個大於 0。'
+    : readRuleMessageError(earliest, 'earliest');
+}
+
+/**
+ * `noOverlap` names the table's own columns: a start and an end of one date
+ * type, and distinct group columns that are neither.
+ */
+function readNoOverlapError(field: Draft): string | null {
+  const noOverlap = field['noOverlap'];
+
+  if (noOverlap === undefined) {
+    return null;
+  }
+
+  if (!isPlainRecord(noOverlap)) {
+    return 'noOverlap 必須是 { groupColumnKeys, startColumnKey, endColumnKey, errorMessage? }。';
+  }
+
+  const columns = Array.isArray(field['columns'])
+    ? (field['columns'] as readonly TableColumnDefinition[])
+    : [];
+  const typeOf = (key: unknown): string | undefined =>
+    columns.find((column) => column.fieldKey === key)?.type;
+  const { endColumnKey, groupColumnKeys, startColumnKey } = noOverlap;
+
+  for (const [name, key] of [
+    ['startColumnKey', startColumnKey],
+    ['endColumnKey', endColumnKey],
+  ] as const) {
+    if (!isNonBlank(key) || typeOf(key) === undefined) {
+      return `noOverlap.${name} 必須是表格裡的欄位 key。`;
+    }
+  }
+
+  const startType = typeOf(startColumnKey);
+
+  if (startColumnKey === endColumnKey) {
+    return 'noOverlap 的開始欄與結束欄不能是同一欄。';
+  }
+
+  if (
+    !isFormDateRuleFieldType(startType) ||
+    typeOf(endColumnKey) !== startType
+  ) {
+    return 'noOverlap 的開始欄與結束欄必須是同型的 date 或 datetime 欄。';
+  }
+
+  if (!Array.isArray(groupColumnKeys)) {
+    return 'noOverlap.groupColumnKeys 必須是欄位 key 的陣列（可以是空的）。';
+  }
+
+  const badGroup = groupColumnKeys.find(
+    (key, index) =>
+      !isNonBlank(key) ||
+      typeOf(key) === undefined ||
+      key === startColumnKey ||
+      key === endColumnKey ||
+      groupColumnKeys.indexOf(key) !== index,
+  );
+
+  return badGroup === undefined
+    ? readRuleMessageError(noOverlap, 'noOverlap')
+    : `noOverlap.groupColumnKeys 的「${String(badGroup)}」必須是表格裡的欄位，不可重複，也不能是開始欄或結束欄。`;
+}
+
+/**
+ * Keeps a table's `noOverlap` in step with its columns after they were
+ * replaced: group columns that are gone leave the rule, and a start or end that
+ * no longer names a same-type date column drops the rule, since without both
+ * ends there is nothing to compare.
+ */
+function syncTableNoOverlapColumns(
+  field: TableFieldDefinition,
+): TableFieldDefinition {
+  const noOverlap = field.noOverlap;
+
+  if (noOverlap === undefined) {
+    return field;
+  }
+
+  const columnKeys = new Set(field.columns.map((column) => column.fieldKey));
+  const groupColumnKeys = noOverlap.groupColumnKeys.filter((key) =>
+    columnKeys.has(key),
+  );
+  const next = { ...noOverlap, groupColumnKeys };
+
+  if (readNoOverlapError({ ...asDraft(field), noOverlap: next }) !== null) {
+    return asField(
+      applyEntries(asDraft(field), { noOverlap: null }),
+    ) as TableFieldDefinition;
+  }
+
+  return groupColumnKeys.length === noOverlap.groupColumnKeys.length
+    ? field
+    : { ...field, noOverlap: next };
+}
+
 function applyValidation(
   field: Draft,
   type: FormFieldType,
   validation: FormFieldValidation | undefined,
+  siblings: readonly FormFieldDefinition[],
 ): Outcome<Draft> {
   const given = Object.entries(validation ?? {}).filter(
     ([, value]) => value !== undefined,
@@ -761,7 +979,7 @@ function applyValidation(
     ? { ...Object.fromEntries(given), patternErrorMessage: null }
     : Object.fromEntries(given);
   const next = applyEntries(field, withMessage);
-  const error = readValidationError(next, type);
+  const error = readValidationError(next, type, siblings);
 
   return error === null ? succeed(next) : fail(error);
 }
@@ -769,6 +987,7 @@ function applyValidation(
 function buildField(
   command: Extract<FormCommand, { type: 'addField' }>,
   existingKeys: readonly string[],
+  existingFields: readonly FormFieldDefinition[],
 ): Outcome<FormFieldDefinition> {
   const { fieldType: type } = command;
 
@@ -848,6 +1067,7 @@ function buildField(
     withProps.value,
     type,
     command.validation,
+    existingFields,
   );
 
   return withValidation.ok === false
@@ -1077,7 +1297,7 @@ function applyAddField(
     return refuse(state, missingField(command.afterKey));
   }
 
-  const built = buildField(command, existingKeys);
+  const built = buildField(command, existingKeys, state.schema.fields);
 
   if (built.ok === false) {
     return refuse(state, built.error);
@@ -1177,14 +1397,17 @@ function applyUpdateField(
 
   const nextField = asField(withProps.value);
 
-  // New columns can drop or rename a key the master-detail row list names.
+  // New columns can drop or rename a key the master-detail row list names, or
+  // the columns the no-overlap rule compares.
   return commit(
     state,
     replaceField(
       state,
       command.key,
       isTableFieldDefinition(field) && isTableFieldDefinition(nextField)
-        ? syncTableMasterDetailColumns(nextField, field.columns)
+        ? syncTableNoOverlapColumns(
+            syncTableMasterDetailColumns(nextField, field.columns),
+          )
         : nextField,
     ),
   );
@@ -1271,7 +1494,12 @@ function applySetFieldValidation(
     return refuse(state, missingField(command.key));
   }
 
-  const next = applyValidation(asDraft(field), field.type, command.validation);
+  const next = applyValidation(
+    asDraft(field),
+    field.type,
+    command.validation,
+    state.schema.fields,
+  );
 
   return next.ok === false
     ? refuse(state, next.error)
@@ -1336,8 +1564,10 @@ function applyDeleteField(
 
   const dropDanglingConditions = (
     field: FormFieldDefinition,
-  ): FormFieldDefinition =>
-    (['visibleWhen', 'requiredWhen', 'readonlyWhen'] as const).reduce(
+  ): FormFieldDefinition => {
+    const withoutConditions = (
+      ['visibleWhen', 'requiredWhen', 'readonlyWhen'] as const
+    ).reduce(
       (current, property) =>
         parseFormConditionExpression(current[property])?.fieldKey ===
         command.key
@@ -1345,6 +1575,14 @@ function applyDeleteField(
           : current,
       field,
     );
+
+    // A date order rule that compares with the deleted field has nothing left
+    // to compare with.
+    return 'after' in withoutConditions &&
+      withoutConditions.after?.fieldKey === command.key
+      ? asField(applyEntries(asDraft(withoutConditions), { after: null }))
+      : withoutConditions;
+  };
 
   return commit(
     state,
