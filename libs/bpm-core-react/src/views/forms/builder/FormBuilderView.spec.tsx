@@ -114,6 +114,11 @@ jest.mock('@mezzanine-ui/react', () => {
   function MockSelect(props: Readonly<Record<string, unknown>>): ReactElement {
     const options = Array.isArray(props.options) ? props.options : [];
     const onChange = props.onChange as ((option: unknown) => void) | undefined;
+    // A multiple select answers with the whole picked list, as Mezzanine's
+    // does: clicking an option toggles it in `value`.
+    const picked = Array.isArray(props.value)
+      ? (props.value as readonly { readonly id: string }[])
+      : [];
 
     return (
       <div data-mock-select="">
@@ -127,7 +132,15 @@ jest.mock('@mezzanine-ui/react', () => {
             <button
               data-mock-select-option={entry.id}
               key={entry.id}
-              onClick={(): void => onChange?.(entry)}
+              onClick={(): void =>
+                onChange?.(
+                  props.mode === 'multiple'
+                    ? picked.some((item) => item.id === entry.id)
+                      ? picked.filter((item) => item.id !== entry.id)
+                      : [...picked, entry]
+                    : entry,
+                )
+              }
               type="button"
             >
               {entry.name}
@@ -143,6 +156,7 @@ jest.mock('@mezzanine-ui/react', () => {
       <input
         checked={props.checked === true}
         data-mock-toggle={String(props.label ?? '')}
+        disabled={props.disabled === true}
         onChange={props.onChange as never}
         type="checkbox"
       />
@@ -1792,6 +1806,331 @@ describe('FormBuilderView field settings', () => {
   });
 });
 
+describe('FormBuilderView date rules', () => {
+  const dateTime = (
+    fieldKey: string,
+    label: string,
+    extra: Readonly<Record<string, unknown>> = {},
+  ): Readonly<Record<string, unknown>> => ({
+    fieldKey,
+    label,
+    required: false,
+    type: 'datetime',
+    ...extra,
+  });
+  const leaveFields = (): readonly unknown[] => [
+    dateTime('startAt', '開始日期時間'),
+    dateTime('endAt', '結束日期時間'),
+    { fieldKey: 'reason', label: '事由', required: false, type: 'text' },
+    {
+      fieldKey: 'returnOn',
+      label: '返回日',
+      required: false,
+      type: 'date',
+    },
+  ];
+  const overtimeTable = (
+    extra: Readonly<Record<string, unknown>> = {},
+  ): Readonly<Record<string, unknown>> => ({
+    columns: [
+      { fieldKey: 'who', label: '申請人', required: false, type: 'text' },
+      dateTime('from', '開始日期時間'),
+      dateTime('to', '結束日期時間'),
+    ],
+    fieldKey: 'items',
+    label: '申請明細',
+    required: false,
+    type: 'table',
+    ...extra,
+  });
+
+  beforeEach((): void => {
+    listDataSourcesMock.mockResolvedValue([]);
+  });
+
+  afterEach((): void => {
+    jest.clearAllMocks();
+  });
+
+  it('sets 必須晚於 from the fields of the same type, with 可以相等 and a message', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema(leaveFields()));
+
+    try {
+      selectField(harness.container, 'endAt');
+      openTab(harness.container, 'validation');
+
+      // Only the other date-time field is offered: not itself, not a date
+      // field, not a text field.
+      const offered = [
+        ...harness.container.querySelectorAll(
+          '[data-mock-form-field="fieldAfter"] [data-mock-select-option]',
+        ),
+      ].map((option) => option.getAttribute('data-mock-select-option'));
+
+      expect(offered).toEqual(['__none__', 'startAt']);
+
+      selectOption(harness.container, 'fieldAfter', 'startAt');
+      expect(readField(harness.readSchema(), 'endAt')).toMatchObject({
+        after: { fieldKey: 'startAt' },
+      });
+      expect(readField(harness.readSchema(), 'endAt').after).not.toHaveProperty(
+        'allowEqual',
+      );
+
+      toggleSetting(harness.container, 'fieldAfterAllowEqual');
+      typeInto(harness.container, 'fieldAfterErrorMessage', '結束要晚於開始');
+      expect(readField(harness.readSchema(), 'endAt').after).toEqual({
+        allowEqual: true,
+        errorMessage: '結束要晚於開始',
+        fieldKey: 'startAt',
+      });
+
+      selectOption(harness.container, 'fieldAfter', '__none__');
+      expect(readField(harness.readSchema(), 'endAt')).not.toHaveProperty(
+        'after',
+      );
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('sets 最早可選 in months and days, and drops it when both are cleared', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema(leaveFields()));
+
+    try {
+      selectField(harness.container, 'startAt');
+      openTab(harness.container, 'validation');
+      typeInto(harness.container, 'fieldEarliestMonthsAgo', '2');
+      typeInto(harness.container, 'fieldEarliestDaysAgo', '3');
+      typeInto(
+        harness.container,
+        'fieldEarliestErrorMessage',
+        '不可補超過兩個月',
+      );
+
+      expect(readField(harness.readSchema(), 'startAt').earliest).toEqual({
+        daysAgo: 3,
+        errorMessage: '不可補超過兩個月',
+        monthsAgo: 2,
+      });
+
+      typeInto(harness.container, 'fieldEarliestMonthsAgo', '');
+      expect(readField(harness.readSchema(), 'startAt').earliest).toEqual({
+        daysAgo: 3,
+        errorMessage: '不可補超過兩個月',
+      });
+
+      typeInto(harness.container, 'fieldEarliestDaysAgo', '');
+      expect(readField(harness.readSchema(), 'startAt')).not.toHaveProperty(
+        'earliest',
+      );
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('keeps 必須晚於 on a renamed field and drops it when that field is deleted', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        dateTime('startAt', '開始日期時間'),
+        dateTime('endAt', '結束日期時間', { after: { fieldKey: 'startAt' } }),
+      ]),
+    );
+
+    try {
+      selectField(harness.container, 'startAt');
+      typeInto(harness.container, 'fieldKey', 'beginAt');
+      expect(readField(harness.readSchema(), 'endAt').after).toEqual({
+        fieldKey: 'beginAt',
+      });
+
+      clickButton(harness.container, '刪除');
+      expect(
+        harness.readSchema().fields.map((field) => field.fieldKey),
+      ).toEqual(['endAt']);
+      expect(readField(harness.readSchema(), 'endAt')).not.toHaveProperty(
+        'after',
+      );
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('turns 各列時間不可重疊 on with the first two date columns, and sets group, start, end and message', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema([overtimeTable()]));
+
+    try {
+      openTab(harness.container, 'validation');
+      toggleSetting(harness.container, 'fieldNoOverlap');
+      expect(readField(harness.readSchema(), 'items').noOverlap).toEqual({
+        endColumnKey: 'to',
+        groupColumnKeys: [],
+        startColumnKey: 'from',
+      });
+
+      selectOption(harness.container, 'fieldNoOverlapGroups', 'who');
+      typeInto(
+        harness.container,
+        'fieldNoOverlapErrorMessage',
+        '同一人不可重疊',
+      );
+      expect(readField(harness.readSchema(), 'items').noOverlap).toEqual({
+        endColumnKey: 'to',
+        errorMessage: '同一人不可重疊',
+        groupColumnKeys: ['who'],
+        startColumnKey: 'from',
+      });
+
+      // The start and end columns are not offered as group columns.
+      const groups = [
+        ...harness.container.querySelectorAll(
+          '[data-mock-form-field="fieldNoOverlapGroups"] [data-mock-select-option]',
+        ),
+      ].map((option) => option.getAttribute('data-mock-select-option'));
+      expect(groups).toEqual(['who']);
+
+      selectOption(harness.container, 'fieldNoOverlapGroups', 'who');
+      expect(readField(harness.readSchema(), 'items').noOverlap).toMatchObject({
+        groupColumnKeys: [],
+      });
+
+      toggleSetting(harness.container, 'fieldNoOverlap');
+      expect(readField(harness.readSchema(), 'items')).not.toHaveProperty(
+        'noOverlap',
+      );
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('cannot turn 各列時間不可重疊 on without two columns of one date type', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        {
+          columns: [
+            dateTime('from', '開始日期時間'),
+            { fieldKey: 'day', label: '日', required: false, type: 'date' },
+          ],
+          fieldKey: 'items',
+          label: '申請明細',
+          required: false,
+          type: 'table',
+        },
+      ]),
+    );
+
+    try {
+      openTab(harness.container, 'validation');
+
+      expect(
+        harness.container.querySelector(
+          '[data-mock-form-field="fieldNoOverlap"] input',
+        ),
+      ).toHaveProperty('disabled', true);
+      expect(harness.container.textContent).toContain('需要至少兩個同型的欄');
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('keeps the rule through a column rename and removal', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        overtimeTable({
+          noOverlap: {
+            endColumnKey: 'to',
+            groupColumnKeys: ['who'],
+            startColumnKey: 'from',
+          },
+        }),
+      ]),
+    );
+
+    try {
+      expandTableRow(harness.container, 1);
+      typeIntoExpandedSetting(harness.container, 1, 'columnFieldKey', 'begin');
+      expandTableRow(harness.container, 0);
+      typeIntoExpandedSetting(harness.container, 0, 'columnFieldKey', 'person');
+
+      expect(readField(harness.readSchema(), 'items').noOverlap).toEqual({
+        endColumnKey: 'to',
+        groupColumnKeys: ['person'],
+        startColumnKey: 'begin',
+      });
+
+      clickTableAction(harness.container, '移除此欄', 0);
+      confirmModal(harness.container);
+      expect(readField(harness.readSchema(), 'items').noOverlap).toEqual({
+        endColumnKey: 'to',
+        groupColumnKeys: [],
+        startColumnKey: 'begin',
+      });
+
+      clickTableAction(harness.container, '移除此欄', 1);
+      confirmModal(harness.container);
+      expect(readField(harness.readSchema(), 'items')).not.toHaveProperty(
+        'noOverlap',
+      );
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('brings an end column of the same type along when the start moves to another date type', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        overtimeTable({
+          columns: [
+            { fieldKey: 'who', label: '申請人', required: false, type: 'text' },
+            dateTime('from', '開始日期時間'),
+            dateTime('to', '結束日期時間'),
+            { fieldKey: 'day1', label: '起日', required: false, type: 'date' },
+            { fieldKey: 'day2', label: '迄日', required: false, type: 'date' },
+          ],
+          noOverlap: {
+            endColumnKey: 'to',
+            groupColumnKeys: ['who', 'day1'],
+            startColumnKey: 'from',
+          },
+        }),
+      ]),
+    );
+
+    try {
+      openTab(harness.container, 'validation');
+      selectOption(harness.container, 'fieldNoOverlapStart', 'day1');
+
+      expect(readField(harness.readSchema(), 'items').noOverlap).toEqual({
+        endColumnKey: 'day2',
+        groupColumnKeys: ['who'],
+        startColumnKey: 'day1',
+      });
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('sets 必須晚於 on a table column from the other columns of the table, and follows a rename', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema([overtimeTable()]));
+
+    try {
+      expandTableRow(harness.container, 2);
+      selectExpandedOption(harness.container, 2, 'fieldAfter', 'from');
+      expect(readColumns(harness.readSchema())[2]).toMatchObject({
+        after: { fieldKey: 'from' },
+      });
+
+      expandTableRow(harness.container, 1);
+      typeIntoExpandedSetting(harness.container, 1, 'columnFieldKey', 'begin');
+      expect(readColumns(harness.readSchema())[2]).toMatchObject({
+        after: { fieldKey: 'begin' },
+      });
+    } finally {
+      await unmount(harness);
+    }
+  });
+});
+
 async function mountBuilder(value: {
   readonly schema: FormDefinitionSchema;
   readonly uiSchema: FormUiSchema;
@@ -2250,6 +2589,27 @@ function selectOption(
 
   if (!option) {
     throw new Error(`Option ${optionId} of ${fieldName} was not rendered.`);
+  }
+
+  act((): void => {
+    option.click();
+  });
+}
+
+function selectExpandedOption(
+  container: HTMLElement,
+  rowIndex: number,
+  fieldName: string,
+  optionId: string,
+): void {
+  const option = container.querySelector(
+    `[data-mock-table-row="${rowIndex}"] [data-mock-table-expanded] [data-mock-form-field="${fieldName}"] [data-mock-select-option="${optionId}"]`,
+  ) as HTMLButtonElement | null;
+
+  if (!option) {
+    throw new Error(
+      `Option ${optionId} of ${fieldName} in row ${rowIndex} was not rendered.`,
+    );
   }
 
   act((): void => {
