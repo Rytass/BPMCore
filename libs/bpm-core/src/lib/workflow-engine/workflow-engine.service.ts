@@ -108,7 +108,12 @@ import {
   BPMFormDataSourceValueNotResolvedException,
 } from '../form-data-source/form-data-source.errors';
 import { readSubmittedDateRuleErrors } from '../form/form-date-rule.validator';
-import { readSubmittedMemberValueErrors } from '../form/form-member-value.validator';
+import {
+  readMemberScopeChecks,
+  readOutOfScopeMemberValueErrors,
+  readSubmittedMemberValueErrors,
+} from '../form/form-member-value.validator';
+import { readMemberSelectableScopeMemberIds } from '../organization/member-selectable-scope';
 import {
   createFormDataBadRequest,
   createFormDataIssue,
@@ -1374,6 +1379,58 @@ export class WorkflowEngineService {
   }
 
   /**
+   * Refuses (400, `OUT_OF_SCOPE`) a member value naming someone outside its
+   * field's `selectableMembers`, read for `fillerMemberId` on the
+   * organization's today. Only the fields among `fields` that set the limit
+   * are judged, and in them only the ids `previousFormData` did not already
+   * hold: a value kept from the returned case or from before an approver's
+   * fill stands on the judgement made when it was written. Runs after the
+   * synchronous form checks, so the ids it reads are well-formed. The limit is
+   * judged on BPM's organization tables alone; whether the host directory
+   * still lists the person is left to the resolvers, as for any member value.
+   */
+  private async assertMemberValuesInSelectableScope(
+    manager: EntityManager,
+    {
+      fields,
+      fillerMemberId,
+      formData,
+      previousFormData,
+    }: {
+      readonly fields: readonly FormFieldDefinition[];
+      readonly fillerMemberId: string;
+      readonly formData: Readonly<Record<string, unknown>>;
+      readonly previousFormData?: Readonly<Record<string, unknown>>;
+    },
+  ): Promise<void> {
+    const checks = readMemberScopeChecks(fields, formData, previousFormData);
+
+    if (checks.length === 0) {
+      return;
+    }
+
+    const today = this.readOrganizationToday();
+    const issues = (
+      await Promise.all(
+        checks.map(async (check): Promise<readonly FormDataIssue[]> =>
+          readOutOfScopeMemberValueErrors(
+            check,
+            await readMemberSelectableScopeMemberIds(manager, {
+              fillerMemberId,
+              sourceTypes: check.sourceTypes,
+              today,
+            }),
+          ),
+        ),
+      )
+    ).flat();
+
+    if (issues.length > 0) {
+      throw createFormDataBadRequest(readFormDataIssueMessage(issues), issues);
+    }
+  }
+
+  /**
    * Opens an engine transaction whose webhooks wait for its commit. A webhook
    * sent from inside would hold the case lock and a pooled connection for as
    * long as the far end takes to answer, so a slow endpoint could stall the
@@ -1744,6 +1801,22 @@ export class WorkflowEngineService {
       {
         clock: this.readFormDateRuleClock(),
         deferredFieldKeys: deferral.wholeKeys,
+      },
+    );
+    // The filler is whoever filled the form in: the signed-in member through
+    // GraphQL, and for a host calling the service the `submittedByMemberId` it
+    // names, else the initiator. A host is held to the limit too, the same as
+    // to the date rules, so it cannot file a value the picker would not offer.
+    await this.assertMemberValuesInSelectableScope(
+      this.approvalInstanceRepository.manager,
+      {
+        fields: readSubmittedScopedMemberFields(
+          formDefinitionVersion.schema,
+          formData,
+          deferral.wholeKeys,
+        ),
+        fillerMemberId: submittedByMemberId,
+        formData,
       },
     );
     // Checked against the bound version's schema before any data source is
@@ -2653,6 +2726,28 @@ export class WorkflowEngineService {
               this.readFormDateRuleClock(),
             );
           }
+        }
+
+        // A member the approver adds to a field this node lets them fill is
+        // judged for the approver; an id the field already held is not. Only
+        // a key this request changes can hold a new id.
+        const changedFillableFieldKeys = new Set(
+          changedFieldKeys.filter((fieldKey): boolean =>
+            readNodeFillableFieldKeys(taskNode).has(fieldKey),
+          ),
+        );
+
+        if (changedFillableFieldKeys.size > 0) {
+          await this.assertMemberValuesInSelectableScope(manager, {
+            fields: readFormDefinitionSnapshotSchema(
+              instance.formDefinitionSnapshot,
+            ).fields.filter((field): boolean =>
+              changedFillableFieldKeys.has(field.fieldKey),
+            ),
+            fillerMemberId: input.decidedByMemberId,
+            formData: mergedFormData,
+            previousFormData: instance.formData,
+          });
         }
 
         // ADR 27 §4(b): an approver-filled data-source field is judged as the
@@ -3604,6 +3699,18 @@ export class WorkflowEngineService {
             deferredFieldKeys: deferral.wholeKeys,
           },
         );
+        // Only an id the returned case did not hold is judged; the initiator
+        // is the one resubmitting.
+        await this.assertMemberValuesInSelectableScope(manager, {
+          fields: readSubmittedScopedMemberFields(
+            resubmitSchema,
+            formData,
+            deferral.wholeKeys,
+          ),
+          fillerMemberId: input.initiatorMemberId,
+          formData,
+          previousFormData: instance.formData,
+        });
         await this.assertCurrentFilterableFormDataValues(
           instance.templateId,
           formData,
@@ -15213,6 +15320,26 @@ function readCandidateStatusForClosedTask(
   }
 
   return TaskCandidateStatusEnum.CANCELLED;
+}
+
+/**
+ * The fields whose member values a submit or resubmit judges against
+ * `selectableMembers`: the ones the filler can see, plus any other holding a
+ * value (a `FORM_MEMBER_MANAGER` route reads a value whether or not its field
+ * is shown, as the member shape check does), less those an approver fills in
+ * later, which are judged when the approver fills them.
+ */
+function readSubmittedScopedMemberFields(
+  schema: FormDefinitionSchema,
+  formData: Readonly<Record<string, unknown>>,
+  deferredFieldKeys: ReadonlySet<string>,
+): readonly FormFieldDefinition[] {
+  return schema.fields.filter(
+    (field): boolean =>
+      !deferredFieldKeys.has(field.fieldKey) &&
+      (isSubmittedFormFieldVisible(field, schema.fields, formData) ||
+        isSubmittedFieldValuePresent(formData[field.fieldKey])),
+  );
 }
 
 /**

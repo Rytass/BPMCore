@@ -2,6 +2,7 @@ import {
   FormDataSourceValueSnapshots,
   FormDefinitionSchema,
   FormFieldOption,
+  MemberSelectableSource,
   TableFieldDefinition,
 } from '@rytass/bpm-core-shared/form';
 import {
@@ -2643,6 +2644,171 @@ describe('WorkflowEngineService', () => {
     });
 
     expect(withValue.formDataJson).toBe('{"reason":"r","sourceDocId":"PO-1"}');
+  });
+
+  describe('member field selectableMembers', (): void => {
+    const scopedSchema: FormDefinitionSchema = {
+      fields: [
+        {
+          fieldKey: 'leaveTaker',
+          label: '請假人',
+          multiple: true,
+          required: true,
+          selectableMembers: {
+            sources: [{ type: 'SELF' }, { type: 'OWN_ORG_UNITS' }],
+          },
+          type: 'member',
+        },
+        {
+          fieldKey: 'anyone',
+          label: '代理人',
+          required: false,
+          type: 'member',
+        },
+      ],
+      schemaVersion: 1,
+    };
+    const orgRows = {
+      processMemberships: [
+        {
+          effectiveFrom: '2000-01-01',
+          effectiveTo: null,
+          memberId: 'member-001',
+          orgUnitId: 'unit-a',
+        },
+        {
+          effectiveFrom: '2000-01-01',
+          effectiveTo: null,
+          memberId: 'member-peer',
+          orgUnitId: 'unit-a-child',
+        },
+        {
+          effectiveFrom: '2000-01-01',
+          effectiveTo: null,
+          memberId: 'member-outsider',
+          orgUnitId: 'unit-b',
+        },
+      ] as unknown as readonly MembershipEntity[],
+      processOrgUnits: [
+        { deletedAt: null, id: 'unit-a', path: 'org.a' },
+        { deletedAt: null, id: 'unit-a-child', path: 'org.a.child' },
+        { deletedAt: null, id: 'unit-b', path: 'org.b' },
+      ] as unknown as readonly OrgUnitEntity[],
+    };
+    const submit = (
+      formData: Readonly<Record<string, unknown>>,
+      formSchema: FormDefinitionSchema = scopedSchema,
+    ): Promise<ApprovalInstanceEntity> =>
+      createServiceFixture({
+        ...orgRows,
+        currentVersionId: 'template-version-1',
+        formSchema,
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      }).service.submitApprovalInstance({
+        formDataJson: JSON.stringify(formData),
+        initiatorMemberId: 'member-001',
+        initiatorMetadataSnapshotJson: null,
+        templateId: 'template-1',
+        title: 'Request',
+      });
+    const resubmit = (
+      formData: Readonly<Record<string, unknown>>,
+      processFormData: Readonly<Record<string, unknown>>,
+    ): Promise<ApprovalInstanceEntity> =>
+      createServiceFixture({
+        ...orgRows,
+        currentVersionId: 'template-version-1',
+        formSchema: scopedSchema,
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        instanceState: ApprovalInstanceStateEnum.RETURNED,
+        processFormData,
+        processFormDefinitionSnapshot: { schema: scopedSchema },
+        processWorkflowSnapshot: createFieldAccessWorkflow(),
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      }).service.resubmitApprovalInstance({
+        formDataJson: JSON.stringify(formData),
+        initiatorMemberId: 'member-001',
+        instanceId: 'instance-1',
+        title: null,
+      });
+
+    it('accepts the filler and people of the filler unit and the units below it', async (): Promise<void> => {
+      await expect(
+        submit({ leaveTaker: ['member-001', 'member-peer'] }),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+    });
+
+    it('refuses someone outside the allowed people as OUT_OF_SCOPE', async (): Promise<void> => {
+      const refusal = submit({
+        leaveTaker: ['member-peer', 'member-outsider'],
+      });
+
+      await expect(refusal).rejects.toThrow('欄位「請假人」不在可選範圍內');
+      await expect(refusal).rejects.toMatchObject({
+        response: {
+          formDataErrors: [
+            expect.objectContaining({
+              path: 'leaveTaker',
+              reason: 'OUT_OF_SCOPE',
+            }),
+          ],
+        },
+      });
+    });
+
+    it('does not limit a member field without the setting', async (): Promise<void> => {
+      await expect(
+        submit({ anyone: 'member-outsider', leaveTaker: ['member-001'] }),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+    });
+
+    it('allows nobody when every source is of an unknown type', async (): Promise<void> => {
+      await expect(
+        submit(
+          { leaveTaker: ['member-001'] },
+          {
+            ...scopedSchema,
+            fields: [
+              {
+                fieldKey: 'leaveTaker',
+                label: '請假人',
+                multiple: true,
+                required: true,
+                selectableMembers: {
+                  sources: [
+                    {
+                      type: 'HOST_PROVIDED',
+                    } as unknown as MemberSelectableSource,
+                  ],
+                },
+                type: 'member',
+              },
+            ],
+          },
+        ),
+      ).rejects.toThrow('欄位「請假人」不在可選範圍內');
+    });
+
+    it('does not judge again on a resubmit an id the returned case already held', async (): Promise<void> => {
+      // `member-outsider` was stored when the case was filed (the organization
+      // has changed since); keeping it is not a new pick.
+      await expect(
+        resubmit(
+          { leaveTaker: ['member-outsider', 'member-peer'] },
+          { leaveTaker: ['member-outsider'] },
+        ),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+    });
+
+    it('judges an id added on a resubmit', async (): Promise<void> => {
+      await expect(
+        resubmit(
+          { leaveTaker: ['member-001', 'member-outsider'] },
+          { leaveTaker: ['member-001'] },
+        ),
+      ).rejects.toThrow('欄位「請假人」不在可選範圍內');
+    });
   });
 
   describe('field access: submit and resubmit', () => {
@@ -33632,6 +33798,16 @@ function createServiceFixture({
       getRepository: jest.fn((target: unknown): unknown => {
         if (target === MembershipEntity) {
           return transactionalMembershipRepository;
+        }
+
+        // A member field's `selectableMembers` is read before the submit
+        // transaction opens.
+        if (target === ManagerResolutionEntity) {
+          return transactionalManagerResolutionRepository;
+        }
+
+        if (target === OrgUnitEntity) {
+          return transactionalOrgUnitRepository;
         }
 
         return createRepository<ObjectLiteral>({
