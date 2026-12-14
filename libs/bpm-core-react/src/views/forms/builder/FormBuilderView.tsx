@@ -33,6 +33,7 @@ import {
   Accordion,
   Badge,
   Button,
+  Checkbox,
   DatePicker,
   DateTimePicker,
   InlineMessage,
@@ -72,6 +73,7 @@ import {
   DateFieldDefinition,
   DateEarliestDefinition,
   FORM_TABLE_MAX_ROWS,
+  MEMBER_SELECTABLE_SOURCE_TYPES,
   FormDataSourceBinding,
   FormDataSourceBindingSource,
   FormDataSourceOptionFieldDefinition,
@@ -83,6 +85,8 @@ import {
   FormStaticOptionFieldDefinition,
   FormUiSchema,
   MemberFieldDefinition,
+  MemberSelectableSource,
+  MemberSelectableSourceType,
   NumberFieldDefinition,
   TableColumnDefinition,
   TableFieldDefinition,
@@ -97,10 +101,12 @@ import {
   isFormDateRuleFieldType,
   isFormOptionFieldDefinition,
   isMemberFieldDefinition,
+  isMemberSelectableSourceType,
   isOrgUnitFieldDefinition,
   isTableColumnFieldType,
   isTableFieldDefinition,
   readFormFieldSelectionMode,
+  readMemberSelectableSourceTypes,
   retargetFormDateRules,
   syncTableDateRuleColumns,
   syncTableMasterDetailColumns,
@@ -894,6 +900,31 @@ const OPTION_MODE_OPTIONS: readonly {
   { id: 'single', name: '單選' },
   { id: 'multiple', name: '複選' },
 ];
+
+const MEMBER_SELECTABLE_MODE_ANYONE = 'anyone';
+const MEMBER_SELECTABLE_MODE_LIMITED = 'limited';
+
+const MEMBER_SELECTABLE_MODE_OPTIONS: readonly {
+  readonly id: string;
+  readonly name: string;
+}[] = [
+  { id: MEMBER_SELECTABLE_MODE_ANYONE, name: '不限制' },
+  { id: MEMBER_SELECTABLE_MODE_LIMITED, name: '限定範圍' },
+];
+
+const MEMBER_SELECTABLE_SOURCE_LABELS: Readonly<
+  Record<MemberSelectableSourceType, string>
+> = {
+  DIRECT_REPORTS: '填表人的直屬部屬',
+  MANAGED_ORG_UNITS: '填表人管理的單位（含下層）',
+  OWN_ORG_UNITS: '填表人任職的單位（含下層）',
+  SELF: '填表人本人',
+};
+
+const MEMBER_SELECTABLE_HINT: SettingsFormRowHint = {
+  severity: 'info',
+  text: '依組織圖的任職與主管設定；送出時伺服器會再檢查一次',
+};
 
 const BOOLEAN_DEFAULT_OPTIONS: readonly {
   readonly id: string;
@@ -4757,6 +4788,100 @@ export function FormBuilderView({
     field: MemberFieldDefinition,
     commit: FieldCommit<MemberFieldDefinition>,
   ): ReactElement {
+    return (
+      <>
+        {renderMemberMultipleRow(field, commit)}
+        {renderMemberSelectableRow(field, commit)}
+      </>
+    );
+  }
+
+  /**
+   * 「可選的人」: 不限制 saves no `selectableMembers`; 限定範圍 saves the ticked
+   * sources. The last ticked source cannot be unticked (going back to 不限制 is
+   * the explicit way out), so the setting never saves an empty list, which the
+   * schema linter refuses.
+   */
+  function renderMemberSelectableRow(
+    field: MemberFieldDefinition,
+    commit: FieldCommit<MemberFieldDefinition>,
+  ): ReactElement {
+    const limited = field.selectableMembers !== undefined;
+    const ticked =
+      readMemberSelectableSourceTypes(field.selectableMembers) ?? [];
+
+    return renderSettingsFormRow(
+      '可選的人',
+      'fieldMemberSelectable',
+      <div style={STACK_STYLE}>
+        <Select
+          clearable={false}
+          fullWidth
+          inputProps={{ 'aria-label': '可選的人' }}
+          onChange={(option): void =>
+            commit(
+              option?.id === MEMBER_SELECTABLE_MODE_LIMITED
+                ? limited
+                  ? field
+                  : {
+                      ...field,
+                      selectableMembers: writeMemberSelectableSources(field, [
+                        'SELF',
+                      ]),
+                    }
+                : withoutSelectableMembers(field),
+            )
+          }
+          options={[...MEMBER_SELECTABLE_MODE_OPTIONS]}
+          value={readSelectOption(
+            MEMBER_SELECTABLE_MODE_OPTIONS,
+            limited
+              ? MEMBER_SELECTABLE_MODE_LIMITED
+              : MEMBER_SELECTABLE_MODE_ANYONE,
+          )}
+        />
+        {limited
+          ? MEMBER_SELECTABLE_SOURCE_TYPES.map((type): ReactElement => {
+              const checked = ticked.includes(type);
+
+              return (
+                <Checkbox
+                  checked={checked}
+                  // The last ticked source stays: an empty list is not a limit.
+                  disabled={checked && ticked.length === 1}
+                  key={type}
+                  label={MEMBER_SELECTABLE_SOURCE_LABELS[type]}
+                  onChange={(event: ChangeEvent<HTMLInputElement>): void => {
+                    const next = event.target.checked
+                      ? [...ticked, type]
+                      : ticked.filter((entry) => entry !== type);
+
+                    if (next.length === 0) {
+                      return;
+                    }
+
+                    commit({
+                      ...field,
+                      selectableMembers: writeMemberSelectableSources(
+                        field,
+                        next,
+                      ),
+                    });
+                  }}
+                />
+              );
+            })
+          : null}
+      </div>,
+      false,
+      MEMBER_SELECTABLE_HINT,
+    );
+  }
+
+  function renderMemberMultipleRow(
+    field: MemberFieldDefinition,
+    commit: FieldCommit<MemberFieldDefinition>,
+  ): ReactElement {
     return renderSettingsFormRow(
       '可複選',
       'fieldMemberMultiple',
@@ -5837,6 +5962,51 @@ function isDefaultColumnOptions(options: readonly FormFieldOption[]): boolean {
 interface SettingsFormRowHint {
   readonly severity: 'error' | 'info';
   readonly text: string;
+}
+
+/**
+ * The `sources` of a member field's `selectableMembers` after the designer
+ * ticked `types`: the known types once each in their fixed order, then the
+ * entries this version does not understand, kept as they were. A template
+ * saved by a newer version keeps its extra sources through an edit here, and
+ * the schema linter, not a silent drop, is what reports them.
+ */
+function writeMemberSelectableSources(
+  field: MemberFieldDefinition,
+  types: readonly MemberSelectableSourceType[],
+): MemberFieldDefinition['selectableMembers'] {
+  const stored: unknown = field.selectableMembers?.sources;
+  // Typed as the known sources although these are, by construction, the ones
+  // that are not: they are only carried through, never read here.
+  const unknownSources = (Array.isArray(stored)
+    ? (stored as readonly unknown[])
+    : []
+  ).filter(
+    (source): boolean =>
+      !isMemberSelectableSourceType(
+        typeof source === 'object' && source !== null
+          ? (source as { type?: unknown }).type
+          : undefined,
+      ),
+  ) as unknown as readonly MemberSelectableSource[];
+
+  return {
+    sources: [
+      ...MEMBER_SELECTABLE_SOURCE_TYPES.filter((type) =>
+        types.includes(type),
+      ).map((type) => ({ type })),
+      ...unknownSources,
+    ],
+  };
+}
+
+/** 不限制: the field saves without a `selectableMembers` key at all. */
+function withoutSelectableMembers(
+  field: MemberFieldDefinition,
+): MemberFieldDefinition {
+  return Object.fromEntries(
+    Object.entries(field).filter(([key]) => key !== 'selectableMembers'),
+  ) as MemberFieldDefinition;
 }
 
 /**

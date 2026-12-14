@@ -171,6 +171,20 @@ jest.mock('@mezzanine-ui/react', () => {
     );
   }
 
+  function MockCheckbox(
+    props: Readonly<Record<string, unknown>>,
+  ): ReactElement {
+    return (
+      <input
+        checked={props.checked === true}
+        data-mock-checkbox={String(props.label ?? '')}
+        disabled={props.disabled === true}
+        onChange={props.onChange as never}
+        type="checkbox"
+      />
+    );
+  }
+
   function MockButton(props: Readonly<Record<string, unknown>>): ReactElement {
     return (
       <button
@@ -365,6 +379,7 @@ jest.mock('@mezzanine-ui/react', () => {
       <span data-mock-badge={String(props.text ?? '')} />
     ),
     Button: MockButton,
+    Checkbox: MockCheckbox,
     CheckboxGroup: MockContainer,
     DatePicker: MockContainer,
     DateTimePicker: MockContainer,
@@ -672,6 +687,238 @@ describe('FormBuilderView field settings', () => {
     } finally {
       await unmount(harness);
     }
+  });
+
+  describe('可選的人', (): void => {
+    const SELF = '填表人本人';
+    const OWN = '填表人任職的單位（含下層）';
+    const MANAGED = '填表人管理的單位（含下層）';
+    const REPORTS = '填表人的直屬部屬';
+    const member = (
+      extra: Readonly<Record<string, unknown>> = {},
+    ): Readonly<Record<string, unknown>> => ({
+      fieldKey: 'reviewer',
+      label: '審核人',
+      required: false,
+      type: 'member',
+      ...extra,
+    });
+    const box = (container: HTMLElement, label: string): HTMLInputElement => {
+      const input = container.querySelector(
+        `[data-mock-form-field="fieldMemberSelectable"] [data-mock-checkbox="${label}"]`,
+      ) as HTMLInputElement | null;
+
+      if (!input) {
+        throw new Error(`Checkbox ${label} was not rendered.`);
+      }
+
+      return input;
+    };
+    const tick = (container: HTMLElement, label: string): void =>
+      act((): void => {
+        box(container, label).click();
+      });
+    const boxLabels = (container: HTMLElement): readonly string[] =>
+      [
+        ...container.querySelectorAll(
+          '[data-mock-form-field="fieldMemberSelectable"] [data-mock-checkbox]',
+        ),
+      ].map((input) => input.getAttribute('data-mock-checkbox') ?? '');
+
+    it('shows 不限制 with no checkboxes and the hint, and saves nothing for it', async (): Promise<void> => {
+      const harness = await mountBuilder(createSchema([member()]));
+
+      try {
+        const row = harness.container.querySelector(
+          '[data-mock-form-field="fieldMemberSelectable"]',
+        );
+
+        expect(
+          row
+            ?.querySelector('[data-mock-select]')
+            ?.getAttribute('data-mock-select-value'),
+        ).toBe('anyone');
+        expect(boxLabels(harness.container)).toEqual([]);
+        expect(
+          row?.querySelector('[data-mock-form-field-hint]')?.textContent,
+        ).toBe('依組織圖的任職與主管設定；送出時伺服器會再檢查一次');
+        expect(readField(harness.readSchema(), 'reviewer')).not.toHaveProperty(
+          'selectableMembers',
+        );
+      } finally {
+        await unmount(harness);
+      }
+    });
+
+    it('starts 限定範圍 with the filler only, saves ticked sources in a fixed order once each, and 不限制 removes the key', async (): Promise<void> => {
+      const harness = await mountBuilder(createSchema([member()]));
+
+      try {
+        selectOption(harness.container, 'fieldMemberSelectable', 'limited');
+
+        expect(boxLabels(harness.container)).toEqual([
+          SELF,
+          OWN,
+          MANAGED,
+          REPORTS,
+        ]);
+        expect(readField(harness.readSchema(), 'reviewer')).toMatchObject({
+          selectableMembers: { sources: [{ type: 'SELF' }] },
+        });
+
+        // Ticked out of order: the saved order is still the fixed one.
+        tick(harness.container, REPORTS);
+        tick(harness.container, OWN);
+        expect(
+          readField(harness.readSchema(), 'reviewer').selectableMembers,
+        ).toEqual({
+          sources: [
+            { type: 'SELF' },
+            { type: 'OWN_ORG_UNITS' },
+            { type: 'DIRECT_REPORTS' },
+          ],
+        });
+
+        tick(harness.container, SELF);
+        expect(
+          readField(harness.readSchema(), 'reviewer').selectableMembers,
+        ).toEqual({
+          sources: [{ type: 'OWN_ORG_UNITS' }, { type: 'DIRECT_REPORTS' }],
+        });
+
+        // Another setting of the field leaves the limit alone.
+        toggleSetting(harness.container, 'fieldMemberMultiple');
+        expect(readField(harness.readSchema(), 'reviewer')).toMatchObject({
+          multiple: true,
+          selectableMembers: {
+            sources: [{ type: 'OWN_ORG_UNITS' }, { type: 'DIRECT_REPORTS' }],
+          },
+        });
+
+        selectOption(harness.container, 'fieldMemberSelectable', 'anyone');
+        expect(boxLabels(harness.container)).toEqual([]);
+        expect(readField(harness.readSchema(), 'reviewer')).not.toHaveProperty(
+          'selectableMembers',
+        );
+      } finally {
+        await unmount(harness);
+      }
+    });
+
+    it('does not let the last ticked source be cleared', async (): Promise<void> => {
+      const harness = await mountBuilder(
+        createSchema([
+          member({
+            selectableMembers: { sources: [{ type: 'MANAGED_ORG_UNITS' }] },
+          }),
+        ]),
+      );
+
+      try {
+        expect(box(harness.container, MANAGED).disabled).toBe(true);
+        tick(harness.container, MANAGED);
+        expect(
+          readField(harness.readSchema(), 'reviewer').selectableMembers,
+        ).toEqual({ sources: [{ type: 'MANAGED_ORG_UNITS' }] });
+
+        // Reverse control: with a second source ticked, either can be cleared.
+        tick(harness.container, SELF);
+        expect(box(harness.container, MANAGED).disabled).toBe(false);
+        tick(harness.container, MANAGED);
+        expect(
+          readField(harness.readSchema(), 'reviewer').selectableMembers,
+        ).toEqual({ sources: [{ type: 'SELF' }] });
+      } finally {
+        await unmount(harness);
+      }
+    });
+
+    it('shows a saved limit as it was stored', async (): Promise<void> => {
+      const harness = await mountBuilder(
+        createSchema([
+          member({
+            selectableMembers: {
+              sources: [
+                { type: 'OWN_ORG_UNITS' },
+                { type: 'MANAGED_ORG_UNITS' },
+              ],
+            },
+          }),
+        ]),
+      );
+
+      try {
+        expect(
+          harness.container
+            .querySelector(
+              '[data-mock-form-field="fieldMemberSelectable"] [data-mock-select]',
+            )
+            ?.getAttribute('data-mock-select-value'),
+        ).toBe('limited');
+        expect(
+          [SELF, OWN, MANAGED, REPORTS].map(
+            (label) => box(harness.container, label).checked,
+          ),
+        ).toEqual([false, true, true, false]);
+      } finally {
+        await unmount(harness);
+      }
+    });
+
+    it('keeps a source type this version does not know when other sources are ticked', async (): Promise<void> => {
+      const harness = await mountBuilder(
+        createSchema([
+          member({
+            selectableMembers: {
+              sources: [
+                { type: 'HOST_LIST', key: 'delegates' },
+                { type: 'SELF' },
+              ],
+            },
+          }),
+        ]),
+      );
+
+      try {
+        // The unknown source is not shown, and SELF is the only ticked box.
+        expect(
+          [SELF, OWN, MANAGED, REPORTS].map(
+            (label) => box(harness.container, label).checked,
+          ),
+        ).toEqual([true, false, false, false]);
+
+        tick(harness.container, REPORTS);
+        expect(
+          readField(harness.readSchema(), 'reviewer').selectableMembers,
+        ).toEqual({
+          sources: [
+            { type: 'SELF' },
+            { type: 'DIRECT_REPORTS' },
+            { type: 'HOST_LIST', key: 'delegates' },
+          ],
+        });
+      } finally {
+        await unmount(harness);
+      }
+    });
+
+    it('offers it on member fields only', async (): Promise<void> => {
+      const harness = await mountBuilder(
+        createSchema([
+          { fieldKey: 'note', label: '備註', required: false, type: 'text' },
+        ]),
+      );
+
+      try {
+        expect(
+          harness.container.querySelector(
+            '[data-mock-form-field="fieldMemberSelectable"]',
+          ),
+        ).toBeNull();
+      } finally {
+        await unmount(harness);
+      }
+    });
   });
 
   it('does not offer a member field as a condition source', async (): Promise<void> => {
