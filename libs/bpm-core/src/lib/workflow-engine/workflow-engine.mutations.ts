@@ -1,6 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
 import { Args, ID, Mutation, Resolver } from '@nestjs/graphql';
-import { SIGNER_RECALL_ERROR_CODES } from '@rytass/bpm-core-shared/status';
+import {
+  INITIATOR_RECALL_ERROR_CODES,
+  SIGNER_RECALL_ERROR_CODES,
+} from '@rytass/bpm-core-shared/status';
 import {
   BPMAdminOnly,
   BPMAuthContext,
@@ -22,6 +25,7 @@ import { DecideTaskInput } from './dto/decide-task.input';
 import { DryRunApprovalWorkflowInput } from './dto/dry-run-approval-workflow.input';
 import { ReassignMemberTasksInput } from './dto/reassign-member-tasks.input';
 import { ReassignTaskInput } from './dto/reassign-task.input';
+import { RecallApprovalInstanceInput } from './dto/recall-approval-instance.input';
 import { RecallTaskApprovalInput } from './dto/recall-task-approval.input';
 import { ResubmitApprovalInstanceInput } from './dto/resubmit-approval-instance.input';
 import { SubmitApprovalInstanceInput } from './dto/submit-approval-instance.input';
@@ -173,6 +177,30 @@ export class WorkflowEngineMutations {
       fromMemberId: input.fromMemberId,
       reason: input.reason,
       toMemberId: input.toMemberId,
+    });
+  }
+
+  @Mutation(() => ApprovalInstanceEntity, {
+    description:
+      'The signed-in initiator takes a running case back while nobody has ' +
+      'acted on it since it was last submitted or resubmitted: its open ' +
+      'tasks are cancelled and it becomes RETURNED, to be changed and ' +
+      'resubmitted. Allowed only when the case snapshot sets ' +
+      'allowInitiatorRecall. A refusal throws a ConflictException ' +
+      '(`extensions.originalError.statusCode` is 409) whose ' +
+      '`extensions.originalError.code` is one of: ' +
+      `${Object.values(INITIATOR_RECALL_ERROR_CODES).join(', ')}. The ` +
+      '`message` is English, for logs.',
+  })
+  async recallApprovalInstance(
+    @Args('input') input: RecallApprovalInstanceInput,
+    @BPMCurrentMemberId() currentMemberId: string,
+  ): Promise<ApprovalInstanceEntity> {
+    return this.workflowEngineService.recallApprovalInstance({
+      ...(typeof input.comment === 'string' ? { comment: input.comment } : {}),
+      instanceId: input.instanceId,
+      // Never read from the input: only the signed-in member's own case.
+      initiatorMemberId: currentMemberId,
     });
   }
 

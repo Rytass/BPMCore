@@ -79,6 +79,13 @@ describe('BPM resolver metadata', () => {
     expect(find('WorkflowEngineQueries', 'recallableTaskId')?.access).toBe(
       'authenticated',
     );
+    // Taking back one's own case is the initiator's act, like a withdrawal.
+    expect(
+      find('WorkflowEngineMutations', 'recallApprovalInstance')?.access,
+    ).toBe('authenticated');
+    expect(
+      find('WorkflowEngineQueries', 'canRecallApprovalInstance')?.access,
+    ).toBe('authenticated');
     // Looking up add-signer candidates is a signer's act on one task (the
     // service judges who holds a turn), so it must not read as admin-only.
     expect(find('WorkflowEngineQueries', 'adhocTargetCandidates')?.access).toBe(

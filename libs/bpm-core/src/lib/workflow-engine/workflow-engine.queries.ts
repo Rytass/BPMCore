@@ -664,6 +664,26 @@ export class WorkflowEngineQueries {
     );
   }
 
+  @Query(() => Boolean, {
+    description:
+      'Whether the signed-in member could take this case back right now with ' +
+      'recallApprovalInstance (they are its initiator, its snapshot sets ' +
+      'allowInitiatorRecall, it is running and nobody has acted on it since ' +
+      'it was last submitted). It reads without the instance lock, so ' +
+      'recallApprovalInstance judges again.',
+  })
+  async canRecallApprovalInstance(
+    @Args('instanceId', { type: () => String }) instanceId: string,
+    @BPMCurrentMemberId() currentMemberId: string,
+    @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
+  ): Promise<boolean> {
+    return this.workflowEngineService.canRecallApprovalInstance(
+      instanceId,
+      currentMemberId,
+      currentAuthContext,
+    );
+  }
+
   @Query(() => [ActivityLogEntity])
   async activityLogs(
     @Args('instanceId', { type: () => String }) instanceId: string,
