@@ -38648,6 +38648,40 @@ describe('initiator recall', (): void => {
       ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.INSTANCE_NOT_RUNNING);
     });
 
+    it('refuses a case whose template was deactivated, which could not be resubmitted', async (): Promise<void> => {
+      const fixture = buildSubmittedState();
+      const template = await fixture.templateFindOne();
+
+      fixture.templateFindOne.mockResolvedValue(
+        Object.assign(new ApprovalTemplateEntity(), template, {
+          isActive: false,
+        }),
+      );
+
+      await expect(recallAs(fixture)).resolves.toBe(
+        INITIATOR_RECALL_ERROR_CODES.TEMPLATE_DEACTIVATED,
+      );
+      await expect(
+        fixture.service.canRecallApprovalInstance('instance-1', INITIATOR),
+      ).resolves.toBe(false);
+    });
+
+    it('fails loudly, rather than say recall is off, for a snapshot without a start event', async (): Promise<void> => {
+      const workflow = recallableWorkflow();
+      const fixture = buildSubmittedState({
+        workflow: {
+          ...workflow,
+          nodes: workflow.nodes.filter(
+            (node): boolean => node.type !== 'startEvent',
+          ),
+        },
+      });
+
+      await expect(recallAs(fixture)).resolves.toBeInstanceOf(
+        InternalServerErrorException,
+      );
+    });
+
     it('refuses once an approver decided, through the real decideTask', async (): Promise<void> => {
       const fixture = buildSubmittedState();
 

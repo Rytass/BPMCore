@@ -27,6 +27,8 @@ const REFUSAL_MESSAGES: Readonly<Record<InitiatorRecallErrorCode, string>> = {
   [INITIATOR_RECALL_ERROR_CODES.NOT_THE_INITIATOR]: '只有申請人可以收回這張單。',
   [INITIATOR_RECALL_ERROR_CODES.INSTANCE_NOT_RUNNING]:
     '這張單已經不在簽核中，無法收回。',
+  [INITIATOR_RECALL_ERROR_CODES.TEMPLATE_DEACTIVATED]:
+    '這張單的範本已停用，收回後無法重送，所以不能收回。',
   [INITIATOR_RECALL_ERROR_CODES.ALREADY_ACTED]:
     '已經有人處理過這張單了，無法收回。',
 };

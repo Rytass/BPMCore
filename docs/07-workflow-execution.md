@@ -1343,7 +1343,7 @@ X 維持 `COMPLETED`，D 與它的簽章原樣保留。歷程呈現「核准、�
   - 多人關卡只要有一人決定就算已處理。
   - 退回後重送的案件，只看重送之後；前一輪的決定不算。
   - 引擎自己做的事（知會節點、webhook）不擋收回；已寄出的通知與 webhook 無法收回。
-- **檢查順序與拒絕碼**（`INITIATOR_RECALL_ERROR_CODES`，409，body 形狀同簽核者取回）：不是發起人 `NOT_THE_INITIATOR` → 範本沒開 `DISABLED` → 不是 `RUNNING` `INSTANCE_NOT_RUNNING` → 已有人處理 `ALREADY_ACTED`。在案件的 advisory lock 內判斷，所以檢查之後剛好有人簽核，會拿到 `ALREADY_ACTED`。
+- **檢查順序與拒絕碼**（`INITIATOR_RECALL_ERROR_CODES`，409，body 形狀同簽核者取回）：不是發起人 `NOT_THE_INITIATOR` → 範本沒開 `DISABLED` → 不是 `RUNNING` `INSTANCE_NOT_RUNNING` → 範本已停用 `TEMPLATE_DEACTIVATED`（收回後重送會被拒，只能取消）→ 已有人處理 `ALREADY_ACTED`。在案件的 advisory lock 內判斷，所以檢查之後剛好有人簽核，會拿到 `ALREADY_ACTED`。
 - **收回時寫的東西**（同一個交易）：
   1. 取消會改路線的臨時加簽（COUNTERSIGN、PRE_APPROVAL），和退回申請人一樣。
   2. `consumeOpenRuntimeState`：開著的 token 消耗、開著的任務改 `CANCELLED`。

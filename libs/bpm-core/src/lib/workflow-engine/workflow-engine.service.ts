@@ -538,6 +538,8 @@ const INITIATOR_RECALL_MESSAGES: Readonly<
     'Only the initiator can take this case back',
   [INITIATOR_RECALL_ERROR_CODES.INSTANCE_NOT_RUNNING]:
     'The case is not running',
+  [INITIATOR_RECALL_ERROR_CODES.TEMPLATE_DEACTIVATED]:
+    'The case template is deactivated, so the case could not be resubmitted',
   [INITIATOR_RECALL_ERROR_CODES.ALREADY_ACTED]:
     'Someone has already acted on the case since it was submitted',
 };

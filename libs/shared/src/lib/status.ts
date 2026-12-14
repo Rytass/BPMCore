@@ -70,6 +70,11 @@ export const INITIATOR_RECALL_ERROR_CODES = {
   NOT_THE_INITIATOR: 'INITIATOR_RECALL_NOT_THE_INITIATOR',
   INSTANCE_NOT_RUNNING: 'INITIATOR_RECALL_INSTANCE_NOT_RUNNING',
   /**
+   * The case's template has been deactivated: the case could be taken back
+   * but never resubmitted, which refuses a deactivated template.
+   */
+  TEMPLATE_DEACTIVATED: 'INITIATOR_RECALL_TEMPLATE_DEACTIVATED',
+  /**
    * Someone has decided a task, or added an ad-hoc directive, since the case
    * was last submitted or resubmitted.
    */

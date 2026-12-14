@@ -1,9 +1,13 @@
-import { NotFoundException } from '@nestjs/common';
+import {
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import {
   INITIATOR_RECALL_ERROR_CODES,
   type InitiatorRecallErrorCode,
 } from '@rytass/bpm-core-shared/status';
+import { ApprovalTemplateEntity } from '../template/approval-template.entity';
 import { ActivityLogEntity } from './activity-log.entity';
 import { ApprovalInstanceEntity } from './approval-instance.entity';
 import {
@@ -22,6 +26,8 @@ import {
  *   the member asking is the case's initiator
  *   the case's snapshot sets `allowInitiatorRecall`
  *   the case is RUNNING
+ *   the case's template is still active (a resubmit refuses a deactivated
+ *   one, so a recalled case could only be cancelled)
  *   since the latest INSTANCE_STARTED or INSTANCE_RESUBMITTED, nobody has
  *   decided a task (any action, the engine's own timeout approval included)
  *   and nobody has added an ad-hoc directive
@@ -111,14 +117,27 @@ export async function planInitiatorRecall(
     return { refusalCode: INITIATOR_RECALL_ERROR_CODES.INSTANCE_NOT_RUNNING };
   }
 
+  const template = await manager.getRepository(ApprovalTemplateEntity).findOne({
+    select: { id: true, isActive: true },
+    where: { id: instance.templateId },
+  });
+
+  if (!template?.isActive) {
+    return { refusalCode: INITIATOR_RECALL_ERROR_CODES.TEMPLATE_DEACTIVATED };
+  }
+
   const startNode = instance.workflowSnapshot.nodes.find(
     (node): boolean => node.type === 'startEvent',
   );
 
   if (!startNode) {
     // A published definition always has exactly one start event (the
-    // validator refuses anything else); refuse rather than guess.
-    return { refusalCode: INITIATOR_RECALL_ERROR_CODES.DISABLED };
+    // validator refuses anything else). A snapshot without one is broken
+    // data, not a setting the initiator could act on: fail loudly rather than
+    // tell them recall is off.
+    throw new InternalServerErrorException(
+      `Approval instance ${instance.id} has no start event in its snapshot`,
+    );
   }
 
   const logs = await manager.getRepository(ActivityLogEntity).find({
