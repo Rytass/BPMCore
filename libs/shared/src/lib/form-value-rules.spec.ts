@@ -426,6 +426,12 @@ describe('readFormDateRuleDay', () => {
     ).toBe('2026-10-14');
   });
 
+  it('gives null instead of throwing for a time zone Intl does not know', () => {
+    expect(
+      readFormDateRuleDay('datetime', '2026-10-13T16:30:00.000Z', 'Not/AZone'),
+    ).toBeNull();
+  });
+
   it('gives null for an empty or unreadable value', () => {
     expect(readFormDateRuleDay('date', '', 'UTC')).toBeNull();
     expect(readFormDateRuleDay('datetime', 'soon', 'UTC')).toBeNull();

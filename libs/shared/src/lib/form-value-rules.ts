@@ -419,9 +419,29 @@ export function readEarliestAllowedDate(
 }
 
 /**
+ * The calendar parts of `time` in `timeZone`, or `null` for a time zone `Intl`
+ * does not know (it would throw `RangeError` on the submit path otherwise).
+ */
+function readDayParts(
+  time: number,
+  timeZone: string,
+): readonly Intl.DateTimeFormatPart[] | null {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      day: '2-digit',
+      month: '2-digit',
+      timeZone,
+      year: 'numeric',
+    }).formatToParts(new Date(time));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The `YYYY-MM-DD` a stored date value falls on: a `date` as it is, a
  * `datetime` as the calendar day of that instant in `timeZone`. `null` for an
- * empty or unreadable value.
+ * empty or unreadable value, or a `timeZone` `Intl` does not know.
  */
 export function readFormDateRuleDay(
   type: DateRuleFieldType,
@@ -438,12 +458,12 @@ export function readFormDateRuleDay(
     return formatUtcDay(time);
   }
 
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    day: '2-digit',
-    month: '2-digit',
-    timeZone,
-    year: 'numeric',
-  }).formatToParts(new Date(time));
+  const parts = readDayParts(time, timeZone);
+
+  if (parts === null) {
+    return null;
+  }
+
   const byType = new Map(
     parts.map((part): readonly [string, string] => [part.type, part.value]),
   );
