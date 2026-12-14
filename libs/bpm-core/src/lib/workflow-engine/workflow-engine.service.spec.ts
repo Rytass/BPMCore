@@ -3330,6 +3330,79 @@ describe('WorkflowEngineService', () => {
       });
     });
 
+    describe('a field an approver fills in later', (): void => {
+      const laterSchema: FormDefinitionSchema = {
+        fields: [
+          {
+            fieldKey: 'subject',
+            label: '對象',
+            multiple: true,
+            required: false,
+            selectableMembers: {
+              sources: [{ type: 'SELF' }, { type: 'OWN_ORG_UNITS' }],
+            },
+            type: 'member',
+          },
+        ],
+        schemaVersion: 1,
+      };
+      const submitLater = (
+        formData: Readonly<Record<string, unknown>>,
+        options: { readonly endUserSubmission?: boolean } = {},
+      ): Promise<ApprovalInstanceEntity> =>
+        createServiceFixture({
+          ...orgRows,
+          currentVersionId: 'template-version-1',
+          formSchema: laterSchema,
+          formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+          templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+          // The approver of `task_finance` fills `subject`.
+          templateWorkflowDefinition: createFieldAccessWorkflow({
+            financeFieldAccess: [
+              { display: 'SHOW', fieldKey: 'subject', fill: 'OPTIONAL' },
+            ],
+          }),
+        }).service.submitApprovalInstance({
+          formDataJson: JSON.stringify(formData),
+          initiatorMemberId: 'member-001',
+          initiatorMetadataSnapshotJson: null,
+          templateId: 'template-1',
+          title: 'Request',
+          ...options,
+        });
+
+      it('refuses a host prefill outside the allowed people, judged for the submitter', async (): Promise<void> => {
+        const refusal = submitLater({ subject: ['member-outsider'] });
+
+        await expect(refusal).rejects.toThrow('欄位「對象」不在可選範圍內');
+        await expect(refusal).rejects.toMatchObject({
+          response: {
+            formDataErrors: [
+              expect.objectContaining({
+                path: 'subject',
+                reason: 'OUT_OF_SCOPE',
+              }),
+            ],
+          },
+        });
+      });
+
+      it('accepts a host prefill of the submitter and the people of their unit (反向控制)', async (): Promise<void> => {
+        await expect(
+          submitLater({ subject: ['member-001', 'member-peer'] }),
+        ).resolves.toMatchObject({ id: 'instance-1' });
+      });
+
+      it('has nothing to judge in an end user submission, which drops the value', async (): Promise<void> => {
+        const instance = await submitLater(
+          { subject: ['member-outsider'] },
+          { endUserSubmission: true },
+        );
+
+        expect(instance.formData).not.toHaveProperty('subject');
+      });
+    });
+
     it('does not limit a member field without the setting', async (): Promise<void> => {
       await expect(
         submit({ anyone: 'member-outsider', leaveTaker: ['member-001'] }),

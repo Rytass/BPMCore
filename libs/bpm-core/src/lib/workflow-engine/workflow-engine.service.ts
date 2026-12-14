@@ -1817,7 +1817,6 @@ export class WorkflowEngineService {
         fields: readSubmittedScopedMemberFields(
           formDefinitionVersion.schema,
           formData,
-          deferral.wholeKeys,
         ),
         fillerMemberId: submittedByMemberId,
         formData,
@@ -3717,11 +3716,7 @@ export class WorkflowEngineService {
         // Only an id the returned case did not hold is judged; the initiator
         // is the one resubmitting.
         await this.assertMemberValuesInSelectableScope(manager, {
-          fields: readSubmittedScopedMemberFields(
-            resubmitSchema,
-            formData,
-            deferral.wholeKeys,
-          ),
+          fields: readSubmittedScopedMemberFields(resubmitSchema, formData),
           fillerMemberId: input.initiatorMemberId,
           formData,
           previousFormData: instance.formData,
@@ -15359,19 +15354,23 @@ function readResubmitEarliestScope(
  * The fields whose member values a submit or resubmit judges against
  * `selectableMembers`: the ones the filler can see, plus any other holding a
  * value (a `FORM_MEMBER_MANAGER` route reads a value whether or not its field
- * is shown, as the member shape check does), less those an approver fills in
- * later, which are judged when the approver fills them.
+ * is shown, as the member shape check does).
+ *
+ * A field an approver fills in later is among them too. An end user's value
+ * for one is dropped before this runs and a stored one is carried back on a
+ * resubmit (an id the case already held is not judged again), so what is left
+ * is a value a host wrote when it called the service directly, and that one
+ * is as much the filler's as any other. The approver is judged for their own
+ * pick when they fill it in.
  */
 function readSubmittedScopedMemberFields(
   schema: FormDefinitionSchema,
   formData: Readonly<Record<string, unknown>>,
-  deferredFieldKeys: ReadonlySet<string>,
 ): readonly FormFieldDefinition[] {
   return schema.fields.filter(
     (field): boolean =>
-      !deferredFieldKeys.has(field.fieldKey) &&
-      (isSubmittedFormFieldVisible(field, schema.fields, formData) ||
-        isSubmittedFieldValuePresent(formData[field.fieldKey])),
+      isSubmittedFormFieldVisible(field, schema.fields, formData) ||
+      isSubmittedFieldValuePresent(formData[field.fieldKey]),
   );
 }
 
