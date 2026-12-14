@@ -459,6 +459,77 @@ describe('applyFormCommand updateField', () => {
     ).toMatchObject({ readonly: true, required: true });
   });
 
+  it('sets selectableMembers on a member field, keeps only { type }, and null lifts the limit', () => {
+    const withMember = run(seeded(), {
+      fieldType: 'member',
+      key: 'proxy',
+      label: '代理人',
+      type: 'addField',
+    });
+    const limited = run(withMember, {
+      key: 'proxy',
+      patch: {
+        props: {
+          selectableMembers: {
+            sources: [
+              { type: 'OWN_ORG_UNITS' },
+              { type: 'SELF', extra: 1 },
+            ] as never,
+          },
+        },
+      },
+      type: 'updateField',
+    });
+
+    expect(field(limited, 'proxy')).toMatchObject({
+      selectableMembers: {
+        sources: [{ type: 'OWN_ORG_UNITS' }, { type: 'SELF' }],
+      },
+    });
+
+    const lifted = run(limited, {
+      key: 'proxy',
+      patch: { props: { selectableMembers: null } },
+      type: 'updateField',
+    });
+
+    expect(field(lifted, 'proxy')).not.toHaveProperty('selectableMembers');
+  });
+
+  it('refuses a selectableMembers the schema lint would refuse, and one on a field that is not a member', () => {
+    const withMember = run(seeded(), {
+      fieldType: 'member',
+      key: 'proxy',
+      label: '代理人',
+      type: 'addField',
+    });
+    const refuse = (key: string, value: unknown): string | null =>
+      applyFormCommand(withMember, {
+        key,
+        patch: { props: { selectableMembers: value as never } },
+        type: 'updateField',
+      }).error;
+
+    expect(refuse('proxy', { sources: [] })).toContain('至少要有一個');
+    expect(refuse('proxy', { sources: [{ type: 'EVERYONE' }] })).toContain(
+      'type 只能是',
+    );
+    expect(refuse('proxy', { sources: ['SELF'] })).toContain('type 只能是');
+    expect(
+      refuse('proxy', { sources: [{ type: 'SELF' }, { type: 'SELF' }] }),
+    ).toContain('不能重複');
+    expect(refuse('proxy', 'SELF')).toContain('必須是');
+    expect(refuse('proxy', {})).toContain('必須是');
+    expect(refuse('name', { sources: [{ type: 'SELF' }] })).toContain(
+      '不支援設定：selectableMembers',
+    );
+
+    // Reverse control: the same value on the member field is accepted.
+    expect(
+      refuse('proxy', { sources: [{ type: 'DIRECT_REPORTS' }] }),
+    ).toBeNull();
+  });
+
   it('refuses unknown fields, options on a non-option field and blank labels', () => {
     const state = seeded();
 

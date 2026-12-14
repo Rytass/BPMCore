@@ -107,6 +107,38 @@ const PROPS_SCHEMA: JsonSchema = objectSchema(
         '一律唯讀：填單與重送都不能改（例如系統自動帶入的欄位）；會清掉條件唯讀；沒有預設值時不可同時必填。',
       type: ['boolean', 'null'],
     },
+    selectableMembers: {
+      anyOf: [
+        objectSchema(
+          {
+            sources: {
+              description:
+                '可選的人的來源，取聯集：SELF 填表人本人、OWN_ORG_UNITS 填表人任職的單位（含下層）、MANAGED_ORG_UNITS 填表人管理的單位（含下層）、DIRECT_REPORTS 填表人的直屬部屬。至少一個、不可重複。',
+              items: objectSchema(
+                {
+                  type: {
+                    enum: [
+                      'SELF',
+                      'OWN_ORG_UNITS',
+                      'MANAGED_ORG_UNITS',
+                      'DIRECT_REPORTS',
+                    ],
+                    type: 'string',
+                  },
+                },
+                ['type'],
+              ),
+              minItems: 1,
+              type: 'array',
+            },
+          },
+          ['sources'],
+        ),
+        { type: 'null' },
+      ],
+      description:
+        '限定可選的人（僅 member）：依組織圖的任職與主管設定，送出時伺服器會再檢查。null 表示不限制。',
+    },
   },
   [],
 );
@@ -409,7 +441,7 @@ export function readFormSnapshot(state: FormDesignerState): FormSnapshot {
           ...(field.type === 'select' || field.type === 'autocomplete'
             ? ['mode']
             : []),
-          ...(field.type === 'member' ? ['multiple'] : []),
+          ...(field.type === 'member' ? ['multiple', 'selectableMembers'] : []),
           ...(field.type === 'table' ? ['addRowLabel'] : []),
           ...(field.type === 'text' || field.type === 'textarea'
             ? ['displayAs']

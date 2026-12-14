@@ -274,6 +274,62 @@ describe('executeFormTool mutations', () => {
     );
   });
 
+  it('limits who a member field offers through props and shows it in the snapshot', async () => {
+    const listed = await call(empty(), 'list_field_types', {});
+
+    expect(listed.ok && listed.kind === 'query' && listed.data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          props: expect.arrayContaining(['selectableMembers']),
+          type: 'member',
+        }),
+      ]),
+    );
+
+    const added = await mutate(empty(), 'add_form_field', {
+      fieldType: 'member',
+      key: 'proxy',
+      label: '代理人',
+    });
+    const limited = await mutate(added, 'update_form_field', {
+      fieldKey: 'proxy',
+      props: {
+        selectableMembers: {
+          sources: [{ type: 'SELF' }, { type: 'DIRECT_REPORTS' }],
+        },
+      },
+    });
+
+    expect(readFormSnapshot(limited).fields[0]).toMatchObject({
+      key: 'proxy',
+      validation: {
+        selectableMembers: {
+          sources: [{ type: 'SELF' }, { type: 'DIRECT_REPORTS' }],
+        },
+      },
+    });
+
+    const refused = await call(added, 'update_form_field', {
+      fieldKey: 'proxy',
+      props: { selectableMembers: { sources: [] } },
+    });
+
+    expect(refused.ok).toBe(false);
+
+    // Reverse control: a text field takes no such prop.
+    const text = await mutate(empty(), 'add_form_field', {
+      fieldType: 'text',
+      key: 'note',
+      label: '備註',
+    });
+    const onText = await call(text, 'update_form_field', {
+      fieldKey: 'note',
+      props: { selectableMembers: { sources: [{ type: 'SELF' }] } },
+    });
+
+    expect(onText.ok).toBe(false);
+  });
+
   it('sets and clears a visibility condition', async () => {
     const base = await withFields();
     const set = await mutate(base, 'set_field_visibility_condition', {

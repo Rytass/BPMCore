@@ -7,6 +7,7 @@ import {
   FormFieldOption,
   FormLayoutItem,
   FormUiSchema,
+  MemberSelectableMembers,
   TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH,
   TEXT_FIELD_PATTERN_MAX_LENGTH,
   TableColumnDefinition,
@@ -18,6 +19,7 @@ import {
   isFormDateRuleFieldType,
   isFormIdentifierKey,
   isFormOptionFieldDefinition,
+  isMemberSelectableSourceType,
   isTableColumnFieldType,
   isTableFieldDefinition,
   splitFormConditionClauses,
@@ -167,6 +169,10 @@ export const FORM_FIELD_VALIDATION_KEYS: Readonly<
  * - `displayAs`: `'link'` — text / textarea read-only display as a link.
  * - `mode`: `single` / `multiple` — select / autocomplete only.
  * - `multiple`: member picker takes several people.
+ * - `selectableMembers`: member only; `{ sources }` limits who the picker
+ *   offers and the server accepts (`SELF`, `OWN_ORG_UNITS`,
+ *   `MANAGED_ORG_UNITS`, `DIRECT_REPORTS`, a non-empty list without repeats);
+ *   `null` lifts the limit.
  * - `addRowLabel`: table's 新增列 button text.
  */
 export interface FormFieldProps {
@@ -176,6 +182,7 @@ export interface FormFieldProps {
   readonly mode?: 'multiple' | 'single' | null;
   readonly multiple?: boolean | null;
   readonly readonly?: boolean | null;
+  readonly selectableMembers?: MemberSelectableMembers | null;
 }
 
 /** Props each field type accepts. */
@@ -188,7 +195,7 @@ export const FORM_FIELD_PROP_KEYS: Readonly<
   date: ['hidden', 'readonly'],
   datetime: ['hidden', 'readonly'],
   file_upload: ['hidden', 'readonly'],
-  member: ['hidden', 'multiple', 'readonly'],
+  member: ['hidden', 'multiple', 'readonly', 'selectableMembers'],
   money: ['hidden', 'readonly'],
   number: ['hidden', 'readonly'],
   org_unit: ['hidden', 'readonly'],
@@ -589,7 +596,39 @@ function readPropsValueError(props: FormFieldProps | undefined): string | null {
     return 'mode 只能是 single 或 multiple。';
   }
 
-  return null;
+  return readSelectableMembersError(props.selectableMembers);
+}
+
+/**
+ * `selectableMembers` is `{ sources }`, a non-empty list of `{ type }` of a
+ * source type this version knows, each type once: what the schema lint
+ * accepts, so a limit the assistant sets can always be saved.
+ */
+function readSelectableMembersError(value: unknown): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (!isPlainRecord(value) || !Array.isArray(value['sources'])) {
+    return 'selectableMembers 必須是 { sources: [{ type }] }。';
+  }
+
+  const sources: readonly unknown[] = value['sources'];
+
+  if (sources.length === 0) {
+    return 'selectableMembers.sources 至少要有一個來源。';
+  }
+
+  const types = sources.map((source) =>
+    isPlainRecord(source) ? source['type'] : undefined,
+  );
+  if (types.some((type) => !isMemberSelectableSourceType(type))) {
+    return 'selectableMembers.sources 的 type 只能是 SELF、OWN_ORG_UNITS、MANAGED_ORG_UNITS 或 DIRECT_REPORTS。';
+  }
+
+  return types.some((type, index) => types.indexOf(type) !== index)
+    ? 'selectableMembers.sources 的 type 不能重複。'
+    : null;
 }
 
 function applyProps(
@@ -603,7 +642,21 @@ function applyProps(
     return fail(error);
   }
 
-  const next = applyEntries(field, { ...props });
+  const next = applyEntries(field, {
+    ...props,
+    // Only `{ type }` is kept of each source, so a stray key is not saved.
+    ...(isPlainRecord(props?.selectableMembers)
+      ? {
+          selectableMembers: {
+            sources: (
+              props.selectableMembers.sources as readonly {
+                readonly type: string;
+              }[]
+            ).map(({ type }) => ({ type })),
+          },
+        }
+      : {}),
+  });
 
   // `multiple: false` / `hidden: false` / `readonly: false` are the defaults:
   // keep the JSON lean.
