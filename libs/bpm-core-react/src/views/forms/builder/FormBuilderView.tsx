@@ -3745,7 +3745,7 @@ export function FormBuilderView({
                     }),
                   )
                 }
-                placeholder={`預設為「${field.label || field.fieldKey}不可早於 2026-10-14。」`}
+                placeholder={`預設為「${field.label || field.fieldKey}不可早於（最早可選日）。」，日期由今天往前推算`}
                 value={earliest.errorMessage ?? ''}
                 variant="base"
               />,
@@ -3910,7 +3910,11 @@ export function FormBuilderView({
                 onChange={(event: ChangeEvent<HTMLInputElement>): void =>
                   commitRule({ ...rule, errorMessage: event.target.value })
                 }
-                placeholder="預設為「開始日期時間與第 1 列的時間重疊。」"
+                placeholder={`預設為「${
+                  startColumn?.label || rule.startColumnKey
+                }與第 1 列的${
+                  startColumn?.type === 'date' ? '日期' : '時間'
+                }重疊。」`}
                 value={rule.errorMessage ?? ''}
                 variant="base"
               />,
@@ -6011,10 +6015,6 @@ function withoutSelectableMembers(
   ) as MemberFieldDefinition;
 }
 
-/**
- * Clearing the format also drops its error message: the schema linter refuses
- * a message without a pattern, so leaving it behind would block the save.
- */
 /** The 「必須晚於」 option that clears the rule. */
 const DATE_RULE_NO_TARGET = '__none__';
 
@@ -6171,6 +6171,10 @@ function withTableNoOverlap(
       };
 }
 
+/**
+ * Clearing the format also drops its error message: the schema linter refuses
+ * a message without a pattern, so leaving it behind would block the save.
+ */
 function withTextFieldPattern(
   field: TextFieldDefinition,
   pattern: string,
