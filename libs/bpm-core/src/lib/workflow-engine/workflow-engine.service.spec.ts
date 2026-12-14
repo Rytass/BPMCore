@@ -3332,12 +3332,17 @@ describe('WorkflowEngineService', () => {
         readonly formData?: Readonly<Record<string, unknown>>;
         readonly formDataSourceValueResolver?: BPMFormDataSourceValueResolver;
         readonly formSchema?: FormDefinitionSchema;
+        readonly organization?: {
+          readonly processMemberships: readonly MembershipEntity[];
+          readonly processOrgUnits: readonly OrgUnitEntity[];
+        };
         readonly task?: Partial<TaskEntity>;
         readonly token?: Partial<WorkflowTokenEntity>;
         readonly workflow?: WorkflowDefinition;
       } = {},
     ): ServiceFixture =>
       createServiceFixture({
+        ...options.organization,
         currentVersionId: 'template-version-1',
         formDataSourceValueResolver: options.formDataSourceValueResolver,
         formSchema: options.formSchema,
@@ -4608,6 +4613,138 @@ describe('WorkflowEngineService', () => {
             BadRequestException,
             '缺少必填欄位：負責單位',
           );
+        });
+      });
+
+      describe('an approver-filled member field with selectableMembers', () => {
+        // The approver `member-finance` is in `unit-fin`; `member-teammate`
+        // works in a unit below it, `member-outsider` and `member-other` in a
+        // unit that is neither.
+        const organization = {
+          processMemberships: [
+            ['member-finance', 'unit-fin'],
+            ['member-teammate', 'unit-fin-child'],
+            ['member-outsider', 'unit-b'],
+            ['member-other', 'unit-b'],
+          ].map(([memberId, orgUnitId]) => ({
+            effectiveFrom: '2000-01-01',
+            effectiveTo: null,
+            memberId,
+            orgUnitId,
+          })) as unknown as readonly MembershipEntity[],
+          processOrgUnits: [
+            { deletedAt: null, id: 'unit-fin', path: 'org.fin' },
+            { deletedAt: null, id: 'unit-fin-child', path: 'org.fin.child' },
+            { deletedAt: null, id: 'unit-b', path: 'org.b' },
+          ] as unknown as readonly OrgUnitEntity[],
+        };
+        const formSchema = (): FormDefinitionSchema => {
+          const base = createFinanceTableFormSchema();
+
+          return {
+            ...base,
+            fields: [
+              ...base.fields,
+              {
+                fieldKey: 'delegate',
+                label: '代理人',
+                required: false,
+                selectableMembers: {
+                  sources: [{ type: 'SELF' }, { type: 'OWN_ORG_UNITS' }],
+                },
+                type: 'member',
+              },
+            ],
+          };
+        };
+        const workflow = (): WorkflowDefinition =>
+          createFieldAccessWorkflow({
+            financeFieldAccess: [
+              financeItemsAccess,
+              { display: 'SHOW', fieldKey: 'invoiceKind', fill: 'OPTIONAL' },
+              { display: 'SHOW', fieldKey: 'delegate', fill: 'OPTIONAL' },
+            ],
+          });
+        const fixtureWith = (
+          stored: Readonly<Record<string, unknown>> = {},
+        ): ServiceFixture =>
+          createDecideFixture({
+            formData: { amount: 10, financeItems: FILLED_ROW, ...stored },
+            formSchema: formSchema(),
+            organization,
+            workflow: workflow(),
+          });
+
+        it('refuses a member outside the approver’s range as OUT_OF_SCOPE and writes nothing', async (): Promise<void> => {
+          const fixture = fixtureWith();
+          const error = await decide(fixture, {
+            formDataJson: JSON.stringify({ delegate: 'member-outsider' }),
+          }).then(
+            (): unknown => undefined,
+            (rejection: unknown): unknown => rejection,
+          );
+
+          expect(error).toBeInstanceOf(BadRequestException);
+          expect((error as BadRequestException).getResponse()).toEqual(
+            expect.objectContaining({
+              formDataErrors: [
+                expect.objectContaining({
+                  path: 'delegate',
+                  reason: 'OUT_OF_SCOPE',
+                }),
+              ],
+            }),
+          );
+          expect(fixture.savedInstance).toBeNull();
+        });
+
+        it.each([
+          ['someone in a unit below the approver', 'member-teammate'],
+          ['the approver', 'member-finance'],
+        ])('accepts %s', async (_who, memberId): Promise<void> => {
+          const fixture = fixtureWith();
+
+          const decision = await decide(fixture, {
+            formDataJson: JSON.stringify({ delegate: memberId }),
+          });
+
+          expect(decision.action).toBe(TaskDecisionActionEnum.APPROVED);
+          expect(fixture.savedInstance?.formData.delegate).toBe(memberId);
+        });
+
+        it('does not judge a value the case already held when the approver fills another field', async (): Promise<void> => {
+          const fixture = fixtureWith({ delegate: 'member-outsider' });
+
+          const decision = await decide(fixture, {
+            formDataJson: JSON.stringify({ invoiceKind: 'B2B' }),
+          });
+
+          expect(decision.action).toBe(TaskDecisionActionEnum.APPROVED);
+          expect(fixture.savedInstance?.formData).toMatchObject({
+            delegate: 'member-outsider',
+            invoiceKind: 'B2B',
+          });
+        });
+
+        it('does not judge the same value sent back unchanged', async (): Promise<void> => {
+          const fixture = fixtureWith({ delegate: 'member-outsider' });
+
+          await expect(
+            decide(fixture, {
+              formDataJson: JSON.stringify({ delegate: 'member-outsider' }),
+            }),
+          ).resolves.toMatchObject({ action: TaskDecisionActionEnum.APPROVED });
+        });
+
+        it('judges a different person put in place of one the case held (反向控制)', async (): Promise<void> => {
+          const fixture = fixtureWith({ delegate: 'member-outsider' });
+
+          await expect(
+            decide(fixture, {
+              formDataJson: JSON.stringify({ delegate: 'member-other' }),
+            }),
+          ).rejects.toThrow('欄位「代理人」不在可選範圍內');
+          expect(fixture.savedInstance).toBeNull();
         });
       });
 
