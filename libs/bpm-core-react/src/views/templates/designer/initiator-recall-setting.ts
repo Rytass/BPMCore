@@ -15,11 +15,8 @@ export function withAllowInitiatorRecall(
   definition: WorkflowDefinition,
   allowed: boolean,
 ): WorkflowDefinition {
-  const withoutSetting: WorkflowDefinition = Object.fromEntries(
-    Object.entries(definition).filter(
-      ([key]): boolean => key !== 'allowInitiatorRecall',
-    ),
-  ) as unknown as WorkflowDefinition;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { allowInitiatorRecall: _dropped, ...withoutSetting } = definition;
 
   return allowed
     ? { ...withoutSetting, allowInitiatorRecall: true }
