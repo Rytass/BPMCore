@@ -1079,6 +1079,24 @@ describe('applyFormCommand date rules and noOverlap', () => {
       '至少要有一個大於 0',
     ],
     [
+      'an earliest past 1200 months',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { earliest: { monthsAgo: 1201 } },
+      },
+      '不可超過 1200',
+    ],
+    [
+      'an earliest past 36500 days',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { earliest: { daysAgo: 36_501 } },
+      },
+      '不可超過 1200、daysAgo 不可超過 36500',
+    ],
+    [
       'a fractional earliest',
       {
         key: 'to',

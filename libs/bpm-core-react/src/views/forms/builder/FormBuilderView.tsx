@@ -72,6 +72,8 @@ import {
   DateAfterDefinition,
   DateFieldDefinition,
   DateEarliestDefinition,
+  FORM_DATE_EARLIEST_MAX_DAYS_AGO,
+  FORM_DATE_EARLIEST_MAX_MONTHS_AGO,
   FORM_TABLE_MAX_ROWS,
   MEMBER_SELECTABLE_SOURCE_TYPES,
   FormDataSourceBinding,
@@ -3486,7 +3488,7 @@ export function FormBuilderView({
             field.minLength,
             (value): void => commit({ ...field, minLength: value }),
             '例如：2',
-            { min: 0 },
+            { max: FORM_DATE_EARLIEST_MAX_MONTHS_AGO, min: 0 },
           ),
         )}
         {renderSettingsFormRow(
@@ -3727,7 +3729,7 @@ export function FormBuilderView({
             (value): void =>
               commit(withDateEarliest(field, { ...earliest, daysAgo: value })),
             '例如：7',
-            { min: 0 },
+            { max: FORM_DATE_EARLIEST_MAX_DAYS_AGO, min: 0 },
           ),
         )}
         {earliest
@@ -6050,19 +6052,26 @@ function withDateAfter(
 
 /**
  * Sets a date field's `earliest` from the typed span. Only whole numbers above
- * zero count; with neither months nor days left there is no rule, and the
- * field has no `earliest` at all.
+ * zero count, and a span past the most the schema allows is held to it; with
+ * neither months nor days left there is no rule, and the field has no
+ * `earliest` at all.
  */
 function withDateEarliest(
   field: DateFieldDefinition,
   earliest: DateEarliestDefinition,
 ): DateFieldDefinition {
-  const toSpan = (value: number | undefined): number | undefined =>
+  const toSpan = (
+    value: number | undefined,
+    maximum: number,
+  ): number | undefined =>
     typeof value === 'number' && Number.isFinite(value) && Math.trunc(value) > 0
-      ? Math.trunc(value)
+      ? Math.min(Math.trunc(value), maximum)
       : undefined;
-  const monthsAgo = toSpan(earliest.monthsAgo);
-  const daysAgo = toSpan(earliest.daysAgo);
+  const monthsAgo = toSpan(
+    earliest.monthsAgo,
+    FORM_DATE_EARLIEST_MAX_MONTHS_AGO,
+  );
+  const daysAgo = toSpan(earliest.daysAgo, FORM_DATE_EARLIEST_MAX_DAYS_AGO);
 
   if (monthsAgo === undefined && daysAgo === undefined) {
     return withoutDateRule(field, 'earliest');

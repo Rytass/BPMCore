@@ -1,6 +1,8 @@
 import {
   compileTextFieldPattern,
   hasRepeatedTextFieldPatternGroup,
+  FORM_DATE_EARLIEST_MAX_DAYS_AGO,
+  FORM_DATE_EARLIEST_MAX_MONTHS_AGO,
   FORM_TABLE_MAX_ROWS,
   FormDefinitionSchema,
   FormFieldDefinition,
@@ -800,7 +802,9 @@ function lintDateAfter(
 /**
  * `earliest` is a span back from today: whole numbers of months and days,
  * at least one of them above zero (a span of nothing would only say "not in
- * the past", which is not what the settings read as).
+ * the past", which is not what the settings read as), and not past a hundred
+ * years (1200 months, 36500 days) — a span no calendar can name has no
+ * limit to check.
  */
 function lintDateEarliest(
   field: Readonly<Record<string, unknown>>,
@@ -818,8 +822,18 @@ function lintDateEarliest(
   }
 
   const spanErrors = [
-    ...lintOptionalInteger(earliest.monthsAgo, `${earliestPath}.monthsAgo`, 0),
-    ...lintOptionalInteger(earliest.daysAgo, `${earliestPath}.daysAgo`, 0),
+    ...lintOptionalInteger(
+      earliest.monthsAgo,
+      `${earliestPath}.monthsAgo`,
+      0,
+      FORM_DATE_EARLIEST_MAX_MONTHS_AGO,
+    ),
+    ...lintOptionalInteger(
+      earliest.daysAgo,
+      `${earliestPath}.daysAgo`,
+      0,
+      FORM_DATE_EARLIEST_MAX_DAYS_AGO,
+    ),
   ];
   const isEmptySpan =
     (earliest.monthsAgo ?? 0) === 0 && (earliest.daysAgo ?? 0) === 0;
@@ -1891,6 +1905,7 @@ function lintOptionalInteger(
   value: unknown,
   path: string,
   minimum: number,
+  maximum?: number,
 ): readonly string[] {
   if (typeof value === 'undefined') {
     return [];
@@ -1902,6 +1917,10 @@ function lintOptionalInteger(
     value < minimum
   ) {
     return [`${path} must be an integer greater than or equal to ${minimum}`];
+  }
+
+  if (maximum !== undefined && value > maximum) {
+    return [`${path} must be an integer less than or equal to ${maximum}`];
   }
 
   return [];

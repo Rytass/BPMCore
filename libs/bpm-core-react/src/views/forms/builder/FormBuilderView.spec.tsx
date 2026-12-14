@@ -2184,6 +2184,24 @@ describe('FormBuilderView date rules', () => {
     }
   });
 
+  it('holds 最早可選 to the most the schema allows', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema(leaveFields()));
+
+    try {
+      selectField(harness.container, 'startAt');
+      openTab(harness.container, 'validation');
+      typeInto(harness.container, 'fieldEarliestMonthsAgo', '99999');
+      typeInto(harness.container, 'fieldEarliestDaysAgo', '999999');
+
+      expect(readField(harness.readSchema(), 'startAt').earliest).toEqual({
+        daysAgo: 36_500,
+        monthsAgo: 1200,
+      });
+    } finally {
+      await unmount(harness);
+    }
+  });
+
   it('keeps 必須晚於 on a renamed field and drops it when that field is deleted', async (): Promise<void> => {
     const harness = await mountBuilder(
       createSchema([

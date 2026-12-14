@@ -1,5 +1,7 @@
 import type { TableColumnDefinition, TableNoOverlapDefinition } from './form';
 import {
+  FORM_DATE_EARLIEST_MAX_DAYS_AGO,
+  FORM_DATE_EARLIEST_MAX_MONTHS_AGO,
   findTableRowOverlaps,
   isDateAfterViolated,
   isFormDateRuleValueMalformed,
@@ -356,6 +358,44 @@ describe('readEarliestAllowedDate', () => {
   it('refuses a today that is not a calendar day', () => {
     expect(readEarliestAllowedDate({ monthsAgo: 1 }, '2026-02-30')).toBeNull();
     expect(readEarliestAllowedDate({ monthsAgo: 1 }, 'today')).toBeNull();
+  });
+  it('names no limit, and never throws, for a span no calendar can name', () => {
+    // A form saved before the lint capped the span, or a tampered schema.
+    expect(
+      readEarliestAllowedDate({ monthsAgo: 1e9 }, '2026-12-14'),
+    ).toBeNull();
+    expect(readEarliestAllowedDate({ daysAgo: 1e12 }, '2026-12-14')).toBeNull();
+    expect(
+      readEarliestAllowedDate({ monthsAgo: 30_000 }, '2026-12-14'),
+    ).toBeNull();
+    expect(
+      readEarliestAllowedDate({ monthsAgo: Number.NaN }, '2026-12-14'),
+    ).toBeNull();
+    expect(
+      readEarliestAllowedDate(
+        { monthsAgo: '3' as unknown as number },
+        '2026-12-14',
+      ),
+    ).toBeNull();
+    expect(
+      readDateEarliestViolation(
+        { earliest: { monthsAgo: 1e9 }, type: 'date' },
+        '1990-01-01',
+        { timeZone: 'Asia/Taipei', today: '2026-12-14' },
+      ),
+    ).toBeNull();
+  });
+
+  it('still names the limit at the largest span the lint allows', () => {
+    expect(
+      readEarliestAllowedDate(
+        {
+          daysAgo: FORM_DATE_EARLIEST_MAX_DAYS_AGO,
+          monthsAgo: FORM_DATE_EARLIEST_MAX_MONTHS_AGO,
+        },
+        '2026-12-14',
+      ),
+    ).toBe('1827-01-07');
   });
 });
 

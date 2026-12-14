@@ -188,7 +188,7 @@ const VALIDATION_SCHEMA: JsonSchema = {
           { type: 'null' },
         ],
         description:
-          '最早可選日期（僅 date／datetime）：不可早於「今天往前推 monthsAgo 個月 daysAgo 天」，至少給一個且大於 0。',
+          '最早可選日期（僅 date／datetime）：不可早於「今天往前推 monthsAgo 個月 daysAgo 天」，至少給一個且大於 0，monthsAgo 最多 1200、daysAgo 最多 36500。',
       },
       maxFiles: {
         ...NULLABLE_INTEGER,

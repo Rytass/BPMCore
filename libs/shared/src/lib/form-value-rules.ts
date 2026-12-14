@@ -360,12 +360,26 @@ function formatUtcDay(time: number): string {
   return new Date(time).toISOString().slice(0, 10);
 }
 
+/** The most months back an `earliest` may reach (100 years). */
+export const FORM_DATE_EARLIEST_MAX_MONTHS_AGO = 1200;
+
+/** The most days back an `earliest` may reach (100 years). */
+export const FORM_DATE_EARLIEST_MAX_DAYS_AGO = 36_500;
+
+function isEarliestSpan(value: unknown): value is number | undefined {
+  return (
+    value === undefined || (typeof value === 'number' && Number.isFinite(value))
+  );
+}
+
 /**
  * `today` minus `monthsAgo` months, then minus `daysAgo` days. Months are
  * subtracted on the calendar: a day that does not exist in the month reached
  * falls back to that month's last day (12-31 minus 2 months is 10-31, 05-31
  * minus 3 months is 02-28, or 02-29 in a leap year). `null` when `today` is not
- * a calendar day.
+ * a calendar day, and also when the span is not a number or reaches before the
+ * year 1000: a limit that cannot be named means no limit, never an error, so a
+ * form saved with a span the lint would refuse today cannot fail a submit.
  */
 export function readEarliestAllowedDate(
   earliest: Pick<DateEarliestDefinition, 'daysAgo' | 'monthsAgo'>,
@@ -373,7 +387,11 @@ export function readEarliestAllowedDate(
 ): string | null {
   const todayTime = readCalendarDayTime(today);
 
-  if (todayTime === null) {
+  if (
+    todayTime === null ||
+    !isEarliestSpan(earliest.monthsAgo) ||
+    !isEarliestSpan(earliest.daysAgo)
+  ) {
     return null;
   }
 
@@ -390,8 +408,14 @@ export function readEarliestAllowedDate(
     targetMonth,
     Math.min(base.getUTCDate(), lastDay),
   );
+  const limitTime = monthsBack - (earliest.daysAgo ?? 0) * 86_400_000;
 
-  return formatUtcDay(monthsBack - (earliest.daysAgo ?? 0) * 86_400_000);
+  // Out of range for a `Date` (NaN), or before year 1000, where the ISO text
+  // is no longer four digits and the limit is not worth naming.
+  return Number.isFinite(limitTime) &&
+    new Date(limitTime).getUTCFullYear() >= 1000
+    ? formatUtcDay(limitTime)
+    : null;
 }
 
 /**

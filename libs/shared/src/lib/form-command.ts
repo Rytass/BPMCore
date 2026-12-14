@@ -1,6 +1,8 @@
 import {
   DateAfterDefinition,
   DateEarliestDefinition,
+  FORM_DATE_EARLIEST_MAX_DAYS_AGO,
+  FORM_DATE_EARLIEST_MAX_MONTHS_AGO,
   FORM_TABLE_MAX_ROWS,
   FormDefinitionSchema,
   FormFieldDefinition,
@@ -899,7 +901,10 @@ function readDateAfterError(
   return readRuleMessageError(after, 'after');
 }
 
-/** `earliest` is a span of whole months and days, at least one above zero. */
+/**
+ * `earliest` is a span of whole months and days, at least one above zero and
+ * not past 1200 months or 36500 days.
+ */
 function readDateEarliestError(field: Draft): string | null {
   const earliest = field['earliest'];
 
@@ -918,6 +923,13 @@ function readDateEarliestError(field: Draft): string | null {
     (daysAgo !== undefined && !isIntegerAtLeast(daysAgo, 0))
   ) {
     return 'earliest.monthsAgo／daysAgo 必須是 0 以上的整數。';
+  }
+
+  if (
+    (monthsAgo ?? 0) > FORM_DATE_EARLIEST_MAX_MONTHS_AGO ||
+    (daysAgo ?? 0) > FORM_DATE_EARLIEST_MAX_DAYS_AGO
+  ) {
+    return `earliest.monthsAgo 不可超過 ${FORM_DATE_EARLIEST_MAX_MONTHS_AGO}、daysAgo 不可超過 ${FORM_DATE_EARLIEST_MAX_DAYS_AGO}。`;
   }
 
   return (monthsAgo ?? 0) === 0 && (daysAgo ?? 0) === 0

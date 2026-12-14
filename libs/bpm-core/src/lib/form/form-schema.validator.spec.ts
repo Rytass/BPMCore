@@ -2630,6 +2630,18 @@ describe('form schema validator', () => {
       ]);
     });
 
+    it('caps an earliest at 1200 months and 36500 days, and takes the cap itself', (): void => {
+      expect(lintTopLevel({ earliest: { monthsAgo: 1201 } })).toEqual([
+        'schema.fields[3].earliest.monthsAgo must be an integer less than or equal to 1200',
+      ]);
+      expect(lintTopLevel({ earliest: { daysAgo: 36_501 } })).toEqual([
+        'schema.fields[3].earliest.daysAgo must be an integer less than or equal to 36500',
+      ]);
+      expect(
+        lintTopLevel({ earliest: { daysAgo: 36_500, monthsAgo: 1200 } }),
+      ).toEqual([]);
+    });
+
     it('refuses after and earliest on a field that is not a date', (): void => {
       expect(
         lintFields([
