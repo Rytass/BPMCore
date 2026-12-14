@@ -1527,6 +1527,121 @@ describe('form schema validator', () => {
       expect(result.errors).toEqual(['schema.fields[0].hidden 必須是布林值']);
     });
 
+    it('accepts readonly, and readonly: false, on optional fields and on a required one with a default', (): void => {
+      const result = lintFields([
+        {
+          fieldKey: 'applicant',
+          label: 'Applicant',
+          readonly: true,
+          required: false,
+          type: 'text',
+        },
+        {
+          defaultValue: 'HQ',
+          fieldKey: 'site',
+          label: 'Site',
+          readonly: true,
+          required: true,
+          type: 'text',
+        },
+        {
+          fieldKey: 'note',
+          label: 'Note',
+          readonly: false,
+          required: true,
+          type: 'text',
+        },
+        {
+          fieldKey: 'reason',
+          label: 'Reason',
+          readonly: true,
+          required: false,
+          requiredWhen: "form.note == 'x'",
+          type: 'text',
+        },
+      ]);
+
+      expect(result.errors).toEqual([]);
+      expect(result.valid).toBe(true);
+    });
+
+    it('rejects a non-boolean readonly', (): void => {
+      const result = lintFields([
+        {
+          fieldKey: 'applicant',
+          label: 'Applicant',
+          readonly: 'yes',
+          required: false,
+          type: 'text',
+        },
+      ]);
+
+      expect(result.errors).toEqual(['schema.fields[0].readonly 必須是布林值']);
+    });
+
+    it('rejects readonly together with readonlyWhen', (): void => {
+      const result = lintFields([
+        {
+          fieldKey: 'flag',
+          label: 'Flag',
+          required: false,
+          type: 'boolean',
+        },
+        {
+          fieldKey: 'applicant',
+          label: 'Applicant',
+          readonly: true,
+          readonlyWhen: 'form.flag == true',
+          required: false,
+          type: 'text',
+        },
+      ]);
+
+      expect(result.errors).toEqual([
+        'schema.fields[1].readonly 為 true 時不可同時設定條件唯讀（readonlyWhen）',
+      ]);
+    });
+
+    it('rejects readonly together with required unless the field has a default', (): void => {
+      const result = lintFields([
+        {
+          fieldKey: 'applicant',
+          label: 'Applicant',
+          readonly: true,
+          required: true,
+          type: 'text',
+        },
+      ]);
+
+      expect(result.errors).toEqual([
+        'schema.fields[0].readonly 為 true 時不可同時設為必填（required），除非有預設值',
+      ]);
+    });
+
+    it('rejects readonly inside table columns', (): void => {
+      const result = lintFields([
+        {
+          columns: [
+            {
+              fieldKey: 'ref',
+              label: 'Ref',
+              readonly: true,
+              required: false,
+              type: 'text',
+            },
+          ],
+          fieldKey: 'items',
+          label: 'Items',
+          required: false,
+          type: 'table',
+        },
+      ]);
+
+      expect(result.errors).toEqual([
+        'schema.fields[0].columns[0].readonly 不支援表格欄位',
+      ]);
+    });
+
     it('rejects displayAs on non-text fields and unknown displayAs values', (): void => {
       const result = lintFields([
         {

@@ -256,6 +256,7 @@ function lintFieldDefinition(
     ...lintOptionalString(field.readonlyWhen, `${path}.readonlyWhen`),
     ...lintFieldRequiredFlag(field, path),
     ...lintFieldHiddenFlag(field, path),
+    ...lintFieldReadonlyFlag(field, path),
     ...lintFilterableFlag(field, path, 'top-level'),
     ...(isSupportedFieldType(type) ? [] : [`${path}.type is not supported`]),
     ...lintConditionTableReferences(field, path, scope.tableFieldKeys),
@@ -408,6 +409,40 @@ function lintFieldHiddenFlag(
   return field.hidden && field.required === true
     ? [`${path}.hidden 為 true 時不可同時設為必填（required）`]
     : [];
+}
+
+/**
+ * `readonly` is always read-only: the applicant cannot change the value, so it
+ * is replaced by `readonlyWhen`, not combined with it, and a required one needs
+ * a `defaultValue` or nobody could fill it in and the form could not be
+ * submitted. `requiredWhen` stays legal, as it does beside `hidden`.
+ */
+function lintFieldReadonlyFlag(
+  field: Readonly<Record<string, unknown>>,
+  path: string,
+): readonly string[] {
+  if (!Object.prototype.hasOwnProperty.call(field, 'readonly')) {
+    return [];
+  }
+
+  if (typeof field.readonly !== 'boolean') {
+    return [`${path}.readonly 必須是布林值`];
+  }
+
+  if (!field.readonly) {
+    return [];
+  }
+
+  return [
+    ...(field.readonlyWhen === undefined
+      ? []
+      : [`${path}.readonly 為 true 時不可同時設定條件唯讀（readonlyWhen）`]),
+    ...(field.required === true && field.defaultValue === undefined
+      ? [
+          `${path}.readonly 為 true 時不可同時設為必填（required），除非有預設值`,
+        ]
+      : []),
+  ];
 }
 
 /**
@@ -1309,6 +1344,9 @@ function lintTableColumn(
     ...lintFilterableFlag(column, path, 'column'),
     ...(Object.prototype.hasOwnProperty.call(column, 'hidden')
       ? [`${path}.hidden 不支援表格欄位`]
+      : []),
+    ...(Object.prototype.hasOwnProperty.call(column, 'readonly')
+      ? [`${path}.readonly 不支援表格欄位`]
       : []),
     ...(Object.prototype.hasOwnProperty.call(column, 'displayAs')
       ? [`${path}.displayAs 不支援表格欄位`]
