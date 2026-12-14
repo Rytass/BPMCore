@@ -44,6 +44,10 @@ import {
   SupplementAttachmentsSection,
   type SupplementAttachmentsSectionProps,
 } from './SupplementAttachmentsSection';
+import {
+  InitiatorRecallSection,
+  type InitiatorRecallSectionProps,
+} from './InitiatorRecallSection';
 import { TemplateInfoSection } from './TemplateInfoSection';
 import type { TemplateInfoDraft } from './use-template-info-draft';
 import type { WorkflowExpressionDialect } from '@rytass/bpm-core-shared/workflow';
@@ -89,6 +93,7 @@ export interface BasicsTabProps {
   readonly onLaunchModeChange: (mode: ApprovalTemplateLaunchMode) => void;
   /** 結案後補件 settings (ADR 29); the section is left out without it. */
   readonly supplementAttachments?: SupplementAttachmentsSectionProps;
+  readonly initiatorRecall?: InitiatorRecallSectionProps;
   readonly template: ApprovalTemplateRecord | null;
 }
 
@@ -318,6 +323,7 @@ export function BasicsTab({
   launchMode,
   onLaunchModeChange,
   supplementAttachments,
+  initiatorRecall,
   template,
 }: BasicsTabProps): ReactElement {
   const activeChoice = readInitiatorChoice(initiator.draft);
@@ -370,6 +376,7 @@ export function BasicsTab({
       {supplementAttachments ? (
         <SupplementAttachmentsSection {...supplementAttachments} />
       ) : null}
+      {initiatorRecall ? <InitiatorRecallSection {...initiatorRecall} /> : null}
       <Section>
         <Accordion size="sub" title="進階">
           <div style={STACK_STYLE}>

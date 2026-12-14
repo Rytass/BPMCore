@@ -775,6 +775,14 @@ interface RecallableTaskIdQueryData {
   readonly recallableTaskId: string | null;
 }
 
+interface RecallApprovalInstanceMutationData {
+  readonly recallApprovalInstance: Pick<ApprovalInstanceRecord, 'id' | 'state'>;
+}
+
+interface CanRecallApprovalInstanceQueryData {
+  readonly canRecallApprovalInstance: boolean;
+}
+
 interface AdminCancelApprovalInstanceMutationData {
   readonly adminCancelApprovalInstance: Pick<
     ApprovalInstanceRecord,
@@ -2785,6 +2793,59 @@ export async function readRecallableTaskId(
   );
 
   return data.recallableTaskId ?? null;
+}
+
+/**
+ * The signed-in initiator takes `instanceId` back while nobody has acted on it
+ * since it was last submitted: its open tasks are cancelled and it becomes
+ * RETURNED, to be changed and resubmitted. Resolves with nothing; reload the
+ * instance. A refusal rejects with an error whose code
+ * (`readRequestErrorCode`) is one of `INITIATOR_RECALL_ERROR_CODES`.
+ */
+export async function recallApprovalInstance({
+  comment,
+  instanceId,
+}: {
+  readonly comment?: string | null;
+  readonly instanceId: string;
+}): Promise<void> {
+  const trimmedComment = comment?.trim();
+
+  await requestGraphQl<RecallApprovalInstanceMutationData>(
+    `mutation RecallApprovalInstance($input: RecallApprovalInstanceInput!) {
+      recallApprovalInstance(input: $input) {
+        id
+        state
+      }
+    }`,
+    {
+      input: {
+        // Left out when blank, so the record shows no empty reason.
+        ...(trimmedComment ? { comment: trimmedComment } : {}),
+        instanceId,
+      },
+    },
+  );
+}
+
+/**
+ * Whether the signed-in member could take `instanceId` back right now with
+ * {@link recallApprovalInstance}. A separate query rather than a field of
+ * {@link readApprovalInstance}, for the same reason as
+ * {@link readRecallableTaskId}: a server that does not know it would fail the
+ * whole instance page. Callers treat a failure as `false`.
+ */
+export async function readCanRecallApprovalInstance(
+  instanceId: string,
+): Promise<boolean> {
+  const data = await requestGraphQl<CanRecallApprovalInstanceQueryData>(
+    `query CanRecallApprovalInstance($instanceId: String!) {
+      canRecallApprovalInstance(instanceId: $instanceId)
+    }`,
+    { instanceId },
+  );
+
+  return data.canRecallApprovalInstance === true;
 }
 
 /**
