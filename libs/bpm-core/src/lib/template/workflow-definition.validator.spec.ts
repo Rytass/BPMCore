@@ -1146,6 +1146,30 @@ describe('workflow definition validator', () => {
     });
   });
 
+  describe('allowInitiatorRecall', (): void => {
+    const lint = (value: unknown): readonly string[] =>
+      lintWorkflowDefinition({
+        ...EMPTY_WORKFLOW_DEFINITION,
+        allowInitiatorRecall:
+          value as WorkflowDefinition['allowInitiatorRecall'],
+      }).errors.filter((error) => error.includes('allowInitiatorRecall'));
+
+    it('accepts true, false and an absent switch', (): void => {
+      expect(lint(true)).toEqual([]);
+      expect(lint(false)).toEqual([]);
+      expect(lint(undefined)).toEqual([]);
+    });
+
+    it('refuses anything but a boolean', (): void => {
+      expect(lint('true')).toEqual([
+        'workflow.allowInitiatorRecall must be a boolean',
+      ]);
+      expect(lint(1)).toEqual([
+        'workflow.allowInitiatorRecall must be a boolean',
+      ]);
+    });
+  });
+
   describe('NOTIFY webhooks', (): void => {
     const ERP_WEBHOOK = {
       bindings: [

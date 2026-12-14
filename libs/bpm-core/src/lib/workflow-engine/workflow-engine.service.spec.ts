@@ -48,6 +48,7 @@ import type { BPMWorkflowWebhookEndpoint } from '../workflow-webhook/workflow-we
 import {
   EntityManager,
   FindOperator,
+  FindOptionsWhere,
   ILike,
   In,
   ObjectLiteral,
@@ -38481,7 +38482,10 @@ describe('initiator recall', (): void => {
       (manager): Promise<readonly Entity[]> =>
         manager
           .getRepository(target)
-          .find({ where: { instanceId: 'instance-1' } }),
+          // every entity read here has an `instanceId` column; the generic cannot say so
+          .find({
+            where: { instanceId: 'instance-1' } as unknown as FindOptionsWhere<Entity>,
+          }),
     );
 
   const readRefusalCode = (run: Promise<unknown>): Promise<unknown> =>
