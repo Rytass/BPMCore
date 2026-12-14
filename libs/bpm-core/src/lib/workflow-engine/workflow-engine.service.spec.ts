@@ -48,12 +48,16 @@ import type { BPMWorkflowWebhookEndpoint } from '../workflow-webhook/workflow-we
 import {
   EntityManager,
   FindOperator,
+  FindOptionsWhere,
   ILike,
   In,
   ObjectLiteral,
   Repository,
 } from 'typeorm';
-import { SIGNER_RECALL_ERROR_CODES } from '@rytass/bpm-core-shared/status';
+import {
+  INITIATOR_RECALL_ERROR_CODES,
+  SIGNER_RECALL_ERROR_CODES,
+} from '@rytass/bpm-core-shared/status';
 import {
   planSignerRecall,
   type SignerRecallPlanResult,
@@ -19956,7 +19960,10 @@ describe('WorkflowEngineService', () => {
     expect(fixture.transactionalActivityLogFindOne).toHaveBeenCalledWith({
       order: { seq: 'DESC' },
       where: {
-        eventType: ActivityLogEventTypeEnum.INSTANCE_RETURNED,
+        eventType: In([
+          ActivityLogEventTypeEnum.INSTANCE_RETURNED,
+          ActivityLogEventTypeEnum.INSTANCE_RECALLED,
+        ]),
         instanceId: 'instance-1',
       },
     });
@@ -32443,12 +32450,18 @@ describe('signer recall', (): void => {
             readonly order?: Readonly<Record<string, unknown>>;
             readonly where?: Readonly<Record<string, unknown>>;
           }): Promise<ActivityLogEntity | null> => {
-            // Only plain equality on the where side and the newest row on the
-            // order side are understood; anything else is refused loudly
-            // rather than answered as if it had been understood.
+            // Only plain equality or `In([...])` on the where side and the
+            // newest row on the order side are understood; anything else is
+            // refused loudly rather than answered as if it had been understood.
+            const isIn = (value: unknown): value is FindOperator<unknown> =>
+              value instanceof FindOperator &&
+              value.type === 'in' &&
+              Array.isArray(value.value);
+
             Object.values(options?.where ?? {}).forEach((value): void => {
               if (
                 value !== null &&
+                !isIn(value) &&
                 !['bigint', 'boolean', 'number', 'string'].includes(
                   typeof value,
                 )
@@ -32476,9 +32489,17 @@ describe('signer recall', (): void => {
               )
                 .filter((log): boolean =>
                   Object.entries(options?.where ?? {}).every(
-                    ([key, value]): boolean =>
-                      (log as unknown as Record<string, unknown>)[key] ===
-                      value,
+                    ([key, value]): boolean => {
+                      const logValue = (
+                        log as unknown as Record<string, unknown>
+                      )[key];
+
+                      return isIn(value)
+                        ? (value.value as readonly unknown[]).includes(
+                            logValue,
+                          )
+                        : logValue === value;
+                    },
                   ),
                 )
                 .at(-1) ?? null
@@ -33377,6 +33398,7 @@ function createServiceFixture({
   transactionalInstanceMissing,
   instanceState,
   latestReturnActivity,
+  returnActivityHistory,
   processActivityLogs = [],
   processAdhocDirectives = [],
   processBusinessKey,
@@ -33430,6 +33452,13 @@ function createServiceFixture({
   readonly transactionalInstanceMissing?: boolean;
   readonly instanceState?: ApprovalInstanceStateEnum;
   readonly latestReturnActivity?: ActivityLogEntity | null;
+  /**
+   * Activity rows the latest-return lookup (`findOne` on activity logs)
+   * searches as the database would: by its `where` and, when asked,
+   * `seq` DESC. Without it that `findOne` hands back `latestReturnActivity`
+   * whatever it asks for.
+   */
+  readonly returnActivityHistory?: readonly ActivityLogEntity[];
   readonly processActivityLogs?: readonly ActivityLogEntity[];
   readonly processAdhocDirectives?: readonly AdhocDirectiveEntity[];
   readonly processBusinessKey?: string;
@@ -34247,7 +34276,34 @@ function createServiceFixture({
           ),
         ),
     ),
-    findOne: jest.fn(() => Promise.resolve(latestReturnActivity ?? null)),
+    findOne: jest.fn(
+      (
+        options?: Readonly<{
+          order?: Readonly<Record<string, unknown>>;
+          where?: Readonly<Record<string, unknown>>;
+        }>,
+      ): Promise<ActivityLogEntity | null> => {
+        if (returnActivityHistory === undefined) {
+          return Promise.resolve(latestReturnActivity ?? null);
+        }
+
+        const matching = returnActivityHistory.filter((activityLog) =>
+          matchesFindWhere(activityLog, options?.where),
+        );
+        const ordered =
+          options?.order?.['seq'] === 'DESC'
+            ? [...matching].sort((left, right): number =>
+                BigInt(right.seq) > BigInt(left.seq)
+                  ? 1
+                  : BigInt(right.seq) < BigInt(left.seq)
+                    ? -1
+                    : 0,
+              )
+            : matching;
+
+        return Promise.resolve(ordered[0] ?? null);
+      },
+    ),
     save: jest.fn(
       (
         entityOrEntities: ActivityLogEntity | ActivityLogEntity[],
@@ -38398,4 +38454,553 @@ describe('readImpersonatorActivityPayload', () => {
       ).toEqual({});
     },
   );
+});
+
+describe('initiator recall', (): void => {
+  type InitiatorRecallFixture = ReturnType<typeof createServiceFixture>;
+
+  const INITIATOR = 'member-001';
+
+  const recallableWorkflow = (
+    workflow: WorkflowDefinition = appendNextUserTask(
+      createLinearUserTaskWorkflow(),
+    ),
+  ): WorkflowDefinition => ({ ...workflow, allowInitiatorRecall: true });
+
+  /**
+   * A running case whose first stage (task_finance) holds an open task and
+   * nobody has acted since it was submitted.
+   */
+  const buildSubmittedState = (
+    options: {
+      readonly activityLogs?: readonly ActivityLogEntity[];
+      readonly instanceEventObserver?: BPMInstanceEventObserver;
+      readonly instanceState?: ApprovalInstanceStateEnum;
+      readonly launchMode?: ApprovalTemplateLaunchModeEnum;
+      readonly rootOptions?: BPMRootRuntimeOptions;
+      readonly workflow?: WorkflowDefinition;
+    } = {},
+  ): InitiatorRecallFixture =>
+    createServiceFixture({
+      currentVersionId: 'template-version-1',
+      rootOptions: options.rootOptions ?? { initiatorRecallEnabled: true },
+      ...(options.launchMode === undefined
+        ? {}
+        : { templateLaunchMode: options.launchMode }),
+      decisionTask: createTask({
+        id: 'task-1',
+        nodeId: 'task_finance',
+        status: TaskStatusEnum.PENDING,
+        tokenId: 'token-1',
+      }),
+      decisionToken: createWorkflowToken({
+        currentNodeId: 'task_finance',
+        status: WorkflowTokenStatusEnum.WAITING,
+      }),
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      instanceEventObserver: options.instanceEventObserver,
+      ...(options.instanceState === undefined
+        ? {}
+        : { instanceState: options.instanceState }),
+      processActivityLogs: options.activityLogs ?? [
+        createSequencedActivityLog(1, {
+          actorMemberId: INITIATOR,
+          eventType: ActivityLogEventTypeEnum.INSTANCE_STARTED,
+          nodeId: 'start',
+        }),
+        createSequencedActivityLog(2, {
+          eventType: ActivityLogEventTypeEnum.TASK_CREATED,
+          nodeId: 'task_finance',
+          taskId: 'task-1',
+        }),
+      ],
+      processWorkflowSnapshot: options.workflow ?? recallableWorkflow(),
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+
+  const runInTransaction = <Result>(
+    fixture: InitiatorRecallFixture,
+    callback: (manager: EntityManager) => Promise<Result>,
+  ): Promise<Result> =>
+    (
+      fixture.transaction as unknown as (
+        run: (manager: EntityManager) => Promise<Result>,
+      ) => Promise<Result>
+    )(callback);
+
+  const readOnRecord = <Entity extends ObjectLiteral>(
+    fixture: InitiatorRecallFixture,
+    target: new () => Entity,
+  ): Promise<readonly Entity[]> =>
+    runInTransaction(
+      fixture,
+      (manager): Promise<readonly Entity[]> =>
+        manager
+          .getRepository(target)
+          // every entity read here has an `instanceId` column; the generic cannot say so
+          .find({
+            where: { instanceId: 'instance-1' } as unknown as FindOptionsWhere<Entity>,
+          }),
+    );
+
+  const readRefusalCode = (run: Promise<unknown>): Promise<unknown> =>
+    run.then(
+      (): unknown => undefined,
+      (rejection: unknown): unknown =>
+        rejection instanceof ConflictException
+          ? (rejection.getResponse() as Readonly<Record<string, unknown>>)[
+              'code'
+            ]
+          : rejection,
+    );
+
+  it('cancels the open task and returns the case to the initiator, ready to resubmit', async (): Promise<void> => {
+    const onInstanceEvent = jest.fn();
+    const fixture = buildSubmittedState({
+      instanceEventObserver: { onInstanceEvent },
+    });
+
+    const recalled = await fixture.service.recallApprovalInstance({
+      comment: '  wrong amount  ',
+      initiatorMemberId: INITIATOR,
+      instanceId: 'instance-1',
+    });
+
+    expect(recalled).toBeInstanceOf(ApprovalInstanceEntity);
+    expect(recalled.state).toBe(ApprovalInstanceStateEnum.RETURNED);
+    expect(recalled.completedAt).toBeNull();
+
+    const tasks = await readOnRecord(fixture, TaskEntity);
+    expect(tasks.find((task) => task.id === 'task-1')?.status).toBe(
+      TaskStatusEnum.CANCELLED,
+    );
+
+    const tokens = await readOnRecord(fixture, WorkflowTokenEntity);
+    const openTokens = tokens.filter(
+      (token): boolean =>
+        token.status === WorkflowTokenStatusEnum.ACTIVE ||
+        token.status === WorkflowTokenStatusEnum.WAITING,
+    );
+    expect(openTokens).toEqual([
+      expect.objectContaining({
+        currentNodeId: 'start',
+        status: WorkflowTokenStatusEnum.ACTIVE,
+      }),
+    ]);
+
+    expect(
+      fixture.notificationService.supersedeInstanceTaskNotifications,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({ instanceId: 'instance-1' }),
+    );
+
+    const logs = await readOnRecord(fixture, ActivityLogEntity);
+    expect(
+      logs.filter(
+        (log): boolean =>
+          log.eventType === ActivityLogEventTypeEnum.INSTANCE_RECALLED,
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        actorMemberId: INITIATOR,
+        nodeId: null,
+        payload: { cancelledTaskIds: ['task-1'], comment: 'wrong amount' },
+        taskId: null,
+      }),
+    ]);
+    expect(fixture.savedInstanceEvents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          payload: expect.objectContaining({
+            actorMemberId: INITIATOR,
+            instanceState: ApprovalInstanceStateEnum.RETURNED,
+          }),
+          type: 'INSTANCE_RECALLED',
+        }),
+      ]),
+    );
+  });
+
+  it('answers canRecallApprovalInstance the same way the recall would judge', async (): Promise<void> => {
+    await expect(
+      buildSubmittedState().service.canRecallApprovalInstance(
+        'instance-1',
+        INITIATOR,
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      buildSubmittedState().service.canRecallApprovalInstance(
+        'instance-1',
+        'member-finance',
+      ),
+    ).resolves.toBe(false);
+    await expect(
+      buildSubmittedState({
+        workflow: appendNextUserTask(createLinearUserTaskWorkflow()),
+      }).service.canRecallApprovalInstance('instance-1', INITIATOR),
+    ).resolves.toBe(false);
+  });
+
+  describe('refusals', (): void => {
+    const recallAs = (
+      fixture: InitiatorRecallFixture,
+      memberId: string = INITIATOR,
+    ): Promise<unknown> =>
+      readRefusalCode(
+        fixture.service.recallApprovalInstance({
+          initiatorMemberId: memberId,
+          instanceId: 'instance-1',
+        }),
+      );
+
+    it('refuses anyone but the initiator', async (): Promise<void> => {
+      await expect(
+        recallAs(buildSubmittedState(), 'member-finance'),
+      ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.NOT_THE_INITIATOR);
+    });
+
+    it('refuses an end user on a HOST_ONLY version as DISABLED, since they could not resubmit it', async (): Promise<void> => {
+      const fixture = buildSubmittedState({
+        launchMode: ApprovalTemplateLaunchModeEnum.HOST_ONLY,
+      });
+
+      await expect(
+        readRefusalCode(
+          fixture.service.recallApprovalInstance({
+            endUserSubmission: true,
+            initiatorMemberId: INITIATOR,
+            instanceId: 'instance-1',
+          }),
+        ),
+      ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.DISABLED);
+      await expect(
+        fixture.service.canRecallApprovalInstance(
+          'instance-1',
+          INITIATOR,
+          undefined,
+          { endUserSubmission: true },
+        ),
+      ).resolves.toBe(false);
+    });
+
+    it('lets the host recall a HOST_ONLY version, since the host may resubmit it', async (): Promise<void> => {
+      const fixture = buildSubmittedState({
+        launchMode: ApprovalTemplateLaunchModeEnum.HOST_ONLY,
+      });
+
+      await expect(
+        fixture.service.canRecallApprovalInstance('instance-1', INITIATOR),
+      ).resolves.toBe(true);
+      await expect(recallAs(fixture)).resolves.toBeUndefined();
+    });
+
+    it('refuses a case whose snapshot does not allow it, though the rest would', async (): Promise<void> => {
+      await expect(
+        recallAs(
+          buildSubmittedState({
+            workflow: appendNextUserTask(createLinearUserTaskWorkflow()),
+          }),
+        ),
+      ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.DISABLED);
+      await expect(
+        recallAs(
+          buildSubmittedState({
+            workflow: {
+              ...appendNextUserTask(createLinearUserTaskWorkflow()),
+              allowInitiatorRecall: false,
+            },
+          }),
+        ),
+      ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.DISABLED);
+    });
+
+    it('refuses a case that is not running', async (): Promise<void> => {
+      await expect(
+        recallAs(
+          buildSubmittedState({
+            instanceState: ApprovalInstanceStateEnum.RETURNED,
+          }),
+        ),
+      ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.INSTANCE_NOT_RUNNING);
+    });
+
+    it('refuses a case whose template was deactivated, which could not be resubmitted', async (): Promise<void> => {
+      const fixture = buildSubmittedState();
+      const template = await fixture.templateFindOne();
+
+      fixture.templateFindOne.mockResolvedValue(
+        Object.assign(new ApprovalTemplateEntity(), template, {
+          isActive: false,
+        }),
+      );
+
+      await expect(recallAs(fixture)).resolves.toBe(
+        INITIATOR_RECALL_ERROR_CODES.TEMPLATE_DEACTIVATED,
+      );
+      await expect(
+        fixture.service.canRecallApprovalInstance('instance-1', INITIATOR),
+      ).resolves.toBe(false);
+    });
+
+    it('fails loudly, rather than say recall is off, for a snapshot without a start event', async (): Promise<void> => {
+      const workflow = recallableWorkflow();
+      const fixture = buildSubmittedState({
+        workflow: {
+          ...workflow,
+          nodes: workflow.nodes.filter(
+            (node): boolean => node.type !== 'startEvent',
+          ),
+        },
+      });
+
+      await expect(recallAs(fixture)).resolves.toBeInstanceOf(
+        InternalServerErrorException,
+      );
+    });
+
+    it('refuses once an approver decided, through the real decideTask', async (): Promise<void> => {
+      const fixture = buildSubmittedState();
+
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        decidedByMemberId: 'member-finance',
+        taskId: 'task-1',
+      });
+
+      await expect(recallAs(fixture)).resolves.toBe(
+        INITIATOR_RECALL_ERROR_CODES.ALREADY_ACTED,
+      );
+    });
+
+    it('refuses once an approver added an ad-hoc directive, though nobody decided', async (): Promise<void> => {
+      await expect(
+        recallAs(
+          buildSubmittedState({
+            activityLogs: [
+              createSequencedActivityLog(1, {
+                eventType: ActivityLogEventTypeEnum.INSTANCE_STARTED,
+              }),
+              createSequencedActivityLog(2, {
+                eventType: ActivityLogEventTypeEnum.ADHOC_DIRECTIVE_CREATED,
+              }),
+            ],
+          }),
+        ),
+      ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.ALREADY_ACTED);
+    });
+
+    it('only counts what happened since the latest resubmit', async (): Promise<void> => {
+      const earlierRound = [
+        createSequencedActivityLog(1, {
+          eventType: ActivityLogEventTypeEnum.INSTANCE_STARTED,
+        }),
+        createSequencedActivityLog(2, {
+          eventType: ActivityLogEventTypeEnum.TASK_DECIDED,
+        }),
+        createSequencedActivityLog(3, {
+          eventType: ActivityLogEventTypeEnum.INSTANCE_RETURNED,
+        }),
+        createSequencedActivityLog(4, {
+          eventType: ActivityLogEventTypeEnum.INSTANCE_RESUBMITTED,
+        }),
+      ];
+
+      await expect(
+        recallAs(buildSubmittedState({ activityLogs: earlierRound })),
+      ).resolves.toBeUndefined();
+      // 反向控制: the same decision after the resubmit refuses.
+      await expect(
+        recallAs(
+          buildSubmittedState({
+            activityLogs: [
+              ...earlierRound,
+              createSequencedActivityLog(5, {
+                eventType: ActivityLogEventTypeEnum.TASK_DECIDED,
+              }),
+            ],
+          }),
+        ),
+      ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.ALREADY_ACTED);
+    });
+
+    it('writes nothing when it refuses', async (): Promise<void> => {
+      const fixture = buildSubmittedState();
+      const logsBefore = await readOnRecord(fixture, ActivityLogEntity);
+
+      await recallAs(fixture, 'member-finance');
+
+      expect(await readOnRecord(fixture, ActivityLogEntity)).toEqual(
+        logsBefore,
+      );
+      expect(
+        fixture.notificationService.supersedeInstanceTaskNotifications,
+      ).not.toHaveBeenCalled();
+    });
+  });
+
+  it('resubmits a recalled case from the beginning, not from an older return point', async (): Promise<void> => {
+    const workflow = recallableWorkflow();
+    const resubmitWithLatest = async (
+      latestReturnActivity: ActivityLogEntity,
+    ): Promise<InitiatorRecallFixture> => {
+      const fixture = createServiceFixture({
+        currentVersionId: 'template-version-1',
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        instanceState: ApprovalInstanceStateEnum.RETURNED,
+        latestReturnActivity,
+        processWorkflowSnapshot: workflow,
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+
+      await fixture.service.resubmitApprovalInstance({
+        formDataJson: '{"amount":1200}',
+        initiatorMemberId: INITIATOR,
+        instanceId: 'instance-1',
+        title: null,
+      });
+
+      return fixture;
+    };
+    const olderReturn = createActivityLog({
+      eventType: ActivityLogEventTypeEnum.INSTANCE_RETURNED,
+      nodeId: 'task_next',
+      payload: {
+        resubmitStrategy: 'FROM_RETURN_POINT',
+        returnedFromNodeId: 'task_next',
+        returnToNodeId: 'start',
+        taskId: 'task-2',
+      },
+    });
+
+    // 反向控制: when that return is the latest, the resubmit jumps to task_next.
+    const fromReturn = await resubmitWithLatest(olderReturn);
+    expect(
+      fromReturn.savedTasks.filter(
+        (task): boolean => task.status === TaskStatusEnum.PENDING,
+      ),
+    ).toEqual([expect.objectContaining({ nodeId: 'task_next' })]);
+
+    const afterRecall = await resubmitWithLatest(
+      createActivityLog({
+        actorMemberId: INITIATOR,
+        eventType: ActivityLogEventTypeEnum.INSTANCE_RECALLED,
+        payload: { cancelledTaskIds: ['task-3'], comment: null },
+      }),
+    );
+    expect(
+      afterRecall.savedTasks.filter(
+        (task): boolean => task.status === TaskStatusEnum.PENDING,
+      ),
+    ).toEqual([expect.objectContaining({ nodeId: 'task_finance' })]);
+    expect(afterRecall.savedSingleActivityLogs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          eventType: ActivityLogEventTypeEnum.INSTANCE_RESUBMITTED,
+          payload: { comment: null, resubmitStrategy: 'RESTART' },
+        }),
+      ]),
+    );
+  });
+
+  it('resubmits from the beginning when a recall follows an older return on record', async (): Promise<void> => {
+    // The lookup searches every row below as the database would. The older
+    // FROM_RETURN_POINT return comes first in array order and a later
+    // TASK_DECIDED has the highest seq, so the recall is found only when the
+    // lookup filters by event type and takes the highest seq.
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      instanceState: ApprovalInstanceStateEnum.RETURNED,
+      processWorkflowSnapshot: recallableWorkflow(),
+      returnActivityHistory: [
+        createSequencedActivityLog(5, {
+          eventType: ActivityLogEventTypeEnum.INSTANCE_RETURNED,
+          instanceId: 'instance-1',
+          nodeId: 'task_next',
+          payload: {
+            resubmitStrategy: 'FROM_RETURN_POINT',
+            returnedFromNodeId: 'task_next',
+            returnToNodeId: 'start',
+            taskId: 'task-2',
+          },
+        }),
+        createSequencedActivityLog(9, {
+          actorMemberId: INITIATOR,
+          eventType: ActivityLogEventTypeEnum.INSTANCE_RECALLED,
+          instanceId: 'instance-1',
+          payload: { cancelledTaskIds: ['task-3'], comment: null },
+        }),
+        createSequencedActivityLog(10, {
+          eventType: ActivityLogEventTypeEnum.TASK_DECIDED,
+          instanceId: 'instance-1',
+          nodeId: 'task_next',
+          payload: { returnToNodeId: 'task_next' },
+        }),
+      ],
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+
+    await fixture.service.resubmitApprovalInstance({
+      formDataJson: '{"amount":1200}',
+      initiatorMemberId: INITIATOR,
+      instanceId: 'instance-1',
+      title: null,
+    });
+
+    expect(
+      fixture.savedTasks.filter(
+        (task): boolean => task.status === TaskStatusEnum.PENDING,
+      ),
+    ).toEqual([expect.objectContaining({ nodeId: 'task_finance' })]);
+  });
+
+  it('takes the instance lock before it reads the case and its log to judge them', async (): Promise<void> => {
+    const fixture = buildSubmittedState();
+
+    await fixture.service.recallApprovalInstance({
+      initiatorMemberId: INITIATOR,
+      instanceId: 'instance-1',
+    });
+
+    const lockOrder =
+      fixture.managerQuery.mock.invocationCallOrder[
+        fixture.managerQuery.mock.calls.findIndex(([sql]) =>
+          String(sql).includes('pg_advisory_xact_lock'),
+        )
+      ];
+    const firstReads = [
+      fixture.transactionalInstanceFindOne.mock.invocationCallOrder[0],
+      fixture.transactionalActivityLogFind.mock.invocationCallOrder[0],
+    ];
+
+    expect(lockOrder).toBeDefined();
+    expect(firstReads).toEqual([expect.any(Number), expect.any(Number)]);
+    firstReads.forEach((readOrder): void => {
+      expect(lockOrder).toBeLessThan(readOrder as number);
+    });
+  });
+
+  it('refuses as DISABLED when the host has not turned initiatorRecallEnabled on, writing nothing', async (): Promise<void> => {
+    const fixture = buildSubmittedState({ rootOptions: {} });
+
+    await expect(
+      readRefusalCode(
+        fixture.service.recallApprovalInstance({
+          initiatorMemberId: INITIATOR,
+          instanceId: 'instance-1',
+        }),
+      ),
+    ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.DISABLED);
+    await expect(
+      fixture.service.canRecallApprovalInstance('instance-1', INITIATOR),
+    ).resolves.toBe(false);
+
+    const tasks = await readOnRecord(fixture, TaskEntity);
+    expect(tasks.find((task) => task.id === 'task-1')?.status).toBe(
+      TaskStatusEnum.PENDING,
+    );
+    expect(
+      fixture.notificationService.supersedeInstanceTaskNotifications,
+    ).not.toHaveBeenCalled();
+  });
 });

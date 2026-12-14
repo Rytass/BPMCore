@@ -116,6 +116,11 @@ export enum ActivityLogEventTypeEnum {
   INSTANCE_CANCELLED = 'INSTANCE_CANCELLED',
   /** SLA `TERMINATE_INSTANCE` ended the instance; it has no actor. */
   INSTANCE_EXPIRED = 'INSTANCE_EXPIRED',
+  /**
+   * The initiator took the case back before anyone acted on it: its open tasks
+   * were cancelled and it became RETURNED, ready to be changed and resubmitted.
+   */
+  INSTANCE_RECALLED = 'INSTANCE_RECALLED',
   INSTANCE_RESUBMITTED = 'INSTANCE_RESUBMITTED',
   INSTANCE_STARTED = 'INSTANCE_STARTED',
   INSTANCE_RETURNED = 'INSTANCE_RETURNED',

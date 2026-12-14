@@ -209,6 +209,7 @@ BPMCore 不再提供 mock fallback；
       },
       expressionMissingFormFieldsAsNull: false, // 預設值，見 docs/11 §2e 與 docs/05 §5.1.2
       signerRecallEnabled: false, // 預設值，見 docs/11 §2f
+      initiatorRecallEnabled: false, // 預設值，見 docs/07 §5.7；打開前先處理 INSTANCE_RECALLED 事件
       notificationEmailEnabled: 'auto',
       notificationEmailSmtpHost: 'smtp.example.com',
       notificationEmailSmtpPort: 587,
@@ -295,6 +296,10 @@ BPM 可在案件狀態改變時寫入事件（outbox），也可在狀態寫入�
     `nodeId` 是回到取回者那一關，所以它**可能指向比目前進度更早的節點**。取回不發 `INSTANCE_RETURNED`；
     下一關被取消的任務沒有對應事件，收到 `NODE_ACTIVATED` 時請重讀該案件的 tasks。
   - `INSTANCE_APPROVED`、`INSTANCE_REJECTED`、`INSTANCE_RETURNED`、`INSTANCE_CANCELLED`、`INSTANCE_EXPIRED`：案件終局或退回。
+  - `INSTANCE_RECALLED`：申請人收回（`initiatorRecallEnabled`，見 docs/07 §5.7），案件變成 `RETURNED`。
+    **不發 `INSTANCE_RETURNED`**：靠退回事件把自家單據改回可編輯的宿主，收到這個事件也要同樣處理。
+    payload 只有 `actorMemberId`（申請人），沒有 `nodeId`；被取消的任務 id 在活動紀錄 `INSTANCE_RECALLED` 的
+    `payload.cancelledTaskIds`，需要時請重讀該案件的 tasks。
   - `TASK_AUTO_DECISION_FAILED`：SLA 自動核准被決策前檢查擋下（見下節）。
 - `actorMemberId` 是實際做決策的成員。REJECTED 與 RETURNED 若由候選人決策，值為該候選人，
   不一定是待辦的 assignee。

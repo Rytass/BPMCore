@@ -95,6 +95,7 @@
 | `INSTANCE_APPROVED`         | 案件結束為 APPROVED（兩條路徑：`completeInstanceIfNoOpenRuntimeState`、`completeTokenAtEndNode`）        | —                         |
 | `INSTANCE_REJECTED`         | 駁回                                                                                                     | `actorMemberId`           |
 | `INSTANCE_RETURNED`         | 退回                                                                                                     | `nodeId`、`actorMemberId` |
+| `INSTANCE_RECALLED`         | 申請人收回（`initiatorRecallEnabled`，見 docs/07 §5.7）；`instanceState` 為 `RETURNED`，宿主要比照退回處理 | `actorMemberId`（沒有 `nodeId`） |
 | `INSTANCE_CANCELLED`        | 撤銷                                                                                                     | `actorMemberId`           |
 | `INSTANCE_EXPIRED`          | 逾期結案                                                                                                 | —                         |
 | `TASK_AUTO_DECISION_FAILED` | SLA 自動同意被決策前檢查擋下或逾時（§2.4）                                                               | `taskId`、`reason`        |

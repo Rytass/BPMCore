@@ -1332,6 +1332,35 @@ X 維持 `COMPLETED`，D 與它的簽章原樣保留。歷程呈現「核准、�
 
 ---
 
+### 5.7 申請人收回（initiator recall）
+
+申請人送出後，還沒有人處理之前，把案件收回來修改再送。和撤回（`cancelApprovalInstance`，案件結束、不能再送）不同，收回後案件是 `RETURNED`，用原本的重送流程送出。
+
+- **開關（兩個都要開）**：
+  - 宿主：執行期選項 `BPMRootRuntimeOptions.initiatorRecallEnabled: true`，預設關（比照 `signerRecallEnabled`）。宿主先確認自己認得 `INSTANCE_RECALLED` 事件再打開，見下方「宿主事件」。
+  - 範本：`WorkflowDefinition.allowInitiatorRecall: true`。讀案件自己的 snapshot，所以只對開了之後發布、再送出的案件有效。沒設或 `false` 就不能收回。
+- **誰能收回**：只有案件的發起人（`initiatorMemberId`）。宿主替別人操作時，和重送一樣以發起人身分呼叫 service。
+- **「還沒有人處理」**：從最新一筆 `INSTANCE_STARTED` 或 `INSTANCE_RESUBMITTED` 之後，沒有任何 `TASK_DECIDED`（同意、拒絕、退回、簽核人自己轉派都算，SLA 自動同意也算）也沒有 `ADHOC_DIRECTIVE_CREATED`（臨時加簽、前置審核、完成通知與階段通知都算：都是簽核人在這張單上的操作）。管理員改派（`TASK_REASSIGNED`）不算處理：被改派的人還沒決定，收回會一併取消那張任務。
+  - 打開任務不算處理。
+  - 多人關卡只要有一人決定就算已處理。
+  - 退回後重送的案件，只看重送之後；前一輪的決定不算。
+  - 引擎自己做的事（知會節點、webhook）不擋收回；已寄出的通知與 webhook 無法收回。
+  - 只設定知會、不加簽的臨時設定（`configureAdhocNotification`）也寫 `ADHOC_DIRECTIVE_CREATED`，所以同樣擋收回。
+  - 簽核者按了同意但推進失敗、整筆交易回滾（只留下 `ADVANCE_FAILED`）時，沒有 `TASK_DECIDED`，算「還沒有人處理」，可以收回。
+- **檢查順序與拒絕碼**（`INITIATOR_RECALL_ERROR_CODES`，409，body 形狀同簽核者取回）：不是發起人 `NOT_THE_INITIATOR` → 宿主或範本沒開 `DISABLED` → 不是 `RUNNING` `INSTANCE_NOT_RUNNING` → 範本已刪除或停用 `TEMPLATE_DEACTIVATED`（收回後重送會被拒，只能取消）→ 使用者端收回 `HOST_ONLY` 版本 `DISABLED` → 已有人處理 `ALREADY_ACTED`。
+  - 從 GraphQL（使用者端）收回 `HOST_ONLY` 版本的案件會被拒：使用者端不能重送這種版本，收回後只會卡在 `RETURNED`。宿主直接呼叫 service 收回可以，因為宿主自己能重送。
+  - 表單內容與宿主的 `BPM_INSTANCE_GUARD` 仍在重送時才檢查。
+  - 先拿案件的 advisory lock 再讀案件與活動紀錄來判斷（有測試釘住順序），所以檢查之後剛好有人簽核，會拿到 `ALREADY_ACTED`。
+- **收回時寫的東西**（同一個交易）：
+  1. 取消會改路線的臨時加簽（COUNTERSIGN、PRE_APPROVAL），和退回申請人一樣。
+  2. `consumeOpenRuntimeState`：開著的 token 消耗、開著的任務改 `CANCELLED`。
+  3. `supersedeInstanceTaskNotifications`：待簽通知作廢（退回不做這步，因為退回時已有人決定；收回時沒有）。
+  4. 案件改 `RETURNED`、`completedAt` 清空，在 start event 開一個 `ACTIVE` token（和退回申請人時的形狀一樣）。
+  5. activity `INSTANCE_RECALLED`：`actorMemberId` 是發起人、`nodeId`／`taskId` 為 `null`，payload `{ cancelledTaskIds, comment }`；接著一筆 `TOKEN_CREATED`（payload 帶 `recalledByInitiator: true`、`tokenId`）。
+  6. 宿主事件 `INSTANCE_RECALLED`（`{ actorMemberId }`）。
+- **重送**：`readLatestReturnedInstanceContext` 同時讀 `INSTANCE_RETURNED` 與 `INSTANCE_RECALLED`，最新的是收回時回 `null`，重送一律 `RESTART`。不這樣做的話，「曾被以 `FROM_RETURN_POINT` 退回 → 重送 → 收回 → 重送」會讀到上一輪的退回點，略過前面的關卡。從起點重跑和 `RESTART` 退回後重送一樣：路線上的知會節點與 webhook 會再觸發一次，接收端要能處理同一張單的重複通知。
+- **查詢**：`canRecallApprovalInstance(instanceId)` 用同一套規則回答登入者現在能不能收回；不拿鎖，真正收回時再判一次。
+
 ## 6. SLA 與 Boundary Timer Event
 
 ### 6.1 計算 due_at

@@ -81,6 +81,7 @@ import {
   readAttachmentPreviewUrl,
   readFormDataCaseTitle,
   readInstanceSignatures,
+  readCanRecallApprovalInstance,
   readRecallableTaskId,
   listWorkflowWebhookDeliveries,
   resubmitApprovalInstance,
@@ -109,6 +110,7 @@ import {
   readTaskDecisionsForTasks,
 } from './sections/container-helpers';
 import { useResubmitCommentDraft } from './use-resubmit-comment-draft';
+import { InitiatorRecallModal } from './InitiatorRecallModal';
 import { SignerRecallModal } from './SignerRecallModal';
 import { InstanceFormSection } from './sections/InstanceFormSection';
 import { InstanceAttachmentsSection } from './sections/InstanceAttachmentsSection';
@@ -338,6 +340,14 @@ export function InstanceDetailView({
   const [recallWindowTaskId, setRecallWindowTaskId] = useState<string | null>(
     null,
   );
+  // Whether the signed-in initiator could take this case back right now;
+  // false when not, when its template does not allow it, or when the server
+  // does not know the query.
+  const [canInitiatorRecall, setCanInitiatorRecall] = useState(false);
+  // The case the open initiator recall window is for, kept apart from the
+  // flag above for the same reason as `recallWindowTaskId`.
+  const [initiatorRecallWindowInstanceId, setInitiatorRecallWindowInstanceId] =
+    useState<string | null>(null);
   const [signatureVerification, setSignatureVerification] =
     useState<SignatureVerificationRecord | null>(null);
   const [tasks, setTasks] = useState<readonly TaskRecord[]>([]);
@@ -857,6 +867,7 @@ export function InstanceDetailView({
         nextSignatures,
         nextWebhookDeliveries,
         nextRecallableTaskId,
+        nextCanInitiatorRecall,
       ] = await Promise.all([
         readTaskDecisionsForTasks(nextRecord.tasks),
         readMemberProfilesForTimeline({
@@ -869,6 +880,14 @@ export function InstanceDetailView({
         // Optional extra: a server that predates signer recall rejects the
         // query, and that must not take the page down.
         readRecallableTaskId(nextRecord.instance.id).catch((): null => null),
+        // Same: only asked for the initiator's own running case, and a server
+        // that predates initiator recall must not take the page down.
+        nextRecord.instance.initiatorMemberId === currentMemberId &&
+        nextRecord.instance.state === 'RUNNING'
+          ? readCanRecallApprovalInstance(nextRecord.instance.id).catch(
+              (): false => false,
+            )
+          : Promise.resolve(false),
       ]);
       setTaskDecisions(nextTaskDecisions);
       setMemberProfiles(nextMemberProfiles);
@@ -878,7 +897,12 @@ export function InstanceDetailView({
       setAdhocDirectives(nextAdhocDirectives);
       setWebhookDeliveries(nextWebhookDeliveries);
       setRecallableTaskId(nextRecallableTaskId);
+      setCanInitiatorRecall(nextCanInitiatorRecall);
     } catch (requestError: unknown) {
+      // The case may have moved on: a recall offered from the previous read
+      // would only be refused, so hide both until a read succeeds.
+      setRecallableTaskId(null);
+      setCanInitiatorRecall(false);
       setError(readErrorMessage(requestError));
     } finally {
       setLoading(false);
@@ -1131,6 +1155,19 @@ export function InstanceDetailView({
     }
   }
 
+  function handleInitiatorRecalled(): void {
+    setInitiatorRecallWindowInstanceId(null);
+    void refreshInstance();
+  }
+
+  function handleInitiatorRecallWindowClosed(refused: boolean): void {
+    setInitiatorRecallWindowInstanceId(null);
+
+    if (refused) {
+      void refreshInstance();
+    }
+  }
+
   // A decision made in the tasks section disables the header buttons too.
   // Kept in state, not read off the ref: the ref would leave them disabled
   // once the decision settled, since nothing re-renders this view then.
@@ -1174,6 +1211,19 @@ export function InstanceDetailView({
               variant="destructive-secondary"
             >
               取消案件
+            </Button>
+          ) : null}
+          {instance && canInitiatorRecall ? (
+            <Button
+              disabled={combinedDeciding}
+              icon={ReverseLeftIcon}
+              iconType="leading"
+              onClick={(): void =>
+                setInitiatorRecallWindowInstanceId(instance.id)
+              }
+              variant="base-secondary"
+            >
+              收回修改
             </Button>
           ) : null}
           {instance && recallableTaskId ? (
@@ -1519,6 +1569,11 @@ export function InstanceDetailView({
           </BPMFormField>
         </div>
       </Modal>
+      <InitiatorRecallModal
+        instanceId={initiatorRecallWindowInstanceId}
+        onClose={handleInitiatorRecallWindowClosed}
+        onRecalled={handleInitiatorRecalled}
+      />
       <SignerRecallModal
         onClose={handleRecallWindowClosed}
         onRecalled={handleRecalled}

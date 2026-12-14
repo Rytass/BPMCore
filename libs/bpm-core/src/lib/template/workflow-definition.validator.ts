@@ -130,6 +130,7 @@ export function lintWorkflowDefinition(
       (issue) => issue.message,
     ),
     ...lintSupplementAttachments(definition),
+    ...lintAllowInitiatorRecall(definition),
     ...lintAsyncNotifyOutgoingEdges(nodes, edges),
     ...lintExclusiveGateways(nodes, edges),
     ...lintParallelGateways(nodes, edges),
@@ -162,6 +163,17 @@ function lintExpressionDialect(definition: WorkflowDefinition): readonly string[
   return dialect === undefined || dialect === null || isExpressionDialect(dialect)
     ? []
     : [UNKNOWN_EXPRESSION_DIALECT_LINT_MESSAGE];
+}
+
+/** `allowInitiatorRecall` is a plain switch: absent, or a boolean. */
+function lintAllowInitiatorRecall(
+  definition: WorkflowDefinition,
+): readonly string[] {
+  const allowed: unknown = definition.allowInitiatorRecall;
+
+  return allowed === undefined || typeof allowed === 'boolean'
+    ? []
+    : ['workflow.allowInitiatorRecall must be a boolean'];
 }
 
 /**

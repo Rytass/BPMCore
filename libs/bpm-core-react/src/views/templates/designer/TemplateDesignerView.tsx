@@ -34,6 +34,10 @@ import {
   readSupplementAttachmentsPolicy,
   withSupplementAttachmentsPolicy,
 } from './supplement-attachments-policy';
+import {
+  readAllowInitiatorRecall,
+  withAllowInitiatorRecall,
+} from './initiator-recall-setting';
 import { useWorkflowDesignerController } from './use-workflow-designer-controller';
 import { WorkflowChatDrawer } from './workflow-chat-drawer';
 import { FieldAccessMatrixDrawer } from './field-access-matrix/FieldAccessMatrixDrawer';
@@ -4858,6 +4862,14 @@ export function TemplateDesignerView({
         }}
         launchMode={launchMode}
         onLaunchModeChange={setLaunchMode}
+        initiatorRecall={{
+          allowed: readAllowInitiatorRecall(workflowDefinition),
+          disabled: loading || saving,
+          onChange: (allowed): void =>
+            updateWorkflowDefinitionDirectly((definition) =>
+              withAllowInitiatorRecall(definition, allowed),
+            ),
+        }}
         supplementAttachments={{
           disabled: loading || saving,
           onChange: (policy): void =>

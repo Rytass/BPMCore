@@ -56,3 +56,35 @@ export const SIGNER_RECALL_ERROR_CODES = {
 
 export type SignerRecallErrorCode =
   (typeof SIGNER_RECALL_ERROR_CODES)[keyof typeof SIGNER_RECALL_ERROR_CODES];
+
+/**
+ * Why an initiator may not take back a case they submitted. Refused the same
+ * way as a signer's recall: a `ConflictException` whose whole body is
+ * `{ code, error: 'Conflict', message, statusCode: 409 }`, with `code` one of
+ * these values. Defined here so the server and the React package read the
+ * same list.
+ */
+export const INITIATOR_RECALL_ERROR_CODES = {
+  /**
+   * The host has not turned `initiatorRecallEnabled` on, the case's
+   * workflow snapshot does not set `allowInitiatorRecall`, or an end user
+   * (GraphQL) asks on a `HOST_ONLY` version, whose resubmission only the host
+   * may make.
+   */
+  DISABLED: 'INITIATOR_RECALL_DISABLED',
+  NOT_THE_INITIATOR: 'INITIATOR_RECALL_NOT_THE_INITIATOR',
+  INSTANCE_NOT_RUNNING: 'INITIATOR_RECALL_INSTANCE_NOT_RUNNING',
+  /**
+   * The case's template has been deleted or deactivated: the case could be
+   * taken back but never resubmitted, which refuses such a template.
+   */
+  TEMPLATE_DEACTIVATED: 'INITIATOR_RECALL_TEMPLATE_DEACTIVATED',
+  /**
+   * Someone has decided a task, or added an ad-hoc directive, since the case
+   * was last submitted or resubmitted.
+   */
+  ALREADY_ACTED: 'INITIATOR_RECALL_ALREADY_ACTED',
+} as const;
+
+export type InitiatorRecallErrorCode =
+  (typeof INITIATOR_RECALL_ERROR_CODES)[keyof typeof INITIATOR_RECALL_ERROR_CODES];

@@ -12,6 +12,8 @@ import {
   readFilterableFieldPaths,
   SIGNER_RECALL_ERROR_CODES,
   type SignerRecallErrorCode,
+  INITIATOR_RECALL_ERROR_CODES,
+  type InitiatorRecallErrorCode,
   type FieldAccessFillUnit,
   readFilterableValueProblems,
   readTopLevelFieldKey,
@@ -216,6 +218,10 @@ import {
   planSignerRecall,
   type SignerRecallPlan,
 } from './signer-recall-planner';
+import {
+  planInitiatorRecall,
+  type InitiatorRecallPlan,
+} from './initiator-recall-planner';
 import { TaskCandidateEntity } from './task-candidate.entity';
 import { TaskEntity } from './task.entity';
 import {
@@ -523,6 +529,32 @@ const createSignerRecallRefusal = (
     statusCode: 409,
   });
 
+const INITIATOR_RECALL_MESSAGES: Readonly<
+  Record<InitiatorRecallErrorCode, string>
+> = {
+  [INITIATOR_RECALL_ERROR_CODES.DISABLED]:
+    'Initiator recall is not enabled for this host or this case, or the case can only be resubmitted by the host',
+  [INITIATOR_RECALL_ERROR_CODES.NOT_THE_INITIATOR]:
+    'Only the initiator can take this case back',
+  [INITIATOR_RECALL_ERROR_CODES.INSTANCE_NOT_RUNNING]:
+    'The case is not running',
+  [INITIATOR_RECALL_ERROR_CODES.TEMPLATE_DEACTIVATED]:
+    'The case template is deleted or deactivated, so the case could not be resubmitted',
+  [INITIATOR_RECALL_ERROR_CODES.ALREADY_ACTED]:
+    'Someone has already acted on the case since it was submitted',
+};
+
+/** Same body shape as {@link createSignerRecallRefusal}. */
+const createInitiatorRecallRefusal = (
+  code: InitiatorRecallErrorCode,
+): ConflictException =>
+  new ConflictException({
+    code,
+    error: 'Conflict',
+    message: INITIATOR_RECALL_MESSAGES[code],
+    statusCode: 409,
+  });
+
 const TASK_REASSIGNMENT_MESSAGES: Readonly<
   Record<TaskReassignmentErrorCodeEnum, string>
 > = {
@@ -771,6 +803,21 @@ export interface RecallTaskApprovalCommand {
   readonly recalledByMemberId: string;
   /** The task the member approved. */
   readonly taskId: string;
+}
+
+/** Input of {@link WorkflowEngineService.recallApprovalInstance}. */
+export interface RecallApprovalInstanceCommand {
+  /** Why the initiator takes it back; kept on the record, optional. */
+  readonly comment?: string;
+  readonly instanceId: string;
+  /** The member asking; must be the case's initiator. */
+  readonly initiatorMemberId: string;
+  /**
+   * Set by the GraphQL mutation: an end user's recall is refused on a
+   * `HOST_ONLY` version, whose resubmission an end user may not make. A host
+   * calling the service directly leaves it unset.
+   */
+  readonly endUserSubmission?: boolean;
 }
 
 /**
@@ -1201,6 +1248,8 @@ export class WorkflowEngineService {
     this.expressionMissingFormFieldsAsNull =
       rootOptions?.expressionMissingFormFieldsAsNull === true;
     this.signerRecallEnabled = rootOptions?.signerRecallEnabled === true;
+    this.initiatorRecallEnabled =
+      rootOptions?.initiatorRecallEnabled === true;
     // Same three-way order as the guard: a host binding under the token, then
     // the runtime instance, then no policy at all.
     this.workflowReadPolicy =
@@ -1260,6 +1309,9 @@ export class WorkflowEngineService {
 
   /** See `BPMRootRuntimeOptions.signerRecallEnabled`; off unless the host set it. */
   private readonly signerRecallEnabled: boolean;
+
+  /** See `BPMRootRuntimeOptions.initiatorRecallEnabled`; off unless the host set it. */
+  private readonly initiatorRecallEnabled: boolean;
 
   private readonly serviceTaskDispatcher: BPMWorkflowServiceTaskDispatcher;
 
@@ -4222,6 +4274,177 @@ export class WorkflowEngineService {
 
       return this.applySignerRecall(manager, result.plan, command);
     });
+  }
+
+  /**
+   * Whether `memberId` could take case `instanceId` back right now with
+   * {@link recallApprovalInstance}. Reads without the case lock, so the answer
+   * can be stale by the time a recall is asked for; the recall judges again
+   * under the lock. The case is read through `getApprovalInstance` first, so a
+   * case `scope` may not read is refused the same way.
+   */
+  async canRecallApprovalInstance(
+    instanceId: string,
+    memberId: string,
+    scope?: WorkflowReadScope,
+    options?: { readonly endUserSubmission?: boolean },
+  ): Promise<boolean> {
+    await this.getApprovalInstance(instanceId, scope);
+
+    return this.approvalInstanceRepository.manager.transaction(
+      async (manager): Promise<boolean> =>
+        'plan' in
+        (await planInitiatorRecall(manager, {
+          endUser: options?.endUserSubmission === true,
+          hostEnabled: this.initiatorRecallEnabled,
+          instanceId,
+          memberId,
+        })),
+    );
+  }
+
+  /**
+   * The initiator takes a running case back while nobody has acted on it
+   * since it was last submitted or resubmitted (the rules are in
+   * `initiator-recall-planner.ts`): its open tasks are cancelled, their
+   * notifications superseded, and the case becomes `RETURNED` with a token on
+   * its start event, as a return to the initiator leaves it. The initiator
+   * then changes it and resubmits it with {@link resubmitApprovalInstance},
+   * which starts the route again from the beginning.
+   *
+   * Only the case's initiator may ask; a host acting for someone else calls
+   * with the initiator's id, as it does for a resubmit. Allowed only when the
+   * host turned `initiatorRecallEnabled` on and the case's snapshot sets
+   * `allowInitiatorRecall`; refused too when the case could not be resubmitted
+   * afterwards (template deleted or deactivated, or, with `endUserSubmission`,
+   * a HOST_ONLY version). Refused with a
+   * `ConflictException` whose body carries one of
+   * `INITIATOR_RECALL_ERROR_CODES` and `statusCode: 409`.
+   */
+  async recallApprovalInstance(
+    command: RecallApprovalInstanceCommand,
+  ): Promise<ApprovalInstanceEntity> {
+    return this.runEngineTransaction(
+      async (manager): Promise<ApprovalInstanceEntity> => {
+        await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+          command.instanceId,
+        ]);
+
+        // Judged after the lock, so a decision that landed meanwhile is seen.
+        const result = await planInitiatorRecall(manager, {
+          endUser: command.endUserSubmission === true,
+          hostEnabled: this.initiatorRecallEnabled,
+          instanceId: command.instanceId,
+          memberId: command.initiatorMemberId,
+        });
+
+        if ('refusalCode' in result) {
+          throw createInitiatorRecallRefusal(result.refusalCode);
+        }
+
+        return this.applyInitiatorRecall(manager, result.plan, command);
+      },
+    );
+  }
+
+  /**
+   * The writes of an allowed initiator recall, in the transaction that holds
+   * the case lock. Shaped like a return to the start event: ad-hoc directives
+   * that steer the route are dropped, open tokens and tasks are closed, and a
+   * fresh token waits on the start event for the resubmit. Unlike a return it
+   * also supersedes the open tasks' notifications, since nobody decided them.
+   */
+  private async applyInitiatorRecall(
+    manager: EntityManager,
+    plan: InitiatorRecallPlan,
+    command: RecallApprovalInstanceCommand,
+  ): Promise<ApprovalInstanceEntity> {
+    const { instance, startNodeId } = plan;
+    const now = new Date();
+    const activityRepository = manager.getRepository(ActivityLogEntity);
+    const tokenRepository = manager.getRepository(WorkflowTokenEntity);
+    const cancelledTaskIds = (
+      await manager.getRepository(TaskEntity).find({
+        select: { id: true },
+        where: {
+          instanceId: instance.id,
+          status: In([...OPEN_TASK_STATUSES]),
+        },
+      })
+    ).map((task): string => task.id);
+
+    // Defensive, as a return does it: a directive created this round already
+    // refused the recall (ALREADY_ACTED) and a return cancelled earlier ones,
+    // so this normally finds nothing. Kept so a recall can never leave a
+    // route-steering directive pending on a RETURNED case.
+    await this.cancelPendingAdhocDirectives(manager, instance.id, [
+      AdhocDirectiveTypeEnum.COUNTERSIGN,
+      AdhocDirectiveTypeEnum.PRE_APPROVAL,
+    ]);
+    await this.consumeOpenRuntimeState(
+      manager,
+      instance,
+      now,
+      TaskStatusEnum.CANCELLED,
+    );
+    await this.notificationService.supersedeInstanceTaskNotifications({
+      instanceId: instance.id,
+      manager,
+    });
+
+    // Same prototype-preserving save as `closeInstance`: this entity is
+    // handed back to the resolver, which reads its getter-backed JSON fields.
+    const recalledInstance = await manager
+      .getRepository(ApprovalInstanceEntity)
+      .save(
+        Object.assign(new ApprovalInstanceEntity(), instance, {
+          completedAt: null,
+          state: ApprovalInstanceStateEnum.RETURNED,
+        }),
+      );
+    const startToken = await tokenRepository.save(
+      tokenRepository.create({
+        consumedAt: null,
+        currentNodeId: startNodeId,
+        instanceId: instance.id,
+        parentTokenId: null,
+        status: WorkflowTokenStatusEnum.ACTIVE,
+      }),
+    );
+
+    await activityRepository.save([
+      activityRepository.create({
+        actorMemberId: command.initiatorMemberId,
+        eventType: ActivityLogEventTypeEnum.INSTANCE_RECALLED,
+        instanceId: instance.id,
+        nodeId: null,
+        payload: {
+          cancelledTaskIds,
+          comment: command.comment?.trim() || null,
+        },
+        taskId: null,
+      }),
+      activityRepository.create({
+        actorMemberId: null,
+        eventType: ActivityLogEventTypeEnum.TOKEN_CREATED,
+        instanceId: instance.id,
+        nodeId: startNodeId,
+        payload: {
+          recalledByInitiator: true,
+          tokenId: startToken.id,
+        },
+        taskId: null,
+      }),
+    ]);
+    await this.recordInstanceEvent(
+      manager,
+      recalledInstance,
+      ApprovalInstanceStateEnum.RETURNED,
+      'INSTANCE_RECALLED',
+      { actorMemberId: command.initiatorMemberId },
+    );
+
+    return recalledInstance;
   }
 
   /**
@@ -12675,15 +12898,25 @@ export class WorkflowEngineService {
     manager: EntityManager,
     instanceId: string,
   ): Promise<ReturnedInstanceContext | null> {
+    // An initiator's recall is read alongside the returns: when it is the
+    // latest of them the case came back through the recall, not through an
+    // older return, so its resubmit starts the route again from the beginning
+    // instead of jumping to that older return's point.
     const activity = await manager.getRepository(ActivityLogEntity).findOne({
       order: { seq: 'DESC' },
       where: {
-        eventType: ActivityLogEventTypeEnum.INSTANCE_RETURNED,
+        eventType: In([
+          ActivityLogEventTypeEnum.INSTANCE_RETURNED,
+          ActivityLogEventTypeEnum.INSTANCE_RECALLED,
+        ]),
         instanceId,
       },
     });
 
-    if (!activity) {
+    if (
+      !activity ||
+      activity.eventType === ActivityLogEventTypeEnum.INSTANCE_RECALLED
+    ) {
       return null;
     }
 

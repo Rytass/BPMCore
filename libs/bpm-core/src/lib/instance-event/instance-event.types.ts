@@ -16,6 +16,8 @@ export interface BPMInstanceEventTypePayloads {
   readonly INSTANCE_APPROVED: BPMInstanceEventNoPayload;
   readonly INSTANCE_CANCELLED: { readonly actorMemberId: string | null };
   readonly INSTANCE_EXPIRED: BPMInstanceEventNoPayload;
+  /** The initiator took the case back before anyone acted on it; it is RETURNED. */
+  readonly INSTANCE_RECALLED: { readonly actorMemberId: string };
   readonly INSTANCE_REJECTED: { readonly actorMemberId: string | null };
   readonly INSTANCE_RESUBMITTED: { readonly actorMemberId: string | null };
   readonly INSTANCE_RETURNED: {
