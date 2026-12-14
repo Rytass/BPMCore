@@ -667,9 +667,10 @@ export class WorkflowEngineQueries {
   @Query(() => Boolean, {
     description:
       'Whether the signed-in member could take this case back right now with ' +
-      'recallApprovalInstance (they are its initiator, its snapshot sets ' +
-      'allowInitiatorRecall, it is running and nobody has acted on it since ' +
-      'it was last submitted). It reads without the instance lock, so ' +
+      'recallApprovalInstance (they are its initiator, the host turned ' +
+      'initiatorRecallEnabled on and its snapshot sets allowInitiatorRecall, ' +
+      'it is running, it could be resubmitted by them afterwards, and nobody ' +
+      'has acted on it since it was last submitted). It reads without the instance lock, so ' +
       'recallApprovalInstance judges again.',
   })
   async canRecallApprovalInstance(
@@ -681,6 +682,7 @@ export class WorkflowEngineQueries {
       instanceId,
       currentMemberId,
       currentAuthContext,
+      { endUserSubmission: true },
     );
   }
 

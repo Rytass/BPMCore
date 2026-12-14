@@ -2,12 +2,14 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { EntityManager } from 'typeorm';
+import { EntityManager, IsNull } from 'typeorm';
 import {
   INITIATOR_RECALL_ERROR_CODES,
   type InitiatorRecallErrorCode,
 } from '@rytass/bpm-core-shared/status';
+import { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
 import { ApprovalTemplateEntity } from '../template/approval-template.entity';
+import { ApprovalTemplateLaunchModeEnum } from '../template/template.enums';
 import { ActivityLogEntity } from './activity-log.entity';
 import { ApprovalInstanceEntity } from './approval-instance.entity';
 import {
@@ -24,10 +26,17 @@ import {
  * refusal):
  *
  *   the member asking is the case's initiator
- *   the case's snapshot sets `allowInitiatorRecall`
+ *   the host turned `initiatorRecallEnabled` on and the case's snapshot sets
+ *   `allowInitiatorRecall`
  *   the case is RUNNING
- *   the case's template is still active (a resubmit refuses a deactivated
- *   one, so a recalled case could only be cancelled)
+ *   the case's template is still there and active (a resubmit refuses a
+ *   deleted or deactivated one, so a recalled case could only be cancelled)
+ *   for an end user (GraphQL), the case's version is not HOST_ONLY (an end
+ *   user may not resubmit one; refused as DISABLED, since recall is simply not
+ *   theirs to use there)
+ * These are the refusals of `resubmitApprovalInstance` that do not depend on
+ * the resubmitted form; the form checks and the host's BPM_INSTANCE_GUARD
+ * still run on the resubmission itself.
  *   since the latest INSTANCE_STARTED or INSTANCE_RESUBMITTED, nobody has
  *   decided a task (any action, the engine's own timeout approval included)
  *   and nobody has added an ad-hoc directive
@@ -93,7 +102,14 @@ export function hasActedSinceRoundStart(
  */
 export async function planInitiatorRecall(
   manager: EntityManager,
-  input: { readonly instanceId: string; readonly memberId: string },
+  input: {
+    readonly instanceId: string;
+    readonly memberId: string;
+    /** Whether the host turned `initiatorRecallEnabled` on. */
+    readonly hostEnabled: boolean;
+    /** Asked through GraphQL: the resubmission will be an end user's too. */
+    readonly endUser: boolean;
+  },
 ): Promise<InitiatorRecallPlanResult> {
   const instance = await manager
     .getRepository(ApprovalInstanceEntity)
@@ -109,7 +125,10 @@ export async function planInitiatorRecall(
     return { refusalCode: INITIATOR_RECALL_ERROR_CODES.NOT_THE_INITIATOR };
   }
 
-  if (instance.workflowSnapshot.allowInitiatorRecall !== true) {
+  if (
+    !input.hostEnabled ||
+    instance.workflowSnapshot.allowInitiatorRecall !== true
+  ) {
     return { refusalCode: INITIATOR_RECALL_ERROR_CODES.DISABLED };
   }
 
@@ -119,11 +138,16 @@ export async function planInitiatorRecall(
 
   const template = await manager.getRepository(ApprovalTemplateEntity).findOne({
     select: { id: true, isActive: true },
-    where: { id: instance.templateId },
+    // A soft-deleted template is refused too, as `getTemplateOrThrow` would.
+    where: { deletedAt: IsNull(), id: instance.templateId },
   });
 
   if (!template?.isActive) {
     return { refusalCode: INITIATOR_RECALL_ERROR_CODES.TEMPLATE_DEACTIVATED };
+  }
+
+  if (input.endUser && !(await isOpenToEndUsers(manager, instance))) {
+    return { refusalCode: INITIATOR_RECALL_ERROR_CODES.DISABLED };
   }
 
   const startNode = instance.workflowSnapshot.nodes.find(
@@ -150,4 +174,25 @@ export async function planInitiatorRecall(
   }
 
   return { plan: { instance, startNodeId: startNode.id } };
+}
+
+/**
+ * Whether an end user may resubmit this case: its version is not HOST_ONLY
+ * (`assertEndUserMayResubmit`). A version that is gone counts as no.
+ */
+async function isOpenToEndUsers(
+  manager: EntityManager,
+  instance: Pick<ApprovalInstanceEntity, 'templateVersionId'>,
+): Promise<boolean> {
+  const version = await manager
+    .getRepository(ApprovalTemplateVersionEntity)
+    .findOne({
+      select: { id: true, launchMode: true },
+      where: { id: instance.templateVersionId },
+    });
+
+  return (
+    version !== null &&
+    version.launchMode !== ApprovalTemplateLaunchModeEnum.HOST_ONLY
+  );
 }
