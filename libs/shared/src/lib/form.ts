@@ -45,7 +45,8 @@ interface BaseFormFieldDefinition<TType extends string> {
    * 鎖住，所以被簽核關卡開成補填（`fieldAccess` FILL）的欄位不能設
    * `readonly: true`（發布時檢查，同 `readonlyWhen`）。不可與 `readonlyWhen`
    * 並用；不可與 `required: true` 並用，除非有 `defaultValue`（否則申請人填
-   * 不了、必填又送不出去）；不支援 table 欄。設計器不寫 `readonly: false`。
+   * 不了、必填又送不出去）。可以設在整個 table 欄位上（列不能增刪、格子不能
+   * 改），但不能設在表格裡的單一欄（column）上。設計器不寫 `readonly: false`。
    *
    * 只是畫面上唯讀，不是權限邊界：與 `readonlyWhen` 一樣，伺服器不檢查，直接
    * 呼叫 API 的人仍可送出不同的值。
