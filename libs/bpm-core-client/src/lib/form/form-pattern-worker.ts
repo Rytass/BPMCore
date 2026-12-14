@@ -1,5 +1,6 @@
 import {
   TEXT_FIELD_PATTERN_TIME_BUDGET_MS,
+  type FormDateRuleClock,
   type FormDefinitionSchema,
   type FormUiSchema,
   type TextFieldPatternTest,
@@ -192,9 +193,13 @@ function runPatternChecks(
  * Where no worker can run — no `Worker`, a Content Security Policy without
  * `worker-src blob:`, or a worker that fails — the values are checked on the
  * calling thread, with no time limit, exactly as `validateFormRendererValues`.
+ *
+ * `input.clock` is the organization's today for the `earliest` date rule; see
+ * {@link validateFormRendererValues}.
  */
 export async function validateFormRendererValuesInWorker(
   input: Readonly<{
+    clock?: FormDateRuleClock;
     schema: FormDefinitionSchema;
     uiSchema: FormUiSchema;
     values: FormRendererValues;

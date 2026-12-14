@@ -1,6 +1,7 @@
 import {
   DateFieldDefinition,
   FORM_TABLE_MAX_ROWS,
+  FormDateRuleClock,
   FormDefinitionSchema,
   FormFieldDefinition,
   FormFieldOption,
@@ -12,10 +13,14 @@ import {
   FormStaticOptionFieldDefinition,
   TableColumnDefinition,
   TableFieldDefinition,
+  findTableRowOverlaps,
+  isDateAfterViolated,
+  isFormDateRuleFieldType,
   isFormStaticOptionFieldDefinition,
   isFormTableCellValue,
   isFormTableRowValues,
   isTableFieldDefinition,
+  readDateEarliestViolation,
   readTextFieldValueIssue,
   splitFormConditionClauses,
   type TextFieldPatternTest,
@@ -101,23 +106,42 @@ export class FormRendererPatternTimeoutError extends Error {
  * pattern that backtracks blocks the caller. In a browser, prefer
  * `validateFormRendererValuesInWorker`, which runs the patterns in a Web
  * Worker under the engine's time budget.
+ *
+ * The date rules (`after`, `earliest`, a table's `noOverlap`) are held to the
+ * same shared checks the engine runs, over the visible fields. `earliest`
+ * counts from `clock`, the organization's today; without one it is not checked
+ * here and the engine still refuses the value, since this function never reads
+ * the time or a zone itself. A cell or field that already has a required or
+ * text error keeps that one.
  */
 export function validateFormRendererValues({
+  clock,
   schema,
   testPattern,
   uiSchema,
   values,
 }: {
+  readonly clock?: FormDateRuleClock;
   readonly schema: FormDefinitionSchema;
   readonly testPattern?: TextFieldPatternTest;
   readonly uiSchema: FormUiSchema;
   readonly values: FormRendererValues;
 }): FormRendererValidationResult {
   const visibleFields = readVisibleFormRendererFields(schema, uiSchema, values);
+  const dateRules: FormRendererDateRuleContext = {
+    clock,
+    comparableFields: visibleFields,
+  };
   const errors = visibleFields.reduce<Readonly<Record<string, string>>>(
     (currentErrors, field) => ({
       ...currentErrors,
-      ...readFormRendererFieldErrors(field, schema, values, testPattern),
+      ...readFormRendererFieldErrors(
+        field,
+        schema,
+        values,
+        testPattern,
+        dateRules,
+      ),
     }),
     {},
   );
@@ -134,6 +158,7 @@ function readFormRendererFieldErrors(
   schema: FormDefinitionSchema,
   values: FormRendererValues,
   testPattern: TextFieldPatternTest | undefined,
+  dateRules: FormRendererDateRuleContext,
 ): Readonly<Record<string, string>> {
   const required = isFormRendererFieldRequired(field, schema.fields, values);
 
@@ -143,6 +168,7 @@ function readFormRendererFieldErrors(
       values[field.fieldKey],
       required,
       testPattern,
+      dateRules,
     );
   }
 
@@ -159,8 +185,138 @@ function readFormRendererFieldErrors(
     values[field.fieldKey],
     testPattern,
   );
+  const error =
+    textError ??
+    (isDateRuleField(field)
+      ? readDateFieldRuleErrorMessage(
+          field,
+          values[field.fieldKey],
+          values,
+          dateRules.comparableFields,
+          dateRules.clock,
+        )
+      : null);
 
-  return textError ? { [field.fieldKey]: textError } : {};
+  return error ? { [field.fieldKey]: error } : {};
+}
+
+/**
+ * What the date rules need besides the value: the fields a top-level `after`
+ * may be compared with (the visible ones, as on the server, since the filler
+ * could not correct any other) and the organization's today, when the caller
+ * has one.
+ */
+interface FormRendererDateRuleContext {
+  readonly clock: FormDateRuleClock | undefined;
+  readonly comparableFields: readonly FormFieldDefinition[];
+}
+
+function isDateRuleField(
+  field: FormFieldDefinition | TableColumnDefinition,
+): field is DateFieldDefinition {
+  return isFormDateRuleFieldType(field.type);
+}
+
+/**
+ * The `after` and `earliest` message of one date value, worded for the filler;
+ * the first that applies wins, `after` before `earliest`. `siblings` are the
+ * fields of the same level and `holder` the record holding their values. A
+ * custom `errorMessage` replaces the default text, as `patternErrorMessage`
+ * does. `earliest` is skipped without a `clock`.
+ */
+function readDateFieldRuleErrorMessage(
+  field: DateFieldDefinition,
+  value: unknown,
+  holder: Readonly<Record<string, unknown>>,
+  siblings: readonly (FormFieldDefinition | TableColumnDefinition)[],
+  clock: FormDateRuleClock | undefined,
+): string | null {
+  const label = field.label || field.fieldKey;
+  const target = field.after
+    ? siblings.find((sibling) => sibling.fieldKey === field.after?.fieldKey)
+    : undefined;
+
+  if (
+    field.after &&
+    target &&
+    isDateAfterViolated(field, value, readOwnRecordValue(holder, target))
+  ) {
+    return (
+      field.after.errorMessage?.trim() ||
+      `${label}${field.after.allowEqual === true ? '不可早於' : '必須晚於'}${
+        target.label || target.fieldKey
+      }。`
+    );
+  }
+
+  const limit = clock ? readDateEarliestViolation(field, value, clock) : null;
+
+  return limit === null
+    ? null
+    : field.earliest?.errorMessage?.trim() || `${label}不可早於 ${limit}。`;
+}
+
+function readOwnRecordValue(
+  holder: Readonly<Record<string, unknown>>,
+  field: Readonly<{ fieldKey: string }>,
+): unknown {
+  return Object.prototype.hasOwnProperty.call(holder, field.fieldKey)
+    ? holder[field.fieldKey]
+    : undefined;
+}
+
+/**
+ * The date rule errors of a table's rows: each date cell's `after` and
+ * `earliest`, and the `noOverlap` of the rows, which marks both rows of a pair
+ * on their start cell.
+ */
+function readFormTableDateRuleErrors(
+  field: TableFieldDefinition,
+  rows: readonly FormTableRowValue[],
+  clock: FormDateRuleClock | undefined,
+): Readonly<Record<string, string>> {
+  const cellErrors = rows.flatMap((row, rowIndex) =>
+    field.columns.filter(isDateRuleField).flatMap((column) => {
+      const message = readDateFieldRuleErrorMessage(
+        column,
+        readFormTableCellValue(row, column),
+        row,
+        field.columns,
+        clock,
+      );
+
+      return message
+        ? [
+            [
+              readFormTableCellPath(field.fieldKey, rowIndex, column.fieldKey),
+              message,
+            ] as const,
+          ]
+        : [];
+    }),
+  );
+  const startColumn = field.columns.find(
+    (column) => column.fieldKey === field.noOverlap?.startColumnKey,
+  );
+  const overlapErrors = startColumn
+    ? findTableRowOverlaps(field, rows).map(
+        (overlap) =>
+          [
+            readFormTableCellPath(
+              field.fieldKey,
+              overlap.rowIndex,
+              startColumn.fieldKey,
+            ),
+            field.noOverlap?.errorMessage?.trim() ||
+              `${startColumn.label || startColumn.fieldKey}與第 ${
+                overlap.overlapsRowIndex + 1
+              } 列的${startColumn.type === 'date' ? '日期' : '時間'}重疊。`,
+          ] as const,
+      )
+    : [];
+
+  // A cell's own date rule outranks the overlap of its row.
+  return Object.fromEntries([...overlapErrors, ...cellErrors]);
 }
 
 /**
@@ -220,6 +376,7 @@ function readFormTableErrors(
   value: FormFieldValue | undefined,
   required: boolean,
   testPattern: TextFieldPatternTest | undefined,
+  dateRules: FormRendererDateRuleContext,
 ): Readonly<Record<string, string>> {
   const rows = readFormTableRows(value);
   const bounds = readFormTableRowBounds(field);
@@ -234,12 +391,14 @@ function readFormTableErrors(
     return { [field.fieldKey]: `${label}最多 ${bounds.maxRows} 列。` };
   }
 
+  // The date rules wait for the required and text checks: a cell that already
+  // has one of those keeps it.
   return rows.reduce<Readonly<Record<string, string>>>(
     (currentErrors, row, rowIndex) => ({
       ...currentErrors,
       ...readFormTableRowErrors(field, row, rowIndex, testPattern),
     }),
-    {},
+    readFormTableDateRuleErrors(field, rows, dateRules.clock),
   );
 }
 

@@ -198,6 +198,42 @@ describe('validateFormRendererValuesInWorker', () => {
     expect(createWorker).not.toHaveBeenCalled();
   });
 
+  it('carries the clock to both passes, so the date rules agree with the plain check', async (): Promise<void> => {
+    const dateSchema: FormDefinitionSchema = {
+      fields: [
+        ...schema.fields,
+        {
+          earliest: { monthsAgo: 2 },
+          fieldKey: 'startOn',
+          label: '開始日',
+          required: false,
+          type: 'date',
+        },
+      ],
+      schemaVersion: 1,
+    };
+    const dateUiSchema: FormUiSchema = {
+      layout: [...uiSchema.layout, { fieldKey: 'startOn', width: 'HALF' }],
+      schemaVersion: 1,
+    };
+    const clock = { timeZone: 'Asia/Taipei', today: '2026-12-14' };
+    const values = { code: 'ABC', startOn: '2026-10-13' };
+    const withWorker = await validateFormRendererValuesInWorker(
+      { clock, schema: dateSchema, uiSchema: dateUiSchema, values },
+      { createWorker: () => createFakeWorker() },
+    );
+
+    expect(withWorker.errors).toEqual({
+      startOn: '開始日不可早於 2026-10-14。',
+    });
+    await expect(
+      validateFormRendererValuesInWorker(
+        { schema: dateSchema, uiSchema: dateUiSchema, values },
+        { createWorker: () => null },
+      ),
+    ).resolves.toMatchObject({ valid: true });
+  });
+
   it('has no worker to offer outside a browser', (): void => {
     expect(createFormPatternWorker()).toBeNull();
   });
