@@ -3,6 +3,7 @@
 import { ReactElement, useEffect, useRef, useState } from 'react';
 import { AutoComplete } from '@mezzanine-ui/react';
 import { resolveMembers, searchMembers } from '@rytass/bpm-core-client';
+import type { MemberSelectableMembers } from '@rytass/bpm-core-shared/form';
 import type { FormFieldValue } from '@rytass/bpm-core-shared/form';
 import {
   excludeFailedMemberIds,
@@ -25,6 +26,11 @@ export interface MemberFieldControlProps {
   readonly onChange: (value: FormFieldValue | undefined) => void;
   readonly placeholder?: string;
   readonly readonly: boolean;
+  /**
+   * The field's `selectableMembers`: the search then only lists the people it
+   * allows the signed-in member. Absent searches the whole directory.
+   */
+  readonly selectableMembers?: MemberSelectableMembers;
   readonly size?: 'main' | 'sub';
   readonly value: FormFieldValue | undefined;
 }
@@ -44,6 +50,7 @@ export function MemberFieldControl({
   onChange,
   placeholder,
   readonly,
+  selectableMembers,
   size,
   value,
 }: MemberFieldControlProps): ReactElement {
@@ -118,9 +125,11 @@ export function MemberFieldControl({
     setLoading(true);
 
     try {
-      const options = (await searchMembers(searchText)).map(
-        readMemberFieldOption,
-      );
+      const options = (
+        await (selectableMembers
+          ? searchMembers(searchText, { selectableMembers })
+          : searchMembers(searchText))
+      ).map(readMemberFieldOption);
 
       if (latestSearchRef.current === requestId) {
         setSearchResults(options);

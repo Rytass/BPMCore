@@ -5,6 +5,8 @@ import * as workflowApi from '@rytass/bpm-core-client/workflow';
 import type { InstanceFormSectionProps } from './sections/InstanceFormSection';
 import { InstanceDetailView } from './InstanceDetailView';
 
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
 // Only the resubmission wiring of the page is under test here: every section
 // is a stub, and the form section stub exposes the props the page passes it.
 jest.mock('@xyflow/react', () => ({
@@ -192,5 +194,46 @@ describe('InstanceDetailView resubmission comment', () => {
     await renderCase('instance-b');
 
     expect(formSection().resubmitComment).toBe('');
+  });
+
+  // The `earliest` rule counts from the organization's today, which only the
+  // page can supply: without it a date from 2000 would be sent to the server.
+  it('holds the resubmitted values to the earliest date rule', async (): Promise<void> => {
+    api.readApprovalInstance.mockResolvedValue({
+      activityLogs: [],
+      instance: {
+        ...returnedInstance('instance-a'),
+        formData: { startOn: '2000-01-01' },
+        formDefinitionSnapshot: {
+          schema: {
+            fields: [
+              {
+                earliest: { monthsAgo: 2 },
+                fieldKey: 'startOn',
+                label: '開始日',
+                required: false,
+                type: 'date',
+              },
+            ],
+            schemaVersion: 1,
+          },
+          uiSchema: {
+            layout: [{ fieldKey: 'startOn', width: 'FULL' }],
+            schemaVersion: 1,
+          },
+        },
+      },
+      tasks: [],
+      workflowTokens: [],
+    } as unknown as Awaited<ReturnType<typeof api.readApprovalInstance>>);
+    await renderCase('instance-a');
+    await act(async (): Promise<void> => {
+      formSection().onResubmitInstance();
+    });
+
+    expect(api.resubmitApprovalInstance).not.toHaveBeenCalled();
+    expect(formSection().resubmitFormErrors).toEqual({
+      startOn: expect.stringMatching(/^開始日不可早於 \d{4}-\d{2}-\d{2}。$/u),
+    });
   });
 });

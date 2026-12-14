@@ -1,13 +1,17 @@
 import {
   compileTextFieldPattern,
   hasRepeatedTextFieldPatternGroup,
+  FORM_DATE_EARLIEST_MAX_DAYS_AGO,
+  FORM_DATE_EARLIEST_MAX_MONTHS_AGO,
   FORM_TABLE_MAX_ROWS,
   FormDefinitionSchema,
   FormFieldDefinition,
   FormLayoutItem,
   FormUiSchema,
+  isFormDateRuleFieldType,
   isFormIdentifierKey,
   isFormMemberValue,
+  isMemberSelectableSourceType,
   isTableColumnFieldType,
   normalizeFormDefinitionSchema,
   TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH,
@@ -16,6 +20,7 @@ import {
 import {
   isApprovalInstanceSortTimeField,
   isFilterableFieldType,
+  isFormDataValueEmpty,
 } from '@rytass/bpm-core-shared';
 import { isSubmittableOrgUnitValue } from './form-org-unit-value.validator';
 import { referencesTableInternals } from './form-table-reference';
@@ -81,6 +86,11 @@ interface FieldReferenceScope {
   /** Column keys of the owning table, or `null` at the top level. */
   readonly columnKeys: ReadonlySet<string> | null;
   readonly scalarFieldKeys: ReadonlySet<string>;
+  /**
+   * `type` of every field at this level (a top-level field, or a column of the
+   * owning table) by key, for the rules that name a sibling of one date type.
+   */
+  readonly siblingTypes: ReadonlyMap<string, unknown>;
   readonly tableFieldKeys: ReadonlySet<string>;
 }
 
@@ -209,6 +219,7 @@ function lintDefinitionSchema(schema: unknown): readonly string[] {
   const scope: FieldReferenceScope = {
     columnKeys: null,
     scalarFieldKeys: readScalarFieldKeySet(schema),
+    siblingTypes: readFieldTypeMap(fields),
     tableFieldKeys,
   };
   const fieldErrors = fields.flatMap((field, index) =>
@@ -249,6 +260,7 @@ function lintFieldDefinition(
     ...lintOptionalString(field.readonlyWhen, `${path}.readonlyWhen`),
     ...lintFieldRequiredFlag(field, path),
     ...lintFieldHiddenFlag(field, path),
+    ...lintFieldReadonlyFlag(field, path),
     ...lintFilterableFlag(field, path, 'top-level'),
     ...(isSupportedFieldType(type) ? [] : [`${path}.type is not supported`]),
     ...lintConditionTableReferences(field, path, scope.tableFieldKeys),
@@ -261,7 +273,96 @@ function lintFieldDefinition(
   return [
     ...basicErrors,
     ...lintDisplayAsTarget(field, type, path),
+    ...lintDateRuleTargets(field, type, path),
+    ...lintSelectableMembersTarget(field, type, path),
     ...lintFieldTypeSpecifics(field, type, path, scope),
+  ];
+}
+
+/**
+ * `selectableMembers` is a member-field option; any other type (a table column
+ * included, which is never a member field) must not carry it, or a limit the
+ * designer set would be silently ignored.
+ */
+function lintSelectableMembersTarget(
+  field: Readonly<Record<string, unknown>>,
+  type: FormFieldDefinition['type'],
+  path: string,
+): readonly string[] {
+  return type === 'member' ||
+    !Object.prototype.hasOwnProperty.call(field, 'selectableMembers')
+    ? []
+    : [`${path}.selectableMembers 只能用在人員欄位`];
+}
+
+/**
+ * A member field's `selectableMembers`: an object whose `sources` is a
+ * non-empty list of `{ type }` objects of known types, each type once. An
+ * unknown type is refused here even though the engine reads it as adding
+ * nobody: a template must not be saved with a source this version cannot
+ * read.
+ */
+function lintSelectableMembers(
+  field: Readonly<Record<string, unknown>>,
+  path: string,
+): readonly string[] {
+  if (!Object.prototype.hasOwnProperty.call(field, 'selectableMembers')) {
+    return [];
+  }
+
+  const selectableMembers = field.selectableMembers;
+  const sourcesPath = `${path}.selectableMembers.sources`;
+
+  if (!isRecord(selectableMembers)) {
+    return [`${path}.selectableMembers must be an object`];
+  }
+
+  const sources = selectableMembers.sources;
+
+  if (!Array.isArray(sources) || sources.length === 0) {
+    return [`${sourcesPath} must be a non-empty array`];
+  }
+
+  return sources.flatMap((source: unknown, index): readonly string[] => {
+    const type = isRecord(source) ? source.type : undefined;
+
+    if (!isMemberSelectableSourceType(type)) {
+      return [
+        `${sourcesPath}[${index}].type must be SELF, OWN_ORG_UNITS, MANAGED_ORG_UNITS or DIRECT_REPORTS`,
+      ];
+    }
+
+    return sources
+      .slice(0, index)
+      .some(
+        (earlier: unknown): boolean =>
+          isRecord(earlier) && earlier.type === type,
+      )
+      ? [`${sourcesPath}[${index}].type ${type} is repeated`]
+      : [];
+  });
+}
+
+/**
+ * `after` and `earliest` are date-field options and `noOverlap` a table
+ * option; any other type must not carry them, or a rule the designer set would
+ * be silently ignored.
+ */
+function lintDateRuleTargets(
+  field: Readonly<Record<string, unknown>>,
+  type: FormFieldDefinition['type'],
+  path: string,
+): readonly string[] {
+  return [
+    ...(DATE_FIELD_TYPES.has(type)
+      ? []
+      : ['after', 'earliest']
+          .filter((key) => Object.prototype.hasOwnProperty.call(field, key))
+          .map((key) => `${path}.${key} 只能用在日期欄位`)),
+    ...(type === 'table' ||
+    !Object.prototype.hasOwnProperty.call(field, 'noOverlap')
+      ? []
+      : [`${path}.noOverlap 只能用在表格欄位`]),
   ];
 }
 
@@ -310,7 +411,7 @@ function lintFieldTypeSpecifics(
   }
 
   if (DATE_FIELD_TYPES.has(type)) {
-    return lintDateField(field, path);
+    return lintDateField(field, path, scope);
   }
 
   if (SELECT_FIELD_TYPES.has(type)) {
@@ -377,6 +478,41 @@ function lintFieldHiddenFlag(
   return field.hidden && field.required === true
     ? [`${path}.hidden 為 true 時不可同時設為必填（required）`]
     : [];
+}
+
+/**
+ * `readonly` is always read-only: the applicant cannot change the value, so it
+ * is replaced by `readonlyWhen`, not combined with it, and a required one needs
+ * a `defaultValue` that is not empty (not missing, `null`, blank text or an
+ * empty list, as `isFormDataValueEmpty` reads it) or nobody could fill it in
+ * and the form could not be submitted. `requiredWhen` stays legal, as it does beside `hidden`.
+ */
+function lintFieldReadonlyFlag(
+  field: Readonly<Record<string, unknown>>,
+  path: string,
+): readonly string[] {
+  if (!Object.prototype.hasOwnProperty.call(field, 'readonly')) {
+    return [];
+  }
+
+  if (typeof field.readonly !== 'boolean') {
+    return [`${path}.readonly 必須是布林值`];
+  }
+
+  if (!field.readonly) {
+    return [];
+  }
+
+  return [
+    ...(field.readonlyWhen === undefined
+      ? []
+      : [`${path}.readonly 為 true 時不可同時設定條件唯讀（readonlyWhen）`]),
+    ...(field.required === true && isFormDataValueEmpty(field.defaultValue)
+      ? [
+          `${path}.readonly 為 true 時不可同時設為必填（required），除非有預設值`,
+        ]
+      : []),
+  ];
 }
 
 /**
@@ -578,12 +714,141 @@ function lintNumberField(
 function lintDateField(
   field: Readonly<Record<string, unknown>>,
   path: string,
+  scope: FieldReferenceScope,
 ): readonly string[] {
-  return lintOptionalDefaultValue(
-    field.defaultValue,
-    path,
-    (value) => typeof value === 'string' || value === null,
-  );
+  return [
+    ...lintOptionalDefaultValue(
+      field.defaultValue,
+      path,
+      (value) => typeof value === 'string' || value === null,
+    ),
+    ...lintDateAfter(field, path, scope),
+    ...lintDateEarliest(field, path),
+  ];
+}
+
+/** `errorMessage` of the date rules: a string no longer than a pattern's. */
+function lintDateRuleErrorMessage(
+  rule: Readonly<Record<string, unknown>>,
+  path: string,
+): readonly string[] {
+  return typeof rule.errorMessage === 'undefined'
+    ? []
+    : typeof rule.errorMessage !== 'string'
+      ? [`${path}.errorMessage must be a string`]
+      : rule.errorMessage.length > TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH
+        ? [
+            `${path}.errorMessage must be at most ${TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH} characters`,
+          ]
+        : [];
+}
+
+/**
+ * `after` names another date field of the same level (a top-level field, or a
+ * column of the same table) of the same type, never the field itself. The
+ * reason a missing target is an error and not a no-op: a renamed or removed
+ * field would otherwise leave the rule checking nothing, silently.
+ */
+function lintDateAfter(
+  field: Readonly<Record<string, unknown>>,
+  path: string,
+  scope: FieldReferenceScope,
+): readonly string[] {
+  if (!Object.prototype.hasOwnProperty.call(field, 'after')) {
+    return [];
+  }
+
+  const after = field.after;
+  const afterPath = `${path}.after`;
+
+  if (!isRecord(after)) {
+    return [`${afterPath} must be an object`];
+  }
+
+  const target = after.fieldKey;
+  const flagErrors =
+    typeof after.allowEqual === 'undefined' ||
+    typeof after.allowEqual === 'boolean'
+      ? []
+      : [`${afterPath}.allowEqual must be a boolean`];
+  const messageErrors = lintDateRuleErrorMessage(after, afterPath);
+
+  if (typeof target !== 'string' || target.trim() === '') {
+    return [
+      `${afterPath}.fieldKey must be a non-empty string`,
+      ...flagErrors,
+      ...messageErrors,
+    ];
+  }
+
+  const targetErrors =
+    target === field.fieldKey
+      ? [`${afterPath}.fieldKey must not be the field itself`]
+      : !scope.siblingTypes.has(target)
+        ? [
+            `${afterPath}.fieldKey refers to a ${
+              scope.columnKeys === null ? 'field' : 'column'
+            } that does not exist: ${target}`,
+          ]
+        : scope.siblingTypes.get(target) !== field.type
+          ? [
+              `${afterPath}.fieldKey must refer to a ${String(field.type)} ${
+                scope.columnKeys === null ? 'field' : 'column'
+              }: ${target}`,
+            ]
+          : [];
+
+  return [...targetErrors, ...flagErrors, ...messageErrors];
+}
+
+/**
+ * `earliest` is a span back from today: whole numbers of months and days,
+ * at least one of them above zero (a span of nothing would only say "not in
+ * the past", which is not what the settings read as), and not past a hundred
+ * years (1200 months, 36500 days) — a span no calendar can name has no
+ * limit to check.
+ */
+function lintDateEarliest(
+  field: Readonly<Record<string, unknown>>,
+  path: string,
+): readonly string[] {
+  if (!Object.prototype.hasOwnProperty.call(field, 'earliest')) {
+    return [];
+  }
+
+  const earliest = field.earliest;
+  const earliestPath = `${path}.earliest`;
+
+  if (!isRecord(earliest)) {
+    return [`${earliestPath} must be an object`];
+  }
+
+  const spanErrors = [
+    ...lintOptionalInteger(
+      earliest.monthsAgo,
+      `${earliestPath}.monthsAgo`,
+      0,
+      FORM_DATE_EARLIEST_MAX_MONTHS_AGO,
+    ),
+    ...lintOptionalInteger(
+      earliest.daysAgo,
+      `${earliestPath}.daysAgo`,
+      0,
+      FORM_DATE_EARLIEST_MAX_DAYS_AGO,
+    ),
+  ];
+  const isEmptySpan =
+    (earliest.monthsAgo ?? 0) === 0 && (earliest.daysAgo ?? 0) === 0;
+
+  return [
+    ...spanErrors,
+    ...(spanErrors.length === 0 && isEmptySpan
+      ? [
+          `${earliestPath} must set monthsAgo or daysAgo to a number greater than 0`,
+        ]
+      : []),
+    ...lintDateRuleErrorMessage(earliest, earliestPath),
+  ];
 }
 
 function lintSelectField(
@@ -861,6 +1126,7 @@ function lintMemberField(
 
   return [
     ...multipleErrors,
+    ...lintSelectableMembers(field, path),
     // Submit rejects blank member ids, so a default of `''` / `['']` would make
     // every untouched form unsubmittable.
     ...lintOptionalDefaultValue(
@@ -914,6 +1180,7 @@ function lintTableField(
       // Reported with the column error, so one publish shows both; whether a
       // key names a column waits until there are columns to name.
       ...lintTableMasterDetail(field, path, null),
+      ...lintTableNoOverlap(field, path, null),
     ];
   }
 
@@ -924,6 +1191,7 @@ function lintTableField(
   const columnScope: FieldReferenceScope = {
     ...scope,
     columnKeys: new Set(columnKeys),
+    siblingTypes: readFieldTypeMap(columns),
   };
   const duplicatedColumnKeys = [
     ...new Set(
@@ -942,7 +1210,100 @@ function lintTableField(
       (columnKey) => `${path}.columns fieldKey is duplicated: ${columnKey}`,
     ),
     ...lintTableMasterDetail(field, path, new Set(columnKeys)),
+    ...lintTableNoOverlap(field, path, readFieldTypeMap(columns)),
   ];
+}
+
+/**
+ * `noOverlap` names columns of the table: a start and an end of one date type,
+ * and any number of distinct group columns that are neither. `columnTypes` is
+ * `null` when the table has no usable columns to check against.
+ */
+function lintTableNoOverlap(
+  field: Readonly<Record<string, unknown>>,
+  path: string,
+  columnTypes: ReadonlyMap<string, unknown> | null,
+): readonly string[] {
+  if (!Object.prototype.hasOwnProperty.call(field, 'noOverlap')) {
+    return [];
+  }
+
+  const noOverlap = field.noOverlap;
+  const rulePath = `${path}.noOverlap`;
+
+  if (!isRecord(noOverlap)) {
+    return [`${rulePath} must be an object`];
+  }
+
+  const { endColumnKey, groupColumnKeys, startColumnKey } = noOverlap;
+  const groupPath = `${rulePath}.groupColumnKeys`;
+  const messageErrors = lintDateRuleErrorMessage(noOverlap, rulePath);
+  const readColumnErrors = (
+    key: unknown,
+    keyPath: string,
+  ): readonly string[] =>
+    typeof key !== 'string' || key.trim() === ''
+      ? [`${keyPath} must be a non-empty string`]
+      : columnTypes === null
+        ? []
+        : !columnTypes.has(key)
+          ? [`${keyPath} refers to a column that does not exist: ${key}`]
+          : [];
+  const rangeErrors = [
+    ...readColumnErrors(startColumnKey, `${rulePath}.startColumnKey`),
+    ...readColumnErrors(endColumnKey, `${rulePath}.endColumnKey`),
+  ];
+  const startType =
+    typeof startColumnKey === 'string'
+      ? columnTypes?.get(startColumnKey)
+      : undefined;
+  const endType =
+    typeof endColumnKey === 'string'
+      ? columnTypes?.get(endColumnKey)
+      : undefined;
+  const typeErrors =
+    rangeErrors.length > 0 || columnTypes === null
+      ? []
+      : startColumnKey === endColumnKey
+        ? [`${rulePath}.endColumnKey must differ from startColumnKey`]
+        : !isFormDateRuleFieldType(startType)
+          ? [
+              `${rulePath}.startColumnKey must refer to a date or datetime column`,
+            ]
+          : endType !== startType
+            ? [
+                `${rulePath}.endColumnKey must refer to a ${startType} column, the same type as startColumnKey`,
+              ]
+            : [];
+
+  if (!Array.isArray(groupColumnKeys)) {
+    return [
+      `${groupPath} must be an array of column keys`,
+      ...rangeErrors,
+      ...typeErrors,
+      ...messageErrors,
+    ];
+  }
+
+  const groupErrors = groupColumnKeys.flatMap(
+    (columnKey, index): readonly string[] => {
+      const keyPath = `${groupPath}[${index}]`;
+
+      if (typeof columnKey !== 'string' || columnKey.trim() === '') {
+        return [`${keyPath} must be a non-empty string`];
+      }
+
+      return columnTypes !== null && !columnTypes.has(columnKey)
+        ? [`${keyPath} refers to a column that does not exist: ${columnKey}`]
+        : columnKey === startColumnKey || columnKey === endColumnKey
+          ? [`${keyPath} must not be the start or end column: ${columnKey}`]
+          : groupColumnKeys.indexOf(columnKey) !== index
+            ? [`${keyPath} is duplicated: ${columnKey}`]
+            : [];
+    },
+  );
+
+  return [...rangeErrors, ...typeErrors, ...groupErrors, ...messageErrors];
 }
 
 /**
@@ -1067,6 +1428,9 @@ function lintTableColumn(
     ...(Object.prototype.hasOwnProperty.call(column, 'hidden')
       ? [`${path}.hidden 不支援表格欄位`]
       : []),
+    ...(Object.prototype.hasOwnProperty.call(column, 'readonly')
+      ? [`${path}.readonly 不支援表格欄位`]
+      : []),
     ...(Object.prototype.hasOwnProperty.call(column, 'displayAs')
       ? [`${path}.displayAs 不支援表格欄位`]
       : []),
@@ -1080,6 +1444,8 @@ function lintTableColumn(
   return [
     ...basicErrors,
     ...lintTextOnlyKeys(column, type, path, ['pattern', 'patternErrorMessage']),
+    ...lintDateRuleTargets(column, type, path),
+    ...lintSelectableMembersTarget(column, type, path),
     ...lintFieldTypeSpecifics(column, type, path, scope),
   ];
 }
@@ -1478,6 +1844,24 @@ function readTableFieldKeySet(schema: unknown): ReadonlySet<string> {
   return readFieldKeySetBy(schema, (field) => field.type === 'table');
 }
 
+/** `type` of each object in `items` by its `fieldKey`; the first of a repeated key wins. */
+function readFieldTypeMap(
+  items: readonly unknown[],
+): ReadonlyMap<string, unknown> {
+  return new Map(
+    items
+      .filter(isRecord)
+      .filter(
+        (item) => typeof item.fieldKey === 'string' && item.fieldKey !== '',
+      )
+      .reverse()
+      .map((item): readonly [string, unknown] => [
+        item.fieldKey as string,
+        item.type,
+      ]),
+  );
+}
+
 function readScalarFieldKeySet(schema: unknown): ReadonlySet<string> {
   return readFieldKeySetBy(schema, (field) => field.type !== 'table');
 }
@@ -1523,6 +1907,7 @@ function lintOptionalInteger(
   value: unknown,
   path: string,
   minimum: number,
+  maximum?: number,
 ): readonly string[] {
   if (typeof value === 'undefined') {
     return [];
@@ -1534,6 +1919,10 @@ function lintOptionalInteger(
     value < minimum
   ) {
     return [`${path} must be an integer greater than or equal to ${minimum}`];
+  }
+
+  if (maximum !== undefined && value > maximum) {
+    return [`${path} must be an integer less than or equal to ${maximum}`];
   }
 
   return [];

@@ -1527,6 +1527,196 @@ describe('form schema validator', () => {
       expect(result.errors).toEqual(['schema.fields[0].hidden 必須是布林值']);
     });
 
+    it('accepts readonly, and readonly: false, on optional fields and on a required one with a default', (): void => {
+      const result = lintFields([
+        {
+          fieldKey: 'applicant',
+          label: 'Applicant',
+          readonly: true,
+          required: false,
+          type: 'text',
+        },
+        {
+          defaultValue: 'HQ',
+          fieldKey: 'site',
+          label: 'Site',
+          readonly: true,
+          required: true,
+          type: 'text',
+        },
+        {
+          fieldKey: 'note',
+          label: 'Note',
+          readonly: false,
+          required: true,
+          type: 'text',
+        },
+        {
+          fieldKey: 'reason',
+          label: 'Reason',
+          readonly: true,
+          required: false,
+          requiredWhen: "form.note == 'x'",
+          type: 'text',
+        },
+      ]);
+
+      expect(result.errors).toEqual([]);
+      expect(result.valid).toBe(true);
+    });
+
+    it('keeps readonly through parseAndValidateFormSchemas, the path a template save takes', (): void => {
+      const parsed = parseAndValidateFormSchemas(
+        JSON.stringify({
+          fields: [
+            {
+              fieldKey: 'applicant',
+              label: 'Applicant',
+              readonly: true,
+              required: false,
+              type: 'text',
+            },
+          ],
+          schemaVersion: 1,
+        }),
+        JSON.stringify({
+          layout: [{ fieldKey: 'applicant', width: 'FULL' }],
+          schemaVersion: 1,
+        }),
+      );
+
+      expect(parsed.schema.fields[0]).toMatchObject({ readonly: true });
+    });
+
+    it('rejects a non-boolean readonly', (): void => {
+      const result = lintFields([
+        {
+          fieldKey: 'applicant',
+          label: 'Applicant',
+          readonly: 'yes',
+          required: false,
+          type: 'text',
+        },
+      ]);
+
+      expect(result.errors).toEqual(['schema.fields[0].readonly 必須是布林值']);
+    });
+
+    it('rejects readonly together with readonlyWhen', (): void => {
+      const result = lintFields([
+        {
+          fieldKey: 'flag',
+          label: 'Flag',
+          required: false,
+          type: 'boolean',
+        },
+        {
+          fieldKey: 'applicant',
+          label: 'Applicant',
+          readonly: true,
+          readonlyWhen: 'form.flag == true',
+          required: false,
+          type: 'text',
+        },
+      ]);
+
+      expect(result.errors).toEqual([
+        'schema.fields[1].readonly 為 true 時不可同時設定條件唯讀（readonlyWhen）',
+      ]);
+    });
+
+    it('rejects readonly together with required unless the field has a default', (): void => {
+      const result = lintFields([
+        {
+          fieldKey: 'applicant',
+          label: 'Applicant',
+          readonly: true,
+          required: true,
+          type: 'text',
+        },
+      ]);
+
+      expect(result.errors).toEqual([
+        'schema.fields[0].readonly 為 true 時不可同時設為必填（required），除非有預設值',
+      ]);
+    });
+
+    it.each([
+      ['an empty string', ''],
+      ['blank text', '   '],
+      ['null', null],
+      ['an empty list', []],
+    ])(
+      'counts %s as no default for a required readonly field',
+      (_name, defaultValue): void => {
+        const result = lintFields([
+          {
+            defaultValue,
+            fieldKey: 'applicant',
+            label: 'Applicant',
+            readonly: true,
+            required: true,
+            type: 'text',
+          },
+        ]);
+
+        expect(result.errors).toContainEqual(
+          'schema.fields[0].readonly 為 true 時不可同時設為必填（required），除非有預設值',
+        );
+      },
+    );
+
+    it('takes a real default, even a falsy one, for a required readonly field', (): void => {
+      expect(
+        lintFields([
+          {
+            defaultValue: 'Alice',
+            fieldKey: 'applicant',
+            label: 'Applicant',
+            readonly: true,
+            required: true,
+            type: 'text',
+          },
+        ]).errors,
+      ).toEqual([]);
+      expect(
+        lintFields([
+          {
+            defaultValue: false,
+            fieldKey: 'agreed',
+            label: 'Agreed',
+            readonly: true,
+            required: true,
+            type: 'boolean',
+          },
+        ]).errors,
+      ).toEqual([]);
+    });
+
+    it('rejects readonly inside table columns', (): void => {
+      const result = lintFields([
+        {
+          columns: [
+            {
+              fieldKey: 'ref',
+              label: 'Ref',
+              readonly: true,
+              required: false,
+              type: 'text',
+            },
+          ],
+          fieldKey: 'items',
+          label: 'Items',
+          required: false,
+          type: 'table',
+        },
+      ]);
+
+      expect(result.errors).toEqual([
+        'schema.fields[0].columns[0].readonly 不支援表格欄位',
+      ]);
+    });
+
     it('rejects displayAs on non-text fields and unknown displayAs values', (): void => {
       const result = lintFields([
         {
@@ -2227,6 +2417,380 @@ describe('form schema validator', () => {
       expect(result.errors).toEqual([
         'schema.fields[0].columns[0].filterable 必須是布林值',
       ]);
+    });
+  });
+  describe('date rules and table noOverlap', () => {
+    const dateColumns = [
+      { fieldKey: 'who', label: 'Who', required: false, type: 'text' },
+      { fieldKey: 'start', label: 'Start', required: false, type: 'datetime' },
+      { fieldKey: 'end', label: 'End', required: false, type: 'datetime' },
+      { fieldKey: 'day', label: 'Day', required: false, type: 'date' },
+    ];
+
+    function lintFields(fields: readonly unknown[]): readonly string[] {
+      return lintFormSchemaJson(
+        JSON.stringify({ fields, schemaVersion: 1 }),
+        JSON.stringify({ layout: [], schemaVersion: 1 }),
+      ).errors;
+    }
+
+    function lintTable(
+      noOverlap: unknown,
+      columns: readonly unknown[] = dateColumns,
+    ): readonly string[] {
+      return lintFields([
+        {
+          columns,
+          fieldKey: 'items',
+          label: 'Items',
+          noOverlap,
+          required: false,
+          type: 'table',
+        },
+      ]);
+    }
+
+    function lintTopLevel(
+      extra: Readonly<Record<string, unknown>>,
+    ): readonly string[] {
+      return lintFields([
+        { fieldKey: 'from', label: 'From', required: false, type: 'datetime' },
+        { fieldKey: 'day', label: 'Day', required: false, type: 'date' },
+        { fieldKey: 'note', label: 'Note', required: false, type: 'text' },
+        {
+          fieldKey: 'to',
+          label: 'To',
+          required: false,
+          type: 'datetime',
+          ...extra,
+        },
+      ]);
+    }
+
+    it('accepts a noOverlap that names a same-type start and end and distinct group columns', (): void => {
+      expect(
+        lintTable({
+          endColumnKey: 'end',
+          errorMessage: 'Overlap',
+          groupColumnKeys: ['who'],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([]);
+      expect(
+        lintTable({
+          endColumnKey: 'end',
+          groupColumnKeys: [],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([]);
+    });
+
+    it('names the noOverlap column that is missing, of the wrong type, or repeated', (): void => {
+      expect(
+        lintTable({
+          endColumnKey: 'gone',
+          groupColumnKeys: ['nope'],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.endColumnKey refers to a column that does not exist: gone',
+        'schema.fields[0].noOverlap.groupColumnKeys[0] refers to a column that does not exist: nope',
+      ]);
+      expect(
+        lintTable({
+          endColumnKey: 'day',
+          groupColumnKeys: [],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.endColumnKey must refer to a datetime column, the same type as startColumnKey',
+      ]);
+      expect(
+        lintTable({
+          endColumnKey: 'end',
+          groupColumnKeys: [],
+          startColumnKey: 'who',
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.startColumnKey must refer to a date or datetime column',
+      ]);
+      expect(
+        lintTable({
+          endColumnKey: 'start',
+          groupColumnKeys: [],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.endColumnKey must differ from startColumnKey',
+      ]);
+      expect(
+        lintTable({
+          endColumnKey: 'end',
+          groupColumnKeys: ['who', 'who', 'start'],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.groupColumnKeys[1] is duplicated: who',
+        'schema.fields[0].noOverlap.groupColumnKeys[2] must not be the start or end column: start',
+      ]);
+    });
+
+    it('rejects a malformed noOverlap', (): void => {
+      expect(lintTable('x')).toEqual([
+        'schema.fields[0].noOverlap must be an object',
+      ]);
+      expect(
+        lintTable({ endColumnKey: 'end', startColumnKey: 'start' }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.groupColumnKeys must be an array of column keys',
+      ]);
+      expect(
+        lintTable({
+          endColumnKey: '',
+          groupColumnKeys: [3],
+          startColumnKey: 'start',
+          errorMessage: 4,
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.endColumnKey must be a non-empty string',
+        'schema.fields[0].noOverlap.groupColumnKeys[0] must be a non-empty string',
+        'schema.fields[0].noOverlap.errorMessage must be a string',
+      ]);
+    });
+
+    it('refuses noOverlap on a field that is not a table', (): void => {
+      expect(
+        lintFields([
+          {
+            fieldKey: 'note',
+            label: 'Note',
+            noOverlap: {
+              endColumnKey: 'a',
+              groupColumnKeys: [],
+              startColumnKey: 'b',
+            },
+            required: false,
+            type: 'text',
+          },
+        ]),
+      ).toEqual(['schema.fields[0].noOverlap 只能用在表格欄位']);
+    });
+
+    it('accepts an after that names another field of the same type', (): void => {
+      expect(
+        lintTopLevel({
+          after: { allowEqual: true, errorMessage: 'Later', fieldKey: 'from' },
+        }),
+      ).toEqual([]);
+    });
+
+    it('names an after that points at itself, nothing, or another type', (): void => {
+      expect(lintTopLevel({ after: { fieldKey: 'to' } })).toEqual([
+        'schema.fields[3].after.fieldKey must not be the field itself',
+      ]);
+      expect(lintTopLevel({ after: { fieldKey: 'gone' } })).toEqual([
+        'schema.fields[3].after.fieldKey refers to a field that does not exist: gone',
+      ]);
+      expect(lintTopLevel({ after: { fieldKey: 'day' } })).toEqual([
+        'schema.fields[3].after.fieldKey must refer to a datetime field: day',
+      ]);
+      expect(lintTopLevel({ after: { fieldKey: 'note' } })).toEqual([
+        'schema.fields[3].after.fieldKey must refer to a datetime field: note',
+      ]);
+    });
+
+    it('rejects a malformed after', (): void => {
+      expect(lintTopLevel({ after: 'from' })).toEqual([
+        'schema.fields[3].after must be an object',
+      ]);
+      expect(lintTopLevel({ after: { fieldKey: '' } })).toEqual([
+        'schema.fields[3].after.fieldKey must be a non-empty string',
+      ]);
+      expect(
+        lintTopLevel({
+          after: { allowEqual: 'yes', errorMessage: 1, fieldKey: 'from' },
+        }),
+      ).toEqual([
+        'schema.fields[3].after.allowEqual must be a boolean',
+        'schema.fields[3].after.errorMessage must be a string',
+      ]);
+    });
+
+    it('resolves a column after against the columns of the same table only', (): void => {
+      const columns = (after: unknown): readonly unknown[] => [
+        {
+          fieldKey: 'start',
+          label: 'Start',
+          required: false,
+          type: 'datetime',
+        },
+        {
+          after,
+          fieldKey: 'end',
+          label: 'End',
+          required: false,
+          type: 'datetime',
+        },
+      ];
+      const lintColumns = (after: unknown): readonly string[] =>
+        lintFields([
+          {
+            fieldKey: 'outer',
+            label: 'Outer',
+            required: false,
+            type: 'datetime',
+          },
+          {
+            columns: columns(after),
+            fieldKey: 'items',
+            label: 'Items',
+            required: false,
+            type: 'table',
+          },
+        ]);
+
+      expect(lintColumns({ fieldKey: 'start' })).toEqual([]);
+      expect(lintColumns({ fieldKey: 'outer' })).toEqual([
+        'schema.fields[1].columns[1].after.fieldKey refers to a column that does not exist: outer',
+      ]);
+    });
+
+    it('accepts an earliest with a whole-number span', (): void => {
+      expect(lintTopLevel({ earliest: { monthsAgo: 2 } })).toEqual([]);
+      expect(
+        lintTopLevel({
+          earliest: { daysAgo: 10, errorMessage: 'Too old', monthsAgo: 0 },
+        }),
+      ).toEqual([]);
+    });
+
+    it('rejects an empty, negative, fractional or malformed earliest', (): void => {
+      expect(lintTopLevel({ earliest: {} })).toEqual([
+        'schema.fields[3].earliest must set monthsAgo or daysAgo to a number greater than 0',
+      ]);
+      expect(lintTopLevel({ earliest: { daysAgo: 0, monthsAgo: 0 } })).toEqual([
+        'schema.fields[3].earliest must set monthsAgo or daysAgo to a number greater than 0',
+      ]);
+      expect(lintTopLevel({ earliest: { monthsAgo: -1 } })).toEqual([
+        'schema.fields[3].earliest.monthsAgo must be an integer greater than or equal to 0',
+      ]);
+      expect(lintTopLevel({ earliest: { daysAgo: 1.5 } })).toEqual([
+        'schema.fields[3].earliest.daysAgo must be an integer greater than or equal to 0',
+      ]);
+      expect(lintTopLevel({ earliest: 2 })).toEqual([
+        'schema.fields[3].earliest must be an object',
+      ]);
+    });
+
+    it('caps an earliest at 1200 months and 36500 days, and takes the cap itself', (): void => {
+      expect(lintTopLevel({ earliest: { monthsAgo: 1201 } })).toEqual([
+        'schema.fields[3].earliest.monthsAgo must be an integer less than or equal to 1200',
+      ]);
+      expect(lintTopLevel({ earliest: { daysAgo: 36_501 } })).toEqual([
+        'schema.fields[3].earliest.daysAgo must be an integer less than or equal to 36500',
+      ]);
+      expect(
+        lintTopLevel({ earliest: { daysAgo: 36_500, monthsAgo: 1200 } }),
+      ).toEqual([]);
+    });
+
+    it('refuses after and earliest on a field that is not a date', (): void => {
+      expect(
+        lintFields([
+          {
+            after: { fieldKey: 'x' },
+            earliest: { monthsAgo: 1 },
+            fieldKey: 'note',
+            label: 'Note',
+            required: false,
+            type: 'text',
+          },
+        ]),
+      ).toEqual([
+        'schema.fields[0].after 只能用在日期欄位',
+        'schema.fields[0].earliest 只能用在日期欄位',
+      ]);
+    });
+  });
+
+  describe('member field selectableMembers', (): void => {
+    function lintMember(
+      extra: Readonly<Record<string, unknown>>,
+    ): readonly string[] {
+      return lintFormSchemaJson(
+        JSON.stringify({
+          fields: [
+            {
+              fieldKey: 'who',
+              label: 'Who',
+              required: false,
+              type: 'member',
+              ...extra,
+            },
+          ],
+          schemaVersion: 1,
+        }),
+        JSON.stringify({ layout: [], schemaVersion: 1 }),
+      ).errors;
+    }
+
+    it('accepts known sources, each once', (): void => {
+      expect(
+        lintMember({
+          selectableMembers: {
+            sources: [
+              { type: 'SELF' },
+              { type: 'OWN_ORG_UNITS' },
+              { type: 'MANAGED_ORG_UNITS' },
+              { type: 'DIRECT_REPORTS' },
+            ],
+          },
+        }),
+      ).toEqual([]);
+      expect(lintMember({})).toEqual([]);
+    });
+
+    it('refuses an empty, unknown or repeated source', (): void => {
+      expect(lintMember({ selectableMembers: { sources: [] } })).toEqual([
+        'schema.fields[0].selectableMembers.sources must be a non-empty array',
+      ]);
+      expect(lintMember({ selectableMembers: 'SELF' })).toEqual([
+        'schema.fields[0].selectableMembers must be an object',
+      ]);
+      expect(
+        lintMember({
+          selectableMembers: {
+            sources: [
+              { type: 'SELF' },
+              { type: 'HOST_PROVIDED' },
+              { type: 'SELF' },
+            ],
+          },
+        }),
+      ).toEqual([
+        'schema.fields[0].selectableMembers.sources[1].type must be SELF, OWN_ORG_UNITS, MANAGED_ORG_UNITS or DIRECT_REPORTS',
+        'schema.fields[0].selectableMembers.sources[2].type SELF is repeated',
+      ]);
+    });
+
+    it('refuses the setting on a field that is not a member field', (): void => {
+      expect(
+        lintFormSchemaJson(
+          JSON.stringify({
+            fields: [
+              {
+                fieldKey: 'note',
+                label: 'Note',
+                required: false,
+                selectableMembers: { sources: [{ type: 'SELF' }] },
+                type: 'text',
+              },
+            ],
+            schemaVersion: 1,
+          }),
+          JSON.stringify({ layout: [], schemaVersion: 1 }),
+        ).errors,
+      ).toEqual(['schema.fields[0].selectableMembers 只能用在人員欄位']);
     });
   });
 });

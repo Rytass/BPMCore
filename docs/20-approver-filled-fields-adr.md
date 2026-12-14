@@ -175,6 +175,7 @@ interface FieldAccessEntry {
 | `SET_FORM_FIELD` 寫補填欄位 | 繞過「只有補填節點簽核人能寫」 | 無 |
 | 補填欄位是 `file_upload` | `decideTask` 不收附件 | 讓 decide 走與送出相同的附件流程 |
 | 補填欄位在表單層設 `required`／`requiredWhen`／`visibleWhen`／`readonlyWhen`／`hidden`／`defaultValue` | 表單層規則在送出時評估，此時補填欄位一定沒有值 | 無；必填改由節點宣告 |
+| 補填欄位在表單層設 `readonly`（一律唯讀） | 唯讀在畫面上蓋過補填權限（與 `readonlyWhen` 成立時相同），簽核人看得到卻改不了 | 無；要「申請人唯讀、某關可改」需另立規則 |
 | DYNAMIC_FORM 的 `formPath` 指向補填欄位 | 兩邊檢查互相衝突，怎麼設都擋 | 無 |
 | 同一個欄位在同一條流程路徑上有兩個以上補填節點 | 後填的會覆寫先填的值，簽章與責任歸屬不清 | 無；互斥分支（例如北區、南區財務各走一條）不受限。並行分支（parallelGateway 兩條分支）各自補填同一欄位視同同一路徑，會被擋 |
 | 條件、閘道、resolver、NOTIFY 收件人等在補填之前讀補填欄位 | 該鍵不存在，CEL 讀缺鍵會在上一關核准的交易中丟錯，案件卡死 | 無；請調整流程順序 |

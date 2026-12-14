@@ -43,6 +43,24 @@ const paginateMembers = (
   return members.slice(offset, offset + pageSize);
 };
 
+/**
+ * BPM's own match of a member against a search text, for when the host's
+ * search is not asked: case-insensitive, on the name, email and member id.
+ */
+function matchesMemberSearchText(
+  metadata: MemberMetadata,
+  searchText: string,
+): boolean {
+  const normalizedSearchText = searchText.trim().toLocaleLowerCase();
+
+  return (
+    !normalizedSearchText ||
+    [metadata.email, metadata.memberId, metadata.name].some((value): boolean =>
+      value.toLocaleLowerCase().includes(normalizedSearchText),
+    )
+  );
+}
+
 @Injectable()
 export class IdentityService {
   constructor(
@@ -287,6 +305,70 @@ export class IdentityService {
     await this.cacheRepository.save(entitiesToSave);
   }
 
+  /**
+   * The members among `memberIds` (a member field's allowed people) that
+   * match `searchText`, paged like {@link searchMembers}. The search runs
+   * inside the allowed people rather than over the host's search, which is
+   * capped (`search`) or paged by the host (`searchPaged`) and so would lose
+   * allowed people that sit past the cap or on another page. Only members the
+   * host directory still resolves, does not report as deactivated and lets the
+   * picker offer (`resolveSelectable`) are listed. `searchText` is matched
+   * case-insensitively against the name, email and member id, the same as the
+   * search without a host `search`; sorted by name, then member id.
+   */
+  async searchMembersWithin(
+    memberIds: readonly string[],
+    searchText: string,
+    options: SearchMembersOptions = {},
+  ): Promise<readonly MemberMetadata[]> {
+    const members = await this.listMembersWithin(memberIds, searchText);
+    const wantsPagination =
+      options.page !== undefined || options.pageSize !== undefined;
+
+    return wantsPagination ? paginateMembers(members, options) : members;
+  }
+
+  /** How many members {@link searchMembersWithin} lists over all pages. */
+  async countMembersWithin(
+    memberIds: readonly string[],
+    searchText: string,
+  ): Promise<number> {
+    return (await this.listMembersWithin(memberIds, searchText)).length;
+  }
+
+  private async listMembersWithin(
+    memberIds: readonly string[],
+    searchText: string,
+  ): Promise<readonly MemberMetadata[]> {
+    const resolved = await this.resolveMembers(memberIds);
+    const inactiveIds = new Set(
+      (
+        await this.resolveInactiveMembers(
+          resolved.map((member): string => member.memberId),
+        )
+      ).map((member): string => member.memberId),
+    );
+    const activeIds = resolved
+      .map((member): string => member.memberId)
+      .filter((memberId): boolean => !inactiveIds.has(memberId));
+    const selectableIds = new Set(
+      await this.resolveSelectableMemberIds(activeIds),
+    );
+
+    return resolved
+      .filter(
+        (member): boolean =>
+          selectableIds.has(member.memberId) &&
+          !inactiveIds.has(member.memberId) &&
+          matchesMemberSearchText(member, searchText),
+      )
+      .sort(
+        (left, right): number =>
+          left.name.localeCompare(right.name) ||
+          left.memberId.localeCompare(right.memberId),
+      );
+  }
+
   private async searchAllMembers(
     searchText: string,
   ): Promise<readonly MemberMetadata[]> {
@@ -294,19 +376,10 @@ export class IdentityService {
       return this.memberResolver.search(searchText);
     }
 
-    const normalizedSearchText = searchText.trim().toLocaleLowerCase();
     const cachedMembers = await this.listCachedMembers();
 
     return cachedMembers
       .map((member) => member.metadata)
-      .filter((metadata) => {
-        if (!normalizedSearchText) {
-          return true;
-        }
-
-        return [metadata.email, metadata.memberId, metadata.name].some(
-          (value) => value.toLocaleLowerCase().includes(normalizedSearchText),
-        );
-      });
+      .filter((metadata) => matchesMemberSearchText(metadata, searchText));
   }
 }

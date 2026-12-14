@@ -42,6 +42,7 @@ import {
 } from '../approver-filled-form';
 import { formatDateTime } from '../../../lib/format-date-time';
 import { useAuth } from '../../../lib/auth-provider';
+import { useReadFormDateRuleClock } from '../../../lib/use-form-date-rule-clock';
 import { useRouterAdapter } from '../../../lib/router-adapter';
 import { useBPMRoutes } from '../../../lib/routes-config';
 import { FormRenderer } from '../../forms/renderer/FormRendererView';
@@ -119,6 +120,7 @@ function NewApprovalInstanceContent({
     >
   >({});
   const fileUploads = useFileUploadFieldStates();
+  const readFormDateRuleClock = useReadFormDateRuleClock();
 
   // The form the applicant sees: approver-filled fields are not theirs to fill
   // (the server drops them), so they are left out of everything below.
@@ -295,6 +297,7 @@ function NewApprovalInstanceContent({
       // The format patterns run in a worker under the engine's time budget, so
       // a pattern that backtracks cannot freeze the page.
       const validation = await validateFormRendererValuesInWorker({
+        clock: readFormDateRuleClock(),
         schema: applicantSchema,
         uiSchema: context.formVersion.uiSchema,
         values: submittedValues,

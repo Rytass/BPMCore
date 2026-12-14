@@ -95,6 +95,7 @@ import {
 import { BPMFormField } from '../../../components/bpm-form-field';
 import { formatDateTime } from '../../../lib/format-date-time';
 import { useAuth } from '../../../lib/auth-provider';
+import { useReadFormDateRuleClock } from '../../../lib/use-form-date-rule-clock';
 import { isBPMAdminMember } from '../../../lib/use-bpm-member';
 import { useOrgUnitNames } from '../../../lib/use-org-unit-names';
 import { readLatestTaskDecisionsByTaskId } from '../../../lib/task-decision';
@@ -310,6 +311,7 @@ export function InstanceDetailView({
   showWebhookDeliveries = true,
 }: InstanceDetailViewProps): ReactElement {
   const { member } = useAuth();
+  const readFormDateRuleClock = useReadFormDateRuleClock();
   const currentMemberId = member?.memberId ?? null;
   const canViewWebhookDeliveries =
     showWebhookDeliveries && isBPMAdminMember(member);
@@ -711,9 +713,14 @@ export function InstanceDetailView({
       // The click handler discards this promise, so a validation that throws
       // has to be reported here or the approver sees nothing happen.
       const validation = await validateFormRendererValuesInWorker({
+        clock: readFormDateRuleClock(),
         schema: readFillValidationSchema(schemaSnapshot, fillNode),
         uiSchema: instance.formDefinitionSnapshot.uiSchema,
         values: fillValues,
+        // The schema above is only what this node lets the approver fill; the
+        // engine compares their dates with the whole form (an applicant's
+        // start date, the other columns of a table), so this does too.
+        wholeForm: { schema: schemaSnapshot, values: fillValues },
       })
         .catch((validationError: unknown): null => {
           Message.error(readErrorMessage(validationError));
@@ -1060,6 +1067,7 @@ export function InstanceDetailView({
       // backend.
       if (applicantSchema && instance.formDefinitionSnapshot.uiSchema) {
         const validation = await validateFormRendererValuesInWorker({
+          clock: readFormDateRuleClock(),
           schema: applicantSchema,
           uiSchema: instance.formDefinitionSnapshot.uiSchema,
           values: resubmittedValues,

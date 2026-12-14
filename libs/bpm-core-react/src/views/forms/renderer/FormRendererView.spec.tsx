@@ -14,6 +14,7 @@ import type {
 } from '@rytass/bpm-core-shared/form';
 import {
   previewFormFieldOptions,
+  validateFormRendererValues,
   type FormDataSourceOptionsResultRecord,
   type FormRendererValues,
 } from '@rytass/bpm-core-client/form';
@@ -1171,6 +1172,92 @@ describe('FormRenderer field access', () => {
   });
 });
 
+describe('FormRenderer always read-only fields', () => {
+  const schemaWith = (
+    rule: Readonly<Record<string, unknown>>,
+  ): FormDefinitionSchema => ({
+    fields: [
+      { fieldKey: 'mode', label: '模式', required: false, type: 'text' },
+      {
+        fieldKey: 'site',
+        label: '據點',
+        required: false,
+        type: 'text',
+        ...rule,
+      } as unknown as FormDefinitionSchema['fields'][number],
+      { fieldKey: 'note', label: '備註', required: false, type: 'text' },
+    ],
+    schemaVersion: 1,
+  });
+
+  function isReadOnly(container: HTMLElement, fieldKey: string): boolean {
+    const input = container.querySelector<HTMLInputElement>(
+      `[data-form-field-key="${fieldKey}"] [data-mock-input]`,
+    );
+
+    if (!input) {
+      throw new Error(`Field ${fieldKey} rendered no input.`);
+    }
+
+    return input.readOnly;
+  }
+
+  it('locks a readonly field in an editable form and leaves the others editable', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: schemaWith({ readonly: true }),
+      value: { site: 'HQ' },
+    });
+
+    try {
+      expect(isReadOnly(harness.container, 'site')).toBe(true);
+      expect(isReadOnly(harness.container, 'mode')).toBe(false);
+      expect(isReadOnly(harness.container, 'note')).toBe(false);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('does not lock a field with readonly: false', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: schemaWith({ readonly: false }),
+    });
+
+    try {
+      expect(isReadOnly(harness.container, 'site')).toBe(false);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  // The approver's fill screen opens a field with `fieldAccess` editable: true.
+  // A locked field must stay locked there exactly as one whose readonlyWhen
+  // holds does: `readonly` is the same lock, not a second rule.
+  it.each([
+    ['readonly: true', { readonly: true }],
+    ['readonlyWhen holding', { readonlyWhen: 'form.mode == "locked"' }],
+  ] as const)(
+    'keeps a field locked for %s even where field access opens it',
+    async (_name, rule): Promise<void> => {
+      const harness = await mountRenderer({
+        fieldAccess: {
+          note: { editable: true, visible: true },
+          site: { editable: true, visible: true },
+        },
+        readonly: true,
+        schema: schemaWith(rule),
+        value: { mode: 'locked' },
+      });
+
+      try {
+        expect(isReadOnly(harness.container, 'site')).toBe(true);
+        expect(isReadOnly(harness.container, 'note')).toBe(false);
+      } finally {
+        await unmountRenderer(harness);
+      }
+    },
+  );
+});
+
 describe('FormRenderer link display', () => {
   function createLinkSchema(
     overrides: Readonly<Record<string, unknown>> = {},
@@ -1850,6 +1937,97 @@ describe('FormRenderer table master-detail', () => {
       // Picking another row afterwards is not undone.
       pickRowByRadio(harness.container, 0);
       expect(readShownEditors(harness.container)).toEqual(['0']);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  // The date rules put their errors on cells like any other cell error. The
+  // start column is not a summary column here, so the list can only say which
+  // rows to open (此列有錯), and the editor of the picked row shows the text.
+  it('marks both rows of an overlap and shows the message on the start cell', async (): Promise<void> => {
+    const schema: FormDefinitionSchema = {
+      fields: [
+        {
+          columns: [
+            { fieldKey: 'who', label: '申請人', required: false, type: 'text' },
+            {
+              fieldKey: 'from',
+              label: '開始日期時間',
+              required: false,
+              type: 'datetime',
+            },
+            {
+              fieldKey: 'to',
+              label: '結束日期時間',
+              required: false,
+              type: 'datetime',
+            },
+          ],
+          fieldKey: 'items',
+          label: '申請明細',
+          masterDetail: { summaryColumnKeys: ['who'] },
+          noOverlap: {
+            endColumnKey: 'to',
+            groupColumnKeys: ['who'],
+            startColumnKey: 'from',
+          },
+          required: false,
+          type: 'table',
+        },
+      ],
+      schemaVersion: 1,
+    };
+    const value: FormRendererValues = {
+      items: [
+        {
+          from: '2026-12-10T09:00:00+08:00',
+          to: '2026-12-10T12:00:00+08:00',
+          who: 'A',
+        },
+        {
+          from: '2026-12-10T11:00:00+08:00',
+          to: '2026-12-10T13:00:00+08:00',
+          who: 'A',
+        },
+        {
+          from: '2026-12-10T14:00:00+08:00',
+          to: '2026-12-10T15:00:00+08:00',
+          who: 'A',
+        },
+      ],
+    };
+    const { errors } = validateFormRendererValues({
+      schema,
+      uiSchema: {
+        layout: [{ fieldKey: 'items', width: 'FULL' }],
+        schemaVersion: 1,
+      },
+      values: value,
+    });
+    const harness = await mountRenderer({ errors, schema, value });
+
+    try {
+      expect(readSummaryText(harness.container, 0, 'who')).toContain(
+        '此列有錯',
+      );
+      expect(readSummaryText(harness.container, 1, 'who')).toContain(
+        '此列有錯',
+      );
+      expect(readSummaryText(harness.container, 2, 'who')).not.toContain(
+        '此列有錯',
+      );
+      expect(readShownEditors(harness.container)).toEqual(['0']);
+      expect(
+        harness.container.querySelector('[data-form-table-row-editor="0"]')
+          ?.textContent,
+      ).toContain('開始日期時間與第 2 列的時間重疊。');
+
+      pickRowByRadio(harness.container, 1);
+      expect(
+        harness.container.querySelector('[data-form-table-row-editor="1"]')
+          ?.textContent,
+      ).toContain('開始日期時間與第 1 列的時間重疊。');
     } finally {
       await unmountRenderer(harness);
     }

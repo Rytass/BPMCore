@@ -1,6 +1,7 @@
 import {
   compileTextFieldPattern,
   FormDefinitionSchema,
+  FormFieldDefinition,
   isFormDataIssue,
   isFormIdentifierKey,
   isFormMemberValue,
@@ -14,10 +15,13 @@ import {
   isTableFieldDefinition,
   normalizeFormDefinitionSchema,
   readFormMemberIds,
+  readMemberSelectableSourceTypes,
+  retargetFormDateRules,
   readFormTableCellValue,
   hasRepeatedTextFieldPatternGroup,
   readTextFieldValueIssue,
   splitFormConditionClauses,
+  syncTableDateRuleColumns,
   syncTableMasterDetailColumns,
   TableColumnDefinition,
   TableFieldDefinition,
@@ -638,5 +642,233 @@ describe('syncTableMasterDetailColumns', () => {
 
     expect(synced).not.toHaveProperty('masterDetail');
     expect(synced.columns.map((current) => current.fieldKey)).toEqual(['a']);
+  });
+});
+
+describe('syncTableDateRuleColumns', () => {
+  const dateColumn = (
+    fieldKey: string,
+    type: 'date' | 'datetime' = 'datetime',
+    extra: Readonly<Record<string, unknown>> = {},
+  ): TableColumnDefinition =>
+    ({
+      fieldKey,
+      label: fieldKey,
+      required: false,
+      type,
+      ...extra,
+    }) as TableColumnDefinition;
+  const textColumn = (fieldKey: string): TableColumnDefinition => ({
+    fieldKey,
+    label: fieldKey,
+    required: false,
+    type: 'text',
+  });
+  const table = (
+    columns: readonly TableColumnDefinition[],
+    noOverlap?: TableFieldDefinition['noOverlap'],
+  ): TableFieldDefinition => ({
+    columns,
+    fieldKey: 'items',
+    label: 'Items',
+    required: false,
+    type: 'table',
+    ...(noOverlap ? { noOverlap } : {}),
+  });
+  const rule = {
+    endColumnKey: 'to',
+    groupColumnKeys: ['who'],
+    startColumnKey: 'from',
+  };
+  const replaceColumn = (
+    field: TableFieldDefinition,
+    index: number,
+    column: TableColumnDefinition,
+  ): TableFieldDefinition => ({
+    ...field,
+    columns: field.columns.map((current, position) =>
+      position === index ? column : current,
+    ),
+  });
+
+  it('returns a table whose settings already match as given', () => {
+    const plain = table([textColumn('who'), dateColumn('from')]);
+    const matching = table(
+      [textColumn('who'), dateColumn('from'), dateColumn('to')],
+      rule,
+    );
+
+    expect(syncTableDateRuleColumns(plain)).toBe(plain);
+    expect(syncTableDateRuleColumns(matching)).toBe(matching);
+  });
+
+  it('follows a renamed start, end and group column', () => {
+    const field = table(
+      [textColumn('who'), dateColumn('from'), dateColumn('to')],
+      rule,
+    );
+
+    expect(
+      syncTableDateRuleColumns(
+        replaceColumn(field, 1, dateColumn('begin')),
+        field.columns,
+      ).noOverlap,
+    ).toEqual({ ...rule, startColumnKey: 'begin' });
+    expect(
+      syncTableDateRuleColumns(
+        replaceColumn(field, 0, textColumn('person')),
+        field.columns,
+      ).noOverlap,
+    ).toEqual({ ...rule, groupColumnKeys: ['person'] });
+  });
+
+  it('drops the group column that is gone and the rule that lost an end', () => {
+    const field = table(
+      [textColumn('who'), dateColumn('from'), dateColumn('to')],
+      rule,
+    );
+    const withoutWho = { ...field, columns: field.columns.slice(1) };
+    const withoutTo = { ...field, columns: field.columns.slice(0, 2) };
+
+    expect(
+      syncTableDateRuleColumns(withoutWho, field.columns).noOverlap,
+    ).toEqual({ ...rule, groupColumnKeys: [] });
+    expect(
+      syncTableDateRuleColumns(withoutTo, field.columns),
+    ).not.toHaveProperty('noOverlap');
+  });
+
+  it('drops the rule once an end is retyped to another date type or to text', () => {
+    const field = table(
+      [textColumn('who'), dateColumn('from'), dateColumn('to')],
+      rule,
+    );
+
+    expect(
+      syncTableDateRuleColumns(
+        replaceColumn(field, 2, dateColumn('to', 'date')),
+        field.columns,
+      ),
+    ).not.toHaveProperty('noOverlap');
+    expect(
+      syncTableDateRuleColumns(
+        replaceColumn(field, 2, textColumn('to')),
+        field.columns,
+      ),
+    ).not.toHaveProperty('noOverlap');
+  });
+
+  it('moves a column after rule with its target, and drops it when the target goes or changes type', () => {
+    const field = table([
+      dateColumn('from'),
+      dateColumn('to', 'datetime', { after: { fieldKey: 'from' } }),
+    ]);
+    const renamed = syncTableDateRuleColumns(
+      replaceColumn(field, 0, dateColumn('begin')),
+      field.columns,
+    );
+    const removed = syncTableDateRuleColumns(
+      { ...field, columns: field.columns.slice(1) },
+      field.columns,
+    );
+    const retyped = syncTableDateRuleColumns(
+      replaceColumn(field, 0, dateColumn('from', 'date')),
+      field.columns,
+    );
+
+    expect(renamed.columns[1]).toMatchObject({ after: { fieldKey: 'begin' } });
+    expect(removed.columns[0]).not.toHaveProperty('after');
+    expect(retyped.columns[1]).not.toHaveProperty('after');
+  });
+
+  it('drops after and earliest from a column that is no longer a date', () => {
+    const field = table([
+      dateColumn('from'),
+      dateColumn('to', 'datetime', {
+        after: { fieldKey: 'from' },
+        earliest: { daysAgo: 3 },
+      }),
+    ]);
+    const synced = syncTableDateRuleColumns(
+      replaceColumn(field, 1, textColumn('to')),
+      field.columns,
+    );
+
+    expect(synced.columns[1]).toEqual(textColumn('to'));
+  });
+});
+
+describe('retargetFormDateRules', () => {
+  const date = (
+    fieldKey: string,
+    extra: Readonly<Record<string, unknown>> = {},
+  ): FormFieldDefinition =>
+    ({
+      fieldKey,
+      label: fieldKey,
+      required: false,
+      type: 'datetime',
+      ...extra,
+    }) as FormFieldDefinition;
+
+  it('follows a renamed target and drops the rule of a removed one', () => {
+    const fields = [
+      date('startAt'),
+      date('endAt', { after: { allowEqual: true, fieldKey: 'startAt' } }),
+    ];
+
+    expect(
+      retargetFormDateRules(fields, 'startAt', 'beginAt')[1],
+    ).toMatchObject({
+      after: { allowEqual: true, fieldKey: 'beginAt' },
+    });
+    expect(retargetFormDateRules(fields, 'startAt', null)[1]).toEqual(
+      date('endAt'),
+    );
+  });
+
+  it('returns the list as given when no rule names the field', () => {
+    const fields = [
+      date('startAt'),
+      date('endAt', { after: { fieldKey: 'x' } }),
+    ];
+
+    expect(retargetFormDateRules(fields, 'startAt', 'beginAt')).toBe(fields);
+  });
+});
+
+describe('readMemberSelectableSourceTypes', (): void => {
+  it('reads no restriction when the field sets none', (): void => {
+    expect(readMemberSelectableSourceTypes(undefined)).toBeNull();
+    expect(readMemberSelectableSourceTypes(null)).toBeNull();
+  });
+
+  it('keeps the known types once each, in order', (): void => {
+    expect(
+      readMemberSelectableSourceTypes({
+        sources: [
+          { type: 'DIRECT_REPORTS' },
+          { type: 'SELF' },
+          { type: 'DIRECT_REPORTS' },
+        ],
+      }),
+    ).toEqual(['DIRECT_REPORTS', 'SELF']);
+  });
+
+  it('only narrows on an unknown or malformed source', (): void => {
+    expect(
+      readMemberSelectableSourceTypes({
+        sources: [
+          { key: 'x', type: 'HOST_PROVIDED', version: 1 },
+          'SELF',
+          null,
+          { type: 'constructor' },
+          { type: 'OWN_ORG_UNITS' },
+        ],
+      }),
+    ).toEqual(['OWN_ORG_UNITS']);
+    expect(readMemberSelectableSourceTypes({ sources: [] })).toEqual([]);
+    expect(readMemberSelectableSourceTypes({})).toEqual([]);
+    expect(readMemberSelectableSourceTypes('SELF')).toEqual([]);
   });
 });

@@ -213,6 +213,123 @@ describe('executeFormTool mutations', () => {
     });
   });
 
+  it('lists the date rules and noOverlap as settable validation, and shows them in the snapshot', async () => {
+    const listed = await call(empty(), 'list_field_types', {});
+
+    expect(listed.ok && listed.kind === 'query' && listed.data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'datetime',
+          validation: ['after', 'earliest'],
+        }),
+        expect.objectContaining({
+          type: 'table',
+          validation: ['minRows', 'maxRows', 'noOverlap'],
+        }),
+      ]),
+    );
+
+    const added = await mutate(empty(), 'add_form_field', {
+      fieldType: 'datetime',
+      key: 'from',
+      label: '開始',
+    });
+    const withEnd = await mutate(added, 'add_form_field', {
+      fieldType: 'datetime',
+      key: 'to',
+      label: '結束',
+    });
+    const result = await call(withEnd, 'set_field_validation', {
+      fieldKey: 'to',
+      validation: { after: { fieldKey: 'from' }, earliest: { monthsAgo: 2 } },
+    });
+
+    expect(
+      result.ok && result.kind === 'mutation' && result.snapshot.fields[1],
+    ).toMatchObject({
+      key: 'to',
+      validation: { after: { fieldKey: 'from' }, earliest: { monthsAgo: 2 } },
+    });
+  });
+
+  it('sets always-read-only through props and shows it in the snapshot', async () => {
+    const listed = await call(empty(), 'list_field_types', {});
+
+    expect(listed.ok && listed.kind === 'query' && listed.data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          props: expect.arrayContaining(['readonly']),
+          type: 'text',
+        }),
+      ]),
+    );
+
+    const state = await mutate(await withFields(), 'update_form_field', {
+      fieldKey: 'note',
+      props: { readonly: true },
+    });
+
+    expect(readFormSnapshot(state).fields.map((item) => item.readonly)).toEqual(
+      [false, true, false],
+    );
+  });
+
+  it('limits who a member field offers through props and shows it in the snapshot', async () => {
+    const listed = await call(empty(), 'list_field_types', {});
+
+    expect(listed.ok && listed.kind === 'query' && listed.data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          props: expect.arrayContaining(['selectableMembers']),
+          type: 'member',
+        }),
+      ]),
+    );
+
+    const added = await mutate(empty(), 'add_form_field', {
+      fieldType: 'member',
+      key: 'proxy',
+      label: '代理人',
+    });
+    const limited = await mutate(added, 'update_form_field', {
+      fieldKey: 'proxy',
+      props: {
+        selectableMembers: {
+          sources: [{ type: 'SELF' }, { type: 'DIRECT_REPORTS' }],
+        },
+      },
+    });
+
+    expect(readFormSnapshot(limited).fields[0]).toMatchObject({
+      key: 'proxy',
+      validation: {
+        selectableMembers: {
+          sources: [{ type: 'SELF' }, { type: 'DIRECT_REPORTS' }],
+        },
+      },
+    });
+
+    const refused = await call(added, 'update_form_field', {
+      fieldKey: 'proxy',
+      props: { selectableMembers: { sources: [] } },
+    });
+
+    expect(refused.ok).toBe(false);
+
+    // Reverse control: a text field takes no such prop.
+    const text = await mutate(empty(), 'add_form_field', {
+      fieldType: 'text',
+      key: 'note',
+      label: '備註',
+    });
+    const onText = await call(text, 'update_form_field', {
+      fieldKey: 'note',
+      props: { selectableMembers: { sources: [{ type: 'SELF' }] } },
+    });
+
+    expect(onText.ok).toBe(false);
+  });
+
   it('sets and clears a visibility condition', async () => {
     const base = await withFields();
     const set = await mutate(base, 'set_field_visibility_condition', {

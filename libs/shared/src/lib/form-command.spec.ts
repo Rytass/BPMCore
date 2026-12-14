@@ -373,6 +373,193 @@ describe('applyFormCommand updateField', () => {
     ).not.toHaveProperty('hidden');
   });
 
+  it('sets readonly, keeps readonly: false out of the JSON and drops readonlyWhen', () => {
+    const withCondition: FormDesignerState = {
+      ...seeded(),
+      schema: {
+        ...seeded().schema,
+        fields: seeded().schema.fields.map((item) =>
+          item.fieldKey === 'name'
+            ? { ...item, readonlyWhen: 'form.urgent == true' }
+            : item,
+        ),
+      },
+    };
+    const readonly = run(withCondition, {
+      key: 'name',
+      patch: { props: { readonly: true } },
+      type: 'updateField',
+    });
+
+    expect(field(readonly, 'name')).toMatchObject({ readonly: true });
+    expect(field(readonly, 'name')).not.toHaveProperty('readonlyWhen');
+
+    const cleared = run(readonly, {
+      key: 'name',
+      patch: { props: { readonly: false } },
+      type: 'updateField',
+    });
+
+    expect(field(cleared, 'name')).not.toHaveProperty('readonly');
+    expect(
+      field(
+        run(seeded(), {
+          key: 'amount',
+          patch: { props: { readonly: false } },
+          type: 'updateField',
+        }),
+        'amount',
+      ),
+    ).not.toHaveProperty('readonly');
+  });
+
+  it('refuses required on a readonly field without a default, and allows it with one', () => {
+    const readonly = run(seeded(), {
+      key: 'name',
+      patch: { props: { readonly: true } },
+      type: 'updateField',
+    });
+
+    expect(
+      applyFormCommand(readonly, {
+        key: 'name',
+        patch: { required: true },
+        type: 'updateField',
+      }).error,
+    ).toContain('readonly');
+    expect(
+      applyFormCommand(seeded(), {
+        key: 'name',
+        patch: { props: { readonly: true }, required: true },
+        type: 'updateField',
+      }).error,
+    ).toContain('readonly');
+
+    const withDefault: FormDesignerState = {
+      ...readonly,
+      schema: {
+        ...readonly.schema,
+        fields: readonly.schema.fields.map((item) =>
+          item.fieldKey === 'name'
+            ? ({ ...item, defaultValue: '系統帶入' } as FormFieldDefinition)
+            : item,
+        ),
+      },
+    };
+
+    expect(
+      field(
+        run(withDefault, {
+          key: 'name',
+          patch: { required: true },
+          type: 'updateField',
+        }),
+        'name',
+      ),
+    ).toMatchObject({ readonly: true, required: true });
+  });
+
+  it.each([[''], ['   '], [null]])(
+    'counts the default %p as no default for a required readonly field',
+    (defaultValue) => {
+      const readonly = run(seeded(), {
+        key: 'name',
+        patch: { props: { readonly: true } },
+        type: 'updateField',
+      });
+      const withEmptyDefault: FormDesignerState = {
+        ...readonly,
+        schema: {
+          ...readonly.schema,
+          fields: readonly.schema.fields.map((item) =>
+            item.fieldKey === 'name'
+              ? ({ ...item, defaultValue } as FormFieldDefinition)
+              : item,
+          ),
+        },
+      };
+
+      expect(
+        applyFormCommand(withEmptyDefault, {
+          key: 'name',
+          patch: { required: true },
+          type: 'updateField',
+        }).error,
+      ).toContain('readonly');
+    },
+  );
+
+  it('sets selectableMembers on a member field, keeps only { type }, and null lifts the limit', () => {
+    const withMember = run(seeded(), {
+      fieldType: 'member',
+      key: 'proxy',
+      label: '代理人',
+      type: 'addField',
+    });
+    const limited = run(withMember, {
+      key: 'proxy',
+      patch: {
+        props: {
+          selectableMembers: {
+            sources: [
+              { type: 'OWN_ORG_UNITS' },
+              { type: 'SELF', extra: 1 },
+            ] as never,
+          },
+        },
+      },
+      type: 'updateField',
+    });
+
+    expect(field(limited, 'proxy')).toMatchObject({
+      selectableMembers: {
+        sources: [{ type: 'OWN_ORG_UNITS' }, { type: 'SELF' }],
+      },
+    });
+
+    const lifted = run(limited, {
+      key: 'proxy',
+      patch: { props: { selectableMembers: null } },
+      type: 'updateField',
+    });
+
+    expect(field(lifted, 'proxy')).not.toHaveProperty('selectableMembers');
+  });
+
+  it('refuses a selectableMembers the schema lint would refuse, and one on a field that is not a member', () => {
+    const withMember = run(seeded(), {
+      fieldType: 'member',
+      key: 'proxy',
+      label: '代理人',
+      type: 'addField',
+    });
+    const refuse = (key: string, value: unknown): string | null =>
+      applyFormCommand(withMember, {
+        key,
+        patch: { props: { selectableMembers: value as never } },
+        type: 'updateField',
+      }).error;
+
+    expect(refuse('proxy', { sources: [] })).toContain('至少要有一個');
+    expect(refuse('proxy', { sources: [{ type: 'EVERYONE' }] })).toContain(
+      'type 只能是',
+    );
+    expect(refuse('proxy', { sources: ['SELF'] })).toContain('type 只能是');
+    expect(
+      refuse('proxy', { sources: [{ type: 'SELF' }, { type: 'SELF' }] }),
+    ).toContain('不能重複');
+    expect(refuse('proxy', 'SELF')).toContain('必須是');
+    expect(refuse('proxy', {})).toContain('必須是');
+    expect(refuse('name', { sources: [{ type: 'SELF' }] })).toContain(
+      '不支援設定：selectableMembers',
+    );
+
+    // Reverse control: the same value on the member field is accepted.
+    expect(
+      refuse('proxy', { sources: [{ type: 'DIRECT_REPORTS' }] }),
+    ).toBeNull();
+  });
+
   it('refuses unknown fields, options on a non-option field and blank labels', () => {
     const state = seeded();
 
@@ -815,6 +1002,282 @@ describe('applyFormCommand setFieldValidation', () => {
         validation: { maxRows: 101 },
       }).error,
     ).toContain('100');
+  });
+});
+
+describe('applyFormCommand date rules and noOverlap', () => {
+  const withDates = (): FormDesignerState =>
+    run(
+      seeded(),
+      { fieldType: 'datetime', key: 'from', label: '開始', type: 'addField' },
+      { fieldType: 'datetime', key: 'to', label: '結束', type: 'addField' },
+      { fieldType: 'date', key: 'day', label: '日期', type: 'addField' },
+    );
+  const withTable = (): FormDesignerState =>
+    run(seeded(), {
+      columns: [
+        { key: 'who', label: '申請人', type: 'text' },
+        { key: 'start', label: '開始', type: 'datetime' },
+        { key: 'end', label: '結束', type: 'datetime' },
+        { key: 'day', label: '日期', type: 'date' },
+      ],
+      fieldType: 'table',
+      key: 'rows',
+      label: '明細',
+      type: 'addField',
+    });
+  const noOverlap = {
+    endColumnKey: 'end',
+    groupColumnKeys: ['who'],
+    startColumnKey: 'start',
+  };
+
+  it('sets and clears after and earliest on a date field', () => {
+    const set = run(withDates(), {
+      key: 'to',
+      type: 'setFieldValidation',
+      validation: {
+        after: { fieldKey: 'from' },
+        earliest: { monthsAgo: 2 },
+      },
+    });
+
+    expect(field(set, 'to')).toMatchObject({
+      after: { fieldKey: 'from' },
+      earliest: { monthsAgo: 2 },
+    });
+
+    const cleared = run(set, {
+      key: 'to',
+      type: 'setFieldValidation',
+      validation: { after: null, earliest: null },
+    });
+
+    expect(field(cleared, 'to')).not.toHaveProperty('after');
+    expect(field(cleared, 'to')).not.toHaveProperty('earliest');
+  });
+
+  it('accepts the rules on addField', () => {
+    const state = run(withDates(), {
+      fieldType: 'datetime',
+      key: 'end2',
+      label: '結束二',
+      type: 'addField',
+      validation: { after: { allowEqual: true, fieldKey: 'to' } },
+    });
+
+    expect(field(state, 'end2')).toMatchObject({
+      after: { allowEqual: true, fieldKey: 'to' },
+    });
+  });
+
+  it.each<[string, FormCommand, string]>([
+    [
+      'after itself',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { after: { fieldKey: 'to' } },
+      },
+      '不能指向欄位自己',
+    ],
+    [
+      'after a missing field',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { after: { fieldKey: 'zzz' } },
+      },
+      '不是表單裡的欄位',
+    ],
+    [
+      'after a field of another date type',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { after: { fieldKey: 'day' } },
+      },
+      '必須是 datetime 欄位',
+    ],
+    [
+      'an empty earliest',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { earliest: { daysAgo: 0 } },
+      },
+      '至少要有一個大於 0',
+    ],
+    [
+      'an earliest past 1200 months',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { earliest: { monthsAgo: 1201 } },
+      },
+      '不可超過 1200',
+    ],
+    [
+      'an earliest past 36500 days',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { earliest: { daysAgo: 36_501 } },
+      },
+      '不可超過 1200、daysAgo 不可超過 36500',
+    ],
+    [
+      'a fractional earliest',
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { earliest: { monthsAgo: 1.5 } },
+      },
+      '整數',
+    ],
+    [
+      'after on a text field',
+      {
+        key: 'name',
+        type: 'setFieldValidation',
+        validation: { after: { fieldKey: 'from' } },
+      },
+      '不支援驗證',
+    ],
+  ])('refuses %s', (_name, command, message) => {
+    expect(applyFormCommand(withDates(), command).error).toContain(message);
+  });
+
+  it('sets and clears noOverlap on a table', () => {
+    const set = run(withTable(), {
+      key: 'rows',
+      type: 'setFieldValidation',
+      validation: { noOverlap },
+    });
+
+    expect(field(set, 'rows')).toMatchObject({ noOverlap });
+
+    const cleared = run(set, {
+      key: 'rows',
+      type: 'setFieldValidation',
+      validation: { noOverlap: null },
+    });
+
+    expect(field(cleared, 'rows')).not.toHaveProperty('noOverlap');
+  });
+
+  it.each<[string, unknown, string]>([
+    ['a missing column', { ...noOverlap, endColumnKey: 'zzz' }, 'endColumnKey'],
+    [
+      'one column for both ends',
+      { ...noOverlap, endColumnKey: 'start' },
+      '不能是同一欄',
+    ],
+    ['ends of different types', { ...noOverlap, endColumnKey: 'day' }, '同型'],
+    ['a text start column', { ...noOverlap, startColumnKey: 'who' }, '同型'],
+    [
+      'a group that is the start column',
+      { ...noOverlap, groupColumnKeys: ['start'] },
+      'groupColumnKeys',
+    ],
+    [
+      'a repeated group column',
+      { ...noOverlap, groupColumnKeys: ['who', 'who'] },
+      'groupColumnKeys',
+    ],
+    [
+      'no group list',
+      { endColumnKey: 'end', startColumnKey: 'start' },
+      'groupColumnKeys',
+    ],
+  ])('refuses noOverlap with %s', (_name, rule, message) => {
+    expect(
+      applyFormCommand(withTable(), {
+        key: 'rows',
+        type: 'setFieldValidation',
+        validation: { noOverlap: rule as never },
+      }).error,
+    ).toContain(message);
+  });
+
+  it('drops an after rule when the field it compares with is deleted', () => {
+    const state = run(
+      withDates(),
+      {
+        key: 'to',
+        type: 'setFieldValidation',
+        validation: { after: { fieldKey: 'from' } },
+      },
+      { key: 'from', type: 'deleteField' },
+    );
+
+    expect(field(state, 'to')).not.toHaveProperty('after');
+  });
+
+  it('keeps noOverlap in step when the table columns are replaced', () => {
+    const set = run(withTable(), {
+      key: 'rows',
+      type: 'setFieldValidation',
+      validation: { noOverlap },
+    });
+    const ungrouped = run(set, {
+      key: 'rows',
+      patch: {
+        columns: [
+          { key: 'start', label: '開始', type: 'datetime' },
+          { key: 'end', label: '結束', type: 'datetime' },
+        ],
+      },
+      type: 'updateField',
+    });
+    const brokenEnds = run(set, {
+      key: 'rows',
+      patch: {
+        columns: [
+          { key: 'who', label: '申請人', type: 'text' },
+          { key: 'start', label: '開始', type: 'datetime' },
+          { key: 'end', label: '結束', type: 'date' },
+        ],
+      },
+      type: 'updateField',
+    });
+
+    expect(field(ungrouped, 'rows')).toMatchObject({
+      noOverlap: {
+        endColumnKey: 'end',
+        groupColumnKeys: [],
+        startColumnKey: 'start',
+      },
+    });
+    expect(field(brokenEnds, 'rows')).not.toHaveProperty('noOverlap');
+  });
+
+  it('follows a column the replaced columns rename, as the designer does', () => {
+    const set = run(withTable(), {
+      key: 'rows',
+      type: 'setFieldValidation',
+      validation: { noOverlap },
+    });
+    const renamed = run(set, {
+      key: 'rows',
+      patch: {
+        columns: [
+          { key: 'who', label: '申請人', type: 'text' },
+          { key: 'begin', label: '開始', type: 'datetime' },
+          { key: 'end', label: '結束', type: 'datetime' },
+          { key: 'day', label: '日期', type: 'date' },
+        ],
+      },
+      type: 'updateField',
+    });
+
+    expect(field(renamed, 'rows')).toMatchObject({
+      noOverlap: {
+        endColumnKey: 'end',
+        groupColumnKeys: ['who'],
+        startColumnKey: 'begin',
+      },
+    });
   });
 });
 

@@ -1,13 +1,16 @@
 import {
   FormDefinitionSchema,
   FormFieldDefinition,
+  FormTableRowValue,
   FormUiSchema,
+  TableFieldDefinition,
 } from '@rytass/bpm-core-shared/form';
 import {
   buildConditionExpression,
   buildFormRendererValues,
   formatDatePickerValue,
   formatDateTimePickerValue,
+  isFormRendererFieldReadonly,
   isFormRendererFieldRequired,
   isFormRendererFieldVisible,
   joinConditionClauses,
@@ -729,6 +732,55 @@ describe('multi-rule conditions', () => {
   });
 });
 
+describe('read-only fields in the renderer', () => {
+  const flagField: FormFieldDefinition = {
+    fieldKey: 'flag',
+    label: '旗標',
+    required: false,
+    type: 'boolean',
+  };
+  const field = (extra: Partial<FormFieldDefinition>): FormFieldDefinition =>
+    ({
+      fieldKey: 'site',
+      label: '據點',
+      required: false,
+      type: 'text',
+      ...extra,
+    }) as FormFieldDefinition;
+
+  it('locks a readonly field whatever the values are', (): void => {
+    const target = field({ readonly: true });
+
+    expect(isFormRendererFieldReadonly(target, [target], {})).toBe(true);
+    expect(
+      isFormRendererFieldReadonly(target, [flagField, target], {
+        flag: true,
+        site: 'x',
+      }),
+    ).toBe(true);
+  });
+
+  it('does not lock a field with readonly: false or no flag', (): void => {
+    const off = field({ readonly: false });
+    const absent = field({});
+
+    expect(isFormRendererFieldReadonly(off, [off], {})).toBe(false);
+    expect(isFormRendererFieldReadonly(absent, [absent], {})).toBe(false);
+  });
+
+  it('still locks a field by readonlyWhen only when the condition holds', (): void => {
+    const target = field({ readonlyWhen: 'form.flag == true' });
+    const fields = [flagField, target];
+
+    expect(isFormRendererFieldReadonly(target, fields, { flag: true })).toBe(
+      true,
+    );
+    expect(isFormRendererFieldReadonly(target, fields, { flag: false })).toBe(
+      false,
+    );
+  });
+});
+
 describe('requiredErrorMessage in the renderer', () => {
   const uiSchema: FormUiSchema = {
     layout: [{ fieldKey: 'leaveType', width: 'FULL' }],
@@ -765,5 +817,549 @@ describe('requiredErrorMessage in the renderer', () => {
     expect(
       validateFormRendererValues({ schema, uiSchema, values: {} }).errors,
     ).toEqual({ leaveType: '假別為必填欄位。' });
+  });
+});
+
+describe('date rules in the renderer', () => {
+  const clock = { timeZone: 'Asia/Taipei', today: '2026-12-14' };
+  const schema: FormDefinitionSchema = {
+    fields: [
+      {
+        earliest: { monthsAgo: 2 },
+        fieldKey: 'startAt',
+        label: '開始日期時間',
+        required: false,
+        type: 'datetime',
+      },
+      {
+        after: { fieldKey: 'startAt' },
+        fieldKey: 'endAt',
+        label: '結束日期時間',
+        required: false,
+        type: 'datetime',
+      },
+      {
+        columns: [
+          { fieldKey: 'who', label: '申請人', required: false, type: 'text' },
+          {
+            fieldKey: 'from',
+            label: '開始日期時間',
+            required: false,
+            type: 'datetime',
+          },
+          {
+            after: { allowEqual: true, fieldKey: 'from' },
+            fieldKey: 'to',
+            label: '結束日期時間',
+            required: false,
+            type: 'datetime',
+          },
+        ],
+        fieldKey: 'items',
+        label: '申請明細',
+        noOverlap: {
+          endColumnKey: 'to',
+          groupColumnKeys: ['who'],
+          startColumnKey: 'from',
+        },
+        required: false,
+        type: 'table',
+      },
+    ],
+    schemaVersion: 1,
+  };
+  const uiSchema: FormUiSchema = {
+    layout: [
+      { fieldKey: 'startAt', width: 'HALF' },
+      { fieldKey: 'endAt', width: 'HALF' },
+      { fieldKey: 'items', width: 'FULL' },
+    ],
+    schemaVersion: 1,
+  };
+  const row = (who: string, from: string, to: string): FormTableRowValue => ({
+    from,
+    to,
+    who,
+  });
+
+  it('words an end that is not after its start, and lets a later one pass', (): void => {
+    expect(
+      validateFormRendererValues({
+        schema,
+        uiSchema,
+        values: {
+          endAt: '2026-12-10T09:00:00+08:00',
+          startAt: '2026-12-10T09:00:00+08:00',
+        },
+      }).errors,
+    ).toEqual({ endAt: '結束日期時間必須晚於開始日期時間。' });
+    expect(
+      validateFormRendererValues({
+        schema,
+        uiSchema,
+        values: {
+          endAt: '2026-12-10T09:00:01+08:00',
+          startAt: '2026-12-10T09:00:00+08:00',
+        },
+      }).valid,
+    ).toBe(true);
+  });
+
+  it('refuses a date value that is not in the standard format where a rule reads it, and only there', (): void => {
+    const wordedType =
+      '必須是含時區的 ISO 8601 日期時間（例如 2026-01-01T09:00:00+08:00）。';
+
+    expect(
+      validateFormRendererValues({
+        schema,
+        uiSchema,
+        values: {
+          endAt: '2026-12-11 09:00',
+          items: [row('A', '2026-12-10T09:00:00', '2026-12-10T10:00:00+08:00')],
+          startAt: '0999-01-01T00:00:00Z',
+        },
+      }).errors,
+    ).toEqual({
+      endAt: `結束日期時間${wordedType}`,
+      'items[0].from': `開始日期時間${wordedType}`,
+      startAt: `開始日期時間${wordedType}`,
+    });
+    // No rule reads `memo`, so whatever it holds is left alone.
+    expect(
+      validateFormRendererValues({
+        schema: {
+          ...schema,
+          fields: [
+            ...schema.fields,
+            {
+              fieldKey: 'memo',
+              label: '備註日',
+              required: false,
+              type: 'date',
+            },
+          ],
+        },
+        uiSchema,
+        values: { memo: '2026/01/01' },
+      }).valid,
+    ).toBe(true);
+  });
+
+  it('lets equal values pass with allowEqual and words a table cell by its path', (): void => {
+    const result = validateFormRendererValues({
+      schema,
+      uiSchema,
+      values: {
+        items: [
+          row('A', '2026-12-10T10:00:00+08:00', '2026-12-10T10:00:00+08:00'),
+          row('A', '2026-12-11T10:00:00+08:00', '2026-12-11T09:00:00+08:00'),
+        ],
+      },
+    });
+
+    expect(result.errors).toEqual({
+      'items[1].to': '結束日期時間不可早於開始日期時間。',
+    });
+    expect(result.firstInvalidFieldKey).toBe('items[1].to');
+  });
+
+  it('checks earliest only with a clock, from the organization today', (): void => {
+    const values = { startAt: '2026-10-13T23:59:00+08:00' };
+
+    expect(validateFormRendererValues({ schema, uiSchema, values }).valid).toBe(
+      true,
+    );
+    expect(
+      validateFormRendererValues({ clock, schema, uiSchema, values }).errors,
+    ).toEqual({ startAt: '開始日期時間不可早於 2026-10-14。' });
+    expect(
+      validateFormRendererValues({
+        clock,
+        schema,
+        uiSchema,
+        values: { startAt: '2026-10-14T00:00:00+08:00' },
+      }).valid,
+    ).toBe(true);
+  });
+
+  it('marks both rows of an overlap on their start cell, per group', (): void => {
+    const result = validateFormRendererValues({
+      schema,
+      uiSchema,
+      values: {
+        items: [
+          row('A', '2026-12-10T09:00:00+08:00', '2026-12-10T12:00:00+08:00'),
+          row('B', '2026-12-10T09:00:00+08:00', '2026-12-10T12:00:00+08:00'),
+          row('A', '2026-12-10T11:00:00+08:00', '2026-12-10T13:00:00+08:00'),
+          row('A', '2026-12-10T13:00:00+08:00', '2026-12-10T14:00:00+08:00'),
+        ],
+      },
+    });
+
+    expect(result.errors).toEqual({
+      'items[0].from': '開始日期時間與第 3 列的時間重疊。',
+      'items[2].from': '開始日期時間與第 1 列的時間重疊。',
+    });
+    expect(result.firstInvalidFieldKey).toBe('items[0].from');
+  });
+
+  it('uses the custom messages in place of the default text', (): void => {
+    const customSchema: FormDefinitionSchema = {
+      fields: [
+        {
+          earliest: { errorMessage: '不可補假超過兩個月。', monthsAgo: 2 },
+          fieldKey: 'startAt',
+          label: '開始日期時間',
+          required: false,
+          type: 'date',
+        },
+        {
+          after: { errorMessage: '結束要在開始之後。', fieldKey: 'startAt' },
+          fieldKey: 'endAt',
+          label: '結束日期時間',
+          required: false,
+          type: 'date',
+        },
+        {
+          columns: [
+            { fieldKey: 'from', label: '開始', required: false, type: 'date' },
+            { fieldKey: 'to', label: '結束', required: false, type: 'date' },
+          ],
+          fieldKey: 'items',
+          label: '明細',
+          noOverlap: {
+            endColumnKey: 'to',
+            errorMessage: '同一天不能申請兩次。',
+            groupColumnKeys: [],
+            startColumnKey: 'from',
+          },
+          required: false,
+          type: 'table',
+        },
+      ],
+      schemaVersion: 1,
+    };
+
+    expect(
+      validateFormRendererValues({
+        clock,
+        schema: customSchema,
+        uiSchema,
+        values: {
+          endAt: '2026-09-01',
+          items: [
+            { from: '2026-12-01', to: '2026-12-01' },
+            { from: '2026-12-01', to: '2026-12-02' },
+          ],
+          startAt: '2026-09-02',
+        },
+      }).errors,
+    ).toEqual({
+      endAt: '結束要在開始之後。',
+      'items[0].from': '同一天不能申請兩次。',
+      'items[1].from': '同一天不能申請兩次。',
+      startAt: '不可補假超過兩個月。',
+    });
+  });
+
+  it('keeps a required or text error where the cell already has one', (): void => {
+    const strictSchema: FormDefinitionSchema = {
+      fields: [
+        {
+          columns: [
+            { fieldKey: 'from', label: '開始', required: false, type: 'date' },
+            {
+              fieldKey: 'to',
+              label: '結束',
+              required: true,
+              requiredErrorMessage: '請填結束日',
+              type: 'date',
+            },
+          ],
+          fieldKey: 'items',
+          label: '明細',
+          noOverlap: {
+            endColumnKey: 'to',
+            groupColumnKeys: [],
+            startColumnKey: 'from',
+          },
+          required: false,
+          type: 'table',
+        },
+      ],
+      schemaVersion: 1,
+    };
+
+    expect(
+      validateFormRendererValues({
+        schema: strictSchema,
+        uiSchema,
+        values: { items: [{ from: '2026-12-01', to: '' }] },
+      }).errors,
+    ).toEqual({ 'items[0].to': '請填結束日' });
+  });
+
+  it('skips a hidden field, and the field it would be compared with', (): void => {
+    const hiddenSchema: FormDefinitionSchema = {
+      fields: [
+        {
+          fieldKey: 'startAt',
+          label: '開始日期時間',
+          required: false,
+          type: 'datetime',
+          visibleWhen: 'form.kind == "a"',
+        },
+        {
+          fieldKey: 'kind',
+          label: '種類',
+          required: false,
+          type: 'text',
+        },
+        {
+          after: { fieldKey: 'startAt' },
+          earliest: { daysAgo: 1 },
+          fieldKey: 'endAt',
+          label: '結束日期時間',
+          required: false,
+          type: 'datetime',
+          visibleWhen: 'form.kind == "b"',
+        },
+      ],
+      schemaVersion: 1,
+    };
+    const hiddenUi: FormUiSchema = {
+      layout: hiddenSchema.fields.map((field) => ({
+        fieldKey: field.fieldKey,
+        width: 'HALF' as const,
+      })),
+      schemaVersion: 1,
+    };
+    const values = {
+      endAt: '2026-01-01T09:00:00+08:00',
+      kind: 'b',
+      startAt: '2026-01-02T09:00:00+08:00',
+    };
+
+    // `endAt` is shown but its `after` target is not, so it is not compared;
+    // `earliest` still holds it.
+    expect(
+      validateFormRendererValues({
+        clock,
+        schema: hiddenSchema,
+        uiSchema: hiddenUi,
+        values,
+      }).errors,
+    ).toEqual({ endAt: '結束日期時間不可早於 2026-12-13。' });
+    expect(
+      validateFormRendererValues({
+        clock,
+        schema: hiddenSchema,
+        uiSchema: hiddenUi,
+        values: { ...values, kind: 'c' },
+      }).valid,
+    ).toBe(true);
+  });
+
+  it('does not list cells of a table whose row count is already wrong', (): void => {
+    const boundedSchema: FormDefinitionSchema = {
+      fields: [
+        {
+          ...(schema.fields[2] as TableFieldDefinition),
+          maxRows: 1,
+        },
+      ],
+      schemaVersion: 1,
+    };
+
+    expect(
+      validateFormRendererValues({
+        schema: boundedSchema,
+        uiSchema,
+        values: {
+          items: [
+            row('A', '2026-12-10T09:00:00+08:00', '2026-12-10T12:00:00+08:00'),
+            row('A', '2026-12-10T10:00:00+08:00', '2026-12-10T13:00:00+08:00'),
+          ],
+        },
+      }).errors,
+    ).toEqual({ items: '申請明細最多 1 列。' });
+  });
+});
+
+// An approver's fill is checked against the part of the form they may write,
+// while the engine compares with the whole form.
+describe('date rules when the checked schema is a part of a form', () => {
+  const whole: FormDefinitionSchema = {
+    fields: [
+      {
+        fieldKey: 'startAt',
+        label: '開始日期時間',
+        required: false,
+        type: 'datetime',
+      },
+      {
+        after: { fieldKey: 'startAt' },
+        fieldKey: 'endAt',
+        label: '結束日期時間',
+        required: false,
+        type: 'datetime',
+      },
+      {
+        columns: [
+          { fieldKey: 'subject', label: '對象', required: false, type: 'text' },
+          {
+            fieldKey: 'from',
+            label: '開始日期時間',
+            required: false,
+            type: 'datetime',
+          },
+          {
+            after: { fieldKey: 'from' },
+            fieldKey: 'to',
+            label: '結束日期時間',
+            required: false,
+            type: 'datetime',
+          },
+          { fieldKey: 'memo', label: '備註', required: false, type: 'text' },
+        ],
+        fieldKey: 'entries',
+        label: '明細',
+        noOverlap: {
+          endColumnKey: 'to',
+          groupColumnKeys: ['subject'],
+          startColumnKey: 'from',
+        },
+        required: false,
+        type: 'table',
+      },
+    ],
+    schemaVersion: 1,
+  };
+  const uiSchema: FormUiSchema = {
+    layout: [
+      { fieldKey: 'startAt', width: 'HALF' },
+      { fieldKey: 'endAt', width: 'HALF' },
+      { fieldKey: 'entries', width: 'FULL' },
+    ],
+    schemaVersion: 1,
+  };
+  // What a fill step may write: `endAt`, and of `entries` the columns given.
+  const writable = (columnKeys: readonly string[]): FormDefinitionSchema => ({
+    ...whole,
+    fields: [
+      whole.fields[1],
+      {
+        ...(whole.fields[2] as TableFieldDefinition),
+        columns: (whole.fields[2] as TableFieldDefinition).columns.filter(
+          (column) => columnKeys.includes(column.fieldKey),
+        ),
+      },
+    ],
+  });
+  const row = (
+    subject: string,
+    from: string,
+    to: string,
+  ): FormTableRowValue => ({ from, memo: '', subject, to });
+  const T09 = '2026-12-10T09:00:00+08:00';
+  const T10 = '2026-12-10T10:00:00+08:00';
+  const T11 = '2026-12-10T11:00:00+08:00';
+  const T12 = '2026-12-10T12:00:00+08:00';
+  const values = {
+    endAt: T09,
+    entries: [row('A', T09, T11), row('A', T10, T12)],
+    startAt: T10,
+  };
+
+  it('compares an `after` with a field of the whole form the checked schema does not have', (): void => {
+    const result = validateFormRendererValues({
+      schema: writable(['memo']),
+      uiSchema,
+      values,
+      wholeForm: { schema: whole, values },
+    });
+
+    expect(result.errors).toEqual({
+      endAt: '結束日期時間必須晚於開始日期時間。',
+    });
+    expect(result.firstInvalidFieldKey).toBe('endAt');
+    // Without the whole form the target is not found and the date passes.
+    expect(
+      validateFormRendererValues({
+        schema: writable(['memo']),
+        uiSchema,
+        values,
+      }).errors,
+    ).toEqual({});
+  });
+
+  it('finds an overlap through columns the checked schema lacks, and marks the end cell it can write', (): void => {
+    // The approver fills `to` only; `from` and `subject` are the applicant's.
+    expect(
+      validateFormRendererValues({
+        schema: writable(['to']),
+        uiSchema,
+        values: { ...values, endAt: T12 },
+        wholeForm: { schema: whole, values: { ...values, endAt: T12 } },
+      }).errors,
+    ).toEqual({
+      'entries[0].to': '結束日期時間與第 2 列的時間重疊。',
+      'entries[1].to': '結束日期時間與第 1 列的時間重疊。',
+    });
+    expect(
+      validateFormRendererValues({
+        schema: writable(['to']),
+        uiSchema,
+        values: { ...values, endAt: T12 },
+      }).errors,
+    ).toEqual({});
+  });
+
+  it('marks the start cell when the checked schema has it', (): void => {
+    expect(
+      validateFormRendererValues({
+        schema: writable(['from', 'to']),
+        uiSchema,
+        values: { ...values, endAt: T12 },
+        wholeForm: { schema: whole, values: { ...values, endAt: T12 } },
+      }).errors,
+    ).toEqual({
+      'entries[0].from': '開始日期時間與第 2 列的時間重疊。',
+      'entries[1].from': '開始日期時間與第 1 列的時間重疊。',
+    });
+  });
+
+  it('compares a cell with a column of the whole table the checked schema lacks', (): void => {
+    // `to` must be after `from`, which the approver does not fill.
+    expect(
+      validateFormRendererValues({
+        schema: writable(['to']),
+        uiSchema,
+        values: {
+          endAt: T12,
+          entries: [row('A', T11, T10), row('B', T09, T10)],
+          startAt: T09,
+        },
+        wholeForm: {
+          schema: whole,
+          values: {
+            endAt: T12,
+            entries: [row('A', T11, T10), row('B', T09, T10)],
+            startAt: T09,
+          },
+        },
+      }).errors,
+    ).toEqual({ 'entries[0].to': '結束日期時間必須晚於開始日期時間。' });
+  });
+
+  it('marks nothing when the checked schema has neither the start nor the end of an overlap, and leaves it to the engine', (): void => {
+    expect(
+      validateFormRendererValues({
+        schema: writable(['memo']),
+        uiSchema,
+        values: { ...values, endAt: T12 },
+        wholeForm: { schema: whole, values: { ...values, endAt: T12 } },
+      }).errors,
+    ).toEqual({});
   });
 });

@@ -440,8 +440,8 @@ export function readDefinitionFieldAccessIssues(
 
 /**
  * Why a form field cannot be one an approver fills in, as the issues the
- * publish lint reports once it is: a form-level rule (`required` / `hidden`
- * set to `true`, the others set at all — `required: false` and
+ * publish lint reports once it is: a form-level rule (`required` / `hidden` /
+ * `readonly` set to `true`, the others set at all — `required: false` and
  * `hidden: false`, what the form editor writes for "off", are not rules) or a
  * file upload. A data source, or a table with a data-source column, can be
  * filled in by the approver (ADR 27 §4(b)). Empty when the field can be filled
@@ -463,7 +463,7 @@ export function readFormFieldFillIssues(
 
   return [
     ...APPROVER_FILLED_FORM_RULES.filter((rule): boolean =>
-      rule === 'required' || rule === 'hidden'
+      rule === 'required' || rule === 'hidden' || rule === 'readonly'
         ? field[rule] === true
         : field[rule] !== undefined,
     ).map((rule) =>

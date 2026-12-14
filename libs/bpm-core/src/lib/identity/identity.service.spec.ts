@@ -431,3 +431,95 @@ describe('IdentityService.resolveSelectableMemberIds', () => {
     expect(resolveSelectable).not.toHaveBeenCalled();
   });
 });
+
+describe('IdentityService.searchMembersWithin', (): void => {
+  const directory = createDirectoryMembers(60);
+  const toMetadata = (member: DirectoryMember): MemberMetadata => ({
+    customFields: {},
+    email: member.email,
+    memberId: member.id,
+    name: member.name,
+  });
+  const createService = (): IdentityService =>
+    new IdentityService(createCacheRepository(), {
+      resolve: jest.fn(),
+      resolveInactive: (
+        memberIds: readonly string[],
+      ): Promise<readonly MemberMetadata[]> =>
+        Promise.resolve(
+          directory
+            .filter((member) => member.id === 'member-0003')
+            .filter((member) => memberIds.includes(member.id))
+            .map(toMetadata),
+        ),
+      resolveMany: (
+        memberIds: readonly string[],
+      ): Promise<ReadonlyMap<string, MemberMetadata>> =>
+        Promise.resolve(
+          new Map(
+            directory
+              .filter((member) => memberIds.includes(member.id))
+              .map((member): readonly [string, MemberMetadata] => [
+                member.id,
+                toMetadata(member),
+              ]),
+          ),
+        ),
+      resolveSelectable: (
+        memberIds: readonly string[],
+      ): Promise<readonly string[]> =>
+        Promise.resolve(memberIds.filter((id) => id !== 'member-0005')),
+      // A host search capped at ten rows: a search that filtered its result
+      // would lose the allowed people past the cap.
+      search: (searchText: string): Promise<readonly MemberMetadata[]> =>
+        Promise.resolve(
+          matchDirectoryMembers(directory, searchText)
+            .slice(0, 10)
+            .map(toMetadata),
+        ),
+      searchPaged: jest.fn(),
+    });
+  // Every other member of the directory, plus ids the directory does not know.
+  const allowed = [
+    ...directory
+      .filter((_member, index) => index % 2 === 0)
+      .map((member) => member.id)
+      .reverse(),
+    'member-9999',
+  ];
+
+  it('pages inside the allowed people without losing anyone', async (): Promise<void> => {
+    const service = createService();
+    // 30 allowed, less the deactivated `member-0003` and the excluded
+    // `member-0005`; the unknown id is not listed.
+    const expected = directory
+      .filter((_member, index) => index % 2 === 0)
+      .map((member) => member.id)
+      .filter((id) => id !== 'member-0003' && id !== 'member-0005');
+    const pages = await Promise.all(
+      [1, 2, 3].map((page) =>
+        service.searchMembersWithin(allowed, '', { page, pageSize: 10 }),
+      ),
+    );
+
+    expect(pages.flat().map((member) => member.memberId)).toEqual(expected);
+    await expect(service.countMembersWithin(allowed, '')).resolves.toBe(28);
+  });
+
+  it('matches the search text inside the allowed people', async (): Promise<void> => {
+    const service = createService();
+
+    await expect(
+      service
+        .searchMembersWithin(allowed, 'MEMBER-004')
+        .then((members) => members.map((member) => member.memberId)),
+    ).resolves.toEqual([
+      'member-0041',
+      'member-0043',
+      'member-0045',
+      'member-0047',
+      'member-0049',
+    ]);
+    await expect(service.countMembersWithin([], '')).resolves.toBe(0);
+  });
+});

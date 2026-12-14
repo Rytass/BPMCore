@@ -102,6 +102,43 @@ const PROPS_SCHEMA: JsonSchema = objectSchema(
       description: '人員選擇可複選（僅 member）。',
       type: ['boolean', 'null'],
     },
+    readonly: {
+      description:
+        '一律唯讀：填單與重送都不能改（例如系統自動帶入的欄位）；會清掉條件唯讀；沒有預設值時不可同時必填。',
+      type: ['boolean', 'null'],
+    },
+    selectableMembers: {
+      anyOf: [
+        objectSchema(
+          {
+            sources: {
+              description:
+                '可選的人的來源，取聯集：SELF 填表人本人、OWN_ORG_UNITS 填表人任職的單位（含下層）、MANAGED_ORG_UNITS 填表人管理的單位（含下層）、DIRECT_REPORTS 填表人的直屬部屬。至少一個、不可重複。',
+              items: objectSchema(
+                {
+                  type: {
+                    enum: [
+                      'SELF',
+                      'OWN_ORG_UNITS',
+                      'MANAGED_ORG_UNITS',
+                      'DIRECT_REPORTS',
+                    ],
+                    type: 'string',
+                  },
+                },
+                ['type'],
+              ),
+              minItems: 1,
+              type: 'array',
+            },
+          },
+          ['sources'],
+        ),
+        { type: 'null' },
+      ],
+      description:
+        '限定可選的人（僅 member）：依組織圖的任職與主管設定，送出時伺服器會再檢查。null 表示不限制。',
+    },
   },
   [],
 );
@@ -116,6 +153,42 @@ const VALIDATION_SCHEMA: JsonSchema = {
           '允許的 MIME 類型（僅 file_upload），例如 application/pdf。',
         items: { type: 'string' },
         type: ['array', 'null'],
+      },
+      after: {
+        anyOf: [
+          objectSchema(
+            {
+              allowEqual: {
+                description: '為 true 時相等也可以；預設必須嚴格晚於。',
+                type: 'boolean',
+              },
+              errorMessage: { type: 'string' },
+              fieldKey: {
+                description: '要晚於的另一個同型日期欄位（date／datetime）。',
+                type: 'string',
+              },
+            },
+            ['fieldKey'],
+          ),
+          { type: 'null' },
+        ],
+        description:
+          '日期順序（僅 date／datetime）：本欄必須晚於 fieldKey 指定的同型欄位，例如結束日期時間晚於開始日期時間。',
+      },
+      earliest: {
+        anyOf: [
+          objectSchema(
+            {
+              daysAgo: { type: 'integer' },
+              errorMessage: { type: 'string' },
+              monthsAgo: { type: 'integer' },
+            },
+            [],
+          ),
+          { type: 'null' },
+        ],
+        description:
+          '最早可選日期（僅 date／datetime）：不可早於「今天往前推 monthsAgo 個月 daysAgo 天」，至少給一個且大於 0，monthsAgo 最多 1200、daysAgo 最多 36500。',
       },
       maxFiles: {
         ...NULLABLE_INTEGER,
@@ -141,6 +214,27 @@ const VALIDATION_SCHEMA: JsonSchema = {
       minimum: {
         description: '最小值（number／money）。',
         type: ['number', 'null'],
+      },
+      noOverlap: {
+        anyOf: [
+          objectSchema(
+            {
+              endColumnKey: { type: 'string' },
+              errorMessage: { type: 'string' },
+              groupColumnKeys: {
+                description:
+                  '分組欄（例如申請人）；同一組的列才互相比較，空陣列＝所有列互比。',
+                items: { type: 'string' },
+                type: 'array',
+              },
+              startColumnKey: { type: 'string' },
+            },
+            ['groupColumnKeys', 'startColumnKey', 'endColumnKey'],
+          ),
+          { type: 'null' },
+        ],
+        description:
+          '各列時間不可重疊（僅 table）：開始欄與結束欄必須是同型的 date／datetime 欄；首尾相接不算重疊。',
       },
       pattern: {
         description:
@@ -246,7 +340,7 @@ export const FORM_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '設定欄位的驗證規則：text／textarea 的 minLength、maxLength、pattern、patternErrorMessage；number／money 的 minimum、maximum；file_upload 的 maxFiles、acceptedMimeTypes；table 的 minRows、maxRows。傳 null 清除該項。是否必填請用 update_form_field 的 required。',
+      '設定欄位的驗證規則：text／textarea 的 minLength、maxLength、pattern、patternErrorMessage；number／money 的 minimum、maximum；file_upload 的 maxFiles、acceptedMimeTypes；table 的 minRows、maxRows、noOverlap（各列時間不可重疊）；date／datetime 的 after（必須晚於另一個日期欄）、earliest（最早可選日期）。傳 null 清除該項。是否必填請用 update_form_field 的 required。',
     inputSchema: objectSchema(
       { fieldKey: { type: 'string' }, validation: VALIDATION_SCHEMA },
       ['fieldKey', 'validation'],
@@ -315,6 +409,7 @@ export interface FormFieldSnapshot {
     readonly value: string;
   }[];
   readonly placeholder?: string;
+  readonly readonly: boolean;
   readonly readonlyWhen: string | null;
   readonly required: boolean;
   readonly requiredWhen: string | null;
@@ -346,7 +441,7 @@ export function readFormSnapshot(state: FormDesignerState): FormSnapshot {
           ...(field.type === 'select' || field.type === 'autocomplete'
             ? ['mode']
             : []),
-          ...(field.type === 'member' ? ['multiple'] : []),
+          ...(field.type === 'member' ? ['multiple', 'selectableMembers'] : []),
           ...(field.type === 'table' ? ['addRowLabel'] : []),
           ...(field.type === 'text' || field.type === 'textarea'
             ? ['displayAs']
@@ -377,6 +472,7 @@ export function readFormSnapshot(state: FormDesignerState): FormSnapshot {
         index,
         key: field.fieldKey,
         label: field.label,
+        readonly: field.readonly === true,
         readonlyWhen: field.readonlyWhen ?? null,
         required: field.required,
         requiredWhen: field.requiredWhen ?? null,

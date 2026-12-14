@@ -88,6 +88,7 @@ export const APPROVER_FILLED_FORM_RULES = [
   'required',
   'requiredWhen',
   'visibleWhen',
+  'readonly',
   'readonlyWhen',
   'hidden',
   'defaultValue',

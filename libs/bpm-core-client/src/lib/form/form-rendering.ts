@@ -1,6 +1,7 @@
 import {
   DateFieldDefinition,
   FORM_TABLE_MAX_ROWS,
+  FormDateRuleClock,
   FormDefinitionSchema,
   FormFieldDefinition,
   FormFieldOption,
@@ -12,10 +13,17 @@ import {
   FormStaticOptionFieldDefinition,
   TableColumnDefinition,
   TableFieldDefinition,
+  findTableRowOverlaps,
+  isDateAfterViolated,
+  isFormDateRuleFieldType,
+  isFormDateRuleValueMalformed,
   isFormStaticOptionFieldDefinition,
   isFormTableCellValue,
   isFormTableRowValues,
   isTableFieldDefinition,
+  readDateEarliestViolation,
+  readFormDateRuleFormatText,
+  readFormDateRuleParticipantKeys,
   readTextFieldValueIssue,
   splitFormConditionClauses,
   type TextFieldPatternTest,
@@ -101,23 +109,68 @@ export class FormRendererPatternTimeoutError extends Error {
  * pattern that backtracks blocks the caller. In a browser, prefer
  * `validateFormRendererValuesInWorker`, which runs the patterns in a Web
  * Worker under the engine's time budget.
+ *
+ * The date rules (`after`, `earliest`, a table's `noOverlap`) are held to the
+ * same shared checks the engine runs, over the visible fields. `earliest`
+ * counts from `clock`, the organization's today; without one it is not checked
+ * here and the engine still refuses the value, since this function never reads
+ * the time or a zone itself. A cell or field that already has a required or
+ * text error keeps that one.
+ *
+ * `wholeForm` is for a `schema` that is only the part of a form the filler may
+ * write (an approver's fill): the date rules look up what they compare with
+ * (an `after` target, the columns of a `noOverlap` table) in the whole form,
+ * with the whole form's values, the way the engine does, so a date the
+ * applicant filled counts. The errors stay on the fields and cells of `schema`
+ * — the ones the filler can change. An overlap is marked on the rule's start
+ * cell, or its end cell when only that one is in `schema`, and not at all when
+ * neither is: the engine still refuses it, and that refusal reaches the page
+ * as the engine's issue.
  */
 export function validateFormRendererValues({
+  clock,
   schema,
   testPattern,
   uiSchema,
   values,
+  wholeForm,
 }: {
+  readonly clock?: FormDateRuleClock;
   readonly schema: FormDefinitionSchema;
   readonly testPattern?: TextFieldPatternTest;
   readonly uiSchema: FormUiSchema;
   readonly values: FormRendererValues;
+  readonly wholeForm?: FormRendererWholeForm;
 }): FormRendererValidationResult {
   const visibleFields = readVisibleFormRendererFields(schema, uiSchema, values);
+  const dateRules: FormRendererDateRuleContext = {
+    clock,
+    comparableFields: wholeForm ? wholeForm.schema.fields : visibleFields,
+    holderValues: wholeForm ? wholeForm.values : values,
+    participantKeys: readFormDateRuleParticipantKeys(
+      (wholeForm ?? { schema }).schema.fields,
+    ),
+    wholeTables: wholeForm
+      ? new Map(
+          wholeForm.schema.fields
+            .filter(isTableFieldDefinition)
+            .map((table): readonly [string, TableFieldDefinition] => [
+              table.fieldKey,
+              table,
+            ]),
+        )
+      : undefined,
+  };
   const errors = visibleFields.reduce<Readonly<Record<string, string>>>(
     (currentErrors, field) => ({
       ...currentErrors,
-      ...readFormRendererFieldErrors(field, schema, values, testPattern),
+      ...readFormRendererFieldErrors(
+        field,
+        schema,
+        values,
+        testPattern,
+        dateRules,
+      ),
     }),
     {},
   );
@@ -134,6 +187,7 @@ function readFormRendererFieldErrors(
   schema: FormDefinitionSchema,
   values: FormRendererValues,
   testPattern: TextFieldPatternTest | undefined,
+  dateRules: FormRendererDateRuleContext,
 ): Readonly<Record<string, string>> {
   const required = isFormRendererFieldRequired(field, schema.fields, values);
 
@@ -143,6 +197,7 @@ function readFormRendererFieldErrors(
       values[field.fieldKey],
       required,
       testPattern,
+      dateRules,
     );
   }
 
@@ -159,8 +214,180 @@ function readFormRendererFieldErrors(
     values[field.fieldKey],
     testPattern,
   );
+  const error =
+    textError ??
+    (isDateRuleField(field)
+      ? readDateFieldRuleErrorMessage(
+          field,
+          values[field.fieldKey],
+          dateRules.holderValues,
+          dateRules.comparableFields,
+          dateRules.participantKeys,
+          dateRules.clock,
+        )
+      : null);
 
-  return textError ? { [field.fieldKey]: textError } : {};
+  return error ? { [field.fieldKey]: error } : {};
+}
+
+/**
+ * What the date rules need besides the value: the fields a top-level `after`
+ * may be compared with, as on the server (the visible ones for an applicant,
+ * who could not correct any other; the whole form for an approver's fill, the
+ * `wholeForm` case), the top-level date fields that take part in a
+ * rule (held to the standard value format), and the organization's today, when
+ * the caller has one.
+ */
+interface FormRendererDateRuleContext {
+  readonly clock: FormDateRuleClock | undefined;
+  readonly comparableFields: readonly FormFieldDefinition[];
+  /** Where a top-level `after` reads the value of the field it names. */
+  readonly holderValues: FormRendererValues;
+  readonly participantKeys: ReadonlySet<string>;
+  /** The whole form's tables by key, when the checked schema is a part of it. */
+  readonly wholeTables: ReadonlyMap<string, TableFieldDefinition> | undefined;
+}
+
+/**
+ * The whole form a partial `schema` belongs to, with its values; see
+ * {@link validateFormRendererValues}.
+ */
+export interface FormRendererWholeForm {
+  readonly schema: FormDefinitionSchema;
+  readonly values: FormRendererValues;
+}
+
+function isDateRuleField(
+  field: FormFieldDefinition | TableColumnDefinition,
+): field is DateFieldDefinition {
+  return isFormDateRuleFieldType(field.type);
+}
+
+/**
+ * The message of one date value breaking its date rules, worded for the
+ * filler; the first that applies wins: a value not in the standard format when
+ * the field takes part in a rule (`participantKeys`), then `after`, then
+ * `earliest`. `siblings` are the fields of the same level and `holder` the
+ * record holding their values. A custom `errorMessage` replaces the default
+ * text, as `patternErrorMessage` does. `earliest` is skipped without a `clock`.
+ */
+function readDateFieldRuleErrorMessage(
+  field: DateFieldDefinition,
+  value: unknown,
+  holder: Readonly<Record<string, unknown>>,
+  siblings: readonly (FormFieldDefinition | TableColumnDefinition)[],
+  participantKeys: ReadonlySet<string>,
+  clock: FormDateRuleClock | undefined,
+): string | null {
+  const label = field.label || field.fieldKey;
+
+  if (
+    participantKeys.has(field.fieldKey) &&
+    isFormDateRuleValueMalformed(field.type, value)
+  ) {
+    return `${label}${readFormDateRuleFormatText(field.type)}。`;
+  }
+
+  const target = field.after
+    ? siblings.find((sibling) => sibling.fieldKey === field.after?.fieldKey)
+    : undefined;
+
+  if (
+    field.after &&
+    target &&
+    isDateAfterViolated(field, value, readOwnRecordValue(holder, target))
+  ) {
+    return (
+      field.after.errorMessage?.trim() ||
+      `${label}${field.after.allowEqual === true ? '不可早於' : '必須晚於'}${
+        target.label || target.fieldKey
+      }。`
+    );
+  }
+
+  const limit = clock ? readDateEarliestViolation(field, value, clock) : null;
+
+  return limit === null
+    ? null
+    : field.earliest?.errorMessage?.trim() || `${label}不可早於 ${limit}。`;
+}
+
+function readOwnRecordValue(
+  holder: Readonly<Record<string, unknown>>,
+  field: Readonly<{ fieldKey: string }>,
+): unknown {
+  return Object.prototype.hasOwnProperty.call(holder, field.fieldKey)
+    ? holder[field.fieldKey]
+    : undefined;
+}
+
+/**
+ * The date rule errors of a table's rows: each date cell's `after` and
+ * `earliest`, and the `noOverlap` of the rows, which marks both rows of a pair
+ * on their start cell. `whole` is the table as the whole form defines it when
+ * `field` is only the part the filler may write: the rules read their columns
+ * from it, and only the cells of `field` get an error.
+ */
+function readFormTableDateRuleErrors(
+  field: TableFieldDefinition,
+  whole: TableFieldDefinition,
+  rows: readonly FormTableRowValue[],
+  clock: FormDateRuleClock | undefined,
+): Readonly<Record<string, string>> {
+  const participantKeys = readFormDateRuleParticipantKeys(
+    whole.columns,
+    whole.noOverlap,
+  );
+  const cellErrors = rows.flatMap((row, rowIndex) =>
+    field.columns.filter(isDateRuleField).flatMap((column) => {
+      const message = readDateFieldRuleErrorMessage(
+        column,
+        readFormTableCellValue(row, column),
+        row,
+        whole.columns,
+        participantKeys,
+        clock,
+      );
+
+      return message
+        ? [
+            [
+              readFormTableCellPath(field.fieldKey, rowIndex, column.fieldKey),
+              message,
+            ] as const,
+          ]
+        : [];
+    }),
+  );
+  // The start cell carries the overlap; when the filler cannot write it, the
+  // end cell does; when they can write neither there is no cell to mark.
+  const markedColumn = [
+    whole.noOverlap?.startColumnKey,
+    whole.noOverlap?.endColumnKey,
+  ]
+    .map((columnKey) =>
+      field.columns.find((column) => column.fieldKey === columnKey),
+    )
+    .find((column) => column !== undefined);
+  const overlapErrors = markedColumn
+    ? findTableRowOverlaps(whole, rows).map(
+        (overlap) =>
+          [
+            readFormTableCellPath(
+              field.fieldKey,
+              overlap.rowIndex,
+              markedColumn.fieldKey,
+            ),
+            whole.noOverlap?.errorMessage?.trim() ||
+              `${markedColumn.label || markedColumn.fieldKey}與第 ${
+                overlap.overlapsRowIndex + 1
+              } 列的${markedColumn.type === 'date' ? '日期' : '時間'}重疊。`,
+          ] as const,
+      )
+    : [];
+
+  // A cell's own date rule outranks the overlap of its row.
+  return Object.fromEntries([...overlapErrors, ...cellErrors]);
 }
 
 /**
@@ -220,6 +447,7 @@ function readFormTableErrors(
   value: FormFieldValue | undefined,
   required: boolean,
   testPattern: TextFieldPatternTest | undefined,
+  dateRules: FormRendererDateRuleContext,
 ): Readonly<Record<string, string>> {
   const rows = readFormTableRows(value);
   const bounds = readFormTableRowBounds(field);
@@ -234,12 +462,19 @@ function readFormTableErrors(
     return { [field.fieldKey]: `${label}最多 ${bounds.maxRows} 列。` };
   }
 
+  // The date rules wait for the required and text checks: a cell that already
+  // has one of those keeps it.
   return rows.reduce<Readonly<Record<string, string>>>(
     (currentErrors, row, rowIndex) => ({
       ...currentErrors,
       ...readFormTableRowErrors(field, row, rowIndex, testPattern),
     }),
-    {},
+    readFormTableDateRuleErrors(
+      field,
+      dateRules.wholeTables?.get(field.fieldKey) ?? field,
+      rows,
+      dateRules.clock,
+    ),
   );
 }
 
@@ -417,6 +652,12 @@ export function isFormRendererFieldReadonly(
   fields: readonly FormFieldDefinition[],
   values: FormRendererValues,
 ): boolean {
+  // `readonly` is the unconditional form of `readonlyWhen`: the same lock, in
+  // the same places, whatever the values are.
+  if (field.readonly === true) {
+    return true;
+  }
+
   return field.readonlyWhen
     ? evaluateConditionExpression(field.readonlyWhen, fields, values, false)
     : false;

@@ -1840,6 +1840,7 @@ function renderStaticControl(
         onChange={(nextValue): void => onChange(field.fieldKey, nextValue)}
         placeholder={field.placeholder}
         readonly={readonly}
+        selectableMembers={field.selectableMembers}
         size={size}
         value={value}
       />

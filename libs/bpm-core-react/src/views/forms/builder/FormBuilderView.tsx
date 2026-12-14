@@ -33,6 +33,7 @@ import {
   Accordion,
   Badge,
   Button,
+  Checkbox,
   DatePicker,
   DateTimePicker,
   InlineMessage,
@@ -68,8 +69,13 @@ import type { IconDefinition } from '@mezzanine-ui/icons';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import {
   BooleanFieldDefinition,
+  DateAfterDefinition,
   DateFieldDefinition,
+  DateEarliestDefinition,
+  FORM_DATE_EARLIEST_MAX_DAYS_AGO,
+  FORM_DATE_EARLIEST_MAX_MONTHS_AGO,
   FORM_TABLE_MAX_ROWS,
+  MEMBER_SELECTABLE_SOURCE_TYPES,
   FormDataSourceBinding,
   FormDataSourceBindingSource,
   FormDataSourceOptionFieldDefinition,
@@ -81,9 +87,12 @@ import {
   FormStaticOptionFieldDefinition,
   FormUiSchema,
   MemberFieldDefinition,
+  MemberSelectableSource,
+  MemberSelectableSourceType,
   NumberFieldDefinition,
   TableColumnDefinition,
   TableFieldDefinition,
+  TableNoOverlapDefinition,
   TextFieldDefinition,
   TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH,
   TEXT_FIELD_PATTERN_MAX_LENGTH,
@@ -91,17 +100,23 @@ import {
   hasRepeatedTextFieldPatternGroup,
   isFormDataSourceFieldDefinition,
   isFormStaticOptionFieldDefinition,
+  isFormDateRuleFieldType,
   isFormOptionFieldDefinition,
   isMemberFieldDefinition,
+  isMemberSelectableSourceType,
   isOrgUnitFieldDefinition,
   isTableColumnFieldType,
   isTableFieldDefinition,
   readFormFieldSelectionMode,
+  readMemberSelectableSourceTypes,
+  retargetFormDateRules,
+  syncTableDateRuleColumns,
   syncTableMasterDetailColumns,
   type FormLayoutItem,
 } from '@rytass/bpm-core-shared/form';
 import {
   describeFormCondition,
+  isFormDataValueEmpty,
   readFilterableFieldPaths,
 } from '@rytass/bpm-core-shared';
 import {
@@ -204,6 +219,12 @@ type ConditionRuleConfig = Readonly<{
   conditionalLabel: string;
   label: string;
   name: string;
+  /**
+   * A third choice that sets the field's `readonly` flag instead of an
+   * expression: the rule holds for every value, so there is no condition row.
+   * Only 「何時唯讀」 has one.
+   */
+  readonlyLabel?: string;
   target: ConditionRuleTarget;
 }>;
 
@@ -883,6 +904,31 @@ const OPTION_MODE_OPTIONS: readonly {
   { id: 'multiple', name: '複選' },
 ];
 
+const MEMBER_SELECTABLE_MODE_ANYONE = 'anyone';
+const MEMBER_SELECTABLE_MODE_LIMITED = 'limited';
+
+const MEMBER_SELECTABLE_MODE_OPTIONS: readonly {
+  readonly id: string;
+  readonly name: string;
+}[] = [
+  { id: MEMBER_SELECTABLE_MODE_ANYONE, name: '不限制' },
+  { id: MEMBER_SELECTABLE_MODE_LIMITED, name: '限定範圍' },
+];
+
+const MEMBER_SELECTABLE_SOURCE_LABELS: Readonly<
+  Record<MemberSelectableSourceType, string>
+> = {
+  DIRECT_REPORTS: '填表人的直屬部屬',
+  MANAGED_ORG_UNITS: '填表人管理的單位（含下層）',
+  OWN_ORG_UNITS: '填表人任職的單位（含下層）',
+  SELF: '填表人本人',
+};
+
+const MEMBER_SELECTABLE_HINT: SettingsFormRowHint = {
+  severity: 'info',
+  text: '依組織圖的任職與主管設定；送出時伺服器會再檢查一次',
+};
+
 const BOOLEAN_DEFAULT_OPTIONS: readonly {
   readonly id: string;
   readonly name: string;
@@ -920,12 +966,14 @@ const CONDITION_RULE_CONFIGS: readonly ConditionRuleConfig[] = [
     conditionalLabel: '符合條件時唯讀',
     label: '何時唯讀',
     name: 'fieldReadonlyWhen',
+    readonlyLabel: '一律唯讀',
     target: 'readonlyWhen',
   },
 ];
 
 const CONDITION_MODE_ALWAYS = 'always';
 const CONDITION_MODE_CONDITIONAL = 'conditional';
+const CONDITION_MODE_READONLY = 'readonly';
 
 const LIBRARY_GROUPS: readonly LibraryGroup[] = [
   { title: '文字與數字', types: ['text', 'textarea', 'number', 'money'] },
@@ -1391,8 +1439,12 @@ export function FormBuilderView({
   }
 
   function applyRemoveField(fieldKey: string): void {
-    const remainingFields = schema.fields.filter(
-      (field) => field.fieldKey !== fieldKey,
+    // A date field that had to come after the removed one has nothing left to
+    // compare with.
+    const remainingFields = retargetFormDateRules(
+      schema.fields.filter((field) => field.fieldKey !== fieldKey),
+      fieldKey,
+      null,
     );
 
     setSchema({
@@ -1626,11 +1678,23 @@ export function FormBuilderView({
     const nextSchema =
       previousFieldKey === nextFieldKey
         ? updatedSchema
-        : renameFormDataSourceFieldBindings(
-            updatedSchema,
-            previousFieldKey,
-            nextFieldKey,
-          );
+        : (() => {
+            const renamedSchema = renameFormDataSourceFieldBindings(
+              updatedSchema,
+              previousFieldKey,
+              nextFieldKey,
+            );
+
+            // A date field that must come after this one follows its new key.
+            return {
+              ...renamedSchema,
+              fields: retargetFormDateRules(
+                renamedSchema.fields,
+                previousFieldKey,
+                nextFieldKey,
+              ),
+            };
+          })();
 
     setSchema(nextSchema);
     setUiSchema({
@@ -1692,15 +1756,18 @@ export function FormBuilderView({
         ),
       };
 
-      return syncTableMasterDetailColumns(
-        typeof previousColumnKey === 'string' &&
-          previousColumnKey !== nextColumn.fieldKey
-          ? renameFormTableColumnBindings(
-              nextField,
-              previousColumnKey,
-              nextColumn.fieldKey,
-            )
-          : nextField,
+      return syncTableDateRuleColumns(
+        syncTableMasterDetailColumns(
+          typeof previousColumnKey === 'string' &&
+            previousColumnKey !== nextColumn.fieldKey
+            ? renameFormTableColumnBindings(
+                nextField,
+                previousColumnKey,
+                nextColumn.fieldKey,
+              )
+            : nextField,
+          currentField.columns,
+        ),
         currentField.columns,
       );
     });
@@ -1722,13 +1789,16 @@ export function FormBuilderView({
    */
   function applyRemoveTableColumn(fieldKey: string, columnIndex: number): void {
     updateTableField(fieldKey, (currentField) =>
-      syncTableMasterDetailColumns(
-        {
-          ...currentField,
-          columns: currentField.columns.filter(
-            (_, index) => index !== columnIndex,
-          ),
-        },
+      syncTableDateRuleColumns(
+        syncTableMasterDetailColumns(
+          {
+            ...currentField,
+            columns: currentField.columns.filter(
+              (_, index) => index !== columnIndex,
+            ),
+          },
+          currentField.columns,
+        ),
         currentField.columns,
       ),
     );
@@ -1916,14 +1986,21 @@ export function FormBuilderView({
     }
 
     if (confirmation.kind === 'replace-column') {
-      updateTableField(confirmation.fieldKey, (currentField) => ({
-        ...currentField,
-        columns: currentField.columns.map((column) =>
-          column.fieldKey === confirmation.columnKey
-            ? confirmation.nextColumn
-            : column,
+      // The new type can leave a date rule with nothing to compare, so the
+      // table's rules are brought in step with the columns it now has.
+      updateTableField(confirmation.fieldKey, (currentField) =>
+        syncTableDateRuleColumns(
+          {
+            ...currentField,
+            columns: currentField.columns.map((column) =>
+              column.fieldKey === confirmation.columnKey
+                ? confirmation.nextColumn
+                : column,
+            ),
+          },
+          currentField.columns,
         ),
-      }));
+      );
       // A new type brings its own settings — options for a select, a range for
       // a number — so put the designer in front of them instead of leaving the
       // panel on whichever column was selected before.
@@ -2573,6 +2650,9 @@ export function FormBuilderView({
           {field.hidden ? (
             <Badge size="sub" text="只存不顯示" variant="dot-inactive" />
           ) : null}
+          {field.readonly === true ? (
+            <Badge size="sub" text="一律唯讀" variant="dot-inactive" />
+          ) : null}
         </div>
         <div
           style={
@@ -2897,7 +2977,14 @@ export function FormBuilderView({
     }
 
     if (isDateFieldDefinition(field)) {
-      return showContent ? renderDateFieldSettings(field, commit) : null;
+      return (
+        <>
+          {showContent ? renderDateFieldSettings(field, commit) : null}
+          {showValidation
+            ? renderDateRuleSettings(field, commit, rowColumns ?? schema.fields)
+            : null}
+        </>
+      );
     }
 
     if (isFormOptionFieldDefinition(field)) {
@@ -2973,6 +3060,7 @@ export function FormBuilderView({
               ),
             )
           : null}
+        {section !== 'content' ? renderNoOverlapSettings(field) : null}
         {section !== 'validation'
           ? renderSettingsFormRow(
               '新增列按鈕文字',
@@ -3295,7 +3383,15 @@ export function FormBuilderView({
     }
 
     const nextColumn = convertTableColumnType(column, nextType);
-    const discarded = readDiscardedColumnSettings(column);
+    const discarded = [
+      ...readDiscardedColumnSettings(column),
+      ...(field.noOverlap &&
+      (field.noOverlap.startColumnKey === column.fieldKey ||
+        field.noOverlap.endColumnKey === column.fieldKey ||
+        field.noOverlap.groupColumnKeys.includes(column.fieldKey))
+        ? ['各列時間不可重疊的設定']
+        : []),
+    ];
 
     // Nothing configured yet means nothing to lose, and a confirmation that
     // warns about losing nothing only teaches people to dismiss confirmations.
@@ -3501,6 +3597,336 @@ export function FormBuilderView({
         readStringDefaultValue(field.defaultValue),
         (value): void => commit({ ...field, defaultValue: value }),
       ),
+    );
+  }
+
+  /**
+   * The date order and earliest-date rules of a date field. `siblings` are the
+   * fields of the same level — the form's fields, or the columns of the table
+   * the field sits in — which is where `after` may point, and only at a date
+   * field of the same type.
+   */
+  function renderDateRuleSettings(
+    field: DateFieldDefinition,
+    commit: FieldCommit<DateFieldDefinition>,
+    siblings: readonly (FormFieldDefinition | TableColumnDefinition)[],
+  ): ReactElement {
+    const after = field.after;
+    const earliest = field.earliest;
+    const targetOptions = [
+      { id: DATE_RULE_NO_TARGET, name: '不限制' },
+      ...siblings
+        .filter(
+          (sibling) =>
+            sibling.fieldKey !== field.fieldKey && sibling.type === field.type,
+        )
+        .map((sibling) => ({
+          id: sibling.fieldKey,
+          name: sibling.label || sibling.fieldKey,
+        })),
+    ];
+    const target = readSelectOption(
+      targetOptions,
+      after?.fieldKey ?? DATE_RULE_NO_TARGET,
+    );
+    const targetLabel = target?.name ?? after?.fieldKey ?? '';
+
+    return (
+      <>
+        {renderSettingsFormRow(
+          '必須晚於',
+          'fieldAfter',
+          <Select
+            clearable={false}
+            fullWidth
+            inputProps={{ 'aria-label': '必須晚於' }}
+            onChange={(option): void =>
+              commit(
+                withDateAfter(
+                  field,
+                  !option || option.id === DATE_RULE_NO_TARGET
+                    ? undefined
+                    : { ...after, fieldKey: option.id },
+                ),
+              )
+            }
+            options={targetOptions}
+            value={target}
+          />,
+          false,
+          after && !target
+            ? { severity: 'error', text: '找不到這個欄位，請重新選擇。' }
+            : {
+                severity: 'info',
+                text: `只能選同型的${field.type === 'date' ? '日期' : '日期時間'}欄。`,
+              },
+        )}
+        {after
+          ? renderSettingsFormRow(
+              '可以相等',
+              'fieldAfterAllowEqual',
+              <Toggle
+                checked={after.allowEqual === true}
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  commit(
+                    withDateAfter(field, {
+                      ...after,
+                      allowEqual: event.target.checked,
+                    }),
+                  )
+                }
+              />,
+              false,
+              {
+                severity: 'info',
+                text: '預設必須嚴格晚於；打開後和對方相同也可以。',
+              },
+            )
+          : null}
+        {after
+          ? renderSettingsFormRow(
+              '必須晚於的錯誤訊息',
+              'fieldAfterErrorMessage',
+              <Input
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  commit(
+                    withDateAfter(field, {
+                      ...after,
+                      errorMessage: event.target.value,
+                    }),
+                  )
+                }
+                placeholder={`預設為「${field.label || field.fieldKey}${
+                  after.allowEqual === true ? '不可早於' : '必須晚於'
+                }${targetLabel}。」`}
+                value={after.errorMessage ?? ''}
+                variant="base"
+              />,
+            )
+          : null}
+        {renderSettingsFormRow(
+          '最早可選：幾個月前',
+          'fieldEarliestMonthsAgo',
+          renderNumberInput(
+            earliest?.monthsAgo,
+            (value): void =>
+              commit(
+                withDateEarliest(field, { ...earliest, monthsAgo: value }),
+              ),
+            '例如：2',
+            { max: FORM_DATE_EARLIEST_MAX_MONTHS_AGO, min: 0 },
+          ),
+          false,
+          {
+            severity: 'info',
+            text: '日期不可早於「今天往前推」這麼久；月數和天數都留空就不限制。',
+          },
+        )}
+        {renderSettingsFormRow(
+          '最早可選：幾天前',
+          'fieldEarliestDaysAgo',
+          renderNumberInput(
+            earliest?.daysAgo,
+            (value): void =>
+              commit(withDateEarliest(field, { ...earliest, daysAgo: value })),
+            '例如：7',
+            { max: FORM_DATE_EARLIEST_MAX_DAYS_AGO, min: 0 },
+          ),
+        )}
+        {earliest
+          ? renderSettingsFormRow(
+              '最早可選的錯誤訊息',
+              'fieldEarliestErrorMessage',
+              <Input
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  commit(
+                    withDateEarliest(field, {
+                      ...earliest,
+                      errorMessage: event.target.value,
+                    }),
+                  )
+                }
+                placeholder={`預設為「${field.label || field.fieldKey}不可早於（最早可選日）。」，日期由今天往前推算`}
+                value={earliest.errorMessage ?? ''}
+                variant="base"
+              />,
+            )
+          : null}
+      </>
+    );
+  }
+
+  /**
+   * The table's 「各列時間不可重疊」 rule: rows of one group (for example the
+   * same applicant) may not overlap between their start and end columns. The
+   * rule needs two columns of one date type to compare, so it cannot be turned
+   * on without them.
+   */
+  function renderNoOverlapSettings(field: TableFieldDefinition): ReactElement {
+    const rule = field.noOverlap;
+    const initialRule = readInitialNoOverlap(field.columns);
+    const columnOptions = (
+      columns: readonly TableColumnDefinition[],
+    ): readonly { readonly id: string; readonly name: string }[] =>
+      columns.map((column) => ({
+        id: column.fieldKey,
+        name: column.label || column.fieldKey,
+      }));
+    const startColumn = field.columns.find(
+      (column) => column.fieldKey === rule?.startColumnKey,
+    );
+    const rangeTypeColumns = field.columns.filter(
+      (column) => column.type === startColumn?.type,
+    );
+    const startOptions = columnOptions(
+      field.columns.filter(
+        (column) =>
+          isFormDateRuleFieldType(column.type) &&
+          field.columns.filter((other) => other.type === column.type).length >=
+            2,
+      ),
+    );
+    const endOptions = columnOptions(
+      rangeTypeColumns.filter(
+        (column) => column.fieldKey !== rule?.startColumnKey,
+      ),
+    );
+    const groupOptions = columnOptions(
+      field.columns.filter(
+        (column) =>
+          column.fieldKey !== rule?.startColumnKey &&
+          column.fieldKey !== rule?.endColumnKey,
+      ),
+    );
+    const commitRule = (next: TableNoOverlapDefinition | undefined): void =>
+      updateTableField(field.fieldKey, (currentField) =>
+        withTableNoOverlap(currentField, next),
+      );
+
+    return (
+      <>
+        {renderSettingsFormRow(
+          '各列時間不可重疊',
+          'fieldNoOverlap',
+          <Toggle
+            checked={rule !== undefined}
+            disabled={rule === undefined && initialRule === undefined}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              commitRule(event.target.checked ? initialRule : undefined)
+            }
+          />,
+          false,
+          rule === undefined && initialRule === undefined
+            ? {
+                severity: 'info',
+                text: '需要至少兩個同型的欄（都是日期，或都是日期時間）才能設定。',
+              }
+            : undefined,
+        )}
+        {rule
+          ? renderSettingsFormRow(
+              '分組欄',
+              'fieldNoOverlapGroups',
+              <Select
+                clearable
+                fullWidth
+                inputProps={{ 'aria-label': '分組欄' }}
+                mode="multiple"
+                onChange={(options): void =>
+                  commitRule({
+                    ...rule,
+                    groupColumnKeys: options.map((option) => option.id),
+                  })
+                }
+                options={[...groupOptions]}
+                placeholder="不選就是所有列互相比較"
+                value={groupOptions.filter((option) =>
+                  rule.groupColumnKeys.includes(option.id),
+                )}
+              />,
+              false,
+              {
+                severity: 'info',
+                text: '同一組（例如同一位申請人）的列才互相比較。',
+              },
+            )
+          : null}
+        {rule
+          ? renderSettingsFormRow(
+              '開始欄',
+              'fieldNoOverlapStart',
+              <Select
+                clearable={false}
+                fullWidth
+                inputProps={{ 'aria-label': '開始欄' }}
+                onChange={(option): void => {
+                  if (option) {
+                    commitRule(
+                      withNoOverlapStart(field.columns, rule, option.id),
+                    );
+                  }
+                }}
+                options={[...startOptions]}
+                value={readSelectOption(startOptions, rule.startColumnKey)}
+              />,
+            )
+          : null}
+        {rule
+          ? renderSettingsFormRow(
+              '結束欄',
+              'fieldNoOverlapEnd',
+              <Select
+                clearable={false}
+                fullWidth
+                inputProps={{ 'aria-label': '結束欄' }}
+                onChange={(option): void => {
+                  if (option) {
+                    commitRule({
+                      ...rule,
+                      endColumnKey: option.id,
+                      groupColumnKeys: rule.groupColumnKeys.filter(
+                        (key) => key !== option.id,
+                      ),
+                    });
+                  }
+                }}
+                options={[...endOptions]}
+                value={readSelectOption(endOptions, rule.endColumnKey)}
+              />,
+              false,
+              {
+                severity: 'info',
+                text:
+                  startColumn?.type === 'date'
+                    ? '日期欄按整天算，同一天就算重疊。'
+                    : '前一列的結束時間等於下一列的開始時間不算重疊。',
+              },
+            )
+          : null}
+        {rule
+          ? renderSettingsFormRow(
+              '錯誤訊息',
+              'fieldNoOverlapErrorMessage',
+              <Input
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  commitRule({ ...rule, errorMessage: event.target.value })
+                }
+                placeholder={`預設為「${
+                  startColumn?.label || rule.startColumnKey
+                }與第 1 列的${
+                  startColumn?.type === 'date' ? '日期' : '時間'
+                }重疊。」`}
+                value={rule.errorMessage ?? ''}
+                variant="base"
+              />,
+              false,
+              {
+                severity: 'info',
+                text: '重疊的兩列都會在開始欄顯示這則訊息。',
+              },
+            )
+          : null}
+      </>
     );
   }
 
@@ -4369,6 +4795,100 @@ export function FormBuilderView({
     field: MemberFieldDefinition,
     commit: FieldCommit<MemberFieldDefinition>,
   ): ReactElement {
+    return (
+      <>
+        {renderMemberMultipleRow(field, commit)}
+        {renderMemberSelectableRow(field, commit)}
+      </>
+    );
+  }
+
+  /**
+   * 「可選的人」: 不限制 saves no `selectableMembers`; 限定範圍 saves the ticked
+   * sources. The last ticked source cannot be unticked (going back to 不限制 is
+   * the explicit way out), so the setting never saves an empty list, which the
+   * schema linter refuses.
+   */
+  function renderMemberSelectableRow(
+    field: MemberFieldDefinition,
+    commit: FieldCommit<MemberFieldDefinition>,
+  ): ReactElement {
+    const limited = field.selectableMembers !== undefined;
+    const ticked =
+      readMemberSelectableSourceTypes(field.selectableMembers) ?? [];
+
+    return renderSettingsFormRow(
+      '可選的人',
+      'fieldMemberSelectable',
+      <div style={STACK_STYLE}>
+        <Select
+          clearable={false}
+          fullWidth
+          inputProps={{ 'aria-label': '可選的人' }}
+          onChange={(option): void =>
+            commit(
+              option?.id === MEMBER_SELECTABLE_MODE_LIMITED
+                ? limited
+                  ? field
+                  : {
+                      ...field,
+                      selectableMembers: writeMemberSelectableSources(field, [
+                        'SELF',
+                      ]),
+                    }
+                : withoutSelectableMembers(field),
+            )
+          }
+          options={[...MEMBER_SELECTABLE_MODE_OPTIONS]}
+          value={readSelectOption(
+            MEMBER_SELECTABLE_MODE_OPTIONS,
+            limited
+              ? MEMBER_SELECTABLE_MODE_LIMITED
+              : MEMBER_SELECTABLE_MODE_ANYONE,
+          )}
+        />
+        {limited
+          ? MEMBER_SELECTABLE_SOURCE_TYPES.map((type): ReactElement => {
+              const checked = ticked.includes(type);
+
+              return (
+                <Checkbox
+                  checked={checked}
+                  // The last ticked source stays: an empty list is not a limit.
+                  disabled={checked && ticked.length === 1}
+                  key={type}
+                  label={MEMBER_SELECTABLE_SOURCE_LABELS[type]}
+                  onChange={(event: ChangeEvent<HTMLInputElement>): void => {
+                    const next = event.target.checked
+                      ? [...ticked, type]
+                      : ticked.filter((entry) => entry !== type);
+
+                    if (next.length === 0) {
+                      return;
+                    }
+
+                    commit({
+                      ...field,
+                      selectableMembers: writeMemberSelectableSources(
+                        field,
+                        next,
+                      ),
+                    });
+                  }}
+                />
+              );
+            })
+          : null}
+      </div>,
+      false,
+      MEMBER_SELECTABLE_HINT,
+    );
+  }
+
+  function renderMemberMultipleRow(
+    field: MemberFieldDefinition,
+    commit: FieldCommit<MemberFieldDefinition>,
+  ): ReactElement {
     return renderSettingsFormRow(
       '可複選',
       'fieldMemberMultiple',
@@ -4437,10 +4957,18 @@ export function FormBuilderView({
     );
 
     if (!conditionFieldOptions.length) {
+      // 「一律唯讀」 needs no other field, so that choice stays available.
       return (
-        <Typography color="text-neutral" variant="body">
-          目前沒有其他欄位可作為條件來源。新增更多欄位後即可設定條件規則。
-        </Typography>
+        <div style={FIELD_SETTINGS_FORM_STYLE}>
+          <Typography color="text-neutral" variant="body">
+            目前沒有其他欄位可作為條件來源。新增更多欄位後即可設定條件規則。
+          </Typography>
+          {CONDITION_RULE_CONFIGS.filter(
+            (config) => config.readonlyLabel !== undefined,
+          ).map((config) =>
+            renderConditionRule(field, config, conditionFieldOptions),
+          )}
+        </div>
       );
     }
 
@@ -4463,7 +4991,9 @@ export function FormBuilderView({
     config: ConditionRuleConfig,
     conditionFieldOptions: readonly FormFieldDefinition[],
   ): ReactElement {
-    const expression = field[config.target];
+    const alwaysReadonly =
+      config.readonlyLabel !== undefined && field.readonly === true;
+    const expression = alwaysReadonly ? undefined : field[config.target];
     const rules = expression ? parseConditionRules(expression) : null;
     const enabled = Boolean(expression);
     const unsupportedRule =
@@ -4477,7 +5007,12 @@ export function FormBuilderView({
         ));
     const modeOptions = [
       { id: CONDITION_MODE_ALWAYS, name: config.alwaysLabel },
-      { id: CONDITION_MODE_CONDITIONAL, name: config.conditionalLabel },
+      ...(config.readonlyLabel === undefined
+        ? []
+        : [{ id: CONDITION_MODE_READONLY, name: config.readonlyLabel }]),
+      ...(conditionFieldOptions.length
+        ? [{ id: CONDITION_MODE_CONDITIONAL, name: config.conditionalLabel }]
+        : []),
     ];
     const defaultRule = readDefaultConditionRule(conditionFieldOptions);
 
@@ -4491,21 +5026,40 @@ export function FormBuilderView({
           fullWidth
           inputProps={{ 'aria-label': config.label }}
           onChange={(option): void =>
-            updateSelectedConditionRule(
-              config.target,
-              option?.id === CONDITION_MODE_CONDITIONAL
-                ? buildConditionRules(field, conditionFieldOptions, [
+            config.readonlyLabel === undefined
+              ? updateSelectedConditionRule(
+                  config.target,
+                  option?.id === CONDITION_MODE_CONDITIONAL
+                    ? buildConditionRules(field, conditionFieldOptions, [
+                        defaultRule,
+                      ])
+                    : undefined,
+                )
+              : updateSelectedReadonlyMode(
+                  option?.id,
+                  buildConditionRules(field, conditionFieldOptions, [
                     defaultRule,
-                  ])
-                : undefined,
-            )
+                  ]),
+                )
           }
           options={modeOptions}
           value={readSelectOption(
             modeOptions,
-            enabled ? CONDITION_MODE_CONDITIONAL : CONDITION_MODE_ALWAYS,
+            alwaysReadonly
+              ? CONDITION_MODE_READONLY
+              : enabled
+                ? CONDITION_MODE_CONDITIONAL
+                : CONDITION_MODE_ALWAYS,
           )}
         />
+        {alwaysReadonly &&
+        field.required &&
+        // The same emptiness the publish lint refuses (null, '', []).
+        isFormDataValueEmpty(field.defaultValue) ? (
+          <Typography color="text-warning" variant="caption">
+            這個欄位設為必填但沒有預設值，申請人無法填寫，表單會送不出去。請先設預設值，或取消必填。
+          </Typography>
+        ) : null}
         {enabled ? (
           unsupportedRule || !rules ? (
             <div style={CONDITION_RULES_BOX_STYLE}>
@@ -4743,6 +5297,35 @@ export function FormBuilderView({
     expression: string | undefined,
   ): void {
     updateSelectedField({ [target]: expression });
+  }
+
+  /**
+   * 「何時唯讀」: the three choices are exclusive, so each one writes its own
+   * key and removes the other two. `readonly: false` is never written, so a
+   * field that is not read-only saves exactly as it did before.
+   */
+  function updateSelectedReadonlyMode(
+    mode: string | undefined,
+    conditionalExpression: string | undefined,
+  ): void {
+    updateSelectedFieldWith((current) => {
+      const cleared = removeFieldKey(
+        removeFieldKey(current, 'readonly'),
+        'readonlyWhen',
+      );
+
+      if (mode === CONDITION_MODE_READONLY) {
+        return { ...cleared, readonly: true } as FormFieldDefinition;
+      }
+
+      return mode === CONDITION_MODE_CONDITIONAL &&
+        conditionalExpression !== undefined
+        ? ({
+            ...cleared,
+            readonlyWhen: conditionalExpression,
+          } as FormFieldDefinition)
+        : cleared;
+    });
   }
 
   function renderConditionValueControl(
@@ -5341,6 +5924,14 @@ function readDiscardedColumnSettings(
     discarded.push('數值範圍');
   }
 
+  if (
+    isFormDateRuleFieldType(column.type) &&
+    ((column as DateFieldDefinition).after ||
+      (column as DateFieldDefinition).earliest)
+  ) {
+    discarded.push('日期限制');
+  }
+
   if (isFormDataSourceFieldDefinition(column)) {
     discarded.push('選項來源設定');
   } else if (
@@ -5379,6 +5970,207 @@ function isDefaultColumnOptions(options: readonly FormFieldOption[]): boolean {
 interface SettingsFormRowHint {
   readonly severity: 'error' | 'info';
   readonly text: string;
+}
+
+/**
+ * The `sources` of a member field's `selectableMembers` after the designer
+ * ticked `types`: the known types once each in their fixed order, then the
+ * entries this version does not understand, kept as they were. A template
+ * saved by a newer version keeps its extra sources through an edit here, and
+ * the schema linter, not a silent drop, is what reports them.
+ */
+function writeMemberSelectableSources(
+  field: MemberFieldDefinition,
+  types: readonly MemberSelectableSourceType[],
+): MemberFieldDefinition['selectableMembers'] {
+  const stored: unknown = field.selectableMembers?.sources;
+  // Typed as the known sources although these are, by construction, the ones
+  // that are not: they are only carried through, never read here.
+  const unknownSources = (Array.isArray(stored)
+    ? (stored as readonly unknown[])
+    : []
+  ).filter(
+    (source): boolean =>
+      !isMemberSelectableSourceType(
+        typeof source === 'object' && source !== null
+          ? (source as { type?: unknown }).type
+          : undefined,
+      ),
+  ) as unknown as readonly MemberSelectableSource[];
+
+  return {
+    sources: [
+      ...MEMBER_SELECTABLE_SOURCE_TYPES.filter((type) =>
+        types.includes(type),
+      ).map((type) => ({ type })),
+      ...unknownSources,
+    ],
+  };
+}
+
+/** 不限制: the field saves without a `selectableMembers` key at all. */
+function withoutSelectableMembers(
+  field: MemberFieldDefinition,
+): MemberFieldDefinition {
+  return Object.fromEntries(
+    Object.entries(field).filter(([key]) => key !== 'selectableMembers'),
+  ) as MemberFieldDefinition;
+}
+
+/** The 「必須晚於」 option that clears the rule. */
+const DATE_RULE_NO_TARGET = '__none__';
+
+function withoutDateRule(
+  field: DateFieldDefinition,
+  key: 'after' | 'earliest',
+): DateFieldDefinition {
+  return Object.fromEntries(
+    Object.entries(field).filter(([entryKey]) => entryKey !== key),
+  ) as unknown as DateFieldDefinition;
+}
+
+/**
+ * Sets (or clears, with `undefined`) a date field's `after`, keeping only the
+ * keys that mean something so the saved JSON carries no `undefined`, `false`
+ * or empty message.
+ */
+function withDateAfter(
+  field: DateFieldDefinition,
+  after: DateAfterDefinition | undefined,
+): DateFieldDefinition {
+  if (after === undefined) {
+    return withoutDateRule(field, 'after');
+  }
+
+  return {
+    ...withoutDateRule(field, 'after'),
+    after: {
+      fieldKey: after.fieldKey,
+      ...(after.allowEqual === true ? { allowEqual: true } : {}),
+      ...(after.errorMessage ? { errorMessage: after.errorMessage } : {}),
+    },
+  };
+}
+
+/**
+ * Sets a date field's `earliest` from the typed span. Only whole numbers above
+ * zero count, and a span past the most the schema allows is held to it; with
+ * neither months nor days left there is no rule, and the field has no
+ * `earliest` at all.
+ */
+function withDateEarliest(
+  field: DateFieldDefinition,
+  earliest: DateEarliestDefinition,
+): DateFieldDefinition {
+  const toSpan = (
+    value: number | undefined,
+    maximum: number,
+  ): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) && Math.trunc(value) > 0
+      ? Math.min(Math.trunc(value), maximum)
+      : undefined;
+  const monthsAgo = toSpan(
+    earliest.monthsAgo,
+    FORM_DATE_EARLIEST_MAX_MONTHS_AGO,
+  );
+  const daysAgo = toSpan(earliest.daysAgo, FORM_DATE_EARLIEST_MAX_DAYS_AGO);
+
+  if (monthsAgo === undefined && daysAgo === undefined) {
+    return withoutDateRule(field, 'earliest');
+  }
+
+  return {
+    ...withoutDateRule(field, 'earliest'),
+    earliest: {
+      ...(monthsAgo === undefined ? {} : { monthsAgo }),
+      ...(daysAgo === undefined ? {} : { daysAgo }),
+      ...(earliest.errorMessage ? { errorMessage: earliest.errorMessage } : {}),
+    },
+  };
+}
+
+/**
+ * The rule a table starts with when 「各列時間不可重疊」 is turned on: the first
+ * two columns of the first date type that has two, no group. `undefined` when
+ * the table has no two columns of one date type.
+ */
+function readInitialNoOverlap(
+  columns: readonly TableColumnDefinition[],
+): TableNoOverlapDefinition | undefined {
+  const type = (['datetime', 'date'] as const).find(
+    (candidate) =>
+      columns.filter((column) => column.type === candidate).length >= 2,
+  );
+  const [start, end] = columns.filter((column) => column.type === type);
+
+  return start && end
+    ? {
+        endColumnKey: end.fieldKey,
+        groupColumnKeys: [],
+        startColumnKey: start.fieldKey,
+      }
+    : undefined;
+}
+
+/**
+ * Picks a new start column. The end column has to be of the same type, so a
+ * start of another type brings its own end with it (the first other column of
+ * that type), and the group never holds the start or end.
+ */
+function withNoOverlapStart(
+  columns: readonly TableColumnDefinition[],
+  rule: TableNoOverlapDefinition,
+  startColumnKey: string,
+): TableNoOverlapDefinition {
+  const start = columns.find((column) => column.fieldKey === startColumnKey);
+  const currentEnd = columns.find(
+    (column) => column.fieldKey === rule.endColumnKey,
+  );
+  const endColumnKey =
+    currentEnd &&
+    currentEnd.type === start?.type &&
+    currentEnd.fieldKey !== startColumnKey
+      ? currentEnd.fieldKey
+      : (columns.find(
+          (column) =>
+            column.type === start?.type && column.fieldKey !== startColumnKey,
+        )?.fieldKey ?? rule.endColumnKey);
+
+  return {
+    ...rule,
+    endColumnKey,
+    groupColumnKeys: rule.groupColumnKeys.filter(
+      (key) => key !== startColumnKey && key !== endColumnKey,
+    ),
+    startColumnKey,
+  };
+}
+
+/**
+ * Sets (or clears, with `undefined`) a table's `noOverlap`, keeping only the
+ * keys that mean something.
+ */
+function withTableNoOverlap(
+  field: TableFieldDefinition,
+  noOverlap: TableNoOverlapDefinition | undefined,
+): TableFieldDefinition {
+  const rest = Object.fromEntries(
+    Object.entries(field).filter(([key]) => key !== 'noOverlap'),
+  ) as unknown as TableFieldDefinition;
+
+  return noOverlap === undefined
+    ? rest
+    : {
+        ...rest,
+        noOverlap: {
+          endColumnKey: noOverlap.endColumnKey,
+          groupColumnKeys: noOverlap.groupColumnKeys,
+          startColumnKey: noOverlap.startColumnKey,
+          ...(noOverlap.errorMessage
+            ? { errorMessage: noOverlap.errorMessage }
+            : {}),
+        },
+      };
 }
 
 /**
@@ -5499,7 +6291,13 @@ function convertTableColumnType(
  */
 function removeFieldKey(
   field: FormFieldDefinition,
-  key: 'displayAs' | 'filterable' | 'hidden' | 'requiredErrorMessage',
+  key:
+    | 'displayAs'
+    | 'filterable'
+    | 'hidden'
+    | 'readonly'
+    | 'readonlyWhen'
+    | 'requiredErrorMessage',
 ): FormFieldDefinition {
   return Object.fromEntries(
     Object.entries(field).filter(([entryKey]) => entryKey !== key),
