@@ -1251,6 +1251,34 @@ describe('applyFormCommand date rules and noOverlap', () => {
     });
     expect(field(brokenEnds, 'rows')).not.toHaveProperty('noOverlap');
   });
+
+  it('follows a column the replaced columns rename, as the designer does', () => {
+    const set = run(withTable(), {
+      key: 'rows',
+      type: 'setFieldValidation',
+      validation: { noOverlap },
+    });
+    const renamed = run(set, {
+      key: 'rows',
+      patch: {
+        columns: [
+          { key: 'who', label: '申請人', type: 'text' },
+          { key: 'begin', label: '開始', type: 'datetime' },
+          { key: 'end', label: '結束', type: 'datetime' },
+          { key: 'day', label: '日期', type: 'date' },
+        ],
+      },
+      type: 'updateField',
+    });
+
+    expect(field(renamed, 'rows')).toMatchObject({
+      noOverlap: {
+        endColumnKey: 'end',
+        groupColumnKeys: ['who'],
+        startColumnKey: 'begin',
+      },
+    });
+  });
 });
 
 describe('applyFormCommand setFieldVisibilityCondition', () => {

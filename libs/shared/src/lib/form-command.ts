@@ -13,7 +13,6 @@ import {
   TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH,
   TEXT_FIELD_PATTERN_MAX_LENGTH,
   TableColumnDefinition,
-  TableFieldDefinition,
   TableNoOverlapDefinition,
   compileTextFieldPattern,
   hasRepeatedTextFieldPatternGroup,
@@ -25,6 +24,7 @@ import {
   isTableColumnFieldType,
   isTableFieldDefinition,
   splitFormConditionClauses,
+  syncTableDateRuleColumns,
   syncTableMasterDetailColumns,
 } from './form';
 import { isFormDataValueEmpty } from './field-access';
@@ -1005,38 +1005,6 @@ function readNoOverlapError(field: Draft): string | null {
     : `noOverlap.groupColumnKeys 的「${String(badGroup)}」必須是表格裡的欄位，不可重複，也不能是開始欄或結束欄。`;
 }
 
-/**
- * Keeps a table's `noOverlap` in step with its columns after they were
- * replaced: group columns that are gone leave the rule, and a start or end that
- * no longer names a same-type date column drops the rule, since without both
- * ends there is nothing to compare.
- */
-function syncTableNoOverlapColumns(
-  field: TableFieldDefinition,
-): TableFieldDefinition {
-  const noOverlap = field.noOverlap;
-
-  if (noOverlap === undefined) {
-    return field;
-  }
-
-  const columnKeys = new Set(field.columns.map((column) => column.fieldKey));
-  const groupColumnKeys = noOverlap.groupColumnKeys.filter((key) =>
-    columnKeys.has(key),
-  );
-  const next = { ...noOverlap, groupColumnKeys };
-
-  if (readNoOverlapError({ ...asDraft(field), noOverlap: next }) !== null) {
-    return asField(
-      applyEntries(asDraft(field), { noOverlap: null }),
-    ) as TableFieldDefinition;
-  }
-
-  return groupColumnKeys.length === noOverlap.groupColumnKeys.length
-    ? field
-    : { ...field, noOverlap: next };
-}
-
 function applyValidation(
   field: Draft,
   type: FormFieldType,
@@ -1490,16 +1458,18 @@ function applyUpdateField(
 
   const nextField = asField(withProps.value);
 
-  // New columns can drop or rename a key the master-detail row list names, or
-  // the columns the no-overlap rule compares.
+  // New columns can drop or rename a key the master-detail row list names, the
+  // columns the no-overlap rule compares, or a column an `after` rule names —
+  // kept in step the way the designer keeps them.
   return commit(
     state,
     replaceField(
       state,
       command.key,
       isTableFieldDefinition(field) && isTableFieldDefinition(nextField)
-        ? syncTableNoOverlapColumns(
+        ? syncTableDateRuleColumns(
             syncTableMasterDetailColumns(nextField, field.columns),
+            field.columns,
           )
         : nextField,
     ),
