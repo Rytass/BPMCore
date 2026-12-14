@@ -1,3 +1,5 @@
+import { isFormDateRuleFieldType } from './form-value-rules';
+
 export interface FormDefinitionSchema {
   readonly fields: readonly FormFieldDefinition[];
   readonly schemaVersion: 1;
@@ -482,6 +484,151 @@ function mapTableColumns(
   return previous.length === next.length
     ? assign(byKey, (_, index) => index)
     : byKey;
+}
+
+function withoutKeys<T extends object>(value: T, keys: readonly string[]): T {
+  return Object.fromEntries(
+    Object.entries(value).filter(([key]) => !keys.includes(key)),
+  ) as T;
+}
+
+/**
+ * Keeps the date rules of a table in step with its columns after they change
+ * from `previousColumns` (default: the table's own columns) to `field.columns`:
+ * the columns `noOverlap` and a column's `after` name follow their column
+ * through a rename (found as `syncTableMasterDetailColumns` finds a column), a
+ * rule whose column is gone, or no longer a date column of the type it needs
+ * (the start and end of `noOverlap` one type, an `after` target the type of its
+ * own column), is dropped, a group column that is gone, or is now the start or
+ * end, leaves the group, and `after` / `earliest` on a column that is no longer
+ * a date column go. A table without these settings, or whose settings already
+ * match, is returned as given.
+ */
+export function syncTableDateRuleColumns(
+  field: TableFieldDefinition,
+  previousColumns: readonly TableColumnDefinition[] = field.columns,
+): TableFieldDefinition {
+  const columnMap = mapTableColumns(previousColumns, field.columns);
+  const followKey = (key: string): string | null => {
+    const previousIndex = previousColumns.findIndex(
+      (column) => column.fieldKey === key,
+    );
+
+    if (previousIndex < 0) {
+      return field.columns.some((column) => column.fieldKey === key)
+        ? key
+        : null;
+    }
+
+    const nextIndex = columnMap[previousIndex];
+
+    return typeof nextIndex === 'number'
+      ? (field.columns[nextIndex]?.fieldKey ?? null)
+      : null;
+  };
+  const typeOf = (key: string | null): string | undefined =>
+    key === null
+      ? undefined
+      : field.columns.find((column) => column.fieldKey === key)?.type;
+  const columns = field.columns.map((column): TableColumnDefinition => {
+    if (!('after' in column) && !('earliest' in column)) {
+      return column;
+    }
+
+    if (!isFormDateRuleFieldType(column.type)) {
+      return withoutKeys(column, ['after', 'earliest']);
+    }
+
+    const after = (column as DateFieldDefinition).after;
+
+    if (after === undefined) {
+      return column;
+    }
+
+    const target = followKey(after.fieldKey);
+
+    if (
+      target === null ||
+      target === column.fieldKey ||
+      typeOf(target) !== column.type
+    ) {
+      return withoutKeys(column, ['after']);
+    }
+
+    return target === after.fieldKey
+      ? column
+      : ({
+          ...column,
+          after: { ...after, fieldKey: target },
+        } as DateFieldDefinition);
+  });
+  const rule = field.noOverlap;
+  const start = rule ? followKey(rule.startColumnKey) : null;
+  const end = rule ? followKey(rule.endColumnKey) : null;
+  const startType = typeOf(start);
+  const noOverlap: TableNoOverlapDefinition | undefined =
+    rule !== undefined &&
+    start !== null &&
+    end !== null &&
+    start !== end &&
+    isFormDateRuleFieldType(startType) &&
+    typeOf(end) === startType
+      ? {
+          ...rule,
+          endColumnKey: end,
+          groupColumnKeys: rule.groupColumnKeys
+            .map(followKey)
+            .filter(
+              (key, index, keys): key is string =>
+                key !== null &&
+                key !== start &&
+                key !== end &&
+                keys.indexOf(key) === index,
+            ),
+          startColumnKey: start,
+        }
+      : undefined;
+
+  return columns.every((column, index) => column === field.columns[index]) &&
+    JSON.stringify(noOverlap) === JSON.stringify(field.noOverlap)
+    ? field
+    : {
+        ...withoutKeys(field, ['noOverlap']),
+        columns,
+        ...(noOverlap === undefined ? {} : { noOverlap }),
+      };
+}
+
+/**
+ * Keeps the top-level `after` rules in step with a field that was renamed to
+ * `toKey`, or removed (`toKey` is `null`): a rule that names `fromKey` follows
+ * the new key, or is dropped. Fields that name something else are returned as
+ * given, and so is the list when nothing changes.
+ */
+export function retargetFormDateRules(
+  fields: readonly FormFieldDefinition[],
+  fromKey: string,
+  toKey: string | null,
+): readonly FormFieldDefinition[] {
+  const names = (field: FormFieldDefinition): boolean =>
+    isFormDateRuleFieldType(field.type) &&
+    (field as DateFieldDefinition).after?.fieldKey === fromKey;
+
+  return fields.some(names)
+    ? fields.map((field): FormFieldDefinition => {
+        if (!names(field)) {
+          return field;
+        }
+
+        const after = (field as DateFieldDefinition).after;
+
+        return (
+          toKey === null || after === undefined
+            ? withoutKeys(field, ['after'])
+            : { ...field, after: { ...after, fieldKey: toKey } }
+        ) as FormFieldDefinition;
+      })
+    : fields;
 }
 
 export interface FormUiSchema {
