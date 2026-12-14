@@ -1641,6 +1641,58 @@ describe('form schema validator', () => {
       ]);
     });
 
+    it.each([
+      ['an empty string', ''],
+      ['blank text', '   '],
+      ['null', null],
+      ['an empty list', []],
+    ])(
+      'counts %s as no default for a required readonly field',
+      (_name, defaultValue): void => {
+        const result = lintFields([
+          {
+            defaultValue,
+            fieldKey: 'applicant',
+            label: 'Applicant',
+            readonly: true,
+            required: true,
+            type: 'text',
+          },
+        ]);
+
+        expect(result.errors).toContainEqual(
+          'schema.fields[0].readonly 為 true 時不可同時設為必填（required），除非有預設值',
+        );
+      },
+    );
+
+    it('takes a real default, even a falsy one, for a required readonly field', (): void => {
+      expect(
+        lintFields([
+          {
+            defaultValue: 'Alice',
+            fieldKey: 'applicant',
+            label: 'Applicant',
+            readonly: true,
+            required: true,
+            type: 'text',
+          },
+        ]).errors,
+      ).toEqual([]);
+      expect(
+        lintFields([
+          {
+            defaultValue: false,
+            fieldKey: 'agreed',
+            label: 'Agreed',
+            readonly: true,
+            required: true,
+            type: 'boolean',
+          },
+        ]).errors,
+      ).toEqual([]);
+    });
+
     it('rejects readonly inside table columns', (): void => {
       const result = lintFields([
         {

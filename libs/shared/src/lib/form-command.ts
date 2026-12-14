@@ -27,6 +27,7 @@ import {
   splitFormConditionClauses,
   syncTableMasterDetailColumns,
 } from './form';
+import { isFormDataValueEmpty } from './field-access';
 
 /**
  * The serialisable command layer for the form designer. Like
@@ -679,7 +680,7 @@ function applyProps(
   if (
     lean['readonly'] === true &&
     lean['required'] === true &&
-    lean['defaultValue'] === undefined
+    isFormDataValueEmpty(lean['defaultValue'])
   ) {
     return fail('一律唯讀（readonly）的欄位沒有預設值時不能設為必填。');
   }

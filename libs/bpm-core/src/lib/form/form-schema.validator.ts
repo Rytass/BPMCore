@@ -20,6 +20,7 @@ import {
 import {
   isApprovalInstanceSortTimeField,
   isFilterableFieldType,
+  isFormDataValueEmpty,
 } from '@rytass/bpm-core-shared';
 import { isSubmittableOrgUnitValue } from './form-org-unit-value.validator';
 import { referencesTableInternals } from './form-table-reference';
@@ -482,8 +483,9 @@ function lintFieldHiddenFlag(
 /**
  * `readonly` is always read-only: the applicant cannot change the value, so it
  * is replaced by `readonlyWhen`, not combined with it, and a required one needs
- * a `defaultValue` or nobody could fill it in and the form could not be
- * submitted. `requiredWhen` stays legal, as it does beside `hidden`.
+ * a `defaultValue` that is not empty (not missing, `null`, blank text or an
+ * empty list, as `isFormDataValueEmpty` reads it) or nobody could fill it in
+ * and the form could not be submitted. `requiredWhen` stays legal, as it does beside `hidden`.
  */
 function lintFieldReadonlyFlag(
   field: Readonly<Record<string, unknown>>,
@@ -505,7 +507,7 @@ function lintFieldReadonlyFlag(
     ...(field.readonlyWhen === undefined
       ? []
       : [`${path}.readonly 為 true 時不可同時設定條件唯讀（readonlyWhen）`]),
-    ...(field.required === true && field.defaultValue === undefined
+    ...(field.required === true && isFormDataValueEmpty(field.defaultValue)
       ? [
           `${path}.readonly 為 true 時不可同時設為必填（required），除非有預設值`,
         ]

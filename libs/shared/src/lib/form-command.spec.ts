@@ -459,6 +459,36 @@ describe('applyFormCommand updateField', () => {
     ).toMatchObject({ readonly: true, required: true });
   });
 
+  it.each([[''], ['   '], [null]])(
+    'counts the default %p as no default for a required readonly field',
+    (defaultValue) => {
+      const readonly = run(seeded(), {
+        key: 'name',
+        patch: { props: { readonly: true } },
+        type: 'updateField',
+      });
+      const withEmptyDefault: FormDesignerState = {
+        ...readonly,
+        schema: {
+          ...readonly.schema,
+          fields: readonly.schema.fields.map((item) =>
+            item.fieldKey === 'name'
+              ? ({ ...item, defaultValue } as FormFieldDefinition)
+              : item,
+          ),
+        },
+      };
+
+      expect(
+        applyFormCommand(withEmptyDefault, {
+          key: 'name',
+          patch: { required: true },
+          type: 'updateField',
+        }).error,
+      ).toContain('readonly');
+    },
+  );
+
   it('sets selectableMembers on a member field, keeps only { type }, and null lifts the limit', () => {
     const withMember = run(seeded(), {
       fieldType: 'member',
