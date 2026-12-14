@@ -33398,6 +33398,7 @@ function createServiceFixture({
   transactionalInstanceMissing,
   instanceState,
   latestReturnActivity,
+  returnActivityHistory,
   processActivityLogs = [],
   processAdhocDirectives = [],
   processBusinessKey,
@@ -33451,6 +33452,13 @@ function createServiceFixture({
   readonly transactionalInstanceMissing?: boolean;
   readonly instanceState?: ApprovalInstanceStateEnum;
   readonly latestReturnActivity?: ActivityLogEntity | null;
+  /**
+   * Activity rows the latest-return lookup (`findOne` on activity logs)
+   * searches as the database would: by its `where` and, when asked,
+   * `seq` DESC. Without it that `findOne` hands back `latestReturnActivity`
+   * whatever it asks for.
+   */
+  readonly returnActivityHistory?: readonly ActivityLogEntity[];
   readonly processActivityLogs?: readonly ActivityLogEntity[];
   readonly processAdhocDirectives?: readonly AdhocDirectiveEntity[];
   readonly processBusinessKey?: string;
@@ -34268,7 +34276,34 @@ function createServiceFixture({
           ),
         ),
     ),
-    findOne: jest.fn(() => Promise.resolve(latestReturnActivity ?? null)),
+    findOne: jest.fn(
+      (
+        options?: Readonly<{
+          order?: Readonly<Record<string, unknown>>;
+          where?: Readonly<Record<string, unknown>>;
+        }>,
+      ): Promise<ActivityLogEntity | null> => {
+        if (returnActivityHistory === undefined) {
+          return Promise.resolve(latestReturnActivity ?? null);
+        }
+
+        const matching = returnActivityHistory.filter((activityLog) =>
+          matchesFindWhere(activityLog, options?.where),
+        );
+        const ordered =
+          options?.order?.['seq'] === 'DESC'
+            ? [...matching].sort((left, right): number =>
+                BigInt(right.seq) > BigInt(left.seq)
+                  ? 1
+                  : BigInt(right.seq) < BigInt(left.seq)
+                    ? -1
+                    : 0,
+              )
+            : matching;
+
+        return Promise.resolve(ordered[0] ?? null);
+      },
+    ),
     save: jest.fn(
       (
         entityOrEntities: ActivityLogEntity | ActivityLogEntity[],
@@ -38441,11 +38476,13 @@ describe('initiator recall', (): void => {
       readonly activityLogs?: readonly ActivityLogEntity[];
       readonly instanceEventObserver?: BPMInstanceEventObserver;
       readonly instanceState?: ApprovalInstanceStateEnum;
+      readonly rootOptions?: BPMRootRuntimeOptions;
       readonly workflow?: WorkflowDefinition;
     } = {},
   ): InitiatorRecallFixture =>
     createServiceFixture({
       currentVersionId: 'template-version-1',
+      rootOptions: options.rootOptions ?? { initiatorRecallEnabled: true },
       decisionTask: createTask({
         id: 'task-1',
         nodeId: 'task_finance',
@@ -38824,5 +38861,107 @@ describe('initiator recall', (): void => {
         }),
       ]),
     );
+  });
+
+  it('resubmits from the beginning when a recall follows an older return on record', async (): Promise<void> => {
+    // The lookup searches every row below as the database would. The older
+    // FROM_RETURN_POINT return comes first in array order and a later
+    // TASK_DECIDED has the highest seq, so the recall is found only when the
+    // lookup filters by event type and takes the highest seq.
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      instanceState: ApprovalInstanceStateEnum.RETURNED,
+      processWorkflowSnapshot: recallableWorkflow(),
+      returnActivityHistory: [
+        createSequencedActivityLog(5, {
+          eventType: ActivityLogEventTypeEnum.INSTANCE_RETURNED,
+          instanceId: 'instance-1',
+          nodeId: 'task_next',
+          payload: {
+            resubmitStrategy: 'FROM_RETURN_POINT',
+            returnedFromNodeId: 'task_next',
+            returnToNodeId: 'start',
+            taskId: 'task-2',
+          },
+        }),
+        createSequencedActivityLog(9, {
+          actorMemberId: INITIATOR,
+          eventType: ActivityLogEventTypeEnum.INSTANCE_RECALLED,
+          instanceId: 'instance-1',
+          payload: { cancelledTaskIds: ['task-3'], comment: null },
+        }),
+        createSequencedActivityLog(10, {
+          eventType: ActivityLogEventTypeEnum.TASK_DECIDED,
+          instanceId: 'instance-1',
+          nodeId: 'task_next',
+          payload: { returnToNodeId: 'task_next' },
+        }),
+      ],
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+
+    await fixture.service.resubmitApprovalInstance({
+      formDataJson: '{"amount":1200}',
+      initiatorMemberId: INITIATOR,
+      instanceId: 'instance-1',
+      title: null,
+    });
+
+    expect(
+      fixture.savedTasks.filter(
+        (task): boolean => task.status === TaskStatusEnum.PENDING,
+      ),
+    ).toEqual([expect.objectContaining({ nodeId: 'task_finance' })]);
+  });
+
+  it('takes the instance lock before it reads the case and its log to judge them', async (): Promise<void> => {
+    const fixture = buildSubmittedState();
+
+    await fixture.service.recallApprovalInstance({
+      initiatorMemberId: INITIATOR,
+      instanceId: 'instance-1',
+    });
+
+    const lockOrder =
+      fixture.managerQuery.mock.invocationCallOrder[
+        fixture.managerQuery.mock.calls.findIndex(([sql]) =>
+          String(sql).includes('pg_advisory_xact_lock'),
+        )
+      ];
+    const firstReads = [
+      fixture.transactionalInstanceFindOne.mock.invocationCallOrder[0],
+      fixture.transactionalActivityLogFind.mock.invocationCallOrder[0],
+    ];
+
+    expect(lockOrder).toBeDefined();
+    expect(firstReads).toEqual([expect.any(Number), expect.any(Number)]);
+    firstReads.forEach((readOrder): void => {
+      expect(lockOrder).toBeLessThan(readOrder as number);
+    });
+  });
+
+  it('refuses as DISABLED when the host has not turned initiatorRecallEnabled on, writing nothing', async (): Promise<void> => {
+    const fixture = buildSubmittedState({ rootOptions: {} });
+
+    await expect(
+      readRefusalCode(
+        fixture.service.recallApprovalInstance({
+          initiatorMemberId: INITIATOR,
+          instanceId: 'instance-1',
+        }),
+      ),
+    ).resolves.toBe(INITIATOR_RECALL_ERROR_CODES.DISABLED);
+    await expect(
+      fixture.service.canRecallApprovalInstance('instance-1', INITIATOR),
+    ).resolves.toBe(false);
+
+    const tasks = await readOnRecord(fixture, TaskEntity);
+    expect(tasks.find((task) => task.id === 'task-1')?.status).toBe(
+      TaskStatusEnum.PENDING,
+    );
+    expect(
+      fixture.notificationService.supersedeInstanceTaskNotifications,
+    ).not.toHaveBeenCalled();
   });
 });
