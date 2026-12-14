@@ -283,6 +283,68 @@ describe('InstanceNewView table launch', () => {
 });
 
 /**
+ * The `earliest` date rule counts from the organization's today, which only
+ * the page knows: without a clock the check is skipped and this submit would
+ * go through. A 2000 date is older than any `earliest` span the test sets.
+ */
+describe('InstanceNewView date rules', () => {
+  beforeEach((): void => {
+    readLaunchContextMock.mockResolvedValue({
+      formVersion: {
+        schema: {
+          fields: [
+            {
+              columns: [
+                {
+                  defaultValue: '2000-01-01',
+                  earliest: { monthsAgo: 2 },
+                  fieldKey: 'startOn',
+                  label: '開始日',
+                  required: false,
+                  type: 'date',
+                },
+              ],
+              fieldKey: 'items',
+              label: '請假明細',
+              minRows: 1,
+              required: false,
+              type: 'table',
+            },
+          ],
+          schemaVersion: 1,
+        },
+        uiSchema: {
+          layout: [{ fieldKey: 'items', width: 'FULL' }],
+          schemaVersion: 1,
+        },
+      },
+      template: { id: 'template-1', name: '請假單' },
+      templateVersion: { workflowDefinition: createWorkflowDefinition([]) },
+    } as unknown as Awaited<ReturnType<typeof readLaunchContext>>);
+    submitMock.mockResolvedValue('instance-1');
+  });
+
+  afterEach((): void => {
+    jest.clearAllMocks();
+  });
+
+  it('refuses a date older than the earliest the form allows', async (): Promise<void> => {
+    const harness = await mountLaunchView();
+
+    try {
+      await clickSubmit(harness.container);
+
+      expect(harness.container.textContent).toMatch(
+        /開始日不可早於 \d{4}-\d{2}-\d{2}。/u,
+      );
+      expect(submitMock).not.toHaveBeenCalled();
+    } finally {
+      await unmountLaunchView(harness);
+    }
+  });
+});
+
+/**
  * A field some approver fills in is not the applicant's to fill: the server
  * drops it on submit, so rendering it would swallow what they type, and a
  * `minRows` on it would block a launch nobody can complete.
