@@ -1,3 +1,52 @@
+## 0.28.4 (2026-12-14)
+
+### 🚀 Features
+
+- **bpm-core:** enforce form date rules on submit, resubmit and approver fill ([8f95f5b9](https://github.com/Rytass/BPMCore/commit/8f95f5b9))
+- **bpm-core:** refuse a member value outside its field's selectable members ([c6bf558f](https://github.com/Rytass/BPMCore/commit/c6bf558f))
+- **client:** check noOverlap, after and earliest before a form is submitted ([025efa77](https://github.com/Rytass/BPMCore/commit/025efa77))
+- **client:** lock a readonly field in the form renderer ([d75dd609](https://github.com/Rytass/BPMCore/commit/d75dd609))
+- **client:** pass a member field's selectable members to the member search ([42a8a9e7](https://github.com/Rytass/BPMCore/commit/42a8a9e7))
+- **form:** lint noOverlap, after and earliest in form schemas ([f38d00b4](https://github.com/Rytass/BPMCore/commit/f38d00b4))
+- **form:** lint the readonly flag in form schemas ([067a611a](https://github.com/Rytass/BPMCore/commit/067a611a))
+- **form:** lint selectableMembers in form schemas ([93769f20](https://github.com/Rytass/BPMCore/commit/93769f20))
+- **identity:** search only the members a member field allows ([4cfd2dd5](https://github.com/Rytass/BPMCore/commit/4cfd2dd5))
+- **organization:** read who a member field allows from the organization chart ([498073ab](https://github.com/Rytass/BPMCore/commit/498073ab))
+- **organization:** export the member selectable scope read for host searches ([ff3026ce](https://github.com/Rytass/BPMCore/commit/ff3026ce))
+- **react:** pass the organization's today to the form checks on submit, resubmit and fill ([02fd3e98](https://github.com/Rytass/BPMCore/commit/02fd3e98))
+- **react:** set date order, earliest date and row overlap in the form designer ([f0555328](https://github.com/Rytass/BPMCore/commit/f0555328))
+- **react:** choose always read-only in the form designer ([20723035](https://github.com/Rytass/BPMCore/commit/20723035))
+- **react:** search only the allowed people in a limited member field ([94d6ed29](https://github.com/Rytass/BPMCore/commit/94d6ed29))
+- **react:** limit who a member field may pick in the form designer ([d3fc322c](https://github.com/Rytass/BPMCore/commit/d3fc322c))
+- **shared:** add noOverlap, after and earliest date rules for form fields ([ea86c322](https://github.com/Rytass/BPMCore/commit/ea86c322))
+- **shared:** let the form assistant set date rules and noOverlap ([f8d904b9](https://github.com/Rytass/BPMCore/commit/f8d904b9))
+- **shared:** keep date rules in step with renamed and removed fields and columns ([6384a8d5](https://github.com/Rytass/BPMCore/commit/6384a8d5))
+- **shared:** add an always read-only flag to form fields ([42974512](https://github.com/Rytass/BPMCore/commit/42974512))
+- **shared:** refuse readonly on a field an approver fills in ([8e1492f5](https://github.com/Rytass/BPMCore/commit/8e1492f5))
+- **shared:** let a member field limit who may be picked ([91960c65](https://github.com/Rytass/BPMCore/commit/91960c65))
+- **shared:** let the form assistant limit who a member field may pick ([abc2efa5](https://github.com/Rytass/BPMCore/commit/abc2efa5))
+
+### 🩹 Fixes
+
+- **bpm-core:** judge earliest only on the values an action writes ([4332c83c](https://github.com/Rytass/BPMCore/commit/4332c83c))
+- **bpm-core:** judge a host-prefilled member in a field an approver fills later ([55dfd0f5](https://github.com/Rytass/BPMCore/commit/55dfd0f5))
+- **client:** check an approver's fill against the whole form's dates ([255717e1](https://github.com/Rytass/BPMCore/commit/255717e1))
+- **form:** refuse a non-standard date value where a date rule reads it ([9c4c7bce](https://github.com/Rytass/BPMCore/commit/9c4c7bce))
+- **form:** cap the earliest date span and never fail a submit on it ([3c0589c7](https://github.com/Rytass/BPMCore/commit/3c0589c7))
+- **form:** treat an empty default as no default on a required readonly field ([fa381238](https://github.com/Rytass/BPMCore/commit/fa381238))
+- **react:** carry date rules through a confirmed column retype ([74c9ea1f](https://github.com/Rytass/BPMCore/commit/74c9ea1f))
+- **react:** put the earliest month cap on the right designer input ([5922789d](https://github.com/Rytass/BPMCore/commit/5922789d))
+- **react:** correct the date rule hints and a misplaced comment in the form builder ([a68c9f94](https://github.com/Rytass/BPMCore/commit/a68c9f94))
+- **react:** warn about an empty default on a required read-only field ([357cb9b0](https://github.com/Rytass/BPMCore/commit/357cb9b0))
+- **shared:** narrow earliest month and day spans with typeof ([8a80eb4f](https://github.com/Rytass/BPMCore/commit/8a80eb4f))
+- **shared:** keep a table's after and noOverlap in step when the assistant replaces its columns ([c236af30](https://github.com/Rytass/BPMCore/commit/c236af30))
+- **shared:** read no day for a time zone Intl does not know ([8ff10bdf](https://github.com/Rytass/BPMCore/commit/8ff10bdf))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.28.3 (2026-12-13)
 
 ### 🚀 Features
