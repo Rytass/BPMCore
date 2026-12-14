@@ -695,6 +695,20 @@ Admin 等級不等於「可讀全部案件」：案件可讀性另有一組 read
 
 ---
 
+### 2h. 申請人收回（選用）
+
+```typescript
+BPMRootModule.forRoot({ initiatorRecallEnabled: true }); // 預設 false
+```
+
+- 開啟後，範本也勾了「允許申請人收回修改」（`allowInitiatorRecall`）的案件，申請人在送出後、還沒有人處理前，可以收回修改再重送；兩個都要開才生效。
+  判斷規則與拒絕碼見 `docs/07-workflow-execution.md` §5.7。
+- 開啟前先處理事件：收回寫的是活動與宿主事件 `INSTANCE_RECALLED`，**不是** `INSTANCE_RETURNED`。
+  靠退回事件把自家單據改回可編輯的宿主，收到 `INSTANCE_RECALLED` 也要同樣處理；被取消的任務 id 在活動紀錄的 `payload.cancelledTaskIds`。
+- 已寄出的通知（email、webhook）收不回；重送時路線從頭跑，知會節點與 webhook 會再觸發一次。
+- 被拒時，依 `extensions.originalError.code` 對照自己的文案；碼的常數可從 shared 套件的 `status` subpath import
+  （`INITIATOR_RECALL_ERROR_CODES`）。開關關著時 `canRecallApprovalInstance` 回 `false`，直接呼叫 `recallApprovalInstance` 會得到 `INITIATOR_RECALL_DISABLED`。
+
 ## B. Next.js / React 前端
 
 ### 1. 安裝

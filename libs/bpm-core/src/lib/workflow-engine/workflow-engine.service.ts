@@ -4314,7 +4314,10 @@ export class WorkflowEngineService {
    *
    * Only the case's initiator may ask; a host acting for someone else calls
    * with the initiator's id, as it does for a resubmit. Allowed only when the
-   * case's snapshot sets `allowInitiatorRecall`. Refused with a
+   * host turned `initiatorRecallEnabled` on and the case's snapshot sets
+   * `allowInitiatorRecall`; refused too when the case could not be resubmitted
+   * afterwards (template deleted or deactivated, or, with `endUserSubmission`,
+   * a HOST_ONLY version). Refused with a
    * `ConflictException` whose body carries one of
    * `INITIATOR_RECALL_ERROR_CODES` and `statusCode: 409`.
    */

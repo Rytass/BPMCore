@@ -34,12 +34,14 @@ import {
  *   for an end user (GraphQL), the case's version is not HOST_ONLY (an end
  *   user may not resubmit one; refused as DISABLED, since recall is simply not
  *   theirs to use there)
- * These are the refusals of `resubmitApprovalInstance` that do not depend on
- * the resubmitted form; the form checks and the host's BPM_INSTANCE_GUARD
- * still run on the resubmission itself.
  *   since the latest INSTANCE_STARTED or INSTANCE_RESUBMITTED, nobody has
  *   decided a task (any action, the engine's own timeout approval included)
  *   and nobody has added an ad-hoc directive
+ *
+ * The template and HOST_ONLY checks are the refusals of
+ * `resubmitApprovalInstance` that do not depend on the resubmitted form, so a
+ * recall never leaves a case that could only be cancelled; the form checks
+ * and the host's BPM_INSTANCE_GUARD still run on the resubmission itself.
  *
  * Opening a task is not acting on it. A stage with several signers counts as
  * acted on once one of them has decided. Work the engine did without a person
