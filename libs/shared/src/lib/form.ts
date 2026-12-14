@@ -129,7 +129,9 @@ export interface DateAfterDefinition {
  * 最早可選日期：值的日期不可早於「今天 − `monthsAgo` 個月 − `daysAgo` 天」。
  * 兩個都是非負整數，至少給一個且不全為 0。`datetime` 先換成組織時區的日期
  * 再比，`date` 直接用；月份相減遇月底取該月最後一天。送出、退回重送與簽核人
- * 補填都用當下的今天檢查（{@link readDateEarliestViolation}）。
+ * 補填都用當下的今天檢查（{@link readDateEarliestViolation}），但只檢查「這次動作
+ * 寫進來的值」：要同時是這次的人能寫的欄格，而且跟已存的值不同。已存的日期、簽核人
+ * 才能改的開放欄、申請人才能改的欄格，都不會因為限制日往後移而讓這一關過不去。
  */
 export interface DateEarliestDefinition {
   readonly daysAgo?: number;

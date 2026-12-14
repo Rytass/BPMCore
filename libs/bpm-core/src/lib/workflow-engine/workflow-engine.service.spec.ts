@@ -2623,6 +2623,530 @@ describe('WorkflowEngineService', () => {
     });
   });
 
+  // `earliest` counts from today, so it only judges a value this action writes:
+  // a date stored before, or one in a column the actor cannot change, is not
+  // held to a limit that has moved since.
+  describe('earliest judges only what this action writes', (): void => {
+    // 12:00 on 2026-12-14 in Asia/Taipei (04:00 UTC).
+    const now = new Date('2026-12-14T04:00:00.000Z');
+    // Two months back is 2026-10-14; thirty days back is 2026-11-14.
+    const EXPIRED_APPLICANT_DATE = '2026-09-01T01:00:00.000Z';
+    const EXPIRED_APPROVER_DATE = '2026-10-01T01:00:00.000Z';
+    const RECENT_DATE = '2026-12-10T01:00:00.000Z';
+    const entriesSchema = (
+      options: { readonly noOverlap?: boolean } = {},
+    ): FormDefinitionSchema => ({
+      fields: [
+        {
+          columns: [
+            {
+              fieldKey: 'subject',
+              label: '對象',
+              required: false,
+              type: 'text',
+            },
+            {
+              earliest: { monthsAgo: 2 },
+              fieldKey: 'startAt',
+              label: '開始日期時間',
+              required: false,
+              type: 'datetime',
+            },
+            {
+              earliest: { daysAgo: 30 },
+              fieldKey: 'checkedAt',
+              label: '確認日期時間',
+              required: false,
+              type: 'datetime',
+            },
+            {
+              fieldKey: 'endAt',
+              label: '結束日期時間',
+              required: false,
+              type: 'datetime',
+            },
+          ],
+          fieldKey: 'entries',
+          label: '明細',
+          ...(options.noOverlap === true
+            ? {
+                noOverlap: {
+                  endColumnKey: 'endAt',
+                  groupColumnKeys: ['subject'],
+                  startColumnKey: 'startAt',
+                },
+              }
+            : {}),
+          required: false,
+          type: 'table',
+        },
+        {
+          earliest: { monthsAgo: 2 },
+          fieldKey: 'filedAt',
+          label: '申請日期時間',
+          required: false,
+          type: 'datetime',
+        },
+      ],
+      schemaVersion: 1,
+    });
+    // The approver of `task_finance` fills `columns` of `entries`.
+    const openColumnsWorkflow = (
+      columnKeys: readonly string[],
+    ): WorkflowDefinition =>
+      createFieldAccessWorkflow({
+        financeFieldAccess: [
+          {
+            columns: columnKeys.map((columnKey) => ({
+              columnKey,
+              fill: 'OPTIONAL' as const,
+            })),
+            display: 'SHOW',
+            fieldKey: 'entries',
+            fill: 'NONE',
+          },
+        ],
+      });
+
+    beforeEach((): void => {
+      // Only `Date` is faked: the fixture awaits real promises.
+      jest.useFakeTimers({
+        doNotFake: [
+          'cancelAnimationFrame',
+          'cancelIdleCallback',
+          'clearImmediate',
+          'clearInterval',
+          'clearTimeout',
+          'hrtime',
+          'nextTick',
+          'performance',
+          'queueMicrotask',
+          'requestAnimationFrame',
+          'requestIdleCallback',
+          'setImmediate',
+          'setInterval',
+          'setTimeout',
+        ],
+        now,
+      });
+    });
+
+    afterEach((): void => {
+      jest.useRealTimers();
+    });
+
+    describe('an approver filling a column of a table', (): void => {
+      const decide = (
+        stored: Readonly<Record<string, unknown>>,
+        filled: Readonly<Record<string, unknown>>,
+        options: {
+          readonly columns?: readonly string[];
+          readonly noOverlap?: boolean;
+        } = {},
+      ): {
+        readonly fixture: ServiceFixture;
+        readonly done: Promise<unknown>;
+      } => {
+        const formSchema = entriesSchema({ noOverlap: options.noOverlap });
+        const fixture = createServiceFixture({
+          currentVersionId: 'template-version-1',
+          decisionTask: createTask({
+            nodeId: 'task_finance',
+            status: TaskStatusEnum.PENDING,
+            tokenId: 'token-1',
+          }),
+          decisionToken: createWorkflowToken({
+            currentNodeId: 'task_finance',
+            status: WorkflowTokenStatusEnum.WAITING,
+          }),
+          formSchema,
+          formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+          processFormData: stored,
+          processFormDefinitionSnapshot: { schema: formSchema },
+          processWorkflowSnapshot: openColumnsWorkflow(
+            options.columns ?? ['checkedAt'],
+          ),
+          templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        });
+
+        return {
+          done: fixture.service.decideTask({
+            action: TaskDecisionActionEnum.APPROVED,
+            decidedByMemberId: 'member-finance',
+            formDataJson: JSON.stringify(filled),
+            taskId: 'task-1',
+          }),
+          fixture,
+        };
+      };
+      const stored = {
+        entries: [{ startAt: EXPIRED_APPLICANT_DATE, subject: 'A' }],
+        filedAt: EXPIRED_APPLICANT_DATE,
+      };
+
+      it('approves although the applicant date in the same row is past the limit now', async (): Promise<void> => {
+        const { done, fixture } = decide(stored, {
+          entries: [
+            {
+              checkedAt: RECENT_DATE,
+              startAt: EXPIRED_APPLICANT_DATE,
+              subject: 'A',
+            },
+          ],
+        });
+
+        await expect(done).resolves.toBeDefined();
+        expect(fixture.savedInstance?.formData).toMatchObject({
+          entries: [
+            { checkedAt: RECENT_DATE, startAt: EXPIRED_APPLICANT_DATE },
+          ],
+        });
+      });
+
+      it('still refuses the approver’s own date when it is past the limit (反向控制)', async (): Promise<void> => {
+        const { done, fixture } = decide(stored, {
+          entries: [
+            {
+              checkedAt: EXPIRED_APPROVER_DATE,
+              startAt: EXPIRED_APPLICANT_DATE,
+              subject: 'A',
+            },
+          ],
+        });
+
+        await expect(done).rejects.toThrow(
+          '「明細」第 1 列的「確認日期時間」不可早於 2026-11-14',
+        );
+        await expect(done).rejects.toMatchObject({
+          response: {
+            formDataErrors: [
+              expect.objectContaining({
+                path: 'entries[0].checkedAt',
+                reason: 'TOO_EARLY',
+              }),
+            ],
+          },
+        });
+        expect(fixture.savedInstance).toBeNull();
+      });
+
+      it('approves again when the approver leaves a date an earlier fill wrote as it is', async (): Promise<void> => {
+        const { done } = decide(
+          {
+            ...stored,
+            entries: [
+              {
+                checkedAt: EXPIRED_APPROVER_DATE,
+                startAt: EXPIRED_APPLICANT_DATE,
+                subject: 'A',
+              },
+            ],
+          },
+          {
+            entries: [
+              {
+                checkedAt: EXPIRED_APPROVER_DATE,
+                startAt: EXPIRED_APPLICANT_DATE,
+                subject: 'A',
+              },
+            ],
+          },
+        );
+
+        await expect(done).resolves.toBeDefined();
+      });
+
+      it('judges a date the approver changes in an open column even if it was past the limit before', async (): Promise<void> => {
+        const { done } = decide(
+          {
+            ...stored,
+            entries: [
+              {
+                checkedAt: '2026-09-15T01:00:00.000Z',
+                startAt: EXPIRED_APPLICANT_DATE,
+                subject: 'A',
+              },
+            ],
+          },
+          {
+            entries: [
+              {
+                checkedAt: EXPIRED_APPROVER_DATE,
+                startAt: EXPIRED_APPLICANT_DATE,
+                subject: 'A',
+              },
+            ],
+          },
+        );
+
+        await expect(done).rejects.toThrow('不可早於 2026-11-14');
+      });
+
+      it('does not hold a top-level date the approver cannot write to the limit either', async (): Promise<void> => {
+        // `filedAt` is expired too, and nothing about it is the approver's.
+        const { done } = decide(stored, {
+          entries: [
+            {
+              checkedAt: RECENT_DATE,
+              startAt: EXPIRED_APPLICANT_DATE,
+              subject: 'A',
+            },
+          ],
+        });
+
+        await expect(done).resolves.toBeDefined();
+      });
+
+      // The columns an approver fills may be date columns of a `noOverlap`
+      // table too: the applicant fills `subject` only, so the start and end
+      // cells are empty at submit and nobody is compared.
+      describe('with the start and end columns of a noOverlap rule open', (): void => {
+        const noOverlapStored = {
+          entries: [{ subject: 'A' }, { subject: 'A' }],
+        };
+
+        it('lets the applicant submit rows whose start and end wait for the approver', async (): Promise<void> => {
+          const formSchema = entriesSchema({ noOverlap: true });
+          const fixture = createServiceFixture({
+            currentVersionId: 'template-version-1',
+            formSchema,
+            formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+            templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+            templateWorkflowDefinition: openColumnsWorkflow([
+              'startAt',
+              'endAt',
+            ]),
+          });
+
+          await expect(
+            fixture.service.submitApprovalInstance({
+              // Whatever a smuggled start or end says, an end user's open
+              // cells are dropped, so the overlap below is not seen.
+              endUserSubmission: true,
+              formDataJson: JSON.stringify({
+                entries: [
+                  {
+                    endAt: '2026-12-10T05:00:00.000Z',
+                    startAt: '2026-12-10T01:00:00.000Z',
+                    subject: 'A',
+                  },
+                  {
+                    endAt: '2026-12-10T06:00:00.000Z',
+                    startAt: '2026-12-10T02:00:00.000Z',
+                    subject: 'A',
+                  },
+                ],
+              }),
+              initiatorMemberId: 'member-001',
+              initiatorMetadataSnapshotJson: null,
+              templateId: 'template-1',
+              title: 'Request',
+            }),
+          ).resolves.toMatchObject({
+            formData: { entries: [{ subject: 'A' }, { subject: 'A' }] },
+          });
+        });
+
+        it('refuses the approver’s overlapping start and end, on the start cell of both rows', async (): Promise<void> => {
+          const { done, fixture } = decide(
+            noOverlapStored,
+            {
+              entries: [
+                {
+                  endAt: '2026-12-10T05:00:00.000Z',
+                  startAt: '2026-12-10T01:00:00.000Z',
+                  subject: 'A',
+                },
+                {
+                  endAt: '2026-12-10T06:00:00.000Z',
+                  startAt: '2026-12-10T02:00:00.000Z',
+                  subject: 'A',
+                },
+              ],
+            },
+            { columns: ['startAt', 'endAt'], noOverlap: true },
+          );
+
+          await expect(done).rejects.toMatchObject({
+            response: {
+              formDataErrors: [
+                expect.objectContaining({
+                  path: 'entries[0].startAt',
+                  reason: 'OVERLAP',
+                }),
+                expect.objectContaining({
+                  path: 'entries[1].startAt',
+                  reason: 'OVERLAP',
+                }),
+              ],
+            },
+          });
+          expect(fixture.savedInstance).toBeNull();
+        });
+
+        it('approves rows that meet end to start (反向控制)', async (): Promise<void> => {
+          const { done } = decide(
+            noOverlapStored,
+            {
+              entries: [
+                {
+                  endAt: '2026-12-10T02:00:00.000Z',
+                  startAt: '2026-12-10T01:00:00.000Z',
+                  subject: 'A',
+                },
+                {
+                  endAt: '2026-12-10T03:00:00.000Z',
+                  startAt: '2026-12-10T02:00:00.000Z',
+                  subject: 'A',
+                },
+              ],
+            },
+            { columns: ['startAt', 'endAt'], noOverlap: true },
+          );
+
+          await expect(done).resolves.toBeDefined();
+        });
+      });
+    });
+
+    describe('an applicant resubmitting a returned case', (): void => {
+      const resubmit = (
+        stored: Readonly<Record<string, unknown>>,
+        resubmitted: Readonly<Record<string, unknown>>,
+        options: { readonly endUserSubmission?: boolean } = {},
+      ): Promise<unknown> => {
+        const formSchema = entriesSchema();
+
+        return createServiceFixture({
+          currentVersionId: 'template-version-1',
+          formSchema,
+          formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+          instanceState: ApprovalInstanceStateEnum.RETURNED,
+          processFormData: stored,
+          processFormDefinitionSnapshot: { schema: formSchema },
+          processWorkflowSnapshot: openColumnsWorkflow(['checkedAt']),
+          templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        }).service.resubmitApprovalInstance({
+          formDataJson: JSON.stringify(resubmitted),
+          initiatorMemberId: 'member-001',
+          instanceId: 'instance-1',
+          title: null,
+          ...(options.endUserSubmission === undefined
+            ? {}
+            : { endUserSubmission: options.endUserSubmission }),
+        });
+      };
+      // An approver filled `checkedAt` earlier; the applicant's own cells are
+      // recent. By now the approver's date is past its limit.
+      const returned = {
+        entries: [
+          {
+            checkedAt: EXPIRED_APPROVER_DATE,
+            startAt: RECENT_DATE,
+            subject: 'A',
+          },
+        ],
+        filedAt: RECENT_DATE,
+      };
+
+      it('resubmits although the approver’s date is past the limit now', async (): Promise<void> => {
+        await expect(
+          resubmit(
+            returned,
+            {
+              entries: [{ startAt: RECENT_DATE, subject: 'A' }],
+              filedAt: RECENT_DATE,
+            },
+            { endUserSubmission: true },
+          ),
+        ).resolves.toBeDefined();
+      });
+
+      it('does not judge an open cell even when a host writes a different one, since the applicant cannot change it', async (): Promise<void> => {
+        await expect(
+          resubmit(returned, {
+            entries: [
+              {
+                checkedAt: '2026-10-02T01:00:00.000Z',
+                startAt: RECENT_DATE,
+                subject: 'A',
+              },
+            ],
+            filedAt: RECENT_DATE,
+          }),
+        ).resolves.toBeDefined();
+      });
+
+      it('resubmits an applicant date left as it was, though it is past the limit now', async (): Promise<void> => {
+        const old = {
+          entries: [{ startAt: EXPIRED_APPLICANT_DATE, subject: 'A' }],
+          filedAt: EXPIRED_APPLICANT_DATE,
+        };
+
+        await expect(
+          resubmit(old, old, { endUserSubmission: true }),
+        ).resolves.toBeDefined();
+      });
+
+      it('refuses an applicant date changed to one past the limit (反向控制)', async (): Promise<void> => {
+        const refusal = resubmit(
+          returned,
+          {
+            entries: [{ startAt: EXPIRED_APPLICANT_DATE, subject: 'A' }],
+            filedAt: RECENT_DATE,
+          },
+          { endUserSubmission: true },
+        );
+
+        await expect(refusal).rejects.toThrow(
+          '「明細」第 1 列的「開始日期時間」不可早於 2026-10-14',
+        );
+        await expect(
+          resubmit(
+            returned,
+            {
+              entries: [{ startAt: RECENT_DATE, subject: 'A' }],
+              filedAt: EXPIRED_APPLICANT_DATE,
+            },
+            { endUserSubmission: true },
+          ),
+        ).rejects.toThrow('欄位「申請日期時間」不可早於 2026-10-14');
+      });
+
+      it('judges every value on a first submission, whatever its column', async (): Promise<void> => {
+        const fixture = createServiceFixture({
+          currentVersionId: 'template-version-1',
+          formSchema: entriesSchema(),
+          formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+          templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+          templateWorkflowDefinition: openColumnsWorkflow(['checkedAt']),
+        });
+
+        // A host (no `endUserSubmission`) prefilling the open column is held to
+        // the limit like any value written for the first time.
+        await expect(
+          fixture.service.submitApprovalInstance({
+            formDataJson: JSON.stringify({
+              entries: [
+                {
+                  checkedAt: EXPIRED_APPROVER_DATE,
+                  startAt: RECENT_DATE,
+                  subject: 'A',
+                },
+              ],
+            }),
+            initiatorMemberId: 'member-001',
+            initiatorMetadataSnapshotJson: null,
+            templateId: 'template-1',
+            title: 'Request',
+          }),
+        ).rejects.toThrow(
+          '「明細」第 1 列的「確認日期時間」不可早於 2026-11-14',
+        );
+      });
+    });
+  });
+
   it('requires conditional fields only when their condition is visible and required', async (): Promise<void> => {
     const fixture = createServiceFixture({
       currentVersionId: 'template-version-1',

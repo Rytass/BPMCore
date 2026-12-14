@@ -236,4 +236,124 @@ describe('readSubmittedDateRuleErrors', () => {
       ]);
     });
   });
+
+  describe('earliestScope: earliest judges only what this action writes', () => {
+    const limited: readonly FormFieldDefinition[] = [
+      {
+        earliest: { monthsAgo: 1 },
+        fieldKey: 'day',
+        label: '日期',
+        required: false,
+        type: 'date',
+      },
+      {
+        columns: [
+          {
+            earliest: { monthsAgo: 1 },
+            fieldKey: 'mine',
+            label: '申請人欄',
+            required: false,
+            type: 'date',
+          },
+          {
+            earliest: { monthsAgo: 1 },
+            fieldKey: 'theirs',
+            label: '簽核人欄',
+            required: false,
+            type: 'date',
+          },
+        ],
+        fieldKey: 'rows',
+        label: '明細',
+        required: false,
+        type: 'table',
+      },
+    ];
+    // 2026-11-14 is the limit on 2026-12-14.
+    const OLD = '2026-10-01';
+    const RECENT = '2026-12-01';
+    const readScoped = (
+      formData: Readonly<Record<string, unknown>>,
+      earliestScope: Parameters<
+        typeof readSubmittedDateRuleErrors
+      >[2]['earliestScope'],
+    ): readonly unknown[] =>
+      readSubmittedDateRuleErrors(limited, formData, {
+        clock,
+        comparableFields: limited,
+        earliestScope,
+        schemaFields: limited,
+      }).map((issue) => `${issue.path}:${issue.reason}`);
+
+    it('judges every value without a scope, as a first submission does', () => {
+      expect(
+        readScoped({ day: OLD, rows: [{ mine: OLD, theirs: OLD }] }, undefined),
+      ).toEqual([
+        'day:TOO_EARLY',
+        'rows[0].mine:TOO_EARLY',
+        'rows[0].theirs:TOO_EARLY',
+      ]);
+    });
+
+    it('skips a value equal to the stored one at the same place, and judges one that differs', () => {
+      const previousFormData = {
+        day: OLD,
+        rows: [{ mine: OLD, theirs: RECENT }],
+      };
+
+      expect(
+        readScoped(
+          { day: OLD, rows: [{ mine: OLD, theirs: OLD }] },
+          { previousFormData },
+        ),
+      ).toEqual(['rows[0].theirs:TOO_EARLY']);
+      // A row with no stored row at its position is all new.
+      expect(
+        readScoped(
+          { day: OLD, rows: [{ mine: OLD, theirs: RECENT }, { mine: OLD }] },
+          { previousFormData },
+        ),
+      ).toEqual(['rows[1].mine:TOO_EARLY']);
+    });
+
+    it('skips the cells of a column the actor may not write, though they changed', () => {
+      expect(
+        readScoped(
+          { rows: [{ mine: OLD, theirs: OLD }] },
+          {
+            mayWriteColumn: (_table, column) => column === 'theirs',
+            previousFormData: { rows: [{ mine: RECENT, theirs: RECENT }] },
+          },
+        ),
+      ).toEqual(['rows[0].theirs:TOO_EARLY']);
+    });
+
+    it('does not scope `after`, which does not depend on today', () => {
+      const ordered: readonly FormFieldDefinition[] = [
+        { fieldKey: 'from', label: '開始', required: false, type: 'date' },
+        {
+          after: { fieldKey: 'from' },
+          fieldKey: 'to',
+          label: '結束',
+          required: false,
+          type: 'date',
+        },
+      ];
+
+      expect(
+        readSubmittedDateRuleErrors(
+          ordered,
+          { from: '2026-12-05', to: '2026-12-01' },
+          {
+            clock,
+            comparableFields: ordered,
+            earliestScope: {
+              previousFormData: { from: '2026-12-05', to: '2026-12-01' },
+            },
+            schemaFields: ordered,
+          },
+        ).map((issue) => issue.reason),
+      ).toEqual(['NOT_AFTER']);
+    });
+  });
 });

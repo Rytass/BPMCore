@@ -39,11 +39,66 @@ function readOwnValue(
 }
 
 /**
+ * Which values the `earliest` rule is held against. `earliest` is about when a
+ * value is written (it counts from today), so it only judges a value this
+ * action writes, never one that was already stored: otherwise a date the
+ * applicant picked in time would fail the approver's step once the limit moved
+ * past it, and nobody at that step could change it. Two conditions, both
+ * needed, the same spirit as a member value the field already held:
+ *
+ * - the actor may write it: `mayWriteColumn` says so for a table column (a
+ *   top-level field is the caller's business, it only passes the fields the
+ *   actor may write); left out, every column may be written;
+ * - it differs from what is stored: `previousFormData` is the stored form data,
+ *   and a value equal to the one at the same place there (a top-level key, or
+ *   a table cell at the same row position, the way the engine carries an open
+ *   cell back onto a row) is not judged. Left out, nothing is stored yet (a
+ *   first submission) and every value is judged.
+ *
+ * `after` and `noOverlap` do not depend on today, so they are not scoped.
+ */
+export interface FormDateEarliestScope {
+  readonly mayWriteColumn?: (tableKey: string, columnKey: string) => boolean;
+  readonly previousFormData?: Readonly<Record<string, unknown>>;
+}
+
+/** Whether `value` is not the stored `previousValue` (date values are strings). */
+function isDateValueWrittenNow(
+  value: unknown,
+  previousValue: unknown,
+): boolean {
+  return !(typeof value === 'string' && value === previousValue);
+}
+
+/**
+ * The stored value of a table cell: the cell at the same row position, as the
+ * engine matches rows (`applyOpenColumnCells`: by position, there is no row
+ * id). `undefined` when nothing is stored there.
+ */
+function readStoredCellValue(
+  previousFormData: Readonly<Record<string, unknown>>,
+  tableKey: string,
+  rowIndex: number,
+  columnKey: string,
+): unknown {
+  const storedRows = readOwnValue(previousFormData, tableKey);
+  const storedRow = Array.isArray(storedRows)
+    ? storedRows[rowIndex]
+    : undefined;
+
+  return typeof storedRow === 'object' &&
+    storedRow !== null &&
+    !Array.isArray(storedRow)
+    ? readOwnValue(storedRow as Readonly<Record<string, unknown>>, columnKey)
+    : undefined;
+}
+
+/**
  * The issues of one date value: a `TYPE` when the field takes part in a date
  * rule (`participantKeys`) and the value is not in the standard format, else
- * its `after` and `earliest`. `siblings` are the fields of the same level (the
- * form's top-level fields, or the columns of the table the value sits in) and
- * `holder` the record holding their values.
+ * its `after` and, when `judgeEarliest`, its `earliest`. `siblings` are the
+ * fields of the same level (the form's top-level fields, or the columns of the
+ * table the value sits in) and `holder` the record holding their values.
  */
 function readDateFieldRuleIssues(
   field: DateFieldDefinition,
@@ -52,6 +107,7 @@ function readDateFieldRuleIssues(
   siblings: readonly (FormFieldDefinition | TableColumnDefinition)[],
   participantKeys: ReadonlySet<string>,
   clock: FormDateRuleClock,
+  judgeEarliest: boolean,
 ): readonly FormDataIssue[] {
   const value = readOwnValue(holder, field.fieldKey);
 
@@ -87,7 +143,9 @@ function readDateFieldRuleIssues(
           ),
         ]
       : [];
-  const limit = readDateEarliestViolation(field, value, clock);
+  const limit = judgeEarliest
+    ? readDateEarliestViolation(field, value, clock)
+    : null;
 
   return [
     ...afterIssues,
@@ -101,6 +159,7 @@ function readTableDateRuleIssues(
   table: TableFieldDefinition,
   rows: unknown,
   clock: FormDateRuleClock,
+  scope: FormDateEarliestScope,
 ): readonly FormDataIssue[] {
   if (!Array.isArray(rows)) {
     return [];
@@ -116,6 +175,7 @@ function readTableDateRuleIssues(
     }
 
     const rowLocation = readRowIssueLocation(table, index);
+    const cells = row as Readonly<Record<string, unknown>>;
 
     return table.columns
       .filter(isDateRuleField)
@@ -123,10 +183,21 @@ function readTableDateRuleIssues(
         readDateFieldRuleIssues(
           column,
           readCellIssueLocation(rowLocation, column),
-          row as Readonly<Record<string, unknown>>,
+          cells,
           table.columns,
           participantKeys,
           clock,
+          (scope.mayWriteColumn?.(table.fieldKey, column.fieldKey) ?? true) &&
+            (scope.previousFormData === undefined ||
+              isDateValueWrittenNow(
+                readOwnValue(cells, column.fieldKey),
+                readStoredCellValue(
+                  scope.previousFormData,
+                  table.fieldKey,
+                  index,
+                  column.fieldKey,
+                ),
+              )),
         ),
       );
   });
@@ -162,6 +233,9 @@ function readTableDateRuleIssues(
  * functions the form renderer runs decide each case; `clock` is the
  * organization's today and time zone, read by the caller, never here.
  *
+ * `context.earliestScope` limits `earliest` to the values this action writes;
+ * see {@link FormDateEarliestScope}. Without it every value is judged.
+ *
  * `schemaFields` are all of the form's top-level fields: they say which date
  * fields take part in a rule, since an `after` on a field filled in later
  * still makes its target one, and a field that takes part is held to the
@@ -181,10 +255,12 @@ export function readSubmittedDateRuleErrors(
   context: {
     readonly clock: FormDateRuleClock;
     readonly comparableFields: readonly FormFieldDefinition[];
+    readonly earliestScope?: FormDateEarliestScope;
     readonly schemaFields: readonly FormFieldDefinition[];
   },
 ): readonly FormDataIssue[] {
   const { clock, comparableFields, schemaFields } = context;
+  const earliestScope = context.earliestScope ?? {};
   const participantKeys = readFormDateRuleParticipantKeys(schemaFields);
 
   return fields.flatMap((field): readonly FormDataIssue[] => {
@@ -196,6 +272,11 @@ export function readSubmittedDateRuleErrors(
         comparableFields,
         participantKeys,
         clock,
+        earliestScope.previousFormData === undefined ||
+          isDateValueWrittenNow(
+            readOwnValue(formData, field.fieldKey),
+            readOwnValue(earliestScope.previousFormData, field.fieldKey),
+          ),
       );
     }
 
@@ -204,6 +285,7 @@ export function readSubmittedDateRuleErrors(
           field,
           readOwnValue(formData, field.fieldKey),
           clock,
+          earliestScope,
         )
       : [];
   });

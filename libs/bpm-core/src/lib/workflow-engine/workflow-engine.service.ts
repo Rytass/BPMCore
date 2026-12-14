@@ -107,7 +107,10 @@ import {
   BPMFormDataSourceException,
   BPMFormDataSourceValueNotResolvedException,
 } from '../form-data-source/form-data-source.errors';
-import { readSubmittedDateRuleErrors } from '../form/form-date-rule.validator';
+import {
+  type FormDateEarliestScope,
+  readSubmittedDateRuleErrors,
+} from '../form/form-date-rule.validator';
 import {
   readMemberScopeChecks,
   readOutOfScopeMemberValueErrors,
@@ -156,6 +159,7 @@ import {
 import { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
 import { ApprovalTemplateEntity } from '../template/approval-template.entity';
 import {
+  type ApproverFilledDeferral,
   applyOpenColumnCells,
   assertDependentColumnsFrozen,
   projectNodeOpenColumnsRequired,
@@ -2228,6 +2232,7 @@ export class WorkflowEngineService {
       {
         clock: this.readFormDateRuleClock(),
         deferredFieldKeys: deferral.wholeKeys,
+        earliestScope: readResubmitEarliestScope(instance.formData, deferral),
       },
     );
     await this.assertCurrentFilterableFormDataValues(
@@ -2724,6 +2729,12 @@ export class WorkflowEngineService {
               nodeFillableFieldKeys,
               readNodeRequiredFieldKeys(taskNode),
               this.readFormDateRuleClock(),
+              {
+                // A table not granted per column is the approver's whole.
+                mayWriteColumn: (tableKey, columnKey): boolean =>
+                  nodeColumnFillMap.get(tableKey)?.has(columnKey) ?? true,
+                previousFormData: instance.formData,
+              },
             );
           }
         }
@@ -3697,6 +3708,10 @@ export class WorkflowEngineService {
           {
             clock: this.readFormDateRuleClock(),
             deferredFieldKeys: deferral.wholeKeys,
+            earliestScope: readResubmitEarliestScope(
+              instance.formData,
+              deferral,
+            ),
           },
         );
         // Only an id the returned case did not hold is judged; the initiator
@@ -15323,6 +15338,24 @@ function readCandidateStatusForClosedTask(
 }
 
 /**
+ * What `earliest` judges on a resubmit: a date the applicant writes now, not
+ * one the returned case already held (the applicant may leave it as it is) and
+ * not a cell of a column an approver fills, which the applicant cannot change.
+ * A date field an approver fills as a whole is already left out of the checked
+ * fields (`deferredFieldKeys`).
+ */
+function readResubmitEarliestScope(
+  storedFormData: Readonly<Record<string, unknown>>,
+  deferral: ApproverFilledDeferral,
+): FormDateEarliestScope {
+  return {
+    mayWriteColumn: (tableKey, columnKey): boolean =>
+      deferral.openColumnsByTable.get(tableKey)?.has(columnKey) !== true,
+    previousFormData: storedFormData,
+  };
+}
+
+/**
  * The fields whose member values a submit or resubmit judges against
  * `selectableMembers`: the ones the filler can see, plus any other holding a
  * value (a `FORM_MEMBER_MANAGER` route reads a value whether or not its field
@@ -15355,6 +15388,11 @@ function validateSubmittedFormData(
   options: {
     readonly clock: FormDateRuleClock;
     readonly deferredFieldKeys?: ReadonlySet<string>;
+    /**
+     * Which values `earliest` judges; see {@link FormDateEarliestScope}. A
+     * first submission leaves it out and every value is judged.
+     */
+    readonly earliestScope?: FormDateEarliestScope;
   },
 ): void {
   const deferredFieldKeys = options.deferredFieldKeys ?? new Set<string>();
@@ -15453,7 +15491,7 @@ function validateSubmittedFormData(
     // The date rules are the filler's: a field nobody can fill in right now
     // (hidden, `visibleWhen` false) or one an approver fills in later is not
     // held to them, and a date is only compared with a field the filler can
-    // see and change.
+    // see and change. `earliest` only judges what this submission writes.
     readDateRuleErrors: () => {
       const checkedFields = visibleFields.filter(
         (field) => !deferredFieldKeys.has(field.fieldKey),
@@ -15462,6 +15500,7 @@ function validateSubmittedFormData(
       return readSubmittedDateRuleErrors(checkedFields, formData, {
         clock: options.clock,
         comparableFields: checkedFields,
+        earliestScope: options.earliestScope,
         schemaFields: schema.fields,
       });
     },
@@ -15532,6 +15571,7 @@ function validateFilledFormFields(
   fieldKeys: ReadonlySet<string>,
   requiredFieldKeys: ReadonlySet<string>,
   clock: FormDateRuleClock,
+  earliestScope: FormDateEarliestScope,
 ): void {
   const fields = schema.fields.filter((field) => fieldKeys.has(field.fieldKey));
   const testPattern = createTimedTextFieldPatternTest();
@@ -15569,11 +15609,14 @@ function validateFilledFormFields(
         ),
     // A date the approver fills in is held to its rules as of today. It may
     // be compared with a field the applicant filled, so the whole schema is
-    // what an `after` looks its target up in.
+    // what an `after` looks its target up in. `earliest` only judges what the
+    // approver writes, so an applicant's date in the same table, or one kept
+    // from an earlier fill, is not held to a limit that has moved since.
     readDateRuleErrors: () =>
       readSubmittedDateRuleErrors(fields, formData, {
         clock,
         comparableFields: schema.fields,
+        earliestScope,
         schemaFields: schema.fields,
       }),
     // ADR 29 §1.2: an approver may fill a `file_upload` field, under its cap.
