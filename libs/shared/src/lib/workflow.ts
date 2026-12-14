@@ -15,6 +15,16 @@ export interface WorkflowDefinition {
    * published version, not from the case's snapshot.
    */
   readonly supplementAttachments?: WorkflowSupplementAttachmentsPolicy;
+  /**
+   * Lets the initiator take a running case back while nobody has acted on it
+   * since it was last submitted or resubmitted: the open tasks are cancelled
+   * and the case becomes `RETURNED`, so the initiator can change it and
+   * resubmit it as usual. Absent or `false`, the initiator can only withdraw
+   * (cancel) the case. Read from the case's own snapshot, like the rest of
+   * the definition: cases started on an earlier version keep that version's
+   * answer.
+   */
+  readonly allowInitiatorRecall?: boolean;
 }
 
 export interface WorkflowSupplementAttachmentsPolicy {
