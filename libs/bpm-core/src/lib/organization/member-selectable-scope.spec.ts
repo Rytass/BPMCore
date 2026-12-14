@@ -1,5 +1,6 @@
 import type { MemberSelectableSourceType } from '@rytass/bpm-core-shared/form';
 import { EntityManager, FindOperator } from 'typeorm';
+import * as organization from './index';
 import { ManagerResolutionEntity } from './manager-resolution.entity';
 import {
   readLiveOrgUnitSubtreeIds,
@@ -266,5 +267,15 @@ describe('readLiveOrgUnitSubtreeIds', (): void => {
           })),
       ),
     ).toEqual(['sales', 'sales-north', 'sales-north-a']);
+  });
+});
+
+describe('the organization barrel', (): void => {
+  // A host that publishes its own `searchMembers` has no other way to compute
+  // who a member field allows, so the package index has to carry it.
+  it('exports readMemberSelectableScopeMemberIds for such a host', (): void => {
+    expect(organization.readMemberSelectableScopeMemberIds).toBe(
+      readMemberSelectableScopeMemberIds,
+    );
   });
 });

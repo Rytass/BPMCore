@@ -187,6 +187,13 @@ function memoize<T>(read: () => Promise<T>): () => Promise<T> {
  * intersects with the host directory where it lists people. A type without a
  * reader adds nobody, so the result can only be narrower than intended, never
  * wider. Reads through `manager`, so an engine transaction sees its own rows.
+ *
+ * Exported from the package for a host that publishes its own `searchMembers`
+ * (`identityRegisterResolvers: false`): it reads the field's `selectableMembers`
+ * from its argument (`readMemberSelectableSourceTypes`), passes the signed-in
+ * member as `fillerMemberId` and `formatDateOnlyInTimeZone(new Date(),
+ * organizationTimeZone)` as `today`, and searches only inside the returned set.
+ * With no signed-in member the allowed people are nobody.
  */
 export async function readMemberSelectableScopeMemberIds(
   manager: EntityManager,

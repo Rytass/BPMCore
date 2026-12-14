@@ -4,6 +4,7 @@ export * from './dto/org-unit-option.object';
 export * from './dto/org-unit.input';
 export * from './dto/position.input';
 export * from './manager-resolution.entity';
+export { readMemberSelectableScopeMemberIds } from './member-selectable-scope';
 export * from './membership.entity';
 export * from './org-unit.entity';
 export * from './org-unit-retirement-impact.object';
