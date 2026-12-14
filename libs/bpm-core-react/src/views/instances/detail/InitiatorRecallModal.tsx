@@ -129,13 +129,13 @@ export function InitiatorRecallModal({
 
     const code = readRequestErrorCode(outcome.requestError);
 
+    const knownRefusal = code !== null && isKnownRefusalCode(code);
+
     setRefused(true);
-    setRefusedByCode(code !== null);
-    setError(
-      code !== null && isKnownRefusalCode(code)
-        ? REFUSAL_MESSAGES[code]
-        : GENERIC_FAILURE_MESSAGE,
-    );
+    // Only a recall refusal is final; any other error may pass on a retry, so
+    // the confirm button stays usable.
+    setRefusedByCode(knownRefusal);
+    setError(knownRefusal ? REFUSAL_MESSAGES[code] : GENERIC_FAILURE_MESSAGE);
   }
 
   return (
