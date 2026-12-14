@@ -949,7 +949,7 @@ BPM 自己的發起頁與重送編輯狀態**不渲染、不驗證、不送出**
 
 - `fieldKey` 必須是表單頂層欄位；`items.price` 這類巢狀路徑以「表單沒有的欄位」擋下。
 - 補填欄位在表單層不得設 `required`（`true`）、`requiredWhen`、`visibleWhen`、`readonlyWhen`、
-  `hidden`（`true`）、`defaultValue`；每個欄位、每條規則只報一次，不論幾個節點讓它補填。
+  `readonly`（`true`，一律唯讀）、`hidden`（`true`）、`defaultValue`；每個欄位、每條規則只報一次，不論幾個節點讓它補填。
 - 補填欄位不得是選項來源（DataSource）欄位或 `file_upload`；補填欄位是表格時，表格內任何一欄也不得是
   DataSource 欄（decide 不重解選項快照、也不收附件）。
 - 節點 `fill: 'REQUIRED'` 的補填欄位不得是 boolean（`false` 是有效答案，會被「為空」檢查擋下）。
