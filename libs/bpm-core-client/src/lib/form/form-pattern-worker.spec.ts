@@ -234,6 +234,45 @@ describe('validateFormRendererValuesInWorker', () => {
     ).resolves.toMatchObject({ valid: true });
   });
 
+  it('carries the whole form to both passes, so a date compares with a field the checked schema lacks', async (): Promise<void> => {
+    const whole: FormDefinitionSchema = {
+      fields: [
+        { fieldKey: 'from', label: '開始日', required: false, type: 'date' },
+        {
+          after: { fieldKey: 'from' },
+          fieldKey: 'to',
+          label: '結束日',
+          required: false,
+          type: 'date',
+        },
+      ],
+      schemaVersion: 1,
+    };
+    const part: FormDefinitionSchema = {
+      fields: [whole.fields[1]],
+      schemaVersion: 1,
+    };
+    const partUi: FormUiSchema = {
+      layout: [{ fieldKey: 'to', width: 'HALF' }],
+      schemaVersion: 1,
+    };
+    const values = { from: '2026-12-05', to: '2026-12-01' };
+    const wholeForm = { schema: whole, values };
+
+    await expect(
+      validateFormRendererValuesInWorker(
+        { schema: part, uiSchema: partUi, values, wholeForm },
+        { createWorker: () => createFakeWorker() },
+      ),
+    ).resolves.toMatchObject({ errors: { to: '結束日必須晚於開始日。' } });
+    await expect(
+      validateFormRendererValuesInWorker(
+        { schema: part, uiSchema: partUi, values, wholeForm },
+        { createWorker: () => null },
+      ),
+    ).resolves.toMatchObject({ errors: { to: '結束日必須晚於開始日。' } });
+  });
+
   it('has no worker to offer outside a browser', (): void => {
     expect(createFormPatternWorker()).toBeNull();
   });

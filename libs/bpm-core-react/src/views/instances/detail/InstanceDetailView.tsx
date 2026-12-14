@@ -717,6 +717,10 @@ export function InstanceDetailView({
         schema: readFillValidationSchema(schemaSnapshot, fillNode),
         uiSchema: instance.formDefinitionSnapshot.uiSchema,
         values: fillValues,
+        // The schema above is only what this node lets the approver fill; the
+        // engine compares their dates with the whole form (an applicant's
+        // start date, the other columns of a table), so this does too.
+        wholeForm: { schema: schemaSnapshot, values: fillValues },
       })
         .catch((validationError: unknown): null => {
           Message.error(readErrorMessage(validationError));

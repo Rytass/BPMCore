@@ -1185,3 +1185,181 @@ describe('date rules in the renderer', () => {
     ).toEqual({ items: '申請明細最多 1 列。' });
   });
 });
+
+// An approver's fill is checked against the part of the form they may write,
+// while the engine compares with the whole form.
+describe('date rules when the checked schema is a part of a form', () => {
+  const whole: FormDefinitionSchema = {
+    fields: [
+      {
+        fieldKey: 'startAt',
+        label: '開始日期時間',
+        required: false,
+        type: 'datetime',
+      },
+      {
+        after: { fieldKey: 'startAt' },
+        fieldKey: 'endAt',
+        label: '結束日期時間',
+        required: false,
+        type: 'datetime',
+      },
+      {
+        columns: [
+          { fieldKey: 'subject', label: '對象', required: false, type: 'text' },
+          {
+            fieldKey: 'from',
+            label: '開始日期時間',
+            required: false,
+            type: 'datetime',
+          },
+          {
+            after: { fieldKey: 'from' },
+            fieldKey: 'to',
+            label: '結束日期時間',
+            required: false,
+            type: 'datetime',
+          },
+          { fieldKey: 'memo', label: '備註', required: false, type: 'text' },
+        ],
+        fieldKey: 'entries',
+        label: '明細',
+        noOverlap: {
+          endColumnKey: 'to',
+          groupColumnKeys: ['subject'],
+          startColumnKey: 'from',
+        },
+        required: false,
+        type: 'table',
+      },
+    ],
+    schemaVersion: 1,
+  };
+  const uiSchema: FormUiSchema = {
+    layout: [
+      { fieldKey: 'startAt', width: 'HALF' },
+      { fieldKey: 'endAt', width: 'HALF' },
+      { fieldKey: 'entries', width: 'FULL' },
+    ],
+    schemaVersion: 1,
+  };
+  // What a fill step may write: `endAt`, and of `entries` the columns given.
+  const writable = (columnKeys: readonly string[]): FormDefinitionSchema => ({
+    ...whole,
+    fields: [
+      whole.fields[1],
+      {
+        ...(whole.fields[2] as TableFieldDefinition),
+        columns: (whole.fields[2] as TableFieldDefinition).columns.filter(
+          (column) => columnKeys.includes(column.fieldKey),
+        ),
+      },
+    ],
+  });
+  const row = (
+    subject: string,
+    from: string,
+    to: string,
+  ): FormTableRowValue => ({ from, memo: '', subject, to });
+  const T09 = '2026-12-10T09:00:00+08:00';
+  const T10 = '2026-12-10T10:00:00+08:00';
+  const T11 = '2026-12-10T11:00:00+08:00';
+  const T12 = '2026-12-10T12:00:00+08:00';
+  const values = {
+    endAt: T09,
+    entries: [row('A', T09, T11), row('A', T10, T12)],
+    startAt: T10,
+  };
+
+  it('compares an `after` with a field of the whole form the checked schema does not have', (): void => {
+    const result = validateFormRendererValues({
+      schema: writable(['memo']),
+      uiSchema,
+      values,
+      wholeForm: { schema: whole, values },
+    });
+
+    expect(result.errors).toEqual({
+      endAt: '結束日期時間必須晚於開始日期時間。',
+    });
+    expect(result.firstInvalidFieldKey).toBe('endAt');
+    // Without the whole form the target is not found and the date passes.
+    expect(
+      validateFormRendererValues({
+        schema: writable(['memo']),
+        uiSchema,
+        values,
+      }).errors,
+    ).toEqual({});
+  });
+
+  it('finds an overlap through columns the checked schema lacks, and marks the end cell it can write', (): void => {
+    // The approver fills `to` only; `from` and `subject` are the applicant's.
+    expect(
+      validateFormRendererValues({
+        schema: writable(['to']),
+        uiSchema,
+        values: { ...values, endAt: T12 },
+        wholeForm: { schema: whole, values: { ...values, endAt: T12 } },
+      }).errors,
+    ).toEqual({
+      'entries[0].to': '結束日期時間與第 2 列的時間重疊。',
+      'entries[1].to': '結束日期時間與第 1 列的時間重疊。',
+    });
+    expect(
+      validateFormRendererValues({
+        schema: writable(['to']),
+        uiSchema,
+        values: { ...values, endAt: T12 },
+      }).errors,
+    ).toEqual({});
+  });
+
+  it('marks the start cell when the checked schema has it', (): void => {
+    expect(
+      validateFormRendererValues({
+        schema: writable(['from', 'to']),
+        uiSchema,
+        values: { ...values, endAt: T12 },
+        wholeForm: { schema: whole, values: { ...values, endAt: T12 } },
+      }).errors,
+    ).toEqual({
+      'entries[0].from': '開始日期時間與第 2 列的時間重疊。',
+      'entries[1].from': '開始日期時間與第 1 列的時間重疊。',
+    });
+  });
+
+  it('compares a cell with a column of the whole table the checked schema lacks', (): void => {
+    // `to` must be after `from`, which the approver does not fill.
+    expect(
+      validateFormRendererValues({
+        schema: writable(['to']),
+        uiSchema,
+        values: {
+          endAt: T12,
+          entries: [row('A', T11, T10), row('B', T09, T10)],
+          startAt: T09,
+        },
+        wholeForm: {
+          schema: whole,
+          values: {
+            endAt: T12,
+            entries: [row('A', T11, T10), row('B', T09, T10)],
+            startAt: T09,
+          },
+        },
+      }).errors,
+    ).toEqual({ 'entries[0].to': '結束日期時間必須晚於開始日期時間。' });
+  });
+
+  it('marks nothing when the checked schema has neither the start nor the end of an overlap, and leaves it to the engine', (): void => {
+    expect(
+      validateFormRendererValues({
+        schema: writable(['memo']),
+        uiSchema,
+        values: { ...values, endAt: T12 },
+        wholeForm: { schema: whole, values: { ...values, endAt: T12 } },
+      }).errors,
+    ).toEqual({});
+  });
+});
