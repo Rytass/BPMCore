@@ -2361,6 +2361,218 @@ describe('WorkflowEngineService', () => {
     });
   });
 
+  describe('date rules on submit', (): void => {
+    // 12:00 on 2026-12-14 in Asia/Taipei (04:00 UTC).
+    const now = new Date('2026-12-14T04:00:00.000Z');
+
+    beforeEach((): void => {
+      // Only `Date` is faked: the fixture awaits real promises.
+      jest.useFakeTimers({
+        doNotFake: [
+          'cancelAnimationFrame',
+          'cancelIdleCallback',
+          'clearImmediate',
+          'clearInterval',
+          'clearTimeout',
+          'hrtime',
+          'nextTick',
+          'performance',
+          'queueMicrotask',
+          'requestAnimationFrame',
+          'requestIdleCallback',
+          'setImmediate',
+          'setInterval',
+          'setTimeout',
+        ],
+        now,
+      });
+    });
+
+    afterEach((): void => {
+      jest.useRealTimers();
+    });
+
+    const leaveSchema: FormDefinitionSchema = {
+      fields: [
+        {
+          fieldKey: 'from',
+          label: '開始日期時間',
+          // Two months back from 2026-12-14 is 2026-10-14.
+          earliest: { monthsAgo: 2 },
+          required: false,
+          type: 'datetime',
+        },
+        {
+          after: { fieldKey: 'from' },
+          fieldKey: 'to',
+          label: '結束日期時間',
+          required: false,
+          type: 'datetime',
+        },
+        {
+          columns: [
+            { fieldKey: 'who', label: '申請人', required: false, type: 'text' },
+            {
+              fieldKey: 'start',
+              label: '開始日期時間',
+              required: false,
+              type: 'datetime',
+            },
+            {
+              after: { fieldKey: 'start' },
+              fieldKey: 'end',
+              label: '結束日期時間',
+              required: false,
+              type: 'datetime',
+            },
+          ],
+          fieldKey: 'items',
+          label: '申請明細',
+          noOverlap: {
+            endColumnKey: 'end',
+            groupColumnKeys: ['who'],
+            startColumnKey: 'start',
+          },
+          required: false,
+          type: 'table',
+        },
+        {
+          fieldKey: 'switch',
+          label: '開關',
+          required: false,
+          type: 'boolean',
+        },
+        {
+          after: { fieldKey: 'from' },
+          fieldKey: 'backup',
+          label: '備用結束',
+          required: false,
+          type: 'datetime',
+          visibleWhen: 'form.switch == true',
+        },
+      ],
+      schemaVersion: 1,
+    };
+    const submit = (
+      formData: Readonly<Record<string, unknown>>,
+    ): Promise<unknown> =>
+      createServiceFixture({
+        currentVersionId: 'template-version-1',
+        formSchema: leaveSchema,
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      }).service.submitApprovalInstance({
+        formDataJson: JSON.stringify(formData),
+        initiatorMemberId: 'member-001',
+        initiatorMetadataSnapshotJson: null,
+        templateId: 'template-1',
+        title: 'Request',
+      });
+
+    it('accepts values that keep every rule, including rows that meet end to start', async (): Promise<void> => {
+      await expect(
+        submit({
+          from: '2026-12-01T01:00:00.000Z',
+          items: [
+            {
+              end: '2026-12-01T03:00:00.000Z',
+              start: '2026-12-01T01:00:00.000Z',
+              who: 'a',
+            },
+            {
+              end: '2026-12-01T05:00:00.000Z',
+              start: '2026-12-01T03:00:00.000Z',
+              who: 'a',
+            },
+            {
+              end: '2026-12-01T04:00:00.000Z',
+              start: '2026-12-01T02:00:00.000Z',
+              who: 'b',
+            },
+          ],
+          to: '2026-12-01T09:00:00.000Z',
+        }),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+      await expect(submit({})).resolves.toMatchObject({ id: 'instance-1' });
+    });
+
+    it('refuses overlapping rows of one group on both rows, naming the other row', async (): Promise<void> => {
+      await expect(
+        submit({
+          items: [
+            {
+              end: '2026-12-01T03:00:00.000Z',
+              start: '2026-12-01T01:00:00.000Z',
+              who: 'a',
+            },
+            {
+              end: '2026-12-01T04:00:00.000Z',
+              start: '2026-12-01T02:00:00.000Z',
+              who: 'a',
+            },
+          ],
+        }),
+      ).rejects.toThrow(
+        '「申請明細」第 1 列的「開始日期時間」與第 2 列的時間重疊；「申請明細」第 2 列的「開始日期時間」與第 1 列的時間重疊',
+      );
+    });
+
+    it('refuses an end that is not later than its start, at the top level and in a row', async (): Promise<void> => {
+      await expect(
+        submit({
+          from: '2026-12-01T01:00:00.000Z',
+          to: '2026-12-01T01:00:00.000Z',
+        }),
+      ).rejects.toThrow('欄位「結束日期時間」必須晚於「開始日期時間」');
+      await expect(
+        submit({
+          items: [
+            {
+              end: '2026-12-01T01:00:00.000Z',
+              start: '2026-12-01T02:00:00.000Z',
+              who: 'a',
+            },
+          ],
+        }),
+      ).rejects.toThrow(
+        '「申請明細」第 1 列的「結束日期時間」必須晚於「開始日期時間」',
+      );
+    });
+
+    it('reads the earliest day in the organization time zone', async (): Promise<void> => {
+      // 16:30 UTC on the 13th is 00:30 on the 14th in Taipei: the limit day.
+      await expect(
+        submit({ from: '2026-10-13T16:30:00.000Z' }),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+      await expect(
+        submit({ from: '2026-10-13T15:30:00.000Z' }),
+      ).rejects.toThrow('欄位「開始日期時間」不可早於 2026-10-14');
+    });
+
+    it('holds a field nobody can see to no rule', async (): Promise<void> => {
+      await expect(
+        submit({
+          backup: '2026-11-01T00:00:00.000Z',
+          from: '2026-12-01T01:00:00.000Z',
+          switch: false,
+        }),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+      await expect(
+        submit({
+          backup: '2026-11-01T00:00:00.000Z',
+          from: '2026-12-01T01:00:00.000Z',
+          switch: true,
+        }),
+      ).rejects.toThrow('欄位「備用結束」必須晚於「開始日期時間」');
+    });
+
+    it('leaves an empty or unreadable value to the other checks', async (): Promise<void> => {
+      await expect(
+        submit({ from: 'soon', to: '' }),
+      ).resolves.toMatchObject({ id: 'instance-1' });
+    });
+  });
+
   it('requires conditional fields only when their condition is visible and required', async (): Promise<void> => {
     const fixture = createServiceFixture({
       currentVersionId: 'template-version-1',
@@ -3943,6 +4155,90 @@ describe('WorkflowEngineService', () => {
           '欄位「發票號碼」格式不正確',
         );
         expect(fixture.savedInstance).toBeNull();
+      });
+
+      it('holds an approver-filled date to its date rules as of today', async (): Promise<void> => {
+        jest.useFakeTimers({
+          doNotFake: [
+            'cancelAnimationFrame',
+            'cancelIdleCallback',
+            'clearImmediate',
+            'clearInterval',
+            'clearTimeout',
+            'hrtime',
+            'nextTick',
+            'performance',
+            'queueMicrotask',
+            'requestAnimationFrame',
+            'requestIdleCallback',
+            'setImmediate',
+            'setInterval',
+            'setTimeout',
+          ],
+          now: new Date('2026-12-14T04:00:00.000Z'),
+        });
+
+        try {
+          const base = createFinanceTableFormSchema();
+          // The applicant's start is stored; the approver fills the end.
+          const createFixture = (
+            workStart: string,
+          ): ReturnType<typeof createDecideFixture> =>
+            createDecideFixture({
+              formData: {
+                amount: 10,
+                financeItems: FILLED_ROW,
+                workStart,
+              },
+              formSchema: {
+                ...base,
+                fields: [
+                  ...base.fields,
+                  {
+                    fieldKey: 'workStart',
+                    label: '開始日期時間',
+                    required: false,
+                    type: 'datetime',
+                  },
+                  {
+                    after: { fieldKey: 'workStart' },
+                    earliest: { daysAgo: 30 },
+                    fieldKey: 'workEnd',
+                    label: '結束日期時間',
+                    required: false,
+                    type: 'datetime',
+                  },
+                ],
+              },
+              workflow: createFieldAccessWorkflow({
+                financeFieldAccess: [
+                  financeItemsAccess,
+                  { display: 'SHOW', fieldKey: 'workEnd', fill: 'OPTIONAL' },
+                ],
+              }),
+            });
+          const late = createFixture('2026-12-10T09:00:00.000Z');
+          const early = createFixture('2026-10-01T09:00:00.000Z');
+
+          await expectRejection(
+            decide(late, {
+              formDataJson: '{"workEnd":"2026-12-10T08:00:00.000Z"}',
+            }),
+            BadRequestException,
+            '欄位「結束日期時間」必須晚於「開始日期時間」',
+          );
+          await expectRejection(
+            decide(early, {
+              formDataJson: '{"workEnd":"2026-11-01T08:00:00.000Z"}',
+            }),
+            BadRequestException,
+            '欄位「結束日期時間」不可早於 2026-11-14',
+          );
+          expect(late.savedInstance).toBeNull();
+          expect(early.savedInstance).toBeNull();
+        } finally {
+          jest.useRealTimers();
+        }
       });
 
       it('treats a whitespace-only required text as empty', async (): Promise<void> => {

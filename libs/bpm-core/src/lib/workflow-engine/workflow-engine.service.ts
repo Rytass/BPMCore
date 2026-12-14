@@ -24,6 +24,7 @@ import {
   FORM_TABLE_MAX_ROWS,
   FormDataSourceOptionFieldDefinition,
   FormDataSourceValueSnapshots,
+  FormDateRuleClock,
   FormDefinitionSchema,
   FormFieldDefinition,
   NumberFieldDefinition,
@@ -106,6 +107,7 @@ import {
   BPMFormDataSourceException,
   BPMFormDataSourceValueNotResolvedException,
 } from '../form-data-source/form-data-source.errors';
+import { readSubmittedDateRuleErrors } from '../form/form-date-rule.validator';
 import { readSubmittedMemberValueErrors } from '../form/form-member-value.validator';
 import {
   createFormDataBadRequest,
@@ -1361,6 +1363,17 @@ export class WorkflowEngineService {
   }
 
   /**
+   * The organization's today and time zone, for the date rules of a form
+   * (`earliest`) that a submit, a resubmit and an approver fill are held to.
+   */
+  private readFormDateRuleClock(): FormDateRuleClock {
+    return {
+      timeZone: this.organizationTimeZone,
+      today: this.readOrganizationToday(),
+    };
+  }
+
+  /**
    * Opens an engine transaction whose webhooks wait for its commit. A webhook
    * sent from inside would hold the case lock and a pooled connection for as
    * long as the far end takes to answer, so a slow endpoint could stall the
@@ -1728,7 +1741,10 @@ export class WorkflowEngineService {
     validateSubmittedFormData(
       projectOpenColumnsOptional(formDefinitionVersion.schema, deferral),
       formData,
-      { deferredFieldKeys: deferral.wholeKeys },
+      {
+        clock: this.readFormDateRuleClock(),
+        deferredFieldKeys: deferral.wholeKeys,
+      },
     );
     // Checked against the bound version's schema before any data source is
     // called, so a bad value is refused cheaply. The transaction below
@@ -2136,7 +2152,10 @@ export class WorkflowEngineService {
     validateSubmittedFormData(
       projectOpenColumnsOptional(schema, deferral),
       formData,
-      { deferredFieldKeys: deferral.wholeKeys },
+      {
+        clock: this.readFormDateRuleClock(),
+        deferredFieldKeys: deferral.wholeKeys,
+      },
     );
     await this.assertCurrentFilterableFormDataValues(
       instance.templateId,
@@ -2631,6 +2650,7 @@ export class WorkflowEngineService {
               mergedFormData,
               nodeFillableFieldKeys,
               readNodeRequiredFieldKeys(taskNode),
+              this.readFormDateRuleClock(),
             );
           }
         }
@@ -3579,7 +3599,10 @@ export class WorkflowEngineService {
         validateSubmittedFormData(
           projectOpenColumnsOptional(resubmitSchema, deferral),
           formData,
-          { deferredFieldKeys: deferral.wholeKeys },
+          {
+            clock: this.readFormDateRuleClock(),
+            deferredFieldKeys: deferral.wholeKeys,
+          },
         );
         await this.assertCurrentFilterableFormDataValues(
           instance.templateId,
@@ -15202,7 +15225,10 @@ function readCandidateStatusForClosedTask(
 function validateSubmittedFormData(
   schema: FormDefinitionSchema,
   formData: Readonly<Record<string, unknown>>,
-  options: { readonly deferredFieldKeys?: ReadonlySet<string> } = {},
+  options: {
+    readonly clock: FormDateRuleClock;
+    readonly deferredFieldKeys?: ReadonlySet<string>;
+  },
 ): void {
   const deferredFieldKeys = options.deferredFieldKeys ?? new Set<string>();
   const testPattern = createTimedTextFieldPatternTest();
@@ -15297,6 +15323,22 @@ function validateSubmittedFormData(
           ),
         ),
     ],
+    // The date rules are the filler's: a field nobody can fill in right now
+    // (hidden, `visibleWhen` false) or one an approver fills in later is not
+    // held to them, and a date is only compared with a field the filler can
+    // see and change.
+    readDateRuleErrors: () => {
+      const checkedFields = visibleFields.filter(
+        (field) => !deferredFieldKeys.has(field.fieldKey),
+      );
+
+      return readSubmittedDateRuleErrors(
+        checkedFields,
+        checkedFields,
+        formData,
+        options.clock,
+      );
+    },
     // Every `file_upload` field, shown or not: the submit binds the files of
     // each one to the case, so a cap only the visible ones obey could be
     // stepped around by sending files in a hidden field.
@@ -15363,6 +15405,7 @@ function validateFilledFormFields(
   formData: Readonly<Record<string, unknown>>,
   fieldKeys: ReadonlySet<string>,
   requiredFieldKeys: ReadonlySet<string>,
+  clock: FormDateRuleClock,
 ): void {
   const fields = schema.fields.filter((field) => fieldKeys.has(field.fieldKey));
   const testPattern = createTimedTextFieldPatternTest();
@@ -15398,6 +15441,11 @@ function validateFilledFormFields(
             testPattern,
           ),
         ),
+    // A date the approver fills in is held to its rules as of today. It may
+    // be compared with a field the applicant filled, so the whole schema is
+    // what an `after` looks its target up in.
+    readDateRuleErrors: () =>
+      readSubmittedDateRuleErrors(fields, schema.fields, formData, clock),
     // ADR 29 §1.2: an approver may fill a `file_upload` field, under its cap.
     readFileUploadErrors: () => readSubmittedFileUploadErrors(fields, formData),
   });
@@ -15407,7 +15455,10 @@ function validateFilledFormFields(
  * The shared tail of submit and approver-fill validation: a missing required
  * field wins over a text value breaking its length or format rule, which wins
  * over a malformed member value, which wins over a malformed org unit value,
- * which wins over a table problem, which wins over a `file_upload` field
+ * which wins over a table problem, which wins over a date rule the value
+ * breaks (`after`, `earliest`, a table's `noOverlap`; each is a check of
+ * well-formed values against each other or against today, so it waits for the
+ * shape checks), which wins over a `file_upload` field
  * holding more files than it allows, and the later checks are only evaluated
  * when the earlier ones pass. The refusal carries every issue of the winning
  * check. Its message is those issues' sentences joined, except for missing
@@ -15417,6 +15468,7 @@ function validateFilledFormFields(
  */
 function throwFirstFormDataFieldError({
   missingFields,
+  readDateRuleErrors = (): readonly FormDataIssue[] => [],
   readFileUploadErrors = (): readonly FormDataIssue[] => [],
   readMemberErrors,
   readOrgUnitErrors,
@@ -15424,6 +15476,8 @@ function throwFirstFormDataFieldError({
   readTextErrors,
 }: {
   readonly missingFields: readonly FormFieldDefinition[];
+  // Optional: every caller that can carry a date field or a table passes it.
+  readonly readDateRuleErrors?: () => readonly FormDataIssue[];
   // Optional: every caller that can carry a `file_upload` field passes it.
   readonly readFileUploadErrors?: () => readonly FormDataIssue[];
   readonly readMemberErrors: () => readonly FormDataIssue[];
@@ -15453,6 +15507,7 @@ function throwFirstFormDataFieldError({
     readMemberErrors,
     readOrgUnitErrors,
     readTableErrors,
+    readDateRuleErrors,
     readFileUploadErrors,
   ].reduce<readonly FormDataIssue[]>(
     (found, check) => (found.length > 0 ? found : check()),
