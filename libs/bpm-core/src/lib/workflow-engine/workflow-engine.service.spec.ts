@@ -2438,6 +2438,15 @@ describe('WorkflowEngineService', () => {
           type: 'table',
         },
         {
+          earliest: { daysAgo: 400 },
+          fieldKey: 'day',
+          label: '日期',
+          required: false,
+          type: 'date',
+        },
+        // No rule reads this date, so its format is nobody's business here.
+        { fieldKey: 'memo', label: '備註日', required: false, type: 'date' },
+        {
           fieldKey: 'switch',
           label: '開關',
           required: false,
@@ -2567,10 +2576,50 @@ describe('WorkflowEngineService', () => {
       ).rejects.toThrow('欄位「備用結束」必須晚於「開始日期時間」');
     });
 
-    it('leaves an empty or unreadable value to the other checks', async (): Promise<void> => {
+    it('leaves an empty value, and a date no rule reads, to the other checks', async (): Promise<void> => {
       await expect(
-        submit({ from: 'soon', to: '' }),
+        submit({ from: '', memo: '2026/01/01', to: '' }),
       ).resolves.toMatchObject({ id: 'instance-1' });
+    });
+
+    it.each([
+      ['day', '2026/01/01', '欄位「日期」必須是 YYYY-MM-DD 格式的日期'],
+      ['day', '2026-02-30', '欄位「日期」必須是 YYYY-MM-DD 格式的日期'],
+      ['from', '2026-01-01 09:00', '欄位「開始日期時間」必須是含時區的 ISO'],
+      ['from', '2026-12-01T09:00:00', '欄位「開始日期時間」必須是含時區的 ISO'],
+      [
+        'from',
+        '0999-01-01T00:00:00Z',
+        '欄位「開始日期時間」必須是含時區的 ISO',
+      ],
+      // The target of an `after` is held to the format though it has no rule.
+      ['to', 'soon', '欄位「結束日期時間」必須是含時區的 ISO'],
+    ])(
+      'refuses %s %p as TYPE, so the rules cannot be stepped around',
+      async (fieldKey, value, message): Promise<void> => {
+        const refusal = submit({ [fieldKey]: value });
+
+        await expect(refusal).rejects.toThrow(message);
+        await expect(refusal).rejects.toMatchObject({
+          response: {
+            formDataErrors: [
+              expect.objectContaining({ path: fieldKey, reason: 'TYPE' }),
+            ],
+          },
+        });
+      },
+    );
+
+    it('refuses a malformed cell of a row in the overlap rule, by its row and column', async (): Promise<void> => {
+      await expect(
+        submit({
+          items: [
+            { end: '2026-12-01T03:00:00.000Z', start: '2026-12-01 01:00' },
+          ],
+        }),
+      ).rejects.toThrow(
+        '「申請明細」第 1 列的「開始日期時間」必須是含時區的 ISO',
+      );
     });
   });
 

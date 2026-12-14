@@ -2,9 +2,12 @@ import type { TableColumnDefinition, TableNoOverlapDefinition } from './form';
 import {
   findTableRowOverlaps,
   isDateAfterViolated,
+  isFormDateRuleValueMalformed,
   readDateEarliestViolation,
   readEarliestAllowedDate,
   readFormDateRuleDay,
+  readFormDateRuleParticipantKeys,
+  readFormDateRuleTime,
 } from './form-value-rules';
 
 const datetimeColumns: readonly TableColumnDefinition[] = [
@@ -445,5 +448,97 @@ describe('readDateEarliestViolation', () => {
         today: 'x',
       }),
     ).toBeNull();
+  });
+});
+
+describe('isFormDateRuleValueMalformed', () => {
+  it.each([
+    ['date', '2026/01/01'],
+    ['date', '2026-1-1'],
+    ['date', '2026-02-30'],
+    ['date', ' 2026-01-01'],
+    ['date', '2026-01-01T00:00:00Z'],
+    ['date', 20260101],
+    ['date', true],
+    ['datetime', '2026-01-01 09:00'],
+    ['datetime', '2026-01-01T09:00:00'],
+    ['datetime', '0999-01-01T00:00:00Z'],
+    ['datetime', '2026-02-30T00:00:00Z'],
+    ['datetime', '2026-01-01T24:00:00Z'],
+    ['datetime', '2026-01-01T09:60:00Z'],
+    ['datetime', '2026-01-01T09:00:00+24:00'],
+    ['datetime', '2026-01-01'],
+    ['datetime', 1767229200000],
+  ] as const)('refuses %s %p', (type, value) => {
+    expect(isFormDateRuleValueMalformed(type, value)).toBe(true);
+    expect(readFormDateRuleTime(type, value)).toBeNull();
+  });
+
+  it.each([
+    ['date', '2026-01-01'],
+    ['date', '2024-02-29'],
+    ['datetime', '2026-01-01T09:00:00Z'],
+    ['datetime', '2026-01-01T01:00:00.000Z'],
+    ['datetime', '2026-01-01T09:00:00+08:00'],
+    ['datetime', '2026-01-01T09:00-0530'],
+    ['datetime', '1000-01-01T00:00:00Z'],
+  ] as const)('takes %s %p', (type, value) => {
+    expect(isFormDateRuleValueMalformed(type, value)).toBe(false);
+    expect(readFormDateRuleTime(type, value)).not.toBeNull();
+  });
+
+  it.each([undefined, null, ''])(
+    'leaves the empty value %p to the required check',
+    (value) => {
+      expect(isFormDateRuleValueMalformed('date', value)).toBe(false);
+      expect(isFormDateRuleValueMalformed('datetime', value)).toBe(false);
+    },
+  );
+});
+
+describe('readFormDateRuleParticipantKeys', () => {
+  const date = (
+    fieldKey: string,
+    rule: Record<string, unknown> = {},
+  ): TableColumnDefinition =>
+    ({
+      fieldKey,
+      label: fieldKey,
+      required: false,
+      type: 'date',
+      ...rule,
+    }) as TableColumnDefinition;
+
+  it('names a field with its own rule and the field an after points at', () => {
+    expect(
+      [
+        ...readFormDateRuleParticipantKeys([
+          date('from'),
+          date('to', { after: { fieldKey: 'from' } }),
+          date('limit', { earliest: { daysAgo: 1 } }),
+          date('memo'),
+        ]),
+      ].sort(),
+    ).toEqual(['from', 'limit', 'to']);
+  });
+
+  it('adds the start and end columns of a noOverlap rule', () => {
+    expect(
+      [
+        ...readFormDateRuleParticipantKeys(
+          [date('start'), date('end'), date('memo')],
+          { endColumnKey: 'end', startColumnKey: 'start' },
+        ),
+      ].sort(),
+    ).toEqual(['end', 'start']);
+  });
+
+  it('leaves out a field that is not a date, even one an after names', () => {
+    expect([
+      ...readFormDateRuleParticipantKeys([
+        { fieldKey: 'note', type: 'text' },
+        date('to', { after: { fieldKey: 'note' } }),
+      ]),
+    ]).toEqual(['to']);
   });
 });

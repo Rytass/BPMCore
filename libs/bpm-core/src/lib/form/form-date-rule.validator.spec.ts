@@ -30,16 +30,20 @@ const fields: readonly FormFieldDefinition[] = [
   },
 ];
 
+const read = (
+  formData: Readonly<Record<string, unknown>>,
+  comparableFields: readonly FormFieldDefinition[] = fields,
+  checkedFields: readonly FormFieldDefinition[] = fields,
+): ReturnType<typeof readSubmittedDateRuleErrors> =>
+  readSubmittedDateRuleErrors(checkedFields, formData, {
+    clock,
+    comparableFields,
+    schemaFields: fields,
+  });
+
 describe('readSubmittedDateRuleErrors', () => {
   it('reports an order and an earliest issue of one field, each with its own reason', () => {
-    expect(
-      readSubmittedDateRuleErrors(
-        fields,
-        fields,
-        { from: '2026-11-20', to: '2026-11-10' },
-        clock,
-      ),
-    ).toEqual([
+    expect(read({ from: '2026-11-20', to: '2026-11-10' })).toEqual([
       {
         message: '欄位「結束」不可早於「開始」',
         path: 'to',
@@ -54,40 +58,21 @@ describe('readSubmittedDateRuleErrors', () => {
   });
 
   it('lets an equal date through when the rule allows it', () => {
-    expect(
-      readSubmittedDateRuleErrors(
-        fields,
-        fields,
-        { from: '2026-12-01', to: '2026-12-01' },
-        clock,
-      ),
-    ).toEqual([]);
+    expect(read({ from: '2026-12-01', to: '2026-12-01' })).toEqual([]);
   });
 
   it('does not compare with a field that is not among the comparable ones', () => {
-    expect(
-      readSubmittedDateRuleErrors(
-        fields,
-        [],
-        { from: '2026-12-05', to: '2026-12-01' },
-        clock,
-      ),
-    ).toEqual([]);
+    expect(read({ from: '2026-12-05', to: '2026-12-01' }, [])).toEqual([]);
   });
 
   it('addresses a row issue by its row and cell, and an overlap by the start cell of each row', () => {
     expect(
-      readSubmittedDateRuleErrors(
-        fields,
-        fields,
-        {
-          rows: [
-            { end: '2026-12-03', start: '2026-12-01' },
-            { end: '2026-12-05', start: '2026-12-03' },
-          ],
-        },
-        clock,
-      ),
+      read({
+        rows: [
+          { end: '2026-12-03', start: '2026-12-01' },
+          { end: '2026-12-05', start: '2026-12-03' },
+        ],
+      }),
     ).toEqual([
       {
         message: '「明細」第 1 列的「起」與第 2 列的日期重疊',
@@ -103,11 +88,152 @@ describe('readSubmittedDateRuleErrors', () => {
   });
 
   it('skips a table value that is not a list of rows, and a row that is not an object', () => {
-    expect(
-      readSubmittedDateRuleErrors(fields, fields, { rows: 'x' }, clock),
-    ).toEqual([]);
-    expect(
-      readSubmittedDateRuleErrors(fields, fields, { rows: [null, 3] }, clock),
-    ).toEqual([]);
+    expect(read({ rows: 'x' })).toEqual([]);
+    expect(read({ rows: [null, 3] })).toEqual([]);
+  });
+
+  describe('the value format of a field that takes part in a rule', () => {
+    const typeIssue = (path: string): unknown =>
+      expect.objectContaining({ path, reason: 'TYPE' });
+
+    it.each(['2026/01/01', '2026-1-1', '2026-02-30', '2026-01-01T00:00:00Z'])(
+      'refuses %s in a date field with a rule',
+      (value) => {
+        expect(read({ from: value })).toEqual([typeIssue('from')]);
+      },
+    );
+
+    it('words it like the other issues, naming the field and the format', () => {
+      expect(read({ from: '2026/01/01' })).toEqual([
+        {
+          message: '欄位「開始」必須是 YYYY-MM-DD 格式的日期',
+          path: 'from',
+          reason: 'TYPE',
+        },
+      ]);
+    });
+
+    it('holds a field an `after` points at to the format, though it has no rule of its own', () => {
+      // `from` carries no rule; `to.after` names it.
+      expect(read({ from: 'soon', to: '2026-12-01' })).toEqual([
+        typeIssue('from'),
+      ]);
+    });
+
+    it('knows a field takes part from the whole schema, not only from the fields checked now', () => {
+      // `to` (whose `after` names `from`) is filled in later, so only `from` is
+      // checked at this step; it still takes part.
+      expect(read({ from: 'soon' }, fields, [fields[0]])).toEqual([
+        typeIssue('from'),
+      ]);
+    });
+
+    it('leaves an empty value to the required check', () => {
+      expect(read({ from: '', to: null })).toEqual([]);
+    });
+
+    it('refuses a value of another type than a string', () => {
+      expect(read({ from: 20260101 })).toEqual([typeIssue('from')]);
+    });
+
+    it('does not check a date field no rule reads', () => {
+      const lone: readonly FormFieldDefinition[] = [
+        { fieldKey: 'memo', label: '備註日', required: false, type: 'date' },
+      ];
+
+      expect(
+        readSubmittedDateRuleErrors(
+          lone,
+          { memo: '2026/01/01' },
+          {
+            clock,
+            comparableFields: lone,
+            schemaFields: lone,
+          },
+        ),
+      ).toEqual([]);
+    });
+
+    describe('datetime', () => {
+      const stamps: readonly FormFieldDefinition[] = [
+        {
+          earliest: { monthsAgo: 12 },
+          fieldKey: 'at',
+          label: '時間',
+          required: false,
+          type: 'datetime',
+        },
+      ];
+      const readStamp = (value: unknown): ReturnType<typeof read> =>
+        readSubmittedDateRuleErrors(
+          stamps,
+          { at: value },
+          {
+            clock,
+            comparableFields: stamps,
+            schemaFields: stamps,
+          },
+        );
+
+      it.each([
+        '2026-01-01 09:00',
+        '2026-01-01T09:00:00',
+        '0999-01-01T00:00:00Z',
+        '2026-02-30T00:00:00Z',
+        '2026-01-01T25:00:00Z',
+        '2026-01-01',
+        'soon',
+      ])('refuses %s', (value) => {
+        expect(readStamp(value)).toEqual([typeIssue('at')]);
+      });
+
+      it.each([
+        '2026-12-01T09:00:00Z',
+        '2026-12-01T09:00:00.000Z',
+        '2026-12-01T09:00:00+08:00',
+        '2026-12-01T09:00Z',
+      ])('takes %s', (value) => {
+        expect(readStamp(value)).toEqual([]);
+      });
+    });
+
+    it('checks the cells of a row for a column in the noOverlap rule and for one an `after` names', () => {
+      const withTable: readonly FormFieldDefinition[] = [
+        {
+          columns: [
+            { fieldKey: 'start', label: '起', required: false, type: 'date' },
+            { fieldKey: 'end', label: '迄', required: false, type: 'date' },
+            {
+              fieldKey: 'note',
+              label: '註記日',
+              required: false,
+              type: 'date',
+            },
+          ],
+          fieldKey: 'rows',
+          label: '明細',
+          noOverlap: {
+            endColumnKey: 'end',
+            groupColumnKeys: [],
+            startColumnKey: 'start',
+          },
+          required: false,
+          type: 'table',
+        },
+      ];
+
+      expect(
+        readSubmittedDateRuleErrors(
+          withTable,
+          {
+            rows: [{ end: '2026/12/03', note: 'x', start: '2026-12-01 ' }],
+          },
+          { clock, comparableFields: withTable, schemaFields: withTable },
+        ),
+      ).toEqual([
+        expect.objectContaining({ path: 'rows[0].start', reason: 'TYPE' }),
+        expect.objectContaining({ path: 'rows[0].end', reason: 'TYPE' }),
+      ]);
+    });
   });
 });

@@ -905,6 +905,46 @@ describe('date rules in the renderer', () => {
     ).toBe(true);
   });
 
+  it('refuses a date value that is not in the standard format where a rule reads it, and only there', (): void => {
+    const wordedType =
+      '必須是含時區的 ISO 8601 日期時間（例如 2026-01-01T09:00:00+08:00）。';
+
+    expect(
+      validateFormRendererValues({
+        schema,
+        uiSchema,
+        values: {
+          endAt: '2026-12-11 09:00',
+          items: [row('A', '2026-12-10T09:00:00', '2026-12-10T10:00:00+08:00')],
+          startAt: '0999-01-01T00:00:00Z',
+        },
+      }).errors,
+    ).toEqual({
+      endAt: `結束日期時間${wordedType}`,
+      'items[0].from': `開始日期時間${wordedType}`,
+      startAt: `開始日期時間${wordedType}`,
+    });
+    // No rule reads `memo`, so whatever it holds is left alone.
+    expect(
+      validateFormRendererValues({
+        schema: {
+          ...schema,
+          fields: [
+            ...schema.fields,
+            {
+              fieldKey: 'memo',
+              label: '備註日',
+              required: false,
+              type: 'date',
+            },
+          ],
+        },
+        uiSchema,
+        values: { memo: '2026/01/01' },
+      }).valid,
+    ).toBe(true);
+  });
+
   it('lets equal values pass with allowEqual and words a table cell by its path', (): void => {
     const result = validateFormRendererValues({
       schema,

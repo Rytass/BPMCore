@@ -8,8 +8,11 @@ import {
   findTableRowOverlaps,
   isDateAfterViolated,
   isFormDateRuleFieldType,
+  isFormDateRuleValueMalformed,
   isTableFieldDefinition,
   readDateEarliestViolation,
+  readFormDateRuleFormatText,
+  readFormDateRuleParticipantKeys,
 } from '@rytass/bpm-core-shared/form';
 import {
   FormDataIssueLocation,
@@ -36,18 +39,35 @@ function readOwnValue(
 }
 
 /**
- * The `after` and `earliest` issues of one date value. `siblings` are the
- * fields of the same level (the form's top-level fields, or the columns of the
- * table the value sits in) and `holder` the record holding their values.
+ * The issues of one date value: a `TYPE` when the field takes part in a date
+ * rule (`participantKeys`) and the value is not in the standard format, else
+ * its `after` and `earliest`. `siblings` are the fields of the same level (the
+ * form's top-level fields, or the columns of the table the value sits in) and
+ * `holder` the record holding their values.
  */
 function readDateFieldRuleIssues(
   field: DateFieldDefinition,
   location: FormDataIssueLocation,
   holder: Readonly<Record<string, unknown>>,
   siblings: readonly (FormFieldDefinition | TableColumnDefinition)[],
+  participantKeys: ReadonlySet<string>,
   clock: FormDateRuleClock,
 ): readonly FormDataIssue[] {
   const value = readOwnValue(holder, field.fieldKey);
+
+  if (
+    participantKeys.has(field.fieldKey) &&
+    isFormDateRuleValueMalformed(field.type, value)
+  ) {
+    return [
+      createFormDataIssue(
+        location,
+        'TYPE',
+        readFormDateRuleFormatText(field.type),
+      ),
+    ];
+  }
+
   const target = field.after
     ? siblings.find((sibling) => sibling.fieldKey === field.after?.fieldKey)
     : undefined;
@@ -86,6 +106,10 @@ function readTableDateRuleIssues(
     return [];
   }
 
+  const participantKeys = readFormDateRuleParticipantKeys(
+    table.columns,
+    table.noOverlap,
+  );
   const cellIssues = rows.flatMap((row, index): readonly FormDataIssue[] => {
     if (typeof row !== 'object' || row === null || Array.isArray(row)) {
       return [];
@@ -101,6 +125,7 @@ function readTableDateRuleIssues(
           readCellIssueLocation(rowLocation, column),
           row as Readonly<Record<string, unknown>>,
           table.columns,
+          participantKeys,
           clock,
         ),
       );
@@ -137,19 +162,31 @@ function readTableDateRuleIssues(
  * functions the form renderer runs decide each case; `clock` is the
  * organization's today and time zone, read by the caller, never here.
  *
- * A value that is empty or unreadable is not checked (that is the required
- * check's and the type checks' business), and the same goes for a table that
- * is not a list of rows. The issue text is the default one: a custom
- * `errorMessage` is the renderer's, as with `patternErrorMessage`.
+ * `schemaFields` are all of the form's top-level fields: they say which date
+ * fields take part in a rule, since an `after` on a field filled in later
+ * still makes its target one, and a field that takes part is held to the
+ * standard value format (a `TYPE` issue), because a value the rules cannot
+ * read would slip past them. A date field no rule reads is not checked.
+ *
+ * An empty value is not checked (that is the required check's business), and
+ * the same goes for a table that is not a list of rows. The issue text is the
+ * default one: a custom `errorMessage` is the renderer's, as with
+ * `patternErrorMessage`.
  *
  * Internal helper, not exported from the package index.
  */
 export function readSubmittedDateRuleErrors(
   fields: readonly FormFieldDefinition[],
-  comparableFields: readonly FormFieldDefinition[],
   formData: Readonly<Record<string, unknown>>,
-  clock: FormDateRuleClock,
+  context: {
+    readonly clock: FormDateRuleClock;
+    readonly comparableFields: readonly FormFieldDefinition[];
+    readonly schemaFields: readonly FormFieldDefinition[];
+  },
 ): readonly FormDataIssue[] {
+  const { clock, comparableFields, schemaFields } = context;
+  const participantKeys = readFormDateRuleParticipantKeys(schemaFields);
+
   return fields.flatMap((field): readonly FormDataIssue[] => {
     if (isDateRuleField(field)) {
       return readDateFieldRuleIssues(
@@ -157,6 +194,7 @@ export function readSubmittedDateRuleErrors(
         readFieldIssueLocation(field),
         formData,
         comparableFields,
+        participantKeys,
         clock,
       );
     }

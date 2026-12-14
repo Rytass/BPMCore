@@ -16,11 +16,14 @@ import {
   findTableRowOverlaps,
   isDateAfterViolated,
   isFormDateRuleFieldType,
+  isFormDateRuleValueMalformed,
   isFormStaticOptionFieldDefinition,
   isFormTableCellValue,
   isFormTableRowValues,
   isTableFieldDefinition,
   readDateEarliestViolation,
+  readFormDateRuleFormatText,
+  readFormDateRuleParticipantKeys,
   readTextFieldValueIssue,
   splitFormConditionClauses,
   type TextFieldPatternTest,
@@ -131,6 +134,7 @@ export function validateFormRendererValues({
   const dateRules: FormRendererDateRuleContext = {
     clock,
     comparableFields: visibleFields,
+    participantKeys: readFormDateRuleParticipantKeys(schema.fields),
   };
   const errors = visibleFields.reduce<Readonly<Record<string, string>>>(
     (currentErrors, field) => ({
@@ -193,6 +197,7 @@ function readFormRendererFieldErrors(
           values[field.fieldKey],
           values,
           dateRules.comparableFields,
+          dateRules.participantKeys,
           dateRules.clock,
         )
       : null);
@@ -203,12 +208,14 @@ function readFormRendererFieldErrors(
 /**
  * What the date rules need besides the value: the fields a top-level `after`
  * may be compared with (the visible ones, as on the server, since the filler
- * could not correct any other) and the organization's today, when the caller
- * has one.
+ * could not correct any other), the top-level date fields that take part in a
+ * rule (held to the standard value format), and the organization's today, when
+ * the caller has one.
  */
 interface FormRendererDateRuleContext {
   readonly clock: FormDateRuleClock | undefined;
   readonly comparableFields: readonly FormFieldDefinition[];
+  readonly participantKeys: ReadonlySet<string>;
 }
 
 function isDateRuleField(
@@ -218,20 +225,30 @@ function isDateRuleField(
 }
 
 /**
- * The `after` and `earliest` message of one date value, worded for the filler;
- * the first that applies wins, `after` before `earliest`. `siblings` are the
- * fields of the same level and `holder` the record holding their values. A
- * custom `errorMessage` replaces the default text, as `patternErrorMessage`
- * does. `earliest` is skipped without a `clock`.
+ * The message of one date value breaking its date rules, worded for the
+ * filler; the first that applies wins: a value not in the standard format when
+ * the field takes part in a rule (`participantKeys`), then `after`, then
+ * `earliest`. `siblings` are the fields of the same level and `holder` the
+ * record holding their values. A custom `errorMessage` replaces the default
+ * text, as `patternErrorMessage` does. `earliest` is skipped without a `clock`.
  */
 function readDateFieldRuleErrorMessage(
   field: DateFieldDefinition,
   value: unknown,
   holder: Readonly<Record<string, unknown>>,
   siblings: readonly (FormFieldDefinition | TableColumnDefinition)[],
+  participantKeys: ReadonlySet<string>,
   clock: FormDateRuleClock | undefined,
 ): string | null {
   const label = field.label || field.fieldKey;
+
+  if (
+    participantKeys.has(field.fieldKey) &&
+    isFormDateRuleValueMalformed(field.type, value)
+  ) {
+    return `${label}${readFormDateRuleFormatText(field.type)}。`;
+  }
+
   const target = field.after
     ? siblings.find((sibling) => sibling.fieldKey === field.after?.fieldKey)
     : undefined;
@@ -275,6 +292,10 @@ function readFormTableDateRuleErrors(
   rows: readonly FormTableRowValue[],
   clock: FormDateRuleClock | undefined,
 ): Readonly<Record<string, string>> {
+  const participantKeys = readFormDateRuleParticipantKeys(
+    field.columns,
+    field.noOverlap,
+  );
   const cellErrors = rows.flatMap((row, rowIndex) =>
     field.columns.filter(isDateRuleField).flatMap((column) => {
       const message = readDateFieldRuleErrorMessage(
@@ -282,6 +303,7 @@ function readFormTableDateRuleErrors(
         readFormTableCellValue(row, column),
         row,
         field.columns,
+        participantKeys,
         clock,
       );
 

@@ -15459,12 +15459,11 @@ function validateSubmittedFormData(
         (field) => !deferredFieldKeys.has(field.fieldKey),
       );
 
-      return readSubmittedDateRuleErrors(
-        checkedFields,
-        checkedFields,
-        formData,
-        options.clock,
-      );
+      return readSubmittedDateRuleErrors(checkedFields, formData, {
+        clock: options.clock,
+        comparableFields: checkedFields,
+        schemaFields: schema.fields,
+      });
     },
     // Every `file_upload` field, shown or not: the submit binds the files of
     // each one to the case, so a cap only the visible ones obey could be
@@ -15572,7 +15571,11 @@ function validateFilledFormFields(
     // be compared with a field the applicant filled, so the whole schema is
     // what an `after` looks its target up in.
     readDateRuleErrors: () =>
-      readSubmittedDateRuleErrors(fields, schema.fields, formData, clock),
+      readSubmittedDateRuleErrors(fields, formData, {
+        clock,
+        comparableFields: schema.fields,
+        schemaFields: schema.fields,
+      }),
     // ADR 29 §1.2: an approver may fill a `file_upload` field, under its cap.
     readFileUploadErrors: () => readSubmittedFileUploadErrors(fields, formData),
   });

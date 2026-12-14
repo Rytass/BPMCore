@@ -19,7 +19,10 @@ import type {
 type DateRuleFieldType = 'date' | 'datetime';
 
 const DATE_VALUE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/u;
-const DATETIME_VALUE_PATTERN = /^\d{4}-\d{2}-\d{2}T/u;
+// `YYYY-MM-DDTHH:mm`, optional seconds and fraction, then `Z` or an offset: a
+// stamp without either would be read in the zone of whoever runs the check.
+const DATETIME_VALUE_PATTERN =
+  /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):?(\d{2}))$/u;
 
 export function isFormDateRuleFieldType(
   type: unknown,
@@ -47,9 +50,42 @@ function readCalendarDayTime(value: string): number | null {
 }
 
 /**
+ * The instant of a standard `datetime` value, else `null`. Standard is ISO 8601
+ * with a `Z` or an offset, a four-digit year from 1000, a calendar day that
+ * exists and a clock time that exists. `Date.parse` alone would take much
+ * more (`2026-02-30` rolls into March, a stamp without a zone is local time).
+ */
+function readStandardDatetimeTime(value: string): number | null {
+  const matched = DATETIME_VALUE_PATTERN.exec(value);
+
+  if (matched === null) {
+    return null;
+  }
+
+  const [, day, hour, minute, second, offsetHour, offsetMinute] = matched;
+
+  if (
+    readCalendarDayTime(day) === null ||
+    Number(day.slice(0, 4)) < 1000 ||
+    Number(hour) > 23 ||
+    Number(minute) > 59 ||
+    Number(second ?? 0) > 59 ||
+    Number(offsetHour ?? 0) > 23 ||
+    Number(offsetMinute ?? 0) > 59
+  ) {
+    return null;
+  }
+
+  const time = Date.parse(value);
+
+  return Number.isFinite(time) ? time : null;
+}
+
+/**
  * A stored date value as epoch milliseconds so two can be compared: a `date`
  * is its calendar day at UTC midnight, a `datetime` the instant of its ISO
- * string. `null` for an empty or unreadable value, which no rule checks.
+ * string. `null` for an empty value or one that is not in the standard format
+ * ({@link isFormDateRuleValueMalformed}), which no rule compares.
  */
 export function readFormDateRuleTime(
   type: DateRuleFieldType,
@@ -59,17 +95,76 @@ export function readFormDateRuleTime(
     return null;
   }
 
-  if (type === 'date') {
-    return readCalendarDayTime(value);
+  return type === 'date'
+    ? readCalendarDayTime(value)
+    : readStandardDatetimeTime(value);
+}
+
+/**
+ * Whether a date field's value is there but not in the standard format
+ * (`YYYY-MM-DD` for a `date`; for a `datetime` ISO 8601 with `Z` or an
+ * offset). An empty value (`undefined`, `null`, `''`) is not malformed: whether
+ * it may be empty is the required check's business. The renderer only writes
+ * the standard format, so a malformed value comes from a caller that writes the
+ * form data itself, and the date rules cannot read it.
+ */
+export function isFormDateRuleValueMalformed(
+  type: DateRuleFieldType,
+  value: unknown,
+): boolean {
+  return (
+    value !== undefined &&
+    value !== null &&
+    value !== '' &&
+    readFormDateRuleTime(type, value) === null
+  );
+}
+
+/** What the format of a date field's value must be, worded as a sentence ending. */
+export function readFormDateRuleFormatText(type: DateRuleFieldType): string {
+  return type === 'date'
+    ? '必須是 YYYY-MM-DD 格式的日期'
+    : '必須是含時區的 ISO 8601 日期時間（例如 2026-01-01T09:00:00+08:00）';
+}
+
+/**
+ * The keys, among `siblings` (the top-level fields of a form, or the columns
+ * of one table), of the date fields that take part in a date rule: one with an
+ * `after` or `earliest`, one an `after` names, and, for a table, the start and
+ * end columns of its `noOverlap`. Only these have their value format checked:
+ * a date field no rule reads keeps whatever it holds.
+ */
+export function readFormDateRuleParticipantKeys(
+  siblings: readonly {
+    readonly after?: Pick<DateAfterDefinition, 'fieldKey'>;
+    readonly earliest?: unknown;
+    readonly fieldKey: string;
+    readonly type: string;
+  }[],
+  noOverlap?: Pick<TableNoOverlapDefinition, 'endColumnKey' | 'startColumnKey'>,
+): ReadonlySet<string> {
+  const dateSiblings = siblings.filter((sibling) =>
+    isFormDateRuleFieldType(sibling.type),
+  );
+  const ruleKeys = new Set(
+    dateSiblings.flatMap((sibling): readonly string[] => [
+      ...(sibling.after !== undefined || sibling.earliest !== undefined
+        ? [sibling.fieldKey]
+        : []),
+      ...(sibling.after === undefined ? [] : [sibling.after.fieldKey]),
+    ]),
+  );
+
+  if (noOverlap !== undefined) {
+    ruleKeys.add(noOverlap.startColumnKey);
+    ruleKeys.add(noOverlap.endColumnKey);
   }
 
-  if (!DATETIME_VALUE_PATTERN.test(value)) {
-    return null;
-  }
-
-  const time = Date.parse(value);
-
-  return Number.isFinite(time) ? time : null;
+  return new Set(
+    dateSiblings
+      .map((sibling) => sibling.fieldKey)
+      .filter((fieldKey) => ruleKeys.has(fieldKey)),
+  );
 }
 
 // ── noOverlap ───────────────────────────────────────────────────────────────
