@@ -2229,4 +2229,285 @@ describe('form schema validator', () => {
       ]);
     });
   });
+  describe('date rules and table noOverlap', () => {
+    const dateColumns = [
+      { fieldKey: 'who', label: 'Who', required: false, type: 'text' },
+      { fieldKey: 'start', label: 'Start', required: false, type: 'datetime' },
+      { fieldKey: 'end', label: 'End', required: false, type: 'datetime' },
+      { fieldKey: 'day', label: 'Day', required: false, type: 'date' },
+    ];
+
+    function lintFields(fields: readonly unknown[]): readonly string[] {
+      return lintFormSchemaJson(
+        JSON.stringify({ fields, schemaVersion: 1 }),
+        JSON.stringify({ layout: [], schemaVersion: 1 }),
+      ).errors;
+    }
+
+    function lintTable(
+      noOverlap: unknown,
+      columns: readonly unknown[] = dateColumns,
+    ): readonly string[] {
+      return lintFields([
+        {
+          columns,
+          fieldKey: 'items',
+          label: 'Items',
+          noOverlap,
+          required: false,
+          type: 'table',
+        },
+      ]);
+    }
+
+    function lintTopLevel(
+      extra: Readonly<Record<string, unknown>>,
+    ): readonly string[] {
+      return lintFields([
+        { fieldKey: 'from', label: 'From', required: false, type: 'datetime' },
+        { fieldKey: 'day', label: 'Day', required: false, type: 'date' },
+        { fieldKey: 'note', label: 'Note', required: false, type: 'text' },
+        {
+          fieldKey: 'to',
+          label: 'To',
+          required: false,
+          type: 'datetime',
+          ...extra,
+        },
+      ]);
+    }
+
+    it('accepts a noOverlap that names a same-type start and end and distinct group columns', (): void => {
+      expect(
+        lintTable({
+          endColumnKey: 'end',
+          errorMessage: 'Overlap',
+          groupColumnKeys: ['who'],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([]);
+      expect(
+        lintTable({
+          endColumnKey: 'end',
+          groupColumnKeys: [],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([]);
+    });
+
+    it('names the noOverlap column that is missing, of the wrong type, or repeated', (): void => {
+      expect(
+        lintTable({
+          endColumnKey: 'gone',
+          groupColumnKeys: ['nope'],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.endColumnKey refers to a column that does not exist: gone',
+        'schema.fields[0].noOverlap.groupColumnKeys[0] refers to a column that does not exist: nope',
+      ]);
+      expect(
+        lintTable({
+          endColumnKey: 'day',
+          groupColumnKeys: [],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.endColumnKey must refer to a datetime column, the same type as startColumnKey',
+      ]);
+      expect(
+        lintTable({
+          endColumnKey: 'end',
+          groupColumnKeys: [],
+          startColumnKey: 'who',
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.startColumnKey must refer to a date or datetime column',
+      ]);
+      expect(
+        lintTable({
+          endColumnKey: 'start',
+          groupColumnKeys: [],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.endColumnKey must differ from startColumnKey',
+      ]);
+      expect(
+        lintTable({
+          endColumnKey: 'end',
+          groupColumnKeys: ['who', 'who', 'start'],
+          startColumnKey: 'start',
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.groupColumnKeys[1] is duplicated: who',
+        'schema.fields[0].noOverlap.groupColumnKeys[2] must not be the start or end column: start',
+      ]);
+    });
+
+    it('rejects a malformed noOverlap', (): void => {
+      expect(lintTable('x')).toEqual([
+        'schema.fields[0].noOverlap must be an object',
+      ]);
+      expect(
+        lintTable({ endColumnKey: 'end', startColumnKey: 'start' }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.groupColumnKeys must be an array of column keys',
+      ]);
+      expect(
+        lintTable({
+          endColumnKey: '',
+          groupColumnKeys: [3],
+          startColumnKey: 'start',
+          errorMessage: 4,
+        }),
+      ).toEqual([
+        'schema.fields[0].noOverlap.endColumnKey must be a non-empty string',
+        'schema.fields[0].noOverlap.groupColumnKeys[0] must be a non-empty string',
+        'schema.fields[0].noOverlap.errorMessage must be a string',
+      ]);
+    });
+
+    it('refuses noOverlap on a field that is not a table', (): void => {
+      expect(
+        lintFields([
+          {
+            fieldKey: 'note',
+            label: 'Note',
+            noOverlap: {
+              endColumnKey: 'a',
+              groupColumnKeys: [],
+              startColumnKey: 'b',
+            },
+            required: false,
+            type: 'text',
+          },
+        ]),
+      ).toEqual(['schema.fields[0].noOverlap 只能用在表格欄位']);
+    });
+
+    it('accepts an after that names another field of the same type', (): void => {
+      expect(
+        lintTopLevel({
+          after: { allowEqual: true, errorMessage: 'Later', fieldKey: 'from' },
+        }),
+      ).toEqual([]);
+    });
+
+    it('names an after that points at itself, nothing, or another type', (): void => {
+      expect(lintTopLevel({ after: { fieldKey: 'to' } })).toEqual([
+        'schema.fields[3].after.fieldKey must not be the field itself',
+      ]);
+      expect(lintTopLevel({ after: { fieldKey: 'gone' } })).toEqual([
+        'schema.fields[3].after.fieldKey refers to a field that does not exist: gone',
+      ]);
+      expect(lintTopLevel({ after: { fieldKey: 'day' } })).toEqual([
+        'schema.fields[3].after.fieldKey must refer to a datetime field: day',
+      ]);
+      expect(lintTopLevel({ after: { fieldKey: 'note' } })).toEqual([
+        'schema.fields[3].after.fieldKey must refer to a datetime field: note',
+      ]);
+    });
+
+    it('rejects a malformed after', (): void => {
+      expect(lintTopLevel({ after: 'from' })).toEqual([
+        'schema.fields[3].after must be an object',
+      ]);
+      expect(lintTopLevel({ after: { fieldKey: '' } })).toEqual([
+        'schema.fields[3].after.fieldKey must be a non-empty string',
+      ]);
+      expect(
+        lintTopLevel({
+          after: { allowEqual: 'yes', errorMessage: 1, fieldKey: 'from' },
+        }),
+      ).toEqual([
+        'schema.fields[3].after.allowEqual must be a boolean',
+        'schema.fields[3].after.errorMessage must be a string',
+      ]);
+    });
+
+    it('resolves a column after against the columns of the same table only', (): void => {
+      const columns = (after: unknown): readonly unknown[] => [
+        {
+          fieldKey: 'start',
+          label: 'Start',
+          required: false,
+          type: 'datetime',
+        },
+        {
+          after,
+          fieldKey: 'end',
+          label: 'End',
+          required: false,
+          type: 'datetime',
+        },
+      ];
+      const lintColumns = (after: unknown): readonly string[] =>
+        lintFields([
+          {
+            fieldKey: 'outer',
+            label: 'Outer',
+            required: false,
+            type: 'datetime',
+          },
+          {
+            columns: columns(after),
+            fieldKey: 'items',
+            label: 'Items',
+            required: false,
+            type: 'table',
+          },
+        ]);
+
+      expect(lintColumns({ fieldKey: 'start' })).toEqual([]);
+      expect(lintColumns({ fieldKey: 'outer' })).toEqual([
+        'schema.fields[1].columns[1].after.fieldKey refers to a column that does not exist: outer',
+      ]);
+    });
+
+    it('accepts an earliest with a whole-number span', (): void => {
+      expect(lintTopLevel({ earliest: { monthsAgo: 2 } })).toEqual([]);
+      expect(
+        lintTopLevel({
+          earliest: { daysAgo: 10, errorMessage: 'Too old', monthsAgo: 0 },
+        }),
+      ).toEqual([]);
+    });
+
+    it('rejects an empty, negative, fractional or malformed earliest', (): void => {
+      expect(lintTopLevel({ earliest: {} })).toEqual([
+        'schema.fields[3].earliest must set monthsAgo or daysAgo to a number greater than 0',
+      ]);
+      expect(lintTopLevel({ earliest: { daysAgo: 0, monthsAgo: 0 } })).toEqual([
+        'schema.fields[3].earliest must set monthsAgo or daysAgo to a number greater than 0',
+      ]);
+      expect(lintTopLevel({ earliest: { monthsAgo: -1 } })).toEqual([
+        'schema.fields[3].earliest.monthsAgo must be an integer greater than or equal to 0',
+      ]);
+      expect(lintTopLevel({ earliest: { daysAgo: 1.5 } })).toEqual([
+        'schema.fields[3].earliest.daysAgo must be an integer greater than or equal to 0',
+      ]);
+      expect(lintTopLevel({ earliest: 2 })).toEqual([
+        'schema.fields[3].earliest must be an object',
+      ]);
+    });
+
+    it('refuses after and earliest on a field that is not a date', (): void => {
+      expect(
+        lintFields([
+          {
+            after: { fieldKey: 'x' },
+            earliest: { monthsAgo: 1 },
+            fieldKey: 'note',
+            label: 'Note',
+            required: false,
+            type: 'text',
+          },
+        ]),
+      ).toEqual([
+        'schema.fields[0].after 只能用在日期欄位',
+        'schema.fields[0].earliest 只能用在日期欄位',
+      ]);
+    });
+  });
 });
