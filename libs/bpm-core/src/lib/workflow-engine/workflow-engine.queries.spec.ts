@@ -814,3 +814,30 @@ describe('WorkflowEngineQueries.adhocTargetPositionOptions', () => {
     expect(fixture.listOptions).not.toHaveBeenCalled();
   });
 });
+
+describe('WorkflowEngineQueries.canRecallApprovalInstance', () => {
+  it('asks as the signed-in member, as an end user, inside their read scope', async (): Promise<void> => {
+    const canRecallApprovalInstance = jest.fn(
+      (): Promise<boolean> => Promise.resolve(true),
+    );
+    const queries = new WorkflowEngineQueries(
+      { canRecallApprovalInstance } as unknown as WorkflowEngineService,
+      {} as ModuleRef,
+    );
+    const authContext = { memberId: 'member-current' } as BPMAuthContext;
+
+    await expect(
+      queries.canRecallApprovalInstance(
+        'instance-1',
+        'member-current',
+        authContext,
+      ),
+    ).resolves.toBe(true);
+    expect(canRecallApprovalInstance).toHaveBeenCalledWith(
+      'instance-1',
+      'member-current',
+      authContext,
+      { endUserSubmission: true },
+    );
+  });
+});

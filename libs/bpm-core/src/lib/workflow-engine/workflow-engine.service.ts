@@ -533,13 +533,13 @@ const INITIATOR_RECALL_MESSAGES: Readonly<
   Record<InitiatorRecallErrorCode, string>
 > = {
   [INITIATOR_RECALL_ERROR_CODES.DISABLED]:
-    'This case does not let its initiator take it back',
+    'Initiator recall is not enabled for this host or this case, or the case can only be resubmitted by the host',
   [INITIATOR_RECALL_ERROR_CODES.NOT_THE_INITIATOR]:
     'Only the initiator can take this case back',
   [INITIATOR_RECALL_ERROR_CODES.INSTANCE_NOT_RUNNING]:
     'The case is not running',
   [INITIATOR_RECALL_ERROR_CODES.TEMPLATE_DEACTIVATED]:
-    'The case template is deactivated, so the case could not be resubmitted',
+    'The case template is deleted or deactivated, so the case could not be resubmitted',
   [INITIATOR_RECALL_ERROR_CODES.ALREADY_ACTED]:
     'Someone has already acted on the case since it was submitted',
 };
@@ -812,6 +812,12 @@ export interface RecallApprovalInstanceCommand {
   readonly instanceId: string;
   /** The member asking; must be the case's initiator. */
   readonly initiatorMemberId: string;
+  /**
+   * Set by the GraphQL mutation: an end user's recall is refused on a
+   * `HOST_ONLY` version, whose resubmission an end user may not make. A host
+   * calling the service directly leaves it unset.
+   */
+  readonly endUserSubmission?: boolean;
 }
 
 /**
@@ -1242,6 +1248,8 @@ export class WorkflowEngineService {
     this.expressionMissingFormFieldsAsNull =
       rootOptions?.expressionMissingFormFieldsAsNull === true;
     this.signerRecallEnabled = rootOptions?.signerRecallEnabled === true;
+    this.initiatorRecallEnabled =
+      rootOptions?.initiatorRecallEnabled === true;
     // Same three-way order as the guard: a host binding under the token, then
     // the runtime instance, then no policy at all.
     this.workflowReadPolicy =
@@ -1301,6 +1309,9 @@ export class WorkflowEngineService {
 
   /** See `BPMRootRuntimeOptions.signerRecallEnabled`; off unless the host set it. */
   private readonly signerRecallEnabled: boolean;
+
+  /** See `BPMRootRuntimeOptions.initiatorRecallEnabled`; off unless the host set it. */
+  private readonly initiatorRecallEnabled: boolean;
 
   private readonly serviceTaskDispatcher: BPMWorkflowServiceTaskDispatcher;
 
@@ -4276,12 +4287,19 @@ export class WorkflowEngineService {
     instanceId: string,
     memberId: string,
     scope?: WorkflowReadScope,
+    options?: { readonly endUserSubmission?: boolean },
   ): Promise<boolean> {
     await this.getApprovalInstance(instanceId, scope);
 
     return this.approvalInstanceRepository.manager.transaction(
       async (manager): Promise<boolean> =>
-        'plan' in (await planInitiatorRecall(manager, { instanceId, memberId })),
+        'plan' in
+        (await planInitiatorRecall(manager, {
+          endUser: options?.endUserSubmission === true,
+          hostEnabled: this.initiatorRecallEnabled,
+          instanceId,
+          memberId,
+        })),
     );
   }
 
@@ -4311,6 +4329,8 @@ export class WorkflowEngineService {
 
         // Judged after the lock, so a decision that landed meanwhile is seen.
         const result = await planInitiatorRecall(manager, {
+          endUser: command.endUserSubmission === true,
+          hostEnabled: this.initiatorRecallEnabled,
           instanceId: command.instanceId,
           memberId: command.initiatorMemberId,
         });

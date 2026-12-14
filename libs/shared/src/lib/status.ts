@@ -65,13 +65,18 @@ export type SignerRecallErrorCode =
  * same list.
  */
 export const INITIATOR_RECALL_ERROR_CODES = {
-  /** The case's workflow snapshot does not set `allowInitiatorRecall`. */
+  /**
+   * The host has not turned `initiatorRecallEnabled` on, the case's
+   * workflow snapshot does not set `allowInitiatorRecall`, or an end user
+   * (GraphQL) asks on a `HOST_ONLY` version, whose resubmission only the host
+   * may make.
+   */
   DISABLED: 'INITIATOR_RECALL_DISABLED',
   NOT_THE_INITIATOR: 'INITIATOR_RECALL_NOT_THE_INITIATOR',
   INSTANCE_NOT_RUNNING: 'INITIATOR_RECALL_INSTANCE_NOT_RUNNING',
   /**
-   * The case's template has been deactivated: the case could be taken back
-   * but never resubmitted, which refuses a deactivated template.
+   * The case's template has been deleted or deactivated: the case could be
+   * taken back but never resubmitted, which refuses such a template.
    */
   TEMPLATE_DEACTIVATED: 'INITIATOR_RECALL_TEMPLATE_DEACTIVATED',
   /**

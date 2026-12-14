@@ -3,6 +3,7 @@ import { BPMAuthContext, listBPMResolverHandlers } from '../bpm-auth';
 import { ApprovalInstanceEntity } from './approval-instance.entity';
 import { AdminCancelApprovalInstanceInput } from './dto/admin-cancel-approval-instance.input';
 import { DecideTaskInput } from './dto/decide-task.input';
+import { RecallApprovalInstanceInput } from './dto/recall-approval-instance.input';
 import { RecallTaskApprovalInput } from './dto/recall-task-approval.input';
 import { ResubmitApprovalInstanceInput } from './dto/resubmit-approval-instance.input';
 import { SubmitApprovalInstanceInput } from './dto/submit-approval-instance.input';
@@ -475,6 +476,38 @@ describe('WorkflowEngineMutations recallTaskApproval', () => {
     expect(recallTaskApproval).toHaveBeenCalledWith({
       recalledByMemberId: 'member-current',
       taskId: TASK_ID,
+    });
+  });
+});
+
+describe('WorkflowEngineMutations recallApprovalInstance', () => {
+  const INSTANCE_ID = '6f1c2a3e-4b5d-4e6f-8a9b-0c1d2e3f4a5c';
+
+  it('recalls as the signed-in member, as an end user, whatever the input carries', async (): Promise<void> => {
+    const recallApprovalInstance = jest.fn((): Promise<object> =>
+      Promise.resolve({}),
+    );
+    const mutations = new WorkflowEngineMutations({
+      recallApprovalInstance,
+    } as unknown as WorkflowEngineService);
+
+    await mutations.recallApprovalInstance(
+      {
+        comment: '金額寫錯',
+        // Not on the input type: a loosely configured pipe can still pass them.
+        endUserSubmission: false,
+        initiatorMemberId: 'member-forged',
+        instanceId: INSTANCE_ID,
+      } as RecallApprovalInstanceInput,
+      'member-current',
+    );
+
+    expect(recallApprovalInstance).toHaveBeenCalledTimes(1);
+    expect(recallApprovalInstance).toHaveBeenCalledWith({
+      comment: '金額寫錯',
+      endUserSubmission: true,
+      initiatorMemberId: 'member-current',
+      instanceId: INSTANCE_ID,
     });
   });
 });

@@ -185,8 +185,9 @@ export class WorkflowEngineMutations {
       'The signed-in initiator takes a running case back while nobody has ' +
       'acted on it since it was last submitted or resubmitted: its open ' +
       'tasks are cancelled and it becomes RETURNED, to be changed and ' +
-      'resubmitted. Allowed only when the case snapshot sets ' +
-      'allowInitiatorRecall. A refusal throws a ConflictException ' +
+      'resubmitted. Allowed only when the host turned initiatorRecallEnabled ' +
+      'on and the case snapshot sets allowInitiatorRecall, and refused on a ' +
+      'HOST_ONLY version, whose resubmission an end user may not make. A refusal throws a ConflictException ' +
       '(`extensions.originalError.statusCode` is 409) whose ' +
       '`extensions.originalError.code` is one of: ' +
       `${Object.values(INITIATOR_RECALL_ERROR_CODES).join(', ')}. The ` +
@@ -201,6 +202,8 @@ export class WorkflowEngineMutations {
       instanceId: input.instanceId,
       // Never read from the input: only the signed-in member's own case.
       initiatorMemberId: currentMemberId,
+      // An end user's recall: refused where their resubmission would be.
+      endUserSubmission: true,
     });
   }
 

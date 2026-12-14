@@ -235,6 +235,28 @@ export interface BPMRootRuntimeOptions
   readonly signerRecallEnabled?: boolean;
 
   /**
+   * Lets an initiator take a running case back while nobody has acted on it,
+   * edit it and resubmit it (`recallApprovalInstance`). Default `false`. Both
+   * this and the template's `WorkflowDefinition.allowInitiatorRecall` must be
+   * on: the template says which forms may be taken back, this says the host
+   * is ready for it.
+   *
+   * Know three things before turning it on:
+   *
+   * 1. A recall writes the activity event and the instance event
+   *    `INSTANCE_RECALLED`, not `INSTANCE_RETURNED`. A host that reacts to a
+   *    return (for example by making its own record editable again) must
+   *    react to a recall the same way. The activity row has `nodeId` and
+   *    `taskId` null and payload `{ cancelledTaskIds, comment }`, without the
+   *    return's `returnToNodeId` / `returnedFromNodeId` / `resubmitStrategy`.
+   * 2. Notifications and NOTIFY webhooks already sent cannot be taken back.
+   * 3. Recall does not call `BPM_INSTANCE_GUARD`, which runs on submit,
+   *    resubmit and decide only. A host that must refuse some recalls checks
+   *    before calling the service; the guard still judges the resubmission.
+   */
+  readonly initiatorRecallEnabled?: boolean;
+
+  /**
    * Names the templates whose cases a reader's read-all role or permission
    * does not open. Read-all is the role `BPM_ADMIN` or the permission `bpm:*`,
    * `bpm.workflow.read_all`, `bpm:workflow:read_all` or `workflow.read_all`,
