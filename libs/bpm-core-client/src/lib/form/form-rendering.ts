@@ -232,8 +232,9 @@ function readFormRendererFieldErrors(
 
 /**
  * What the date rules need besides the value: the fields a top-level `after`
- * may be compared with (the visible ones, as on the server, since the filler
- * could not correct any other), the top-level date fields that take part in a
+ * may be compared with, as on the server (the visible ones for an applicant,
+ * who could not correct any other; the whole form for an approver's fill, the
+ * `wholeForm` case), the top-level date fields that take part in a
  * rule (held to the standard value format), and the organization's today, when
  * the caller has one.
  */
