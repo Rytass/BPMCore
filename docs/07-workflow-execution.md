@@ -1338,7 +1338,7 @@ X 維持 `COMPLETED`，D 與它的簽章原樣保留。歷程呈現「核准、�
 
 - **開關**：範本的 `WorkflowDefinition.allowInitiatorRecall: true`。讀案件自己的 snapshot，所以只對開了之後發布、再送出的案件有效。沒設或 `false` 就不能收回。
 - **誰能收回**：只有案件的發起人（`initiatorMemberId`）。宿主替別人操作時，和重送一樣以發起人身分呼叫 service。
-- **「還沒有人處理」**：從最新一筆 `INSTANCE_STARTED` 或 `INSTANCE_RESUBMITTED` 之後，沒有任何 `TASK_DECIDED`（同意、拒絕、退回、轉派都算，SLA 自動同意也算）也沒有 `ADHOC_DIRECTIVE_CREATED`。
+- **「還沒有人處理」**：從最新一筆 `INSTANCE_STARTED` 或 `INSTANCE_RESUBMITTED` 之後，沒有任何 `TASK_DECIDED`（同意、拒絕、退回、簽核人自己轉派都算，SLA 自動同意也算）也沒有 `ADHOC_DIRECTIVE_CREATED`。管理員改派（`TASK_REASSIGNED`）不算處理：被改派的人還沒決定，收回會一併取消那張任務。
   - 打開任務不算處理。
   - 多人關卡只要有一人決定就算已處理。
   - 退回後重送的案件，只看重送之後；前一輪的決定不算。
