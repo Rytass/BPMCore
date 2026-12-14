@@ -2740,7 +2740,10 @@ export class WorkflowEngineService {
 
         // A member the approver adds to a field this node lets them fill is
         // judged for the approver; an id the field already held is not. Only
-        // a key this request changes can hold a new id.
+        // a key this request changes can hold a new id. Unlike the value
+        // checks above, which hold only an approval to a complete form, this
+        // runs for every action: like the data-source refresh below, it judges
+        // who may be picked, and a value is written whatever the action.
         const changedFillableFieldKeys = new Set(
           changedFieldKeys.filter((fieldKey): boolean =>
             readNodeFillableFieldKeys(taskNode).has(fieldKey),
