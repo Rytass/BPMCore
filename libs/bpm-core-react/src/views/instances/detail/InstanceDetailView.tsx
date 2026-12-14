@@ -899,6 +899,10 @@ export function InstanceDetailView({
       setRecallableTaskId(nextRecallableTaskId);
       setCanInitiatorRecall(nextCanInitiatorRecall);
     } catch (requestError: unknown) {
+      // The case may have moved on: a recall offered from the previous read
+      // would only be refused, so hide both until a read succeeds.
+      setRecallableTaskId(null);
+      setCanInitiatorRecall(false);
       setError(readErrorMessage(requestError));
     } finally {
       setLoading(false);
