@@ -15,6 +15,7 @@ import {
   isTableFieldDefinition,
   normalizeFormDefinitionSchema,
   readFormMemberIds,
+  readMemberSelectableSourceTypes,
   retargetFormDateRules,
   readFormTableCellValue,
   hasRepeatedTextFieldPatternGroup,
@@ -833,5 +834,41 @@ describe('retargetFormDateRules', () => {
     ];
 
     expect(retargetFormDateRules(fields, 'startAt', 'beginAt')).toBe(fields);
+  });
+});
+
+describe('readMemberSelectableSourceTypes', (): void => {
+  it('reads no restriction when the field sets none', (): void => {
+    expect(readMemberSelectableSourceTypes(undefined)).toBeNull();
+    expect(readMemberSelectableSourceTypes(null)).toBeNull();
+  });
+
+  it('keeps the known types once each, in order', (): void => {
+    expect(
+      readMemberSelectableSourceTypes({
+        sources: [
+          { type: 'DIRECT_REPORTS' },
+          { type: 'SELF' },
+          { type: 'DIRECT_REPORTS' },
+        ],
+      }),
+    ).toEqual(['DIRECT_REPORTS', 'SELF']);
+  });
+
+  it('only narrows on an unknown or malformed source', (): void => {
+    expect(
+      readMemberSelectableSourceTypes({
+        sources: [
+          { key: 'x', type: 'HOST_PROVIDED', version: 1 },
+          'SELF',
+          null,
+          { type: 'constructor' },
+          { type: 'OWN_ORG_UNITS' },
+        ],
+      }),
+    ).toEqual(['OWN_ORG_UNITS']);
+    expect(readMemberSelectableSourceTypes({ sources: [] })).toEqual([]);
+    expect(readMemberSelectableSourceTypes({})).toEqual([]);
+    expect(readMemberSelectableSourceTypes('SELF')).toEqual([]);
   });
 });

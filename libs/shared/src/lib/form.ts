@@ -287,7 +287,95 @@ export type FileUploadFieldDefinition =
  */
 export type MemberFieldDefinition = BaseFormFieldDefinition<'member'> & {
   readonly multiple?: boolean;
+  /**
+   * Who the picker offers and the server accepts. Absent means anyone in the
+   * host's directory (no restriction). When set, the allowed people are the
+   * union of `sources`, read for the person filling the field in as of the
+   * organization's today; a source of a type this version does not know adds
+   * nobody, so a template saved by a newer version only ever narrows here.
+   */
+  readonly selectableMembers?: MemberSelectableMembers;
 };
+
+/**
+ * One group of people a member field may offer, read for the filler:
+ *
+ * - `SELF`: the filler.
+ * - `OWN_ORG_UNITS`: everyone with an effective membership in an org unit the
+ *   filler has an effective membership in, or in any unit below it.
+ * - `MANAGED_ORG_UNITS`: the same for the org units whose effective
+ *   `ORG_UNIT` manager resolution names the filler (any priority).
+ * - `DIRECT_REPORTS`: the members whose effective `MEMBER` manager resolution
+ *   names the filler (any priority).
+ *
+ * An object rather than a string so that a source carrying its own settings
+ * can be added later without changing the shape.
+ */
+export type MemberSelectableSource =
+  | { readonly type: 'SELF' }
+  | { readonly type: 'OWN_ORG_UNITS' }
+  | { readonly type: 'MANAGED_ORG_UNITS' }
+  | { readonly type: 'DIRECT_REPORTS' };
+
+export type MemberSelectableSourceType = MemberSelectableSource['type'];
+
+/** The `selectableMembers` setting of a member field. */
+export interface MemberSelectableMembers {
+  /** Not empty and without repeats (schema lint). */
+  readonly sources: readonly MemberSelectableSource[];
+}
+
+/** Every `MemberSelectableSource['type']` this version understands. */
+export const MEMBER_SELECTABLE_SOURCE_TYPES = [
+  'SELF',
+  'OWN_ORG_UNITS',
+  'MANAGED_ORG_UNITS',
+  'DIRECT_REPORTS',
+] as const satisfies readonly MemberSelectableSourceType[];
+
+/** Whether `value` names a source type this version understands. */
+export function isMemberSelectableSourceType(
+  value: unknown,
+): value is MemberSelectableSourceType {
+  return (
+    typeof value === 'string' &&
+    (MEMBER_SELECTABLE_SOURCE_TYPES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * The source types of a `selectableMembers` setting that this version
+ * understands, without repeats, in their given order. A malformed setting or an
+ * unknown type contributes none, so what is read here can only narrow the
+ * people a field allows. `null` when the field sets no restriction at all.
+ */
+export function readMemberSelectableSourceTypes(
+  selectableMembers: unknown,
+): readonly MemberSelectableSourceType[] | null {
+  if (typeof selectableMembers === 'undefined' || selectableMembers === null) {
+    return null;
+  }
+
+  const sources =
+    typeof selectableMembers === 'object' &&
+    Array.isArray((selectableMembers as { sources?: unknown }).sources)
+      ? (selectableMembers as { sources: readonly unknown[] }).sources
+      : [];
+
+  return sources.reduce<readonly MemberSelectableSourceType[]>(
+    (types, source) => {
+      const type =
+        typeof source === 'object' && source !== null
+          ? (source as { type?: unknown }).type
+          : undefined;
+
+      return isMemberSelectableSourceType(type) && !types.includes(type)
+        ? [...types, type]
+        : types;
+    },
+    [],
+  );
+}
 
 /**
  * 組織選擇. The stored value is a single organization unit id (string) — id
@@ -1136,6 +1224,7 @@ export const FORM_DATA_ISSUE_REASONS = [
   'OVERLAP',
   'NOT_AFTER',
   'TOO_EARLY',
+  'OUT_OF_SCOPE',
 ] as const;
 
 export type FormDataIssueReason = (typeof FORM_DATA_ISSUE_REASONS)[number];
