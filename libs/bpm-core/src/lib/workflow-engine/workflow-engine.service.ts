@@ -4370,6 +4370,10 @@ export class WorkflowEngineService {
       })
     ).map((task): string => task.id);
 
+    // Defensive, as a return does it: a directive created this round already
+    // refused the recall (ALREADY_ACTED) and a return cancelled earlier ones,
+    // so this normally finds nothing. Kept so a recall can never leave a
+    // route-steering directive pending on a RETURNED case.
     await this.cancelPendingAdhocDirectives(manager, instance.id, [
       AdhocDirectiveTypeEnum.COUNTERSIGN,
       AdhocDirectiveTypeEnum.PRE_APPROVAL,
