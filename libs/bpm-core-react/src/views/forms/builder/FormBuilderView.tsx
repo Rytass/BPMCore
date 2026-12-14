@@ -1944,14 +1944,21 @@ export function FormBuilderView({
     }
 
     if (confirmation.kind === 'replace-column') {
-      updateTableField(confirmation.fieldKey, (currentField) => ({
-        ...currentField,
-        columns: currentField.columns.map((column) =>
-          column.fieldKey === confirmation.columnKey
-            ? confirmation.nextColumn
-            : column,
+      // The new type can leave a date rule with nothing to compare, so the
+      // table's rules are brought in step with the columns it now has.
+      updateTableField(confirmation.fieldKey, (currentField) =>
+        syncTableDateRuleColumns(
+          {
+            ...currentField,
+            columns: currentField.columns.map((column) =>
+              column.fieldKey === confirmation.columnKey
+                ? confirmation.nextColumn
+                : column,
+            ),
+          },
+          currentField.columns,
         ),
-      }));
+      );
       // A new type brings its own settings — options for a select, a range for
       // a number — so put the designer in front of them instead of leaving the
       // panel on whichever column was selected before.

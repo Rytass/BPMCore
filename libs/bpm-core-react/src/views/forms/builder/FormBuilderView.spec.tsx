@@ -2110,6 +2110,48 @@ describe('FormBuilderView date rules', () => {
     }
   });
 
+  it('names the date rules a retype discards, and drops them once confirmed', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        overtimeTable({
+          columns: [
+            { fieldKey: 'who', label: '申請人', required: false, type: 'text' },
+            dateTime('from', '開始日期時間'),
+            dateTime('to', '結束日期時間', {
+              after: { fieldKey: 'from' },
+              earliest: { daysAgo: 3 },
+            }),
+          ],
+          noOverlap: {
+            endColumnKey: 'to',
+            groupColumnKeys: ['who'],
+            startColumnKey: 'from',
+          },
+        }),
+      ]),
+    );
+
+    try {
+      selectTableCellOption(harness.container, 'type', 1, 'text');
+      expect(harness.container.textContent).toContain(
+        '「開始日期時間」改為文字後，這一欄的各列時間不可重疊的設定會被捨棄。',
+      );
+      confirmModal(harness.container);
+      expect(readField(harness.readSchema(), 'items')).not.toHaveProperty(
+        'noOverlap',
+      );
+      // The end column's `after` named the start column, now text.
+      expect(readColumns(harness.readSchema())[2]).not.toHaveProperty('after');
+
+      selectTableCellOption(harness.container, 'type', 2, 'text');
+      expect(harness.container.textContent).toContain(
+        '「結束日期時間」改為文字後，這一欄的日期限制會被捨棄。',
+      );
+    } finally {
+      await unmount(harness);
+    }
+  });
+
   it('sets 必須晚於 on a table column from the other columns of the table, and follows a rename', async (): Promise<void> => {
     const harness = await mountBuilder(createSchema([overtimeTable()]));
 
