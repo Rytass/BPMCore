@@ -66,15 +66,35 @@ export async function resolveMembers(
 }
 
 /**
+ * Limits a member search to the people a member field allows: the field's
+ * `selectableMembers` setting, sent as is. The server reads it for the
+ * signed-in member. Absent or `null` searches the whole directory.
+ */
+export interface MemberSearchScopeOptions {
+  readonly selectableMembers?: unknown;
+}
+
+function readSelectableMembersJson(selectableMembers: unknown): string | null {
+  return selectableMembers === undefined || selectableMembers === null
+    ? null
+    : JSON.stringify(selectableMembers);
+}
+
+/**
  * Free-text search over the host's member directory through BPM's
  * `searchMembers(searchText: String!)` query. The matching strategy is
- * defined by the host's `BPMMemberResolver.search` implementation.
+ * defined by the host's `BPMMemberResolver.search` implementation; with
+ * `selectableMembers`, BPM searches inside the people it allows instead.
  */
 export async function searchMembers(
   searchText: string,
+  { selectableMembers }: MemberSearchScopeOptions = {},
 ): Promise<readonly MemberProfileRecord[]> {
-  const data = await requestGraphQl<SearchMembersQueryData>(
-    `query AdminSearchMembers($searchText: String!) {
+  const selectableMembersJson = readSelectableMembersJson(selectableMembers);
+  const data =
+    selectableMembersJson === null
+      ? await requestGraphQl<SearchMembersQueryData>(
+          `query AdminSearchMembers($searchText: String!) {
       searchMembers(searchText: $searchText) {
         customFieldsJson
         email
@@ -82,8 +102,25 @@ export async function searchMembers(
         name
       }
     }`,
-    { searchText },
-  );
+          { searchText },
+        )
+      : await requestGraphQl<SearchMembersQueryData>(
+          `query ScopedSearchMembers(
+      $searchText: String!
+      $selectableMembersJson: String
+    ) {
+      searchMembers(
+        searchText: $searchText
+        selectableMembersJson: $selectableMembersJson
+      ) {
+        customFieldsJson
+        email
+        memberId
+        name
+      }
+    }`,
+          { searchText, selectableMembersJson },
+        );
 
   return data.searchMembers;
 }
@@ -95,31 +132,50 @@ export async function searchMembers(
  * @param page - 1-based page index.
  * @param pageSize - Items per page.
  * @param searchText - Optional free-text filter; empty string returns all.
+ * @param selectableMembers - Optional member field limit; the page and the
+ *   total are then counted inside the people it allows.
  */
 export async function listMemberDirectoryPage({
   page,
   pageSize,
   searchText = '',
+  selectableMembers,
 }: {
   readonly page: number;
   readonly pageSize: number;
   readonly searchText?: string;
-}): Promise<MemberDirectoryPage> {
+} & MemberSearchScopeOptions): Promise<MemberDirectoryPage> {
+  const selectableMembersJson = readSelectableMembersJson(selectableMembers);
   const data = await requestGraphQl<MemberDirectoryPageQueryData>(
     `query AdminMemberDirectoryPage(
       $page: Int
       $pageSize: Int
-      $searchText: String!
+      $searchText: String!${
+        selectableMembersJson === null
+          ? ''
+          : `
+      $selectableMembersJson: String`
+      }
     ) {
-      searchMembers(page: $page, pageSize: $pageSize, searchText: $searchText) {
+      searchMembers(page: $page, pageSize: $pageSize, searchText: $searchText${
+        selectableMembersJson === null
+          ? ''
+          : ', selectableMembersJson: $selectableMembersJson'
+      }) {
         customFieldsJson
         email
         memberId
         name
       }
-      memberCount(searchText: $searchText)
+      memberCount(searchText: $searchText${
+        selectableMembersJson === null
+          ? ''
+          : ', selectableMembersJson: $selectableMembersJson'
+      })
     }`,
-    { page, pageSize, searchText },
+    selectableMembersJson === null
+      ? { page, pageSize, searchText }
+      : { page, pageSize, searchText, selectableMembersJson },
   );
 
   return {
