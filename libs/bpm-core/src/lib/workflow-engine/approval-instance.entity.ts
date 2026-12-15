@@ -53,7 +53,8 @@ export class ApprovalInstanceEntity {
   /**
    * The organisation units the submission limited the initiator's memberships
    * to (each unit and everything below it). While set, the case looks for
-   * managers only through the memberships inside it. NULL when the case was
+   * managers only through the memberships on the scope's line: inside it or
+   * in a unit above it. NULL when the case was
    * submitted without a scope, and on rows written before the column existed:
    * every membership counts.
    */

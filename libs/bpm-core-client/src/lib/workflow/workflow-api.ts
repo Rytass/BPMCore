@@ -2466,8 +2466,9 @@ export async function submitApprovalInstance({
   readonly initiatorMemberId: string;
   /**
    * Limits which of the initiator's memberships the case uses to find
-   * managers: only those in one of these organisation units or below it. For
-   * someone who belongs to more than one organisation tree. Left out of the
+   * managers: only those in one of these organisation units, below one, or in a unit above
+   * one (the line a manager walk climbs), so other branches and trees drop out.
+   * For someone who belongs to more than one organisation tree. Left out of the
    * input when absent or `null`, so an older server that does not know the
    * field is unaffected. An empty list is sent as is and the server refuses
    * it (400): a scope worked out as empty by mistake must not file an

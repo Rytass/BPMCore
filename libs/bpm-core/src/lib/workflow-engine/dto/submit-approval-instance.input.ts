@@ -37,7 +37,8 @@ export class SubmitApprovalInstanceInput {
 
   /**
    * Limits which of the initiator's memberships the case uses to find
-   * managers: only those in one of these organisation units or below it.
+   * managers: only those in one of these organisation units, below one, or in a unit above
+   * one (the line a manager walk climbs), so other branches and trees drop out.
    * Omitted (or `null`) keeps every membership, as before. The initiator must
    * hold an effective membership inside the scope, and every unit must exist,
    * or the submission answers 400.
