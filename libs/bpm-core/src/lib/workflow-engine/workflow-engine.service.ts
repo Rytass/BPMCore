@@ -12339,7 +12339,9 @@ export class WorkflowEngineService {
   ): Promise<readonly string[] | null> {
     const scopeIds = instance.initiatorOrgUnitScopeIds;
 
-    if (!scopeIds?.length) {
+    // Defensive: a walk without a start has nothing to narrow, and a
+    // `where` with an undefined id would read every membership.
+    if (!scopeIds?.length || !startMemberId) {
       return null;
     }
 
