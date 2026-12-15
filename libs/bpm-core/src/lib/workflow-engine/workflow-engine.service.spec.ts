@@ -33408,6 +33408,7 @@ function createServiceFixture({
   processFormData,
   processFormDefinitionSnapshot,
   processInitiatorMetadataSnapshot,
+  processInitiatorOrgUnitScopeIds,
   processOptionSnapshot,
   processManagerResolutions = [],
   processMemberships = [],
@@ -33473,6 +33474,9 @@ function createServiceFixture({
   // The initiator snapshot the processed instance already carries; unset reads
   // like the default `{}`.
   readonly processInitiatorMetadataSnapshot?: Readonly<Record<string, unknown>>;
+  // The scope the processed instance was submitted with; unset reads like a
+  // case submitted without one.
+  readonly processInitiatorOrgUnitScopeIds?: readonly string[];
   readonly processManagerResolutions?: readonly ManagerResolutionEntity[];
   readonly processMemberships?: readonly MembershipEntity[];
   readonly processNotifications?: readonly NotificationEntity[];
@@ -33578,6 +33582,7 @@ function createServiceFixture({
         formDataOptionSnapshot: processOptionSnapshot,
         formDefinitionSnapshot: processFormDefinitionSnapshot,
         initiatorMetadataSnapshot: processInitiatorMetadataSnapshot,
+        initiatorOrgUnitScopeIds: processInitiatorOrgUnitScopeIds,
         state: instanceState,
         submittedByMemberId,
         templateId: processTemplateId,
@@ -33921,6 +33926,7 @@ function createServiceFixture({
           formDataOptionSnapshot: processOptionSnapshot,
           formDefinitionSnapshot: processFormDefinitionSnapshot,
           initiatorMetadataSnapshot: processInitiatorMetadataSnapshot,
+          initiatorOrgUnitScopeIds: processInitiatorOrgUnitScopeIds,
           state: instanceState,
           submittedByMemberId,
           templateId: processTemplateId,
@@ -35562,6 +35568,7 @@ function createApprovalInstance({
   id,
   initiatorMemberId,
   initiatorMetadataSnapshot,
+  initiatorOrgUnitScopeIds,
   state,
   submittedByMemberId,
   templateId,
@@ -35576,6 +35583,7 @@ function createApprovalInstance({
   readonly id?: string;
   readonly initiatorMemberId?: string;
   readonly initiatorMetadataSnapshot?: Readonly<Record<string, unknown>>;
+  readonly initiatorOrgUnitScopeIds?: readonly string[];
   readonly state?: ApprovalInstanceStateEnum;
   readonly submittedByMemberId?: string | null;
   readonly templateId?: string;
@@ -35598,6 +35606,7 @@ function createApprovalInstance({
     id: id ?? 'instance-1',
     initiatorMemberId: initiatorMemberId ?? 'member-001',
     initiatorMetadataSnapshot: initiatorMetadataSnapshot ?? {},
+    initiatorOrgUnitScopeIds: initiatorOrgUnitScopeIds ?? null,
     startedAt: new Date('2026-05-04T09:00:00.000Z'),
     state: state ?? ApprovalInstanceStateEnum.RUNNING,
     submittedByMemberId: submittedByMemberId ?? null,
@@ -39002,5 +39011,416 @@ describe('initiator recall', (): void => {
     expect(
       fixture.notificationService.supersedeInstanceTaskNotifications,
     ).not.toHaveBeenCalled();
+  });
+});
+
+// One deployment, two companies, each with its own organisation tree. The
+// initiator works in the sales department of both.
+describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
+  const ORG_A = '00000000-0000-4000-8000-00000000a000';
+  const ORG_A_SALES = '00000000-0000-4000-8000-00000000a001';
+  const ORG_B = '00000000-0000-4000-8000-00000000b000';
+  const ORG_B_SALES = '00000000-0000-4000-8000-00000000b001';
+  const ORG_UNKNOWN = '00000000-0000-4000-8000-00000000ffff';
+  const orgUnits = [
+    createOrgUnit({ code: 'A', id: ORG_A, path: 'a' }),
+    createOrgUnit({ code: 'A-S', id: ORG_A_SALES, path: 'a.sales' }),
+    createOrgUnit({ code: 'B', id: ORG_B, path: 'b' }),
+    createOrgUnit({ code: 'B-S', id: ORG_B_SALES, path: 'b.sales' }),
+  ];
+  const unitRule = (
+    scopeId: string,
+    managerMemberId: string,
+  ): ManagerResolutionEntity =>
+    createManagerResolution({
+      id: `rule-${scopeId}-${managerMemberId}`,
+      managerMemberId,
+      scopeId,
+      scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+    });
+  const membership = (
+    memberId: string,
+    orgUnitId: string,
+    value: Partial<MembershipEntity> = {},
+  ): MembershipEntity =>
+    createMembership({
+      id: `membership-${memberId}-${orgUnitId}`,
+      memberId,
+      orgUnitId,
+      ...value,
+    });
+  const rules = [
+    unitRule(ORG_A_SALES, 'member-a-head'),
+    unitRule(ORG_A, 'member-a-ceo'),
+    unitRule(ORG_B_SALES, 'member-b-head'),
+    unitRule(ORG_B, 'member-b-ceo'),
+  ];
+  // Each sales head sits in his company's top unit. The head of B's sales
+  // also holds a seat in company A, so climbing from him can leave B.
+  const memberships = [
+    membership('member-001', ORG_A_SALES),
+    membership('member-001', ORG_B_SALES),
+    membership('member-a-head', ORG_A),
+    membership('member-b-head', ORG_B),
+    membership('member-b-head', ORG_A),
+  ];
+  const managerOf = (
+    value: Partial<Extract<ApproverResolver, { type: 'ORG_MANAGER' }>> = {},
+  ): ApproverResolver => ({
+    baseFromInitiator: true,
+    fallback: { type: 'NONE' },
+    levelsUp: 1,
+    preferClosestOrgUnit: true,
+    type: 'ORG_MANAGER',
+    ...value,
+  });
+  const createScopeFixture = ({
+    excludeInitiator,
+    extraRules = [],
+    formData,
+    processMemberships = memberships,
+    resolver = managerOf(),
+    scopeIds,
+  }: {
+    readonly excludeInitiator?: ExcludeInitiatorConfig;
+    readonly extraRules?: readonly ManagerResolutionEntity[];
+    readonly formData?: Readonly<Record<string, unknown>>;
+    readonly processMemberships?: readonly MembershipEntity[];
+    readonly resolver?: ApproverResolver;
+    readonly scopeIds?: readonly string[];
+  } = {}): ReturnType<typeof createServiceFixture> =>
+    createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processFormData: formData,
+      processInitiatorOrgUnitScopeIds: scopeIds,
+      processManagerResolutions: [...rules, ...extraRules],
+      processMemberships,
+      processOrgUnits: orgUnits,
+      processWorkflowSnapshot: createLinearUserTaskWorkflow({
+        approverResolver: resolver,
+        decisionPolicy: { type: 'PARALLEL_ANY' },
+        excludeInitiator,
+      }),
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+  const readAssignees = async (
+    fixture: ReturnType<typeof createServiceFixture>,
+  ): Promise<readonly string[]> => {
+    await fixture.service.processInstance('instance-1');
+
+    return fixture.savedTaskCandidates
+      .map((candidate) => candidate.memberId)
+      .sort();
+  };
+
+  describe('finding managers', (): void => {
+    it('without a scope reads every membership, as before: both sales heads', async (): Promise<void> => {
+      expect(await readAssignees(createScopeFixture())).toEqual([
+        'member-a-head',
+        'member-b-head',
+      ]);
+    });
+
+    it('with company A as the scope finds only the manager in A', async (): Promise<void> => {
+      expect(
+        await readAssignees(createScopeFixture({ scopeIds: [ORG_A] })),
+      ).toEqual(['member-a-head']);
+    });
+
+    it('with company B as the scope finds only the manager in B', async (): Promise<void> => {
+      expect(
+        await readAssignees(createScopeFixture({ scopeIds: [ORG_B] })),
+      ).toEqual(['member-b-head']);
+    });
+
+    it('takes the scope unit itself, not only what lies below it', async (): Promise<void> => {
+      expect(
+        await readAssignees(createScopeFixture({ scopeIds: [ORG_B_SALES] })),
+      ).toEqual(['member-b-head']);
+    });
+
+    it('reads the memberships of every unit a scope of several names', async (): Promise<void> => {
+      expect(
+        await readAssignees(
+          createScopeFixture({ scopeIds: [ORG_A_SALES, ORG_B] }),
+        ),
+      ).toEqual(['member-a-head', 'member-b-head']);
+    });
+
+    it('levelsUp 2 leaves the scope without one: the head of B also sits in A', async (): Promise<void> => {
+      expect(
+        await readAssignees(
+          createScopeFixture({
+            processMemberships: memberships.filter(
+              ({ memberId, orgUnitId }) =>
+                memberId !== 'member-001' || orgUnitId === ORG_B_SALES,
+            ),
+            resolver: managerOf({ levelsUp: 2 }),
+          }),
+        ),
+      ).toEqual(['member-a-ceo', 'member-b-ceo']);
+    });
+
+    it('levelsUp 2 stays inside the scope at every tier', async (): Promise<void> => {
+      expect(
+        await readAssignees(
+          createScopeFixture({
+            resolver: managerOf({ levelsUp: 2 }),
+            scopeIds: [ORG_B],
+          }),
+        ),
+      ).toEqual(['member-b-ceo']);
+    });
+
+    it("keeps the initiator's own MEMBER rule: it outranks the unit rules inside the scope", async (): Promise<void> => {
+      expect(
+        await readAssignees(
+          createScopeFixture({
+            extraRules: [
+              createManagerResolution({
+                id: 'rule-member-override',
+                managerMemberId: 'member-override',
+                priority: 10,
+                scopeId: 'member-001',
+                scopeType: ManagerResolutionScopeTypeEnum.MEMBER,
+              }),
+            ],
+            scopeIds: [ORG_B],
+          }),
+        ),
+      ).toEqual(['member-override']);
+    });
+
+    it('ignores a position rule that comes from a membership outside the scope', async (): Promise<void> => {
+      const positionRule = createManagerResolution({
+        id: 'rule-position-a',
+        managerMemberId: 'member-a-position-manager',
+        priority: 10,
+        scopeId: 'position-a',
+        scopeType: ManagerResolutionScopeTypeEnum.POSITION,
+      });
+      const withPosition = memberships.map((entry) =>
+        entry.memberId === 'member-001' && entry.orgUnitId === ORG_A_SALES
+          ? membership('member-001', ORG_A_SALES, { positionId: 'position-a' })
+          : entry,
+      );
+
+      expect(
+        await readAssignees(
+          createScopeFixture({
+            extraRules: [positionRule],
+            processMemberships: withPosition,
+          }),
+        ),
+      ).toEqual(['member-a-position-manager']);
+      expect(
+        await readAssignees(
+          createScopeFixture({
+            extraRules: [positionRule],
+            processMemberships: withPosition,
+            scopeIds: [ORG_B],
+          }),
+        ),
+      ).toEqual(['member-b-head']);
+    });
+
+    it('hands the fallback the task, not the other tree, once the initiator has left the scope', async (): Promise<void> => {
+      expect(
+        await readAssignees(
+          createScopeFixture({
+            processMemberships: memberships.map((entry) =>
+              entry.memberId === 'member-001' && entry.orgUnitId === ORG_B_SALES
+                ? membership('member-001', ORG_B_SALES, {
+                    effectiveTo: '2026-01-31',
+                  })
+                : entry,
+            ),
+            resolver: managerOf({
+              fallback: { memberId: 'member-admin', type: 'DIRECT' },
+            }),
+            scopeIds: [ORG_B],
+          }),
+        ),
+      ).toEqual(['member-admin']);
+    });
+
+    it('says the scope was applied when nobody is found and no fallback is set', async (): Promise<void> => {
+      const fixture = createScopeFixture({
+        processMemberships: memberships.filter(
+          ({ memberId, orgUnitId }) =>
+            memberId !== 'member-001' || orgUnitId === ORG_A_SALES,
+        ),
+        scopeIds: [ORG_B],
+      });
+
+      await expect(
+        fixture.service.processInstance('instance-1'),
+      ).rejects.toThrow('在送件指定的歸屬範圍內找不到發起人的第 1 層主管');
+    });
+
+    it("replaces an approver who is the initiator with the initiator's manager inside the scope", async (): Promise<void> => {
+      const selfApproval = {
+        excludeInitiator: { whenEmpty: 'INITIATOR_MANAGER' },
+        resolver: { memberIds: ['member-001'], type: 'DIRECT' },
+      } as const;
+
+      expect(await readAssignees(createScopeFixture(selfApproval))).toEqual([
+        'member-a-head',
+        'member-b-head',
+      ]);
+      expect(
+        await readAssignees(
+          createScopeFixture({ ...selfApproval, scopeIds: [ORG_B] }),
+        ),
+      ).toEqual(['member-b-head']);
+    });
+
+    it('narrows the person picked on the form when he holds a membership inside the scope', async (): Promise<void> => {
+      expect(
+        await readAssignees(
+          createScopeFixture({
+            formData: { picked: 'member-b-head' },
+            resolver: {
+              formPath: 'picked',
+              levelsUp: 1,
+              preferClosestOrgUnit: true,
+              type: 'FORM_MEMBER_MANAGER',
+            },
+            scopeIds: [ORG_B],
+          }),
+        ),
+      ).toEqual(['member-b-ceo']);
+    });
+
+    it('leaves the person picked on the form his own line when he is wholly outside the scope', async (): Promise<void> => {
+      expect(
+        await readAssignees(
+          createScopeFixture({
+            formData: { picked: 'member-a-head' },
+            resolver: {
+              formPath: 'picked',
+              levelsUp: 1,
+              preferClosestOrgUnit: true,
+              type: 'FORM_MEMBER_MANAGER',
+            },
+            scopeIds: [ORG_B],
+          }),
+        ),
+      ).toEqual(['member-a-ceo']);
+    });
+  });
+
+  describe('submitting', (): void => {
+    const createSubmitFixture = (): ReturnType<typeof createServiceFixture> =>
+      createServiceFixture({
+        currentVersionId: 'template-version-1',
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        processManagerResolutions: rules,
+        processMemberships: [
+          membership('member-001', ORG_A_SALES),
+          membership('member-001', ORG_B_SALES, { effectiveTo: '2026-01-31' }),
+        ],
+        processOrgUnits: [
+          ...orgUnits,
+          createOrgUnit({
+            code: 'OLD',
+            deletedAt: new Date('2026-02-01T00:00:00.000Z'),
+            id: ORG_UNKNOWN,
+            path: 'old',
+          }),
+        ],
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+    const submit = (
+      fixture: ReturnType<typeof createServiceFixture>,
+      initiatorOrgUnitScopeIds?: unknown,
+    ): Promise<ApprovalInstanceEntity> =>
+      fixture.service.submitApprovalInstance({
+        formDataJson: '{"amount":1000}',
+        initiatorMemberId: 'member-001',
+        initiatorMetadataSnapshotJson: null,
+        ...(initiatorOrgUnitScopeIds === undefined
+          ? {}
+          : { initiatorOrgUnitScopeIds: initiatorOrgUnitScopeIds as string[] }),
+        templateId: 'template-1',
+        title: null,
+      });
+
+    it('stores the scope on the case, each unit once', async (): Promise<void> => {
+      const fixture = createSubmitFixture();
+      const instance = await submit(fixture, [ORG_A, ORG_A]);
+
+      expect(instance.initiatorOrgUnitScopeIds).toEqual([ORG_A]);
+      expect(fixture.savedInstance?.initiatorOrgUnitScopeIds).toEqual([ORG_A]);
+    });
+
+    it.each([[undefined], [null]])(
+      'stores no scope when the submission brings %s',
+      async (value): Promise<void> => {
+        const fixture = createSubmitFixture();
+        const instance = await submit(fixture, value);
+
+        expect(instance.initiatorOrgUnitScopeIds).toBeNull();
+      },
+    );
+
+    it('answers 400 when the initiator holds no effective membership inside the scope', async (): Promise<void> => {
+      const fixture = createSubmitFixture();
+
+      // The membership in B ended in January.
+      await expect(submit(fixture, [ORG_B])).rejects.toThrow(
+        new BadRequestException(
+          '發起人在指定的歸屬範圍（initiatorOrgUnitScopeIds）內沒有任何有效歸屬，無法送件',
+        ),
+      );
+      expect(fixture.savedInstance).toBeNull();
+    });
+
+    it('answers 400 when a unit of the scope does not exist, even beside one that does', async (): Promise<void> => {
+      const fixture = createSubmitFixture();
+      const missing = '00000000-0000-4000-8000-00000000eeee';
+
+      await expect(submit(fixture, [ORG_A, missing])).rejects.toThrow(
+        new BadRequestException(
+          `歸屬範圍（initiatorOrgUnitScopeIds）裡的組織單位不存在：${missing}`,
+        ),
+      );
+      expect(fixture.savedInstance).toBeNull();
+    });
+
+    it('answers 400 for a unit that has been retired', async (): Promise<void> => {
+      await expect(
+        submit(createSubmitFixture(), [ORG_UNKNOWN]),
+      ).rejects.toThrow(
+        `歸屬範圍（initiatorOrgUnitScopeIds）裡的組織單位不存在：${ORG_UNKNOWN}`,
+      );
+    });
+
+    it.each([
+      ['an empty list', []],
+      ['an id that is not a UUID', ['org-a']],
+      ['a value that is not a list', ORG_A],
+      ['a list holding something other than text', [1]],
+    ])('answers 400 for %s', async (_name, value): Promise<void> => {
+      const fixture = createSubmitFixture();
+
+      await expect(submit(fixture, value)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(fixture.savedInstance).toBeNull();
+    });
+
+    it('answers 400 for more units than a scope may name', async (): Promise<void> => {
+      const tooMany = Array.from(
+        { length: 51 },
+        (_value, index) =>
+          `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      );
+
+      await expect(submit(createSubmitFixture(), tooMany)).rejects.toThrow(
+        'initiatorOrgUnitScopeIds 最多 50 個組織單位',
+      );
+    });
   });
 });

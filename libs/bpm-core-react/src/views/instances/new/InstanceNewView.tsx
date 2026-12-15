@@ -73,6 +73,13 @@ export interface InstanceNewViewProps {
    * value through this prop.
    */
   readonly templateId?: string | null;
+  /**
+   * For a host whose members can belong to more than one organisation tree:
+   * the units (each with everything below it) the submission limits the
+   * initiator's memberships to when the case looks for managers. Absent or
+   * empty submits without a scope.
+   */
+  readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
 }
 
 /**
@@ -85,14 +92,19 @@ export function InstanceNewView(
 ): ReactElement {
   return (
     <Suspense fallback={<NewApprovalInstanceLoading />}>
-      <NewApprovalInstanceContent templateId={props.templateId ?? undefined} />
+      <NewApprovalInstanceContent
+        initiatorOrgUnitScopeIds={props.initiatorOrgUnitScopeIds ?? null}
+        templateId={props.templateId ?? undefined}
+      />
     </Suspense>
   );
 }
 
 function NewApprovalInstanceContent({
+  initiatorOrgUnitScopeIds,
   templateId: templateIdProp,
 }: {
+  readonly initiatorOrgUnitScopeIds: readonly string[] | null;
   readonly templateId?: string;
 }): ReactElement {
   const router = useRouterAdapter();
@@ -317,6 +329,7 @@ function NewApprovalInstanceContent({
       const instanceId = await submitApprovalInstance({
         formData: submittedValues,
         initiatorMemberId: currentMemberId,
+        initiatorOrgUnitScopeIds,
         templateId: context.template.id,
         title: readFormDataCaseTitle({
           fallbackTitle: context.template.name,

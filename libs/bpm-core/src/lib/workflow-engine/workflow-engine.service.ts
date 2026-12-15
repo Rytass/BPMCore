@@ -181,7 +181,10 @@ import {
 import { DecideTaskInput } from './dto/decide-task.input';
 import { DryRunApprovalWorkflowInput } from './dto/dry-run-approval-workflow.input';
 import { ResubmitApprovalInstanceInput } from './dto/resubmit-approval-instance.input';
-import { SubmitApprovalInstanceInput } from './dto/submit-approval-instance.input';
+import {
+  MAX_INITIATOR_ORG_UNIT_SCOPE_IDS,
+  SubmitApprovalInstanceInput,
+} from './dto/submit-approval-instance.input';
 import { fillMissingFormFields } from './missing-form-fields';
 import { ActivityLogEntity } from './activity-log.entity';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
@@ -1808,6 +1811,9 @@ export class WorkflowEngineService {
       'formDataJson',
     );
     const businessKey = normalizeBusinessKey(input.businessKey);
+    const initiatorOrgUnitScopeIds = normalizeInitiatorOrgUnitScopeIds(
+      input.initiatorOrgUnitScopeIds,
+    );
     const submittedByMemberId =
       input.submittedByMemberId ?? input.initiatorMemberId;
     const template = await this.getTemplateOrThrow(input.templateId);
@@ -1828,6 +1834,17 @@ export class WorkflowEngineService {
 
     if (input.endUserSubmission === true) {
       assertEndUserMayLaunch(templateVersion);
+    }
+
+    // A scope the initiator holds no membership in is refused here instead of
+    // being dropped: quietly going back to every membership would route the
+    // case through the very managers the scope was meant to leave out.
+    if (initiatorOrgUnitScopeIds !== null) {
+      await this.assertInitiatorOrgUnitScope(
+        this.approvalInstanceRepository.manager,
+        input.initiatorMemberId,
+        initiatorOrgUnitScopeIds,
+      );
     }
 
     const formDefinitionVersion = await this.getPublishedFormVersionOrThrow(
@@ -1988,6 +2005,7 @@ export class WorkflowEngineService {
           businessKey,
           initiatorMemberId: input.initiatorMemberId,
           initiatorMetadataSnapshot,
+          initiatorOrgUnitScopeIds,
           startedAt,
           state: ApprovalInstanceStateEnum.RUNNING,
           submittedByMemberId,
@@ -10933,6 +10951,11 @@ export class WorkflowEngineService {
       this.readOrganizationToday(),
       true,
       replacementExcludedMemberIds,
+      await this.readManagerWalkScopePaths(
+        manager,
+        instance,
+        instance.initiatorMemberId,
+      ),
     );
     const delegatedCandidates = await this.delegateResolvedCandidates(
       manager,
@@ -11359,6 +11382,11 @@ export class WorkflowEngineService {
       pickedMemberIds[0],
       levelsUp,
       resolver.preferClosestOrgUnit === true,
+      await this.readManagerWalkScopePaths(
+        manager,
+        instance,
+        pickedMemberIds[0],
+      ),
     );
 
     if (managerMemberIds.length > 0) {
@@ -11458,12 +11486,17 @@ export class WorkflowEngineService {
       resolver.nodeIds,
     );
     const managerGroups = await Promise.all(
-      actorMemberIds.map((actorMemberId) =>
+      actorMemberIds.map(async (actorMemberId) =>
         this.resolveManagerMemberIdsExcludingSubject(
           manager,
           actorMemberId,
           levelsUp,
           resolver.preferClosestOrgUnit === true,
+          await this.readManagerWalkScopePaths(
+            manager,
+            instance,
+            actorMemberId,
+          ),
         ),
       ),
     );
@@ -11643,12 +11676,18 @@ export class WorkflowEngineService {
     subject: ResolvedSubject,
   ): Promise<readonly string[]> {
     const normalizedLevelsUp = Math.max(Math.trunc(levelsUp), 1);
+    const scopePaths = await this.readManagerWalkScopePaths(
+      manager,
+      instance,
+      instance.initiatorMemberId,
+    );
     const resolvedManagerMemberIds =
       await this.resolveManagerMemberIdsFromOrganization(
         manager,
         instance.initiatorMemberId,
         normalizedLevelsUp,
         preferClosestOrgUnit,
+        scopePaths,
       );
 
     if (resolvedManagerMemberIds.length) {
@@ -11661,7 +11700,9 @@ export class WorkflowEngineService {
       fallback,
       label,
       subject,
-      `找不到發起人的第 ${normalizedLevelsUp} 層主管`,
+      scopePaths === null
+        ? `找不到發起人的第 ${normalizedLevelsUp} 層主管`
+        : `在送件指定的歸屬範圍內找不到發起人的第 ${normalizedLevelsUp} 層主管`,
     );
   }
 
@@ -11730,6 +11771,11 @@ export class WorkflowEngineService {
     }
 
     const date = this.readOrganizationToday();
+    const scopePaths = await this.readManagerWalkScopePaths(
+      manager,
+      instance,
+      start.memberId,
+    );
     const visitedMemberIds = new Set<string>([start.memberId]);
     const chain: string[] = [];
     let currentMemberId = start.memberId;
@@ -11750,6 +11796,7 @@ export class WorkflowEngineService {
         date,
         true,
         [currentMemberId],
+        scopePaths,
       );
 
       if (directManagerMemberIds.length === 0) {
@@ -12097,6 +12144,7 @@ export class WorkflowEngineService {
     memberId: string,
     levelsUp: number,
     preferClosestOrgUnit: boolean,
+    scopePaths: readonly string[] | null,
   ): Promise<readonly string[]> {
     return this.resolveManagerMemberIdsAtLevel(
       manager,
@@ -12104,6 +12152,7 @@ export class WorkflowEngineService {
       this.readOrganizationToday(),
       levelsUp,
       preferClosestOrgUnit,
+      scopePaths,
     );
   }
 
@@ -12113,12 +12162,18 @@ export class WorkflowEngineService {
     date: string,
     remainingLevels: number,
     preferClosestOrgUnit: boolean,
+    scopePaths: readonly string[] | null,
   ): Promise<readonly string[]> {
+    // The scope holds at every tier, so climbing never leaves it: a manager
+    // who also belongs elsewhere is followed only through his memberships
+    // inside it.
     const directManagerMemberIds = await this.resolveDirectManagerMemberIds(
       manager,
       memberId,
       date,
       preferClosestOrgUnit,
+      [],
+      scopePaths,
     );
 
     if (remainingLevels <= 1 || directManagerMemberIds.length === 0) {
@@ -12133,6 +12188,7 @@ export class WorkflowEngineService {
           date,
           remainingLevels - 1,
           preferClosestOrgUnit,
+          scopePaths,
         ),
       ),
     );
@@ -12153,6 +12209,7 @@ export class WorkflowEngineService {
     startMemberId: string,
     levelsUp: number,
     preferClosestOrgUnit: boolean,
+    scopePaths: readonly string[] | null,
   ): Promise<readonly string[]> {
     const date = this.readOrganizationToday();
     let walkedMemberIds: readonly string[] = [startMemberId];
@@ -12167,6 +12224,7 @@ export class WorkflowEngineService {
             date,
             preferClosestOrgUnit,
             [memberId],
+            scopePaths,
           ),
         ),
       );
@@ -12191,13 +12249,26 @@ export class WorkflowEngineService {
     date: string,
     preferClosestOrgUnit: boolean,
     excludedManagerMemberIds: readonly string[] = [],
+    scopePaths: readonly string[] | null = null,
   ): Promise<readonly string[]> {
     const memberships = await manager.getRepository(MembershipEntity).find({
       where: { memberId },
     });
-    const activeMemberships = memberships.filter((membership) =>
+    const effectiveMemberships = memberships.filter((membership) =>
       isDateRangeActive(membership, date),
     );
+    // A case submitted with `initiatorOrgUnitScopeIds` reads only the
+    // memberships inside that scope: their units (with the ancestors) and
+    // their positions. The member's own rule is not tied to a membership, so
+    // it still applies.
+    const activeMemberships =
+      scopePaths === null
+        ? effectiveMemberships
+        : await this.filterMembershipsInOrgUnitScope(
+            manager,
+            effectiveMemberships,
+            scopePaths,
+          );
     const directOrgUnitIds = activeMemberships.map(
       (membership) => membership.orgUnitId,
     );
@@ -12228,6 +12299,126 @@ export class WorkflowEngineService {
       preferClosestOrgUnit,
       excludedManagerMemberIds,
     );
+  }
+
+  /**
+   * The ltree paths a manager walk starting at `startMemberId` is limited to,
+   * or `null` when it reads every membership.
+   *
+   * A case without `initiatorOrgUnitScopeIds` is never limited. With one, the
+   * initiator's walk always is, even if he has since left the scope: the walk
+   * then finds only his own rule, and the node's fallback decides. A walk that
+   * starts from someone else (a person picked on the form, an earlier stage's
+   * approver) is limited only while that person holds an effective membership
+   * inside the scope; the scope was checked against the initiator, so somebody
+   * wholly outside it keeps his own line instead of losing it.
+   */
+  private async readManagerWalkScopePaths(
+    manager: EntityManager,
+    instance: Pick<
+      ApprovalInstanceEntity,
+      'initiatorMemberId' | 'initiatorOrgUnitScopeIds'
+    >,
+    startMemberId: string,
+  ): Promise<readonly string[] | null> {
+    const scopeIds = instance.initiatorOrgUnitScopeIds;
+
+    if (!scopeIds?.length) {
+      return null;
+    }
+
+    // A unit retired after the case was filed still marks the same subtree.
+    const scopeOrgUnits = await manager.getRepository(OrgUnitEntity).find({
+      where: { id: In([...scopeIds]) },
+      withDeleted: true,
+    });
+    const scopePaths = scopeOrgUnits.map((orgUnit) => orgUnit.path);
+
+    if (startMemberId === instance.initiatorMemberId) {
+      return scopePaths;
+    }
+
+    const date = this.readOrganizationToday();
+    const memberships = await manager.getRepository(MembershipEntity).find({
+      where: { memberId: startMemberId },
+    });
+    const membershipsInScope = await this.filterMembershipsInOrgUnitScope(
+      manager,
+      memberships.filter((membership) => isDateRangeActive(membership, date)),
+      scopePaths,
+    );
+
+    return membershipsInScope.length > 0 ? scopePaths : null;
+  }
+
+  /** The memberships whose unit is one of `scopePaths` or lies below one. */
+  private async filterMembershipsInOrgUnitScope(
+    manager: EntityManager,
+    memberships: readonly MembershipEntity[],
+    scopePaths: readonly string[],
+  ): Promise<readonly MembershipEntity[]> {
+    if (memberships.length === 0 || scopePaths.length === 0) {
+      return [];
+    }
+
+    const orgUnits = await manager.getRepository(OrgUnitEntity).find({
+      where: {
+        deletedAt: IsNull(),
+        id: In(uniqueTexts(memberships.map(({ orgUnitId }) => orgUnitId))),
+      },
+    });
+    const orgUnitIdsInScope = new Set(
+      orgUnits
+        .filter((orgUnit) =>
+          scopePaths.some((scopePath) =>
+            isOrgUnitPathWithin(orgUnit.path, scopePath),
+          ),
+        )
+        .map((orgUnit) => orgUnit.id),
+    );
+
+    return memberships.filter((membership) =>
+      orgUnitIdsInScope.has(membership.orgUnitId),
+    );
+  }
+
+  /**
+   * Refuses (400) a submission scope that names a unit that does not exist, or
+   * one the initiator holds no effective membership in today.
+   */
+  private async assertInitiatorOrgUnitScope(
+    manager: EntityManager,
+    initiatorMemberId: string,
+    scopeIds: readonly string[],
+  ): Promise<void> {
+    const scopeOrgUnits = await manager.getRepository(OrgUnitEntity).find({
+      where: { deletedAt: IsNull(), id: In([...scopeIds]) },
+    });
+    const missingIds = scopeIds.filter(
+      (scopeId) => !scopeOrgUnits.some((orgUnit) => orgUnit.id === scopeId),
+    );
+
+    if (missingIds.length > 0) {
+      throw new BadRequestException(
+        `歸屬範圍（initiatorOrgUnitScopeIds）裡的組織單位不存在：${missingIds.join('、')}`,
+      );
+    }
+
+    const date = this.readOrganizationToday();
+    const memberships = await manager.getRepository(MembershipEntity).find({
+      where: { memberId: initiatorMemberId },
+    });
+    const membershipsInScope = await this.filterMembershipsInOrgUnitScope(
+      manager,
+      memberships.filter((membership) => isDateRangeActive(membership, date)),
+      scopeOrgUnits.map((orgUnit) => orgUnit.path),
+    );
+
+    if (membershipsInScope.length === 0) {
+      throw new BadRequestException(
+        '發起人在指定的歸屬範圍（initiatorOrgUnitScopeIds）內沒有任何有效歸屬，無法送件',
+      );
+    }
   }
 
   private async resolveOrgUnitManagerCandidates(
@@ -16774,6 +16965,46 @@ function mapDecisionToResolution(
 // once rather than as its two UTF-16 code units.
 function countCodePoints(value: string): number {
   return Array.from(value).length;
+}
+
+/**
+ * The scope a submission came with, each unit once, or `null` when it came
+ * with none. Checked here as well as on the GraphQL input because a host
+ * calling the service skips the input's validators. An empty list is refused
+ * rather than read as "no scope": a host that worked out an empty scope by
+ * mistake would otherwise file an unscoped case without noticing.
+ */
+function normalizeInitiatorOrgUnitScopeIds(
+  value: unknown,
+): readonly string[] | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    !value.every((id): id is string => typeof id === 'string' && isUUID(id))
+  ) {
+    throw new BadRequestException(
+      'initiatorOrgUnitScopeIds 必須是至少一個組織單位 id（UUID）的陣列；不限定範圍時請不要帶這個欄位',
+    );
+  }
+
+  const scopeIds = uniqueTexts(value);
+
+  if (scopeIds.length > MAX_INITIATOR_ORG_UNIT_SCOPE_IDS) {
+    throw new BadRequestException(
+      `initiatorOrgUnitScopeIds 最多 ${MAX_INITIATOR_ORG_UNIT_SCOPE_IDS} 個組織單位`,
+    );
+  }
+
+  return scopeIds;
+}
+
+/** Whether ltree `path` is `scopePath` itself or one of its descendants. */
+function isOrgUnitPathWithin(path: string, scopePath: string): boolean {
+  return path === scopePath || path.startsWith(`${scopePath}.`);
 }
 
 function normalizeBusinessKey(

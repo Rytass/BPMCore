@@ -118,6 +118,13 @@ export interface ApprovalInstanceRecord {
   readonly formDefinitionSnapshotJson: string;
   readonly id: string;
   readonly initiatorMemberId: string;
+  /**
+   * The organisation units the submission limited the initiator's memberships
+   * to when the case looks for managers; `null` when it was submitted without
+   * a scope. Only `readApprovalInstance` selects it; list selections leave it
+   * `undefined`.
+   */
+  readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
   readonly startedAt: string;
   readonly state: ApprovalInstanceState;
   /**
@@ -1257,6 +1264,7 @@ export async function readApprovalInstance(instanceId: string): Promise<{
         formDefinitionSnapshotJson
         id
         initiatorMemberId
+        initiatorOrgUnitScopeIds
         startedAt
         state
         submittedByMemberId
@@ -2452,11 +2460,20 @@ export async function updateNotificationPreference(input: {
 export async function submitApprovalInstance({
   formData,
   initiatorMemberId,
+  initiatorOrgUnitScopeIds,
   templateId,
   title,
 }: {
   readonly formData: Readonly<Record<string, unknown>>;
   readonly initiatorMemberId: string;
+  /**
+   * Limits which of the initiator's memberships the case uses to find
+   * managers: only those in one of these organisation units or below it. For
+   * someone who belongs to more than one organisation tree. Left out of the
+   * input when absent or empty, so an older server that does not know the
+   * field is unaffected.
+   */
+  readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
   readonly templateId: string;
   readonly title: string | null;
 }): Promise<string> {
@@ -2471,6 +2488,9 @@ export async function submitApprovalInstance({
         formDataJson: JSON.stringify(formData),
         initiatorMemberId,
         initiatorMetadataSnapshotJson: null,
+        ...(initiatorOrgUnitScopeIds?.length
+          ? { initiatorOrgUnitScopeIds: [...initiatorOrgUnitScopeIds] }
+          : {}),
         templateId,
         title,
       },

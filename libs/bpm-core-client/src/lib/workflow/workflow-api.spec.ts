@@ -26,6 +26,7 @@ import {
   requestAdhocPreApproval,
   resubmitApprovalInstance,
   searchAdhocTargetPositionOptions,
+  submitApprovalInstance,
   isFormDataCaseTitle,
   readApprovalInstanceCaseTitle,
   readFormDataCaseTitle,
@@ -374,6 +375,62 @@ describe('@rytass/bpm-core-client/workflow', () => {
         harness.restore();
       }
     });
+  });
+
+  describe('submitApprovalInstance initiatorOrgUnitScopeIds', () => {
+    const base = {
+      formData: { amount: 10 },
+      initiatorMemberId: 'member-001',
+      templateId: 'template-1',
+      title: null,
+    };
+    const result = { submitApprovalInstance: { id: 'instance-1' } };
+    const readInput = async (scope: {
+      readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
+    }): Promise<Record<string, unknown>> => {
+      const harness = installFetchMock(result);
+
+      try {
+        await submitApprovalInstance({ ...base, ...scope });
+
+        return harness.capture().variables?.['input'] as Record<
+          string,
+          unknown
+        >;
+      } finally {
+        harness.restore();
+      }
+    };
+
+    it('sends the scope the host gave', async (): Promise<void> => {
+      expect(await readInput({ initiatorOrgUnitScopeIds: ['unit-b'] })).toEqual(
+        {
+          formDataJson: '{"amount":10}',
+          initiatorMemberId: 'member-001',
+          initiatorMetadataSnapshotJson: null,
+          initiatorOrgUnitScopeIds: ['unit-b'],
+          templateId: 'template-1',
+          title: null,
+        },
+      );
+    });
+
+    it.each([
+      [{}],
+      [{ initiatorOrgUnitScopeIds: null }],
+      [{ initiatorOrgUnitScopeIds: [] }],
+    ])(
+      'leaves the field out of the input without a scope (%j)',
+      async (scope): Promise<void> => {
+        expect(await readInput(scope)).toEqual({
+          formDataJson: '{"amount":10}',
+          initiatorMemberId: 'member-001',
+          initiatorMetadataSnapshotJson: null,
+          templateId: 'template-1',
+          title: null,
+        });
+      },
+    );
   });
 
   describe('resubmitApprovalInstance comment', () => {

@@ -127,6 +127,7 @@ import {
   readMemberDisplayText,
   readNodeDisplayLabel,
 } from './sections/shared';
+import { readInitiatorOrgUnitScopeLabel } from './initiator-org-unit-scope';
 import { readSubmittedOnBehalfLabel } from './submitted-by';
 import {
   FILL_TABLE_ROWS_LOCKED_CODE,
@@ -629,6 +630,9 @@ export function InstanceDetailView({
     [fillChanges, schemaSnapshot],
   );
   const fillOrgUnitNames = useOrgUnitNames(fillOrgUnitIds);
+  const initiatorOrgUnitScopeNames = useOrgUnitNames(
+    instance?.initiatorOrgUnitScopeIds ?? [],
+  );
   const tasksSectionFill = useMemo(
     (): InstanceTasksSectionFill | null =>
       fillNode && fillValues && schemaSnapshot && instance?.formDataFingerprint
@@ -1183,6 +1187,10 @@ export function InstanceDetailView({
                   readInstanceStateLabel(instance.state),
                   formatDateTime(instance.startedAt),
                   readSubmittedOnBehalfLabel(instance, memberProfilesById),
+                  readInitiatorOrgUnitScopeLabel(
+                    instance.initiatorOrgUnitScopeIds,
+                    initiatorOrgUnitScopeNames,
+                  ),
                 ]
                   .filter(isPresentText)
                   .join(' · ')

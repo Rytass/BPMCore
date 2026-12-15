@@ -1,5 +1,15 @@
-import { Field, InputType } from '@nestjs/graphql';
-import { IsOptional, IsString, IsUUID } from 'class-validator';
+import { Field, ID, InputType } from '@nestjs/graphql';
+import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  IsArray,
+  IsOptional,
+  IsString,
+  IsUUID,
+} from 'class-validator';
+
+/** The most organisation units one submission may name as its scope. */
+export const MAX_INITIATOR_ORG_UNIT_SCOPE_IDS = 50;
 
 @InputType()
 export class SubmitApprovalInstanceInput {
@@ -24,6 +34,21 @@ export class SubmitApprovalInstanceInput {
   @IsOptional()
   @IsString()
   initiatorMetadataSnapshotJson!: string | null;
+
+  /**
+   * Limits which of the initiator's memberships the case uses to find
+   * managers: only those in one of these organisation units or below it.
+   * Omitted (or `null`) keeps every membership, as before. The initiator must
+   * hold an effective membership inside the scope, and every unit must exist,
+   * or the submission answers 400.
+   */
+  @Field(() => [ID], { nullable: true })
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(MAX_INITIATOR_ORG_UNIT_SCOPE_IDS)
+  @IsUUID(undefined, { each: true })
+  initiatorOrgUnitScopeIds?: string[] | null;
 
   @Field()
   @IsString()
