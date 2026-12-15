@@ -212,6 +212,8 @@ const TEXTAREA_STYLE: CSSProperties = {
   width: '100%',
 };
 
+const LINE_BREAK_PATTERN = /\r\n|\r|\n/;
+
 function applyFullWidthTextareaHost(element: HTMLDivElement | null): void {
   if (!element) {
     return;
@@ -1758,6 +1760,27 @@ function renderStaticControl(
         </a>
       </Typography>
     );
+  }
+
+  // A native `<input>` drops line breaks from its value, so a read-only text
+  // value that carries one (a host may write several lines into a text field)
+  // would show its lines run together. Only that case swaps to the read-only
+  // multi-line box the `textarea` branch uses; single-line values and every
+  // editable text field keep the ordinary `<Input>`.
+  if (readonly && field.type === 'text') {
+    const text = readStringValue(value);
+
+    if (LINE_BREAK_PATTERN.test(text)) {
+      return (
+        <Textarea
+          readOnly
+          ref={applyFullWidthTextareaHost}
+          rows={text.split(LINE_BREAK_PATTERN).length}
+          style={TEXTAREA_STYLE}
+          value={text}
+        />
+      );
+    }
   }
 
   if (field.type === 'textarea') {
