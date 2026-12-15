@@ -1881,7 +1881,8 @@ it looks for a manager, so the managers of both trees become candidates.
   (GraphQL `[ID!]`, optional) and the same field on the service command. Each id
   names an organisation unit; the scope is that unit and everything below it.
   It is stored on the case (`ApprovalInstance.initiatorOrgUnitScopeIds`,
-  duplicates removed) and never changes afterwards: a resubmission keeps it.
+  lowercased, duplicates removed) and never changes afterwards: a
+  resubmission keeps it.
 - **What it narrows.** While a case has a scope, a manager lookup reads only the
   memberships whose unit lies inside it: their units (with the ancestors, as
   before) and their positions. The member's own `MEMBER` rule is not tied to a

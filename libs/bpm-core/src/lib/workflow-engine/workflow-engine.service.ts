@@ -16991,7 +16991,9 @@ function normalizeInitiatorOrgUnitScopeIds(
     );
   }
 
-  const scopeIds = uniqueTexts(value);
+  // Postgres prints a uuid in lowercase, and the scope is compared with the
+  // ids it reads back, so an id sent in uppercase must not miss its unit.
+  const scopeIds = uniqueTexts(value.map((id) => id.toLowerCase()));
 
   if (scopeIds.length > MAX_INITIATOR_ORG_UNIT_SCOPE_IDS) {
     throw new BadRequestException(

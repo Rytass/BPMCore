@@ -39355,6 +39355,14 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
       expect(fixture.savedInstance?.initiatorOrgUnitScopeIds).toEqual([ORG_A]);
     });
 
+    it('accepts a unit id sent in uppercase and stores it in lowercase', async (): Promise<void> => {
+      const fixture = createSubmitFixture();
+      const instance = await submit(fixture, [ORG_A.toUpperCase(), ORG_A]);
+
+      expect(instance.initiatorOrgUnitScopeIds).toEqual([ORG_A]);
+      expect(fixture.savedInstance?.initiatorOrgUnitScopeIds).toEqual([ORG_A]);
+    });
+
     it.each([[undefined], [null]])(
       'stores no scope when the submission brings %s',
       async (value): Promise<void> => {
