@@ -917,6 +917,8 @@ export function InstanceDetailView({
       // would only be refused, so hide both until a read succeeds.
       setRecallableTaskId(null);
       setCanInitiatorRecall(false);
+      // Nor may the previous case's scope stay in the header.
+      setInitiatorOrgUnitScopeIds(null);
       setError(readErrorMessage(requestError));
     } finally {
       setLoading(false);
