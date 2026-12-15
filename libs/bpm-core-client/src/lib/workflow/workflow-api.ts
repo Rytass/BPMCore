@@ -2468,8 +2468,10 @@ export async function submitApprovalInstance({
    * Limits which of the initiator's memberships the case uses to find
    * managers: only those in one of these organisation units or below it. For
    * someone who belongs to more than one organisation tree. Left out of the
-   * input when absent or empty, so an older server that does not know the
-   * field is unaffected.
+   * input when absent or `null`, so an older server that does not know the
+   * field is unaffected. An empty list is sent as is and the server refuses
+   * it (400): a scope worked out as empty by mistake must not file an
+   * unscoped case.
    */
   readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
   readonly templateId: string;
@@ -2486,7 +2488,7 @@ export async function submitApprovalInstance({
         formDataJson: JSON.stringify(formData),
         initiatorMemberId,
         initiatorMetadataSnapshotJson: null,
-        ...(initiatorOrgUnitScopeIds?.length
+        ...(initiatorOrgUnitScopeIds
           ? { initiatorOrgUnitScopeIds: [...initiatorOrgUnitScopeIds] }
           : {}),
         templateId,

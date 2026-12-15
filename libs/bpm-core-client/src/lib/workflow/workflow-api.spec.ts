@@ -476,11 +476,13 @@ describe('@rytass/bpm-core-client/workflow', () => {
       );
     });
 
-    it.each([
-      [{}],
-      [{ initiatorOrgUnitScopeIds: null }],
-      [{ initiatorOrgUnitScopeIds: [] }],
-    ])(
+    it('sends an empty scope as is, for the server to refuse', async (): Promise<void> => {
+      expect(await readInput({ initiatorOrgUnitScopeIds: [] })).toEqual(
+        expect.objectContaining({ initiatorOrgUnitScopeIds: [] }),
+      );
+    });
+
+    it.each([[{}], [{ initiatorOrgUnitScopeIds: null }]])(
       'leaves the field out of the input without a scope (%j)',
       async (scope): Promise<void> => {
         expect(await readInput(scope)).toEqual({
