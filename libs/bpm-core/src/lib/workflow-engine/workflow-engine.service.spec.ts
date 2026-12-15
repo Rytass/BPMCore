@@ -39369,7 +39369,11 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
   });
 
   describe('submitting', (): void => {
-    const createSubmitFixture = (): ReturnType<typeof createServiceFixture> =>
+    const createSubmitFixture = (
+      rootOptions: BPMRootRuntimeOptions = {
+        initiatorOrgUnitScopeEnabled: true,
+      },
+    ): ReturnType<typeof createServiceFixture> =>
       createServiceFixture({
         currentVersionId: 'template-version-1',
         formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
@@ -39387,6 +39391,7 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
             path: 'old',
           }),
         ],
+        rootOptions,
         templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
       });
     const submit = (
@@ -39410,6 +39415,23 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
 
       expect(instance.initiatorOrgUnitScopeIds).toEqual([ORG_A]);
       expect(fixture.savedInstance?.initiatorOrgUnitScopeIds).toEqual([ORG_A]);
+    });
+
+    it('answers 400 for a scope while the host has not turned initiatorOrgUnitScopeEnabled on, writing nothing', async (): Promise<void> => {
+      const fixture = createSubmitFixture({});
+
+      await expect(submit(fixture, [ORG_A])).rejects.toThrow(
+        new BadRequestException(
+          '這個系統未開放送件指定歸屬範圍（initiatorOrgUnitScopeEnabled），請不要帶 initiatorOrgUnitScopeIds',
+        ),
+      );
+      expect(fixture.savedInstance).toBeNull();
+    });
+
+    it('files an unscoped case as before while the host has not turned it on', async (): Promise<void> => {
+      const instance = await submit(createSubmitFixture({}));
+
+      expect(instance.initiatorOrgUnitScopeIds).toBeNull();
     });
 
     it('accepts a unit id sent in uppercase and stores it in lowercase', async (): Promise<void> => {

@@ -77,7 +77,8 @@ export interface InstanceNewViewProps {
    * For a host whose members can belong to more than one organisation tree:
    * the units (each with everything below it) the submission limits the
    * initiator's memberships to when the case looks for managers. Absent or
-   * empty submits without a scope.
+   * empty submits without a scope. A scope needs a server whose host turned
+   * `initiatorOrgUnitScopeEnabled` on; otherwise the submission answers 400.
    */
   readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
 }

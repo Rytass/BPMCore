@@ -1253,6 +1253,8 @@ export class WorkflowEngineService {
     this.signerRecallEnabled = rootOptions?.signerRecallEnabled === true;
     this.initiatorRecallEnabled =
       rootOptions?.initiatorRecallEnabled === true;
+    this.initiatorOrgUnitScopeEnabled =
+      rootOptions?.initiatorOrgUnitScopeEnabled === true;
     // Same three-way order as the guard: a host binding under the token, then
     // the runtime instance, then no policy at all.
     this.workflowReadPolicy =
@@ -1315,6 +1317,9 @@ export class WorkflowEngineService {
 
   /** See `BPMRootRuntimeOptions.initiatorRecallEnabled`; off unless the host set it. */
   private readonly initiatorRecallEnabled: boolean;
+
+  /** See `BPMRootRuntimeOptions.initiatorOrgUnitScopeEnabled`; off unless the host set it. */
+  private readonly initiatorOrgUnitScopeEnabled: boolean;
 
   private readonly serviceTaskDispatcher: BPMWorkflowServiceTaskDispatcher;
 
@@ -1814,6 +1819,15 @@ export class WorkflowEngineService {
     const initiatorOrgUnitScopeIds = normalizeInitiatorOrgUnitScopeIds(
       input.initiatorOrgUnitScopeIds,
     );
+
+    if (
+      initiatorOrgUnitScopeIds !== null &&
+      !this.initiatorOrgUnitScopeEnabled
+    ) {
+      throw new BadRequestException(
+        '這個系統未開放送件指定歸屬範圍（initiatorOrgUnitScopeEnabled），請不要帶 initiatorOrgUnitScopeIds',
+      );
+    }
     const submittedByMemberId =
       input.submittedByMemberId ?? input.initiatorMemberId;
     const template = await this.getTemplateOrThrow(input.templateId);
