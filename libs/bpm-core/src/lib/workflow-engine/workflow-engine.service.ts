@@ -12356,7 +12356,12 @@ export class WorkflowEngineService {
     return membershipsInScope.length > 0 ? scopePaths : null;
   }
 
-  /** The memberships whose unit is one of `scopePaths` or lies below one. */
+  /**
+   * The memberships whose unit is one of `scopePaths` or lies below one. A
+   * membership in a retired unit still counts, as it does without a scope:
+   * its position still applies, and its retired unit is left out of the unit
+   * rules by `readOrgUnitAndAncestors` either way.
+   */
   private async filterMembershipsInOrgUnitScope(
     manager: EntityManager,
     memberships: readonly MembershipEntity[],
@@ -12368,9 +12373,9 @@ export class WorkflowEngineService {
 
     const orgUnits = await manager.getRepository(OrgUnitEntity).find({
       where: {
-        deletedAt: IsNull(),
         id: In(uniqueTexts(memberships.map(({ orgUnitId }) => orgUnitId))),
       },
+      withDeleted: true,
     });
     const orgUnitIdsInScope = new Set(
       orgUnits

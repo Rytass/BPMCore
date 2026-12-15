@@ -39078,10 +39078,12 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
     excludeInitiator,
     extraRules = [],
     formData,
+    extraOrgUnits = [],
     processMemberships = memberships,
     resolver = managerOf(),
     scopeIds,
   }: {
+    readonly extraOrgUnits?: readonly OrgUnitEntity[];
     readonly excludeInitiator?: ExcludeInitiatorConfig;
     readonly extraRules?: readonly ManagerResolutionEntity[];
     readonly formData?: Readonly<Record<string, unknown>>;
@@ -39096,7 +39098,7 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
       processInitiatorOrgUnitScopeIds: scopeIds,
       processManagerResolutions: [...rules, ...extraRules],
       processMemberships,
-      processOrgUnits: orgUnits,
+      processOrgUnits: [...orgUnits, ...extraOrgUnits],
       processWorkflowSnapshot: createLinearUserTaskWorkflow({
         approverResolver: resolver,
         decisionPolicy: { type: 'PARALLEL_ANY' },
@@ -39223,6 +39225,41 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
           }),
         ),
       ).toEqual(['member-b-head']);
+    });
+
+    it('keeps the position of a membership in a retired unit inside the scope, as it does without one', async (): Promise<void> => {
+      const ORG_B_OLD = '00000000-0000-4000-8000-00000000b002';
+      const positionRule = createManagerResolution({
+        id: 'rule-position-b-old',
+        managerMemberId: 'member-b-position-manager',
+        priority: 10,
+        scopeId: 'position-b-old',
+        scopeType: ManagerResolutionScopeTypeEnum.POSITION,
+      });
+      const fixtureOptions = {
+        extraOrgUnits: [
+          createOrgUnit({
+            code: 'B-OLD',
+            deletedAt: new Date('2026-02-01T00:00:00.000Z'),
+            id: ORG_B_OLD,
+            path: 'b.old',
+          }),
+        ],
+        extraRules: [positionRule],
+        processMemberships: [
+          ...memberships,
+          membership('member-001', ORG_B_OLD, { positionId: 'position-b-old' }),
+        ],
+      };
+
+      expect(await readAssignees(createScopeFixture(fixtureOptions))).toEqual([
+        'member-b-position-manager',
+      ]);
+      expect(
+        await readAssignees(
+          createScopeFixture({ ...fixtureOptions, scopeIds: [ORG_B] }),
+        ),
+      ).toEqual(['member-b-position-manager']);
     });
 
     it('hands the fallback the task, not the other tree, once the initiator has left the scope', async (): Promise<void> => {

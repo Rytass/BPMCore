@@ -1886,7 +1886,8 @@ it looks for a manager, so the managers of both trees become candidates.
   resubmission keeps it.
 - **What it narrows.** While a case has a scope, a manager lookup reads only the
   memberships whose unit lies inside it: their units (with the ancestors, as
-  before) and their positions. The member's own `MEMBER` rule is not tied to a
+  before) and their positions. A membership in a retired unit counts as it
+  does without a scope: its position applies, its retired unit does not. The member's own `MEMBER` rule is not tied to a
   membership and still applies, with its priority. Priorities,
   `preferClosestOrgUnit` and the fallback work as before.
 - **Where it applies.** `ORG_MANAGER`, at every `levelsUp` tier, so climbing
