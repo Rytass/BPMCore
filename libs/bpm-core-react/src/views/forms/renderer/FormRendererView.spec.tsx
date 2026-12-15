@@ -1433,6 +1433,7 @@ describe('FormRenderer read-only text with line breaks', () => {
   it.each([
     ['\\n', 'Need a new drill\nCharged to: Workshop B'],
     ['\\r\\n', 'Need a new drill\r\nCharged to: Workshop B'],
+    ['\\r', 'Need a new drill\rCharged to: Workshop B'],
   ])(
     'shows a read-only value split by %s on separate lines',
     async (_separator, summary): Promise<void> => {
@@ -1448,7 +1449,8 @@ describe('FormRenderer read-only text with line breaks', () => {
         // A native input would drop the line break, so none may be rendered.
         expect(input).toBeNull();
         expect(textarea?.readOnly).toBe(true);
-        expect(textarea?.rows).toBe(2);
+        // The attribute, not `.rows`: jsdom reports 2 when none is set.
+        expect(textarea?.getAttribute('rows')).toBe('2');
         expect(textarea?.value.split(/\r\n|\r|\n/)).toEqual([
           'Need a new drill',
           'Charged to: Workshop B',
@@ -1506,7 +1508,9 @@ describe('FormRenderer read-only text with line breaks', () => {
         '[data-mock-textarea]',
       );
 
+      expect(harness.container.querySelector('[data-mock-input]')).toBeNull();
       expect(textarea?.readOnly).toBe(true);
+      expect(textarea?.getAttribute('rows')).toBe('2');
       expect(textarea?.value).toBe('Drill\nSpare bits');
     } finally {
       await unmountRenderer(harness);
