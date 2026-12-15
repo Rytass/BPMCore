@@ -1,3 +1,24 @@
+## 0.28.6 (2026-12-15)
+
+### 🚀 Features
+
+- **workflow-engine:** let the host decide whether a submission may carry a scope ([112eb0e2](https://github.com/Rytass/BPMCore/commit/112eb0e2))
+- **workflow-engine:** let a submission limit which memberships find the managers ([c46b235b](https://github.com/Rytass/BPMCore/commit/c46b235b))
+
+### 🩹 Fixes
+
+- **client:** send an empty submission scope for the server to refuse ([04474e61](https://github.com/Rytass/BPMCore/commit/04474e61))
+- **workflow-engine:** let a scoped manager walk climb above a narrow scope ([882250a0](https://github.com/Rytass/BPMCore/commit/882250a0))
+- **workflow-engine:** count a membership in a retired unit inside a submission scope ([0c1df8db](https://github.com/Rytass/BPMCore/commit/0c1df8db))
+- **client:** read a case's submission scope in a query of its own ([04cc92cc](https://github.com/Rytass/BPMCore/commit/04cc92cc))
+- **workflow-engine:** keep a scoped case limited when its scope units are gone ([961bba1b](https://github.com/Rytass/BPMCore/commit/961bba1b))
+- **workflow-engine:** match a submission scope sent in uppercase ([148c87ff](https://github.com/Rytass/BPMCore/commit/148c87ff))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Luca
+
 ## 0.28.5 (2026-12-14)
 
 ### 🚀 Features
