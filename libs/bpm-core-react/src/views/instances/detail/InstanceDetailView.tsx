@@ -81,6 +81,7 @@ import {
   readAttachmentPreviewUrl,
   readFormDataCaseTitle,
   readInstanceSignatures,
+  readApprovalInstanceOrgUnitScope,
   readCanRecallApprovalInstance,
   readRecallableTaskId,
   listWorkflowWebhookDeliveries,
@@ -345,6 +346,9 @@ export function InstanceDetailView({
   // false when not, when its template does not allow it, or when the server
   // does not know the query.
   const [canInitiatorRecall, setCanInitiatorRecall] = useState(false);
+  const [initiatorOrgUnitScopeIds, setInitiatorOrgUnitScopeIds] = useState<
+    readonly string[] | null
+  >(null);
   // The case the open initiator recall window is for, kept apart from the
   // flag above for the same reason as `recallWindowTaskId`.
   const [initiatorRecallWindowInstanceId, setInitiatorRecallWindowInstanceId] =
@@ -631,7 +635,7 @@ export function InstanceDetailView({
   );
   const fillOrgUnitNames = useOrgUnitNames(fillOrgUnitIds);
   const initiatorOrgUnitScopeNames = useOrgUnitNames(
-    instance?.initiatorOrgUnitScopeIds ?? [],
+    initiatorOrgUnitScopeIds ?? [],
   );
   const tasksSectionFill = useMemo(
     (): InstanceTasksSectionFill | null =>
@@ -872,6 +876,7 @@ export function InstanceDetailView({
         nextWebhookDeliveries,
         nextRecallableTaskId,
         nextCanInitiatorRecall,
+        nextInitiatorOrgUnitScopeIds,
       ] = await Promise.all([
         readTaskDecisionsForTasks(nextRecord.tasks),
         readMemberProfilesForTimeline({
@@ -892,6 +897,10 @@ export function InstanceDetailView({
               (): false => false,
             )
           : Promise.resolve(false),
+        // Same: a server that predates submission scopes rejects the query.
+        readApprovalInstanceOrgUnitScope(nextRecord.instance.id).catch(
+          (): null => null,
+        ),
       ]);
       setTaskDecisions(nextTaskDecisions);
       setMemberProfiles(nextMemberProfiles);
@@ -902,6 +911,7 @@ export function InstanceDetailView({
       setWebhookDeliveries(nextWebhookDeliveries);
       setRecallableTaskId(nextRecallableTaskId);
       setCanInitiatorRecall(nextCanInitiatorRecall);
+      setInitiatorOrgUnitScopeIds(nextInitiatorOrgUnitScopeIds);
     } catch (requestError: unknown) {
       // The case may have moved on: a recall offered from the previous read
       // would only be refused, so hide both until a read succeeds.
@@ -1188,7 +1198,7 @@ export function InstanceDetailView({
                   formatDateTime(instance.startedAt),
                   readSubmittedOnBehalfLabel(instance, memberProfilesById),
                   readInitiatorOrgUnitScopeLabel(
-                    instance.initiatorOrgUnitScopeIds,
+                    initiatorOrgUnitScopeIds,
                     initiatorOrgUnitScopeNames,
                   ),
                 ]

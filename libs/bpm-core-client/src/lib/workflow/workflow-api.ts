@@ -118,13 +118,6 @@ export interface ApprovalInstanceRecord {
   readonly formDefinitionSnapshotJson: string;
   readonly id: string;
   readonly initiatorMemberId: string;
-  /**
-   * The organisation units the submission limited the initiator's memberships
-   * to when the case looks for managers; `null` when it was submitted without
-   * a scope. Only `readApprovalInstance` selects it; list selections leave it
-   * `undefined`.
-   */
-  readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
   readonly startedAt: string;
   readonly state: ApprovalInstanceState;
   /**
@@ -790,6 +783,12 @@ interface CanRecallApprovalInstanceQueryData {
   readonly canRecallApprovalInstance: boolean;
 }
 
+interface ApprovalInstanceOrgUnitScopeQueryData {
+  readonly approvalInstance: {
+    readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
+  } | null;
+}
+
 interface AdminCancelApprovalInstanceMutationData {
   readonly adminCancelApprovalInstance: Pick<
     ApprovalInstanceRecord,
@@ -1264,7 +1263,6 @@ export async function readApprovalInstance(instanceId: string): Promise<{
         formDefinitionSnapshotJson
         id
         initiatorMemberId
-        initiatorOrgUnitScopeIds
         startedAt
         state
         submittedByMemberId
@@ -2866,6 +2864,30 @@ export async function readCanRecallApprovalInstance(
   );
 
   return data.canRecallApprovalInstance === true;
+}
+
+/**
+ * The organisation units `instanceId` was submitted with in
+ * `initiatorOrgUnitScopeIds` (the scope its manager lookups were limited to),
+ * or `null` when it was submitted without one. A separate query rather than a
+ * field of `readApprovalInstance`, so a client upgraded ahead of its server
+ * keeps the instance page working: a server that predates the field rejects
+ * only this query, and callers treat a failure as `null`.
+ */
+export async function readApprovalInstanceOrgUnitScope(
+  instanceId: string,
+): Promise<readonly string[] | null> {
+  const data = await requestGraphQl<ApprovalInstanceOrgUnitScopeQueryData>(
+    `query ApprovalInstanceOrgUnitScope($id: String!) {
+      approvalInstance(id: $id) {
+        initiatorOrgUnitScopeIds
+      }
+    }`,
+    { id: instanceId },
+  );
+  const scopeIds = data.approvalInstance?.initiatorOrgUnitScopeIds;
+
+  return scopeIds?.length ? scopeIds : null;
 }
 
 /**

@@ -21,6 +21,7 @@ import {
   reassignMemberTasks,
   reassignTask,
   readApprovalInstance,
+  readApprovalInstanceOrgUnitScope,
   readRecallableTaskId,
   recallTaskApproval,
   requestAdhocPreApproval,
@@ -375,6 +376,66 @@ describe('@rytass/bpm-core-client/workflow', () => {
         harness.restore();
       }
     });
+  });
+
+  describe('readApprovalInstanceOrgUnitScope', () => {
+    it('reads the scope in its own query, leaving the instance query as an older server knows it', async (): Promise<void> => {
+      const harness = installFetchMock({
+        approvalInstance: {
+          formDataJson: '{}',
+          formDefinitionSnapshotJson: '{}',
+          id: 'instance-1',
+          workflowSnapshotJson: '{}',
+        },
+        activityLogs: [],
+        tasks: [],
+        workflowTokens: [],
+      });
+      try {
+        await readApprovalInstance('instance-1');
+
+        // A server that does not know the field would fail the whole page.
+        expect(harness.capture().query).not.toContain(
+          'initiatorOrgUnitScopeIds',
+        );
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('passes the id and returns the scope', async (): Promise<void> => {
+      const harness = installFetchMock({
+        approvalInstance: { initiatorOrgUnitScopeIds: ['unit-a', 'unit-b'] },
+      });
+      try {
+        const result = await readApprovalInstanceOrgUnitScope('instance-1');
+        const request = harness.capture();
+
+        expect(request.query).toContain('initiatorOrgUnitScopeIds');
+        expect(request.variables).toEqual({ id: 'instance-1' });
+        expect(result).toEqual(['unit-a', 'unit-b']);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it.each([
+      [{ approvalInstance: { initiatorOrgUnitScopeIds: null } }],
+      [{ approvalInstance: { initiatorOrgUnitScopeIds: [] } }],
+      [{ approvalInstance: null }],
+    ])(
+      'answers null for a case without a scope (%j)',
+      async (payload): Promise<void> => {
+        const harness = installFetchMock(payload);
+        try {
+          expect(
+            await readApprovalInstanceOrgUnitScope('instance-1'),
+          ).toBeNull();
+        } finally {
+          harness.restore();
+        }
+      },
+    );
   });
 
   describe('submitApprovalInstance initiatorOrgUnitScopeIds', () => {
