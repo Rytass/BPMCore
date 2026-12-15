@@ -1896,9 +1896,12 @@ it looks for a manager, so the managers of both trees become candidates.
   lowercased, duplicates removed) and never changes afterwards: a
   resubmission keeps it.
 - **What it narrows.** While a case has a scope, a manager lookup reads only the
-  memberships whose unit lies inside it: their units (with the ancestors, as
-  before: a unit above the scope's root is still climbed, so a group head
-  above two companies can still be found) and their positions. A membership in a retired unit counts as it
+  memberships on the scope's line: whose unit lies inside it or above it
+  (the units above its root, which the walk climbs into as before, so a
+  group head above two companies can still be found, and a scope narrower
+  than a company still reaches the company's managers at `levelsUp` 2 and
+  beyond). Memberships in other branches and other trees are dropped. Their
+  units (with the ancestors) and their positions count. A membership in a retired unit counts as it
   does without a scope: its position applies, its retired unit does not. The member's own `MEMBER` rule is not tied to a
   membership and still applies, with its priority. Priorities,
   `preferClosestOrgUnit` and the fallback work as before.

@@ -39164,6 +39164,19 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
       ).toEqual(['member-a-ceo', 'member-b-ceo']);
     });
 
+    it('levelsUp 2 climbs above a scope narrower than the company, as without one', async (): Promise<void> => {
+      // The head of B's sales sits in B itself, above the scope: tier two
+      // must still lead from him to B's CEO, not lose him to the scope.
+      expect(
+        await readAssignees(
+          createScopeFixture({
+            resolver: managerOf({ levelsUp: 2 }),
+            scopeIds: [ORG_B_SALES],
+          }),
+        ),
+      ).toEqual(['member-b-ceo']);
+    });
+
     it('levelsUp 2 stays inside the scope at every tier', async (): Promise<void> => {
       expect(
         await readAssignees(

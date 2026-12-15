@@ -12272,9 +12272,12 @@ export class WorkflowEngineService {
       isDateRangeActive(membership, date),
     );
     // A case submitted with `initiatorOrgUnitScopeIds` reads only the
-    // memberships inside that scope: their units (with the ancestors) and
-    // their positions. The member's own rule is not tied to a membership, so
-    // it still applies.
+    // memberships on the scope's line — inside the scope or in a unit above
+    // it — with their units (and ancestors) and positions. Units above count
+    // because the first tier already climbs into them through the ancestors:
+    // a manager found there must lead on to the next tier, as without a
+    // scope. Other branches and other trees stay out. The member's own rule
+    // is not tied to a membership, so it still applies.
     const activeMemberships =
       scopePaths === null
         ? effectiveMemberships
@@ -12282,6 +12285,7 @@ export class WorkflowEngineService {
             manager,
             effectiveMemberships,
             scopePaths,
+            true,
           );
     const directOrgUnitIds = activeMemberships.map(
       (membership) => membership.orgUnitId,
@@ -12373,7 +12377,8 @@ export class WorkflowEngineService {
   }
 
   /**
-   * The memberships whose unit is one of `scopePaths` or lies below one. A
+   * The memberships whose unit is one of `scopePaths` or lies below one —
+   * or, with `includeUnitsAboveScope`, lies above one (a manager walk). A
    * membership in a retired unit still counts, as it does without a scope:
    * its position still applies, and its retired unit is left out of the unit
    * rules by `readOrgUnitAndAncestors` either way.
@@ -12382,6 +12387,7 @@ export class WorkflowEngineService {
     manager: EntityManager,
     memberships: readonly MembershipEntity[],
     scopePaths: readonly string[],
+    includeUnitsAboveScope = false,
   ): Promise<readonly MembershipEntity[]> {
     if (memberships.length === 0 || scopePaths.length === 0) {
       return [];
@@ -12396,8 +12402,11 @@ export class WorkflowEngineService {
     const orgUnitIdsInScope = new Set(
       orgUnits
         .filter((orgUnit) =>
-          scopePaths.some((scopePath) =>
-            isOrgUnitPathWithin(orgUnit.path, scopePath),
+          scopePaths.some(
+            (scopePath) =>
+              isOrgUnitPathWithin(orgUnit.path, scopePath) ||
+              (includeUnitsAboveScope &&
+                isOrgUnitPathWithin(scopePath, orgUnit.path)),
           ),
         )
         .map((orgUnit) => orgUnit.id),
