@@ -783,6 +783,12 @@ interface CanRecallApprovalInstanceQueryData {
   readonly canRecallApprovalInstance: boolean;
 }
 
+interface ApprovalInstanceOrgUnitScopeQueryData {
+  readonly approvalInstance: {
+    readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
+  } | null;
+}
+
 interface AdminCancelApprovalInstanceMutationData {
   readonly adminCancelApprovalInstance: Pick<
     ApprovalInstanceRecord,
@@ -2452,11 +2458,23 @@ export async function updateNotificationPreference(input: {
 export async function submitApprovalInstance({
   formData,
   initiatorMemberId,
+  initiatorOrgUnitScopeIds,
   templateId,
   title,
 }: {
   readonly formData: Readonly<Record<string, unknown>>;
   readonly initiatorMemberId: string;
+  /**
+   * Limits which of the initiator's memberships the case uses to find
+   * managers: only those in one of these organisation units, below one, or in a unit above
+   * one (the line a manager walk climbs), so other branches and trees drop out.
+   * For someone who belongs to more than one organisation tree. Left out of the
+   * input when absent or `null`, so an older server that does not know the
+   * field is unaffected. An empty list is sent as is and the server refuses
+   * it (400): a scope worked out as empty by mistake must not file an
+   * unscoped case.
+   */
+  readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
   readonly templateId: string;
   readonly title: string | null;
 }): Promise<string> {
@@ -2471,6 +2489,9 @@ export async function submitApprovalInstance({
         formDataJson: JSON.stringify(formData),
         initiatorMemberId,
         initiatorMetadataSnapshotJson: null,
+        ...(initiatorOrgUnitScopeIds
+          ? { initiatorOrgUnitScopeIds: [...initiatorOrgUnitScopeIds] }
+          : {}),
         templateId,
         title,
       },
@@ -2846,6 +2867,30 @@ export async function readCanRecallApprovalInstance(
   );
 
   return data.canRecallApprovalInstance === true;
+}
+
+/**
+ * The organisation units `instanceId` was submitted with in
+ * `initiatorOrgUnitScopeIds` (the scope its manager lookups were limited to),
+ * or `null` when it was submitted without one. A separate query rather than a
+ * field of `readApprovalInstance`, so a client upgraded ahead of its server
+ * keeps the instance page working: a server that predates the field rejects
+ * only this query, and callers treat a failure as `null`.
+ */
+export async function readApprovalInstanceOrgUnitScope(
+  instanceId: string,
+): Promise<readonly string[] | null> {
+  const data = await requestGraphQl<ApprovalInstanceOrgUnitScopeQueryData>(
+    `query ApprovalInstanceOrgUnitScope($id: String!) {
+      approvalInstance(id: $id) {
+        initiatorOrgUnitScopeIds
+      }
+    }`,
+    { id: instanceId },
+  );
+  const scopeIds = data.approvalInstance?.initiatorOrgUnitScopeIds;
+
+  return scopeIds?.length ? scopeIds : null;
 }
 
 /**

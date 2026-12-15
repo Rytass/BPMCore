@@ -21,11 +21,13 @@ import {
   reassignMemberTasks,
   reassignTask,
   readApprovalInstance,
+  readApprovalInstanceOrgUnitScope,
   readRecallableTaskId,
   recallTaskApproval,
   requestAdhocPreApproval,
   resubmitApprovalInstance,
   searchAdhocTargetPositionOptions,
+  submitApprovalInstance,
   isFormDataCaseTitle,
   readApprovalInstanceCaseTitle,
   readFormDataCaseTitle,
@@ -374,6 +376,124 @@ describe('@rytass/bpm-core-client/workflow', () => {
         harness.restore();
       }
     });
+  });
+
+  describe('readApprovalInstanceOrgUnitScope', () => {
+    it('reads the scope in its own query, leaving the instance query as an older server knows it', async (): Promise<void> => {
+      const harness = installFetchMock({
+        approvalInstance: {
+          formDataJson: '{}',
+          formDefinitionSnapshotJson: '{}',
+          id: 'instance-1',
+          workflowSnapshotJson: '{}',
+        },
+        activityLogs: [],
+        tasks: [],
+        workflowTokens: [],
+      });
+      try {
+        await readApprovalInstance('instance-1');
+
+        // A server that does not know the field would fail the whole page.
+        expect(harness.capture().query).not.toContain(
+          'initiatorOrgUnitScopeIds',
+        );
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('passes the id and returns the scope', async (): Promise<void> => {
+      const harness = installFetchMock({
+        approvalInstance: { initiatorOrgUnitScopeIds: ['unit-a', 'unit-b'] },
+      });
+      try {
+        const result = await readApprovalInstanceOrgUnitScope('instance-1');
+        const request = harness.capture();
+
+        expect(request.query).toContain('initiatorOrgUnitScopeIds');
+        expect(request.variables).toEqual({ id: 'instance-1' });
+        expect(result).toEqual(['unit-a', 'unit-b']);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it.each([
+      [{ approvalInstance: { initiatorOrgUnitScopeIds: null } }],
+      [{ approvalInstance: { initiatorOrgUnitScopeIds: [] } }],
+      [{ approvalInstance: null }],
+    ])(
+      'answers null for a case without a scope (%j)',
+      async (payload): Promise<void> => {
+        const harness = installFetchMock(payload);
+        try {
+          expect(
+            await readApprovalInstanceOrgUnitScope('instance-1'),
+          ).toBeNull();
+        } finally {
+          harness.restore();
+        }
+      },
+    );
+  });
+
+  describe('submitApprovalInstance initiatorOrgUnitScopeIds', () => {
+    const base = {
+      formData: { amount: 10 },
+      initiatorMemberId: 'member-001',
+      templateId: 'template-1',
+      title: null,
+    };
+    const result = { submitApprovalInstance: { id: 'instance-1' } };
+    const readInput = async (scope: {
+      readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
+    }): Promise<Record<string, unknown>> => {
+      const harness = installFetchMock(result);
+
+      try {
+        await submitApprovalInstance({ ...base, ...scope });
+
+        return harness.capture().variables?.['input'] as Record<
+          string,
+          unknown
+        >;
+      } finally {
+        harness.restore();
+      }
+    };
+
+    it('sends the scope the host gave', async (): Promise<void> => {
+      expect(await readInput({ initiatorOrgUnitScopeIds: ['unit-b'] })).toEqual(
+        {
+          formDataJson: '{"amount":10}',
+          initiatorMemberId: 'member-001',
+          initiatorMetadataSnapshotJson: null,
+          initiatorOrgUnitScopeIds: ['unit-b'],
+          templateId: 'template-1',
+          title: null,
+        },
+      );
+    });
+
+    it('sends an empty scope as is, for the server to refuse', async (): Promise<void> => {
+      expect(await readInput({ initiatorOrgUnitScopeIds: [] })).toEqual(
+        expect.objectContaining({ initiatorOrgUnitScopeIds: [] }),
+      );
+    });
+
+    it.each([[{}], [{ initiatorOrgUnitScopeIds: null }]])(
+      'leaves the field out of the input without a scope (%j)',
+      async (scope): Promise<void> => {
+        expect(await readInput(scope)).toEqual({
+          formDataJson: '{"amount":10}',
+          initiatorMemberId: 'member-001',
+          initiatorMetadataSnapshotJson: null,
+          templateId: 'template-1',
+          title: null,
+        });
+      },
+    );
   });
 
   describe('resubmitApprovalInstance comment', () => {

@@ -257,6 +257,23 @@ export interface BPMRootRuntimeOptions
   readonly initiatorRecallEnabled?: boolean;
 
   /**
+   * Lets a submission carry `initiatorOrgUnitScopeIds`, limiting which of the
+   * initiator's memberships the case uses to find managers. Default `false`:
+   * a submission that carries a scope is then refused (400), through GraphQL
+   * and the service alike.
+   *
+   * Turn it on only when the scope can be trusted. The submitter can name any
+   * unit he holds an effective membership in, so someone who belongs to two
+   * organisation trees can leave one tree's managers out of his own case. A
+   * host that lets end users submit through GraphQL either accepts that or
+   * checks the scope (for example in `BPM_INSTANCE_GUARD`) first.
+   *
+   * Turning it off later refuses new scoped submissions only: a case already
+   * filed with a scope keeps it, resubmissions included.
+   */
+  readonly initiatorOrgUnitScopeEnabled?: boolean;
+
+  /**
    * Names the templates whose cases a reader's read-all role or permission
    * does not open. Read-all is the role `BPM_ADMIN` or the permission `bpm:*`,
    * `bpm.workflow.read_all`, `bpm:workflow:read_all` or `workflow.read_all`,

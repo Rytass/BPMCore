@@ -50,6 +50,18 @@ export class ApprovalInstanceEntity {
   @Field(() => String, { nullable: true })
   submittedByMemberId!: string | null;
 
+  /**
+   * The organisation units the submission limited the initiator's memberships
+   * to (each unit and everything below it). While set, the case looks for
+   * managers only through the memberships on the scope's line: inside it or
+   * in a unit above it. NULL when the case was
+   * submitted without a scope, and on rows written before the column existed:
+   * every membership counts.
+   */
+  @Column('jsonb', { name: 'initiator_org_unit_scope_ids', nullable: true })
+  @Field(() => [ID], { nullable: true })
+  initiatorOrgUnitScopeIds!: readonly string[] | null;
+
   @Column('jsonb', { name: 'initiator_metadata_snapshot' })
   initiatorMetadataSnapshot!: Readonly<Record<string, unknown>>;
 

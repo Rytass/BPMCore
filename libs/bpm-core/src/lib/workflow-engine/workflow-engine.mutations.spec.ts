@@ -84,6 +84,29 @@ describe('WorkflowEngineMutations', () => {
     );
   });
 
+  it('hands the engine the membership scope the input brought', async (): Promise<void> => {
+    const { mutations, submitApprovalInstance } = createMutations();
+    const scopeId = '00000000-0000-4000-8000-00000000b000';
+
+    await mutations.submitApprovalInstance(
+      {
+        formDataJson: '{}',
+        initiatorMemberId: null,
+        initiatorMetadataSnapshotJson: null,
+        initiatorOrgUnitScopeIds: [scopeId],
+        templateId: 'template-1',
+        title: null,
+      },
+      'member-current',
+      authContext,
+    );
+
+    expect(submitApprovalInstance).toHaveBeenCalledWith(
+      expect.objectContaining({ initiatorOrgUnitScopeIds: [scopeId] }),
+      authContext,
+    );
+  });
+
   it('ignores a submitter smuggled into the input', async (): Promise<void> => {
     const { mutations, submitApprovalInstance } = createMutations();
 
