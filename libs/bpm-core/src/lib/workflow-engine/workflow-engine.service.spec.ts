@@ -39309,6 +39309,26 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
         ),
       ).toEqual(['member-a-ceo']);
     });
+
+    it('keeps the person picked on the form limited once every scope unit is gone, rather than reading another tree', async (): Promise<void> => {
+      // ORG_UNKNOWN is not in the org units at all: hard-deleted after the
+      // case was filed. Without the scope, member-a-head would find A's CEO.
+      expect(
+        await readAssignees(
+          createScopeFixture({
+            formData: { picked: 'member-a-head' },
+            resolver: {
+              fallback: { memberId: 'member-admin', type: 'DIRECT' },
+              formPath: 'picked',
+              levelsUp: 1,
+              preferClosestOrgUnit: true,
+              type: 'FORM_MEMBER_MANAGER',
+            },
+            scopeIds: [ORG_UNKNOWN],
+          }),
+        ),
+      ).toEqual(['member-admin']);
+    });
   });
 
   describe('submitting', (): void => {

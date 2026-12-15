@@ -1907,7 +1907,10 @@ it looks for a manager, so the managers of both trees become candidates.
 - **Later changes.** The scope is read when a node is reached. If the initiator
   has left the scope by then, the lookup finds only his `MEMBER` rule, and
   otherwise the node's fallback decides; the failure text says the scope was
-  applied (`在送件指定的歸屬範圍內找不到發起人的第 N 層主管`).
+  applied (`在送件指定的歸屬範圍內找不到發起人的第 N 層主管`). A retired
+  scope unit still marks its subtree; if every scope unit has been removed
+  from the database, every walk — from the initiator or anyone else — is
+  limited to an empty scope rather than widened.
 - **Not narrowed.** The initiator snapshot (`orgUnitIds`, `positionIds`,
   `primaryOrgUnitId`) still lists every membership, so expressions and the
   initiator policy read the same values as before. The dry run reads that

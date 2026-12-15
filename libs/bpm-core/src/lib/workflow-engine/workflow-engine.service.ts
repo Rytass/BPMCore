@@ -12311,7 +12311,9 @@ export class WorkflowEngineService {
    * starts from someone else (a person picked on the form, an earlier stage's
    * approver) is limited only while that person holds an effective membership
    * inside the scope; the scope was checked against the initiator, so somebody
-   * wholly outside it keeps his own line instead of losing it.
+   * wholly outside it keeps his own line instead of losing it. When none of
+   * the scope's units can be read any more, every walk is limited to an empty
+   * scope: the engine never widens a scoped case back to all memberships.
    */
   private async readManagerWalkScopePaths(
     manager: EntityManager,
@@ -12334,7 +12336,10 @@ export class WorkflowEngineService {
     });
     const scopePaths = scopeOrgUnits.map((orgUnit) => orgUnit.path);
 
-    if (startMemberId === instance.initiatorMemberId) {
+    // Every scope unit gone (hard-deleted): nobody can be shown to sit outside
+    // the scope any more, so every walk stays limited — to nothing — rather
+    // than falling back to all memberships and reading another tree.
+    if (startMemberId === instance.initiatorMemberId || !scopePaths.length) {
       return scopePaths;
     }
 
