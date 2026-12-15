@@ -12262,8 +12262,10 @@ export class WorkflowEngineService {
     memberId: string,
     date: string,
     preferClosestOrgUnit: boolean,
-    excludedManagerMemberIds: readonly string[] = [],
-    scopePaths: readonly string[] | null = null,
+    excludedManagerMemberIds: readonly string[],
+    // Required, not defaulted: a caller that forgot it would read every
+    // membership of a scoped case without any error.
+    scopePaths: readonly string[] | null,
   ): Promise<readonly string[]> {
     const memberships = await manager.getRepository(MembershipEntity).find({
       where: { memberId },
