@@ -1883,7 +1883,10 @@ it looks for a manager, so the managers of both trees become candidates.
   through GraphQL and the service alike. The submitter may name any unit he
   holds an effective membership in, so someone in two trees can leave one
   tree's managers out of his own case: turn it on only where that is
-  acceptable, or check the scope in `BPM_INSTANCE_GUARD`. Turning it off
+  acceptable, or check the scope in `BPM_INSTANCE_GUARD`. A scope in which
+  nobody is found hands the node to its fallback, so a template whose
+  fallback names a fixed approver can be steered there by such a choice too.
+  Turning it off
   later refuses new scoped submissions only; cases already filed keep their
   scope.
 - **Set at submit.** `SubmitApprovalInstanceInput.initiatorOrgUnitScopeIds`
@@ -1894,7 +1897,8 @@ it looks for a manager, so the managers of both trees become candidates.
   resubmission keeps it.
 - **What it narrows.** While a case has a scope, a manager lookup reads only the
   memberships whose unit lies inside it: their units (with the ancestors, as
-  before) and their positions. A membership in a retired unit counts as it
+  before: a unit above the scope's root is still climbed, so a group head
+  above two companies can still be found) and their positions. A membership in a retired unit counts as it
   does without a scope: its position applies, its retired unit does not. The member's own `MEMBER` rule is not tied to a
   membership and still applies, with its priority. Priorities,
   `preferClosestOrgUnit` and the fallback work as before.
@@ -1927,10 +1931,20 @@ it looks for a manager, so the managers of both trees become candidates.
   initiator policy read the same values as before. The dry run reads that
   snapshot and takes no scope.
 - **Without the field** nothing changes.
-- **Upgrading.** Submit leaves the field out when no scope is given, and the
-  instance page reads the scope with `readApprovalInstanceOrgUnitScope`, a
-  query of its own whose failure the page reads as `null`, so a client upgraded
-  before its server works as before. Sending a scope needs the server first.
+- **Upgrading.** Run migration `ApprovalInstanceInitiatorOrgUnitScope0000000038000`
+  (in `BPM_CORE_MIGRATIONS`; the BPM TypeORM config keeps `migrationsRun:
+  false`) before the new API serves traffic: the entity maps the new column, so
+  every instance read fails until it exists. The column is nullable and
+  nothing is backfilled, so existing cases stay unscoped. Submit leaves the
+  field out when no scope is given, and the instance page reads the scope with
+  `readApprovalInstanceOrgUnitScope`, a query of its own whose failure the page
+  reads as `null`, so a client upgraded before its server works as before.
+  Sending a scope needs the server first, with the host option on.
+- **Wiring the new-case page.** The library has no unit picker: the host
+  decides the scope (from its own session, a company switcher, or one route
+  per organisation tree) and passes it as `InstanceNewViewProps.initiatorOrgUnitScopeIds`
+  from its own page in place of the `pages/instances/new` shim, or sends it
+  with `submitApprovalInstance`. The bundled shim sends none.
 
 Needs migration `ApprovalInstanceInitiatorOrgUnitScope0000000038000`.
 
