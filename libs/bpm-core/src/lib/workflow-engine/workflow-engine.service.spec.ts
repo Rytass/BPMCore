@@ -39343,6 +39343,25 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
       ).toEqual(['member-b-ceo']);
     });
 
+    it('narrows the person picked on the form whose only seat on the line is above a narrow scope', async (): Promise<void> => {
+      // The head of B's sales sits in B (above the scope) and in A. Only B is
+      // on the scope's line, so A's CEO must not be found through him.
+      expect(
+        await readAssignees(
+          createScopeFixture({
+            formData: { picked: 'member-b-head' },
+            resolver: {
+              formPath: 'picked',
+              levelsUp: 1,
+              preferClosestOrgUnit: true,
+              type: 'FORM_MEMBER_MANAGER',
+            },
+            scopeIds: [ORG_B_SALES],
+          }),
+        ),
+      ).toEqual(['member-b-ceo']);
+    });
+
     it('leaves the person picked on the form his own line when he is wholly outside the scope', async (): Promise<void> => {
       expect(
         await readAssignees(

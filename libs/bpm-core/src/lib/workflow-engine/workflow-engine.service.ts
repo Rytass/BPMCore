@@ -12328,8 +12328,9 @@ export class WorkflowEngineService {
    * then finds only his own rule, and the node's fallback decides. A walk that
    * starts from someone else (a person picked on the form, an earlier stage's
    * approver) is limited only while that person holds an effective membership
-   * inside the scope; the scope was checked against the initiator, so somebody
-   * wholly outside it keeps his own line instead of losing it. When none of
+   * on the scope's line (inside it or above it); the scope was checked
+   * against the initiator, so somebody wholly off it keeps his own line
+   * instead of losing it. When none of
    * the scope's units can be read any more, every walk is limited to an empty
    * scope: the engine never widens a scoped case back to all memberships.
    */
@@ -12367,10 +12368,13 @@ export class WorkflowEngineService {
     const memberships = await manager.getRepository(MembershipEntity).find({
       where: { memberId: startMemberId },
     });
+    // The same line the walk keeps: someone whose only seat on it is above
+    // the scope is still on it, and must not be read through another tree.
     const membershipsInScope = await this.filterMembershipsInOrgUnitScope(
       manager,
       memberships.filter((membership) => isDateRangeActive(membership, date)),
       scopePaths,
+      true,
     );
 
     return membershipsInScope.length > 0 ? scopePaths : null;
