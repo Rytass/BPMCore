@@ -1,7 +1,9 @@
 'use client';
 
-import type { ReactElement, ReactNode } from 'react';
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import {
+  Button,
+  Drawer,
   Layout,
   Navigation,
   NavigationFooter,
@@ -18,6 +20,7 @@ import {
   LinkIcon,
   ListIcon,
   LogoutIcon,
+  MenuIcon,
   MailIcon,
   MailUnreadIcon,
   SearchIcon,
@@ -37,6 +40,7 @@ import {
   type BPMRoutes,
 } from '@rytass/bpm-core-react';
 import { useHostLanguage } from './host-language';
+import { useHostNavigationState } from './host-navigation-state';
 import styles from './host-layout.module.scss';
 
 interface NavigationItem {
@@ -109,6 +113,9 @@ export function HostLayout({ children }: HostLayoutProps): ReactElement {
   const member = useBPMMember();
   const logout = useBPMLogout();
   const { language, setLanguage } = useHostLanguage();
+  const navigation = useHostNavigationState();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const isDrawerMode = navigation.mode === 'drawer';
   const isAdmin = isBPMAdminMember(member);
   const groups = createNavigationGroups(routes);
   const visibleGroups = groups
@@ -178,9 +185,62 @@ export function HostLayout({ children }: HostLayoutProps): ReactElement {
     </NavigationFooter>,
   ];
 
+  // The drawer closes on navigation, and when the viewport grows out of it.
+  useEffect((): void => {
+    setDrawerOpen(false);
+  }, [router.pathname, isDrawerMode]);
+
+  if (isDrawerMode) {
+    return (
+      <div className={styles.compactShell}>
+        <header className={styles.topBar}>
+          <img
+            alt=""
+            className={styles.logo}
+            height={24}
+            src="/rytass-logo.png"
+            width={24}
+          />
+          <span className={styles.topBarTitle}>BPM Admin</span>
+          <BPMNotificationBellButton />
+          <Button
+            aria-expanded={drawerOpen}
+            aria-label="開啟選單"
+            icon={MenuIcon}
+            iconType="icon-only"
+            onClick={(): void => setDrawerOpen(true)}
+            type="button"
+            variant="base-ghost"
+          />
+        </header>
+        <Drawer
+          headerTitle="BPM Admin"
+          isBottomDisplay={false}
+          onClose={(): void => setDrawerOpen(false)}
+          open={drawerOpen}
+        >
+          <Navigation
+            collapsed={false}
+            exactActivatedMatch
+            onOptionClick={(): void => setDrawerOpen(false)}
+          >
+            {navigationChildren}
+          </Navigation>
+        </Drawer>
+        <main className={styles.compactMain}>{children}</main>
+      </div>
+    );
+  }
+
   return (
     <Layout>
-      <Navigation exactActivatedMatch>{navigationChildren}</Navigation>
+      <Navigation
+        collapsed={navigation.collapsed}
+        exactActivatedMatch
+        onCollapseChange={navigation.setCollapsed}
+      >
+        {navigationChildren}
+      </Navigation>
       <Layout.Main>{children}</Layout.Main>
     </Layout>
   );

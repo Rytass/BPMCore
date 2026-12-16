@@ -5,3 +5,38 @@
   object-fit: contain;
   width: 24px;
 }
+
+// Below 680px the navigation is a drawer: a top bar replaces the side rail.
+.compactShell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-width: 0;
+}
+
+.topBar {
+  align-items: center;
+  background: var(--mzn-color-background-base, #fff);
+  border-bottom: 1px solid var(--mzn-color-border-neutral-faint, #e5e5e5);
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--mzn-spacing-gap-base, 8px);
+  padding: var(--mzn-spacing-padding-vertical-tight, 8px)
+    var(--mzn-spacing-padding-horizontal-base, 16px);
+}
+
+.topBarTitle {
+  flex: 1 1 auto;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compactMain {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}

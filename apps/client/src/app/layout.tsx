@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './global.scss';
 import { Providers } from './providers';
 
@@ -11,6 +11,11 @@ export const metadata: Metadata = {
       { rel: 'icon', type: 'image/png', url: '/icon.png' },
     ],
   },
+};
+
+export const viewport: Viewport = {
+  initialScale: 1,
+  width: 'device-width',
 };
 
 export default function RootLayout({
