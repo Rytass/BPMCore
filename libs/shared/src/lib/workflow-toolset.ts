@@ -579,7 +579,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'list_positions',
     description:
-      '列出職位（id、名稱），供指定 POSITION / ORG_UNIT_POSITION 簽核人時取得真實 positionId。',
+      '列出職位（id、名稱、職等 level），供指定 POSITION / ORG_UNIT_POSITION 簽核人時取得真實 positionId；ORG_MANAGER_CHAIN 的 minPositionLevel／startPositionLevel 填職等數字，要從這裡的 level 挑，不要編造。',
     inputSchema: objectSchema({}, []),
     kind: 'query',
   },
@@ -826,6 +826,8 @@ export interface WorkflowDirectoryItem {
   readonly id: string;
   readonly name: string;
   readonly email?: string;
+  /** A position's 職等 (`list_positions` only). */
+  readonly level?: number;
 }
 
 /**

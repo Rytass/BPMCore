@@ -331,6 +331,33 @@ describe('list_form_fields', () => {
   });
 });
 
+describe('list_positions', () => {
+  it('passes the position level the host provides', async () => {
+    const directory: WorkflowDirectory = {
+      listOrgUnits: async () => [],
+      listPositions: async () => [
+        { id: 'p-1', level: 3, name: '經理' },
+        { id: 'p-2', level: 1, name: '專員' },
+      ],
+      searchMembers: async () => [],
+    };
+    const result = await executeWorkflowTool(
+      initialState(),
+      'list_positions',
+      {},
+      { directory },
+    );
+
+    expect(result.ok && result.kind === 'query' ? result.data : null).toEqual({
+      available: true,
+      items: [
+        { id: 'p-1', level: 3, name: '經理' },
+        { id: 'p-2', level: 1, name: '專員' },
+      ],
+    });
+  });
+});
+
 describe('readWorkflowSnapshot', () => {
   it('summarises nodes and selection', () => {
     const snapshot = readWorkflowSnapshot(initialState());

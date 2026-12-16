@@ -1023,6 +1023,7 @@ export function TemplateDesignerView({
       listPositions: async () =>
         positionsRef.current.map((position) => ({
           id: position.id,
+          level: position.level,
           name: position.name,
         })),
       searchMembers: async (query) =>
