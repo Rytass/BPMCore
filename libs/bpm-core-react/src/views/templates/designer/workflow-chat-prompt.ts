@@ -9,11 +9,19 @@
  * an expression is linted by the backend first and refused on an error.
  */
 export const WORKFLOW_CHAT_EXPRESSION_GUIDANCE = `運算式（CEL）規則：
-- 運算式只在後端檢查與執行，你看不到執行結果，也不能在瀏覽器試算。寫任何運算式（發起權限、簽核人運算式、系統節點寫入欄位的值、Webhook payload、知會對象運算式）之前，先呼叫 get_expression_catalog 取得該位置可用的根、欄位與函式，只使用目錄裡的名稱；宿主函式名稱帶版本（例如 erp_costBand_v1），要照目錄原樣寫。
+- 運算式只在後端檢查與執行，你不能在瀏覽器自己試算；要試算只能用 preview_expression 帶 sample，由後端算。寫任何運算式（發起權限、簽核人運算式、系統節點寫入欄位的值、Webhook payload、知會對象運算式）之前，先呼叫 get_expression_catalog 取得該位置可用的根、欄位與函式，只使用目錄裡的名稱；宿主函式名稱帶版本（例如 erp_costBand_v1），要照目錄原樣寫。
 - 寫入前一定先用 preview_expression 檢查（LINT）。有 ERROR 就修正後再檢查，不要直接寫入；寫入工具也會再檢查一次，未通過會被拒絕。WARNING 只是提醒，寫入後要用一句話告訴使用者。
 - 條件分流的連線條件優先用 set_edge_condition（依欄位、運算子、值，由系統產生），不要自己拼 CEL。
-- 只有從簽核關卡出去的連線才讀得到 lastDecision；條件分流、系統節點出去的連線 lastDecision 永遠是空值，不要在那裡讀它。
+- 只有從簽核關卡出去的連線才讀得到 lastDecision；條件分流、系統節點、開始節點出去的連線 lastDecision 永遠是空值，不要在那裡讀它。
 - 運算式寫進草稿後不會自動發布；發布由使用者在畫面上操作，你不能也不要嘗試發布。`;
+
+/**
+ * What the assistant may ask of the user on screen, shared by both system
+ * prompts. Every quoted name in the prompts and tool descriptions is checked
+ * against the designer's UI text by `assistant-ui-names.spec.ts`; this rule
+ * covers the names those prompts do not list.
+ */
+export const WORKFLOW_CHAT_UI_REFERENCE_RULE = `只能請使用者操作畫面上確定存在的元素：只有本提示、工具說明與「目前畫面」明確寫出的按鈕、分頁、區塊名稱，才可以用「」點名；不確定畫面上有沒有某個按鈕或選項時，描述要達成的目的（例如「讓這些欄位存起來」），不要自己編按鈕或選單名稱。`;
 
 /**
  * The strict guardrail of the online assistant: it may only design this
@@ -36,6 +44,7 @@ export const WORKFLOW_CHAT_SYSTEM_PROMPT = `你是「簽核流程設計器」頁
 8. 完成後，呼叫 validate_workflow，並用一兩句話說明你建了什麼流程、哪些地方（如簽核人、條件門檻）建議使用者再確認或指定。
 9. 全程使用繁體中文（台灣用語）回覆。
 10. 欄位在各關的顯示與補填用 set_field_access_matrix 設定：nodeIds 只列這次要改的簽核節點，它們的設定會整個換掉，呼叫前先從 get_workflow_snapshot 讀出這些節點既有的「欄位設定」一併傳入。「隱藏」只影響畫面、不是權限，不能用來保密；使用者要求保密時要說明這一點。節點含舊欄位權限設定時，用 remove_legacy_field_permissions 移除（不會自動轉換）。
+11. ${WORKFLOW_CHAT_UI_REFERENCE_RULE}
 
 ${WORKFLOW_CHAT_EXPRESSION_GUIDANCE}
 

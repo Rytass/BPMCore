@@ -1,7 +1,9 @@
 import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import {
+  DRAFT_SAVE_NOW_SETTLE_MS,
   type DraftAutosave,
+  type DraftSaveNowResult,
   useDraftAutosave,
   type UseDraftAutosaveOptions,
 } from './use-draft-autosave';
@@ -248,5 +250,115 @@ describe('useDraftAutosave', () => {
 
     expect(save).toHaveBeenCalledTimes(1);
     await harness.unmount();
+  });
+  describe('saveNow', () => {
+    async function saveNow(harness: Harness): Promise<DraftSaveNowResult> {
+      let result: DraftSaveNowResult = { status: 'unchanged' };
+
+      await act(async (): Promise<void> => {
+        const pending = harness.latest().saveNow();
+
+        await jest.advanceTimersByTimeAsync(DRAFT_SAVE_NOW_SETTLE_MS * 3);
+        result = await pending;
+      });
+
+      return result;
+    }
+
+    it('saves while the autosave is disabled (the assistant is running)', async () => {
+      const save = jest.fn(async (): Promise<void> => undefined);
+      const harness = setup(save);
+
+      await harness.render({ dirty: true, enabled: false, revision: 1 });
+
+      expect(await saveNow(harness)).toEqual({ status: 'saved' });
+      expect(save).toHaveBeenCalledTimes(1);
+      await harness.unmount();
+    });
+
+    it('reports an up to date draft without saving', async () => {
+      const save = jest.fn(async (): Promise<void> => undefined);
+      const harness = setup(save);
+
+      await harness.render({ dirty: false, revision: 1 });
+
+      expect(await saveNow(harness)).toEqual({ status: 'unchanged' });
+      expect(save).not.toHaveBeenCalled();
+      await harness.unmount();
+    });
+
+    it('refuses while blocked and names the reason', async () => {
+      const save = jest.fn(async (): Promise<void> => undefined);
+      const harness = setup(save);
+
+      await harness.render({
+        blockedReason: '簽核人未設定',
+        dirty: true,
+        enabled: false,
+        revision: 1,
+      });
+
+      expect(await saveNow(harness)).toEqual({
+        reason: '簽核人未設定',
+        status: 'blocked',
+      });
+      expect(save).not.toHaveBeenCalled();
+      await harness.unmount();
+    });
+
+    it('reports the failure instead of throwing', async () => {
+      const save = jest
+        .fn<Promise<void>, []>()
+        .mockRejectedValue(new Error('network down'));
+      const harness = setup(save);
+
+      await harness.render({ dirty: true, enabled: false, revision: 1 });
+
+      expect(await saveNow(harness)).toEqual({
+        message: 'network down',
+        status: 'error',
+      });
+      await harness.unmount();
+    });
+
+    it('joins a save that is already out instead of writing beside it', async () => {
+      const first = deferred();
+      const save = jest
+        .fn<Promise<void>, []>()
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValue(undefined);
+      const harness = setup(save);
+
+      await harness.render({ dirty: true, revision: 1 });
+      await advance(DELAY);
+
+      expect(save).toHaveBeenCalledTimes(1);
+
+      let result: DraftSaveNowResult = { status: 'unchanged' };
+      let pending: Promise<DraftSaveNowResult> = Promise.resolve(result);
+
+      await act(async (): Promise<void> => {
+        pending = harness.latest().saveNow();
+        await jest.advanceTimersByTimeAsync(DRAFT_SAVE_NOW_SETTLE_MS * 2);
+      });
+
+      // Still the one running save: no second write has started.
+      expect(save).toHaveBeenCalledTimes(1);
+
+      await act(async (): Promise<void> => {
+        first.resolve();
+        await first.promise;
+      });
+      // The save finished and the draft is clean in the next render.
+      await harness.render({ dirty: false, revision: 1 });
+      await act(async (): Promise<void> => {
+        await jest.advanceTimersByTimeAsync(DRAFT_SAVE_NOW_SETTLE_MS * 3);
+        result = await pending;
+      });
+
+      expect(result).toEqual({ status: 'unchanged' });
+      expect(save).toHaveBeenCalledTimes(1);
+      await harness.unmount();
+    });
   });
 });

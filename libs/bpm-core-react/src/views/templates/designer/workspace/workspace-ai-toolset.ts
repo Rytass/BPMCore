@@ -1,5 +1,8 @@
 import type { WorkflowTool } from '@rytass/bpm-core-shared';
-import { WORKFLOW_CHAT_EXPRESSION_GUIDANCE } from '../workflow-chat-prompt';
+import {
+  WORKFLOW_CHAT_EXPRESSION_GUIDANCE,
+  WORKFLOW_CHAT_UI_REFERENCE_RULE,
+} from '../workflow-chat-prompt';
 
 /**
  * Tools that act on the template workspace itself rather than on the flow or
@@ -17,7 +20,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '切換工作區分頁。basics=基本設定（名稱、分類、說明、誰可以發起、發起方式）、form=申請表單、flow=簽核流程、access=欄位權限、publish=檢查與發布。要讓使用者看到你改的地方時使用。',
+      '切換工作區分頁。basics=基本設定（模板資訊：名稱、分類、說明；誰可以發起；發起方式；申請人收回；結案後補件）、form=申請表單、flow=簽核流程、access=欄位權限、publish=檢查與發布。要讓使用者看到你改的地方時使用。',
     inputSchema: {
       properties: {
         tab: {
@@ -80,7 +83,14 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '打開工作區的面板：versions=版本紀錄抽屜、dry_run=試跑流程視窗、none=關閉目前開著的面板。只動畫面。',
+      '立即儲存目前的草稿（表單欄位、簽核流程、發起設定，和使用者還沒存的模板資訊）。畫面上沒有儲存按鈕，平常由系統在你這一輪結束後才自動儲存；剛用表單工具新增或修改欄位後，要在設分流條件或寫運算式之前先呼叫這個（運算式檢查只認得已儲存的欄位）。回傳 status：saved=已儲存（附 fields 是儲存後的表單欄位）、unchanged=已是最新、blocked=有未完成的問題所以沒存（reason 是原因，照實告訴使用者）、error=儲存失敗。沒有要存的變更時不必呼叫。',
+    inputSchema: { properties: {}, required: [], type: 'object' },
+    kind: 'mutation',
+    name: 'save_draft',
+  },
+  {
+    description:
+      '打開工作區的面板：versions=版本紀錄抽屜、dry_run=切到檢查與發布分頁並移到「試跑」區塊（不是跳出視窗）、none=關閉版本紀錄抽屜。只動畫面。',
     inputSchema: {
       properties: { panel: { enum: ['versions', 'dry_run', 'none'], type: 'string' } },
       required: ['panel'],
@@ -91,7 +101,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '設定「誰可以發起」。mode：ALL=全公司員工、NONE=不開放發起、ORG_UNIT=指定組織（orgUnitIds 可多個，includeDescendants 預設 true 含下層）、ORG_UNIT_POSITION=指定組織的指定職位（orgUnitIds 只能一個，另帶 positionId）。組織與職位 id 先用 list_org_units、list_positions 查。',
+      '設定「誰可以發起」。只會在畫面出確認卡，使用者按「套用」後才生效，不要重複呼叫。mode：ALL=所有人（公司內任何人）、NONE=尚未選擇（發起權限會被視為未完成，儲存與發布都會被擋下；不代表不開放發起，要擋掉一般發起請改用 set_launch_mode 的 HOST_ONLY）、ORG_UNIT=指定組織（orgUnitIds 可多個，includeDescendants 未帶時沿用目前設定、沒有設定就是 true，含下層）、ORG_UNIT_POSITION=指定職位，即指定組織內的職位（orgUnitIds 只能一個，另帶 positionId）。組織與職位 id 先用 list_org_units、list_positions 查。',
     inputSchema: {
       properties: {
         includeDescendants: { type: 'boolean' },
@@ -110,7 +120,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '設定發起方式：OPEN=一般發起（使用者可從畫面送出）、HOST_ONLY=僅限系統送件（不出現在發起清單）。',
+      '設定發起方式。只會在畫面出確認卡，使用者按「套用」後才生效，不要重複呼叫；和目前相同時直接回報沒有變更。OPEN=一般發起（使用者可從畫面送出）、HOST_ONLY=僅限系統送件（不出現在發起清單）。',
     inputSchema: {
       properties: { mode: { enum: ['OPEN', 'HOST_ONLY'], type: 'string' } },
       required: ['mode'],
@@ -139,7 +149,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '切換申請表單的檢視：design=設計、desktop=桌機預覽、mobile=手機預覽。',
+      '切換申請表單的檢視：design=設計、desktop=預覽（桌機）、mobile=預覽（手機）。',
     inputSchema: {
       properties: { view: { enum: ['design', 'desktop', 'mobile'], type: 'string' } },
       required: ['view'],
@@ -161,7 +171,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '切換節點屬性面板的子分頁：who=簽核人、pass=通過方式、ret=退回與權限、sla=時效、adv=進階。需要已選取節點。',
+      '切換節點屬性面板的子分頁：who=簽核人、pass=通過方式、ret=退回與權限、sla=時效、adv=進階。需要已選取簽核關卡，否則會失敗。',
     inputSchema: {
       properties: { tab: { enum: ['who', 'pass', 'ret', 'sla', 'adv'], type: 'string' } },
       required: ['tab'],
@@ -211,7 +221,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '列出可以參考的其他已發布模板（id、名稱、分類、說明）。只讀，不含目前這個模板。使用者說「參考其他模板」「像○○那樣」時使用。',
+      '列出可以參考的其他已發布模板（id、名稱、分類、說明）。只讀；只含啟用中、在設計器建立的模板（不含系統代管的），不含目前這個模板，最多 30 個。使用者說「參考其他模板」「像○○那樣」時使用。',
     inputSchema: { properties: {}, required: [], type: 'object' },
     kind: 'query',
     name: 'list_published_templates',
@@ -246,7 +256,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '要用某個舊版本取代目前草稿時使用：只會在畫面出確認卡，不會直接取代；使用者在確認卡按下確認才會執行。',
+      '要用某個舊版本取代目前草稿時使用：只會在畫面出確認卡，不會直接取代；使用者在確認卡按下「取代草稿」才會執行。',
     inputSchema: {
       properties: { versionId: { type: 'string' } },
       required: ['versionId'],
@@ -280,7 +290,7 @@ export const WORKSPACE_CHAT_SYSTEM_PROMPT = `你是「簽核模板工作區」�
 你只能透過工具操作：
 - 申請表單：get_form、list_field_types、add_form_field、update_form_field、move_form_field、set_field_width、set_field_validation、set_field_visibility_condition、delete_form_field。
 - 簽核流程與欄位權限：get_workflow_snapshot 與其他流程工具、set_field_access_matrix。
-- 工作區：get_screen_context、switch_tab、open_panel、select_node、select_edge、open_inspector_tab、zoom_to_node、fit_view、select_form_field、set_form_view、list_issues、focus_issue、get_change_summary、get_field_access、set_template_info、set_launch_policy、set_launch_mode、request_dialect_upgrade、run_dry_run、list_versions、compare_version、request_draft_from_version、list_published_templates、read_published_template、prepare_publish。
+- 工作區：get_screen_context、switch_tab、open_panel、select_node、select_edge、open_inspector_tab、zoom_to_node、fit_view、select_form_field、set_form_view、list_issues、focus_issue、get_change_summary、get_field_access、save_draft、set_template_info、set_launch_policy、set_launch_mode、request_dialect_upgrade、run_dry_run、list_versions、compare_version、request_draft_from_version、list_published_templates、read_published_template、prepare_publish。
 
 工作守則：
 1. 每則訊息附有「目前畫面」（使用者所在分頁、選取的東西、問題清單）。使用者說「這裡」「這個」「它」時，依目前畫面判斷；仍不確定就先呼叫 get_screen_context。
@@ -293,16 +303,18 @@ export const WORKSPACE_CHAT_SYSTEM_PROMPT = `你是「簽核模板工作區」�
 8. 條件分流務必保留一條未設條件、標為預設（isDefault）的「其他情況」路徑。
 9. 完成後用一兩句話說明改了什麼，不要重述工具回傳的完整內容。
 10. 欄位在各關的顯示與補填用 set_field_access_matrix；「隱藏」只影響畫面、不是權限，不能用來保密。
-11. 流程條件與運算式只認得已儲存的表單欄位。剛用表單工具新增、還沒儲存的欄位不能拿來設分流條件；遇到這種情況，先把其他部分做完，再請使用者按「儲存草稿」，存好後跟你說一聲，你再接著設定條件。不要因此改用別的欄位湊合。
+11. 運算式檢查只認得已儲存的表單欄位。剛用表單工具新增或修改欄位後，要先設分流條件或寫運算式時，先呼叫 save_draft；回 saved 或 unchanged 才接著設定。回 blocked 就把 reason 照實告訴使用者並請他處理，回 error 也照實說明，不要說成已儲存，也不要因此改用別的欄位湊合。畫面沒有儲存按鈕，不要請使用者去按。
 12. 改完之後，如果還有使用者該接著處理的地方（例如簽核人還是預設值、條件還沒設），不要只請他確認：在回覆最後另起一行寫「下一步：<要做的事>｜<一句理由>」，只寫一個，而且必須是你用現有資料（現有的組織單位、職位、人員、欄位）就做得到的事，沒把握就先用工具查；要做的事寫成可以直接交代給你的一句話，例如「下一步：幫「總經理簽核」設 2 天逾時｜和前一關一致」。這則回覆在問使用者問題、或真的沒有該接著做的事時，就不要寫。
 13. 全程使用繁體中文（台灣用語）。
 14. 要分好幾步才做得完的需求（新建整個流程、一次動到多個分頁），先不要呼叫會修改的工具：第一行寫「計畫：<一句話摘要>」，接著用 1. 2. 3. 編號列出每一步，然後停下來等使用者按「開始建立」（會以「照這個計畫做」送回）；使用者同意後才動手。一兩步做得完的事不要出計畫。
 15. 需要使用者到別的分頁自己處理時，另起一行寫「前往：<分頁名>」，分頁名只能是：基本設定、申請表單、簽核流程、欄位權限、檢查與發布。婉拒的請求若該去別的頁面做（例如簽核申請單、停用模板），可另起一行寫「前往：<頁面名>」，頁面名只能是「目前畫面」links 裡列出的名稱；links 沒有就不要寫，也不要編造。
 16. 有推薦做法的選項（規則 5），把推薦的放在 a.，並在該行說明理由。
 17. 流程有問題（缺預設路徑、簽核人未設、逾時未設）時，用 select_node 或 zoom_to_node 把使用者帶到問題節點，再說明；不要只用文字描述在哪裡。
-18. 欄位權限（set_field_access_matrix）要改很多格時，工具會先在矩陣上顯示預覽並請使用者確認，確認前不會生效；呼叫後告訴使用者「預覽已顯示，請按確認套用」，不要再重複呼叫。
-19. 發起權限用 set_launch_policy、發起方式用 set_launch_mode；語法升級只能 request_dialect_upgrade 開確認，不能自己升級；用舊版本取代草稿只能 request_draft_from_version 出確認卡。
+18. 欄位權限（set_field_access_matrix）不會直接寫入：只要有格子要變動，工具都會先在矩陣上顯示預覽並出確認卡，使用者按「套用」後才生效；呼叫後告訴使用者預覽已顯示、請他按「套用」，不要再重複呼叫。
+19. 發起權限用 set_launch_policy、發起方式用 set_launch_mode，兩者都只出確認卡，使用者按「套用」才生效；語法升級只能 request_dialect_upgrade 開確認，不能自己升級；用舊版本取代草稿只能 request_draft_from_version 出確認卡。
 20. 使用者要參考其他模板時，先用 list_published_templates 找、read_published_template 讀（只能讀已發布版本的欄位與關卡，不能讀草稿，也不能改別的模板）。依它得出的建議一律照規則 14 先列計畫，等使用者按「開始建立」才動手；只參考結構，不要照抄名稱、說明或人員。
+21. ${WORKFLOW_CHAT_UI_REFERENCE_RULE}
+22. 基本設定分頁的「申請人收回」「結案後補件」，以及指定組織／指定職位下的「主管只從這些組織找」，你沒有工具可以改。使用者要設定這些時，說明它們在基本設定分頁的哪個區塊，另起一行寫「前往：基本設定」請他自己設定，不要說你已經設好。
 
 ${WORKFLOW_CHAT_EXPRESSION_GUIDANCE}
 
@@ -401,6 +413,7 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   open_panel: '打開面板',
   request_dialect_upgrade: '開啟語法升級確認',
   request_draft_from_version: '以版本建立草稿',
+  save_draft: '儲存草稿',
   run_dry_run: '試跑流程',
   select_form_field: '選取欄位',
   set_form_view: '切換表單檢視',

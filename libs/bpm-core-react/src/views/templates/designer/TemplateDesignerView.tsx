@@ -111,7 +111,7 @@ import {
   readInitiatorPolicySummary,
   readInitiatorPolicyUiDraft,
 } from './initiator-policy';
-import { useDraftAutosave } from './use-draft-autosave';
+import { type DraftSaveNowResult, useDraftAutosave } from './use-draft-autosave';
 import { PublishTab } from './workspace/PublishTab';
 import type { DryRunStepView } from './workspace/InlineDryRun';
 import {
@@ -3357,6 +3357,8 @@ export function TemplateDesignerView({
           },
         };
       }
+      case 'save_draft':
+        return saveDraftForAssistant();
       case 'set_template_info': {
         if (record === null) {
           return { error: '模板還沒載入。', ok: false };
@@ -3400,6 +3402,83 @@ export function TemplateDesignerView({
       default:
         return { error: `未知的工具：${name}`, ok: false };
     }
+  }
+
+  /**
+   * `save_draft`: saves the working copy now, mid-turn, which the autosave
+   * itself does not (it waits while the assistant runs). Both writers go
+   * through the same hook, so a save that is already out is joined, never
+   * doubled. The output names the form fields as `list_form_fields` reads them
+   * once the save has landed (the binding to the new form version is updated
+   * by `applySavedDesigner` before this resolves).
+   */
+  async function saveDraftForAssistant(): Promise<WorkspaceToolOutcome> {
+    if (embedded || !templateId || loading || record === null) {
+      return { error: '模板還沒載入，現在不能儲存。', ok: false };
+    }
+
+    // A publish writes through `saving` without the autosave: do not race it.
+    if (saving && designerAutosave.status !== 'saving') {
+      return { error: '正在發布或儲存中，請稍後再試。', ok: false };
+    }
+
+    const [designer, info] = await Promise.all([
+      designerAutosave.saveNow(),
+      templateInfo?.autosave.saveNow() ??
+        Promise.resolve<DraftSaveNowResult>({ status: 'unchanged' }),
+    ]);
+    const results = [designer, info];
+    const failure = results.find((result) => result.status === 'error');
+    const blocked = results.find((result) => result.status === 'blocked');
+
+    if (failure?.status === 'error') {
+      return {
+        error: `儲存失敗：${failure.message}`,
+        ok: false,
+      };
+    }
+
+    if (blocked?.status === 'blocked') {
+      return {
+        changed: false,
+        label: '儲存草稿（有未完成的問題，沒有儲存）',
+        ok: true,
+        output: {
+          note: '有未完成的問題，這次沒有儲存；把原因照實告訴使用者。',
+          reason: blocked.reason,
+          status: 'blocked',
+        },
+        tab: null,
+      };
+    }
+
+    if (results.every((result) => result.status === 'unchanged')) {
+      return {
+        changed: false,
+        label: '儲存草稿（已是最新）',
+        ok: true,
+        output: { note: '已是最新，沒有需要儲存的變更。', status: 'unchanged' },
+        tab: null,
+      };
+    }
+
+    return {
+      changed: false,
+      label: '儲存草稿',
+      ok: true,
+      output: {
+        fields: (controller.getState().formSchema?.fields ?? []).map(
+          (field) => ({
+            fieldKey: field.fieldKey,
+            label: field.label,
+            required: field.required,
+            type: field.type,
+          }),
+        ),
+        status: 'saved',
+      },
+      tab: null,
+    };
   }
 
   /** Which overlay is open over the workspace, for the assistant. */
