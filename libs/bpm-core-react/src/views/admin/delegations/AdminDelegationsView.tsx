@@ -432,7 +432,6 @@ export function AdminDelegationsView(): ReactElement {
     <>
         <PageHeader>
           <ContentHeader
-            description="設定簽核代理規則，讓符合範圍的待簽任務自動改派給代理人。"
             title="代理設定"
           >
             <Button
@@ -571,7 +570,6 @@ export function AdminDelegationsView(): ReactElement {
           showModalFooter
           showModalHeader
           size="regular"
-          supportingText="代理生效後，後續建立的待簽任務會依範圍自動指派。"
           title="建立代理"
         >
           <div className={styles.delegationModalFields}>
@@ -643,7 +641,7 @@ export function AdminDelegationsView(): ReactElement {
               </BPMFormField>
             ) : null}
             <BPMFormField
-              hintText="數字越大越優先。同一位被代理人同時命中多條規則時，採用優先序最高的那條；優先序相同時採用較早建立的。"
+              info="數字越大越優先；同優先序採用較早建立者"
               label="優先序"
               name="priority"
             >

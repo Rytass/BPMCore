@@ -104,7 +104,7 @@ export function StuckInstanceCancelModal({
         <div style={BODY_STYLE}>
           <Typography variant="body">案件：{instance.instanceTitle}</Typography>
           <Typography color="text-neutral" variant="body">
-            撤銷後無法復原。申請人會收到站內通知，內容含撤銷理由。
+            撤銷後無法復原，申請人會收到含理由的站內通知。
           </Typography>
           {error ? (
             <Typography color="text-error" variant="body">

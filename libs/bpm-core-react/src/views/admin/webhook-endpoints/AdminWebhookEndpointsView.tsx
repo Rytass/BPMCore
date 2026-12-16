@@ -459,7 +459,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
     <>
       <PageHeader>
         <ContentHeader
-          description="維護知會節點可呼叫的外部系統端點。Header 值與簽章金鑰加密保存，儲存後不會再顯示。"
+          description="Header 值與簽章金鑰加密保存，儲存後不再顯示。"
           title="Webhook 端點"
         >
           <Button
@@ -531,7 +531,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
         open={Boolean(rotating)}
         showModalFooter
         showModalHeader
-        supportingText="新金鑰會加密保存，不會再顯示；請同時更新接收端的驗簽金鑰。"
+        supportingText="新金鑰儲存後不再顯示，請同步更新接收端。"
         title={`輪替簽章金鑰：${rotating?.label ?? ''}`}
       >
         <div style={STACK_STYLE}>
@@ -567,7 +567,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
         showModalFooter
         showModalHeader
         size="wide"
-        supportingText="只記錄誰在何時變更了哪些欄位，不記錄任何值。"
+        supportingText="僅記錄變更人、時間與欄位，不含值。"
         title={`異動紀錄：${audits?.endpoint.label ?? ''}`}
       >
         <Table
@@ -681,10 +681,10 @@ function EndpointDraftModal({
       size="wide"
       supportingText={
         editing
-          ? '參數的鍵、型別與必填是這個版本的契約，無法修改；需要變更請建立新版本。'
+          ? '參數鍵、型別與必填無法修改，需變更請建立新版本。'
           : draft.mode === 'version'
-            ? '新版本可調整參數；既有模板仍使用舊版本，直到設計者改選。'
-            : 'URL 需符合伺服器設定的白名單。'
+            ? '既有模板仍使用舊版本，直到設計者改選。'
+            : 'URL 須在伺服器白名單內。'
       }
       title={
         editing
@@ -753,7 +753,7 @@ function EndpointDraftModal({
           />
         </BPMFormField>
         <BPMFormField
-          hintText="留空使用預設 10 秒，上限 30000 毫秒。"
+          info="留空為 10 秒，上限 30000 毫秒"
           label="逾時（毫秒）"
           name="endpointTimeout"
         >
@@ -774,13 +774,13 @@ function EndpointDraftModal({
         </BPMFormField>
         {editing ? null : (
           <BPMFormField
-            hintText="選填；設定後 BPM 以 HMAC-SHA256 簽章，儲存後不會再顯示。"
+            info="以 HMAC-SHA256 簽章，儲存後不再顯示"
             label="簽章金鑰"
             name="endpointSigningSecret"
           >
             <Input
               onChange={text('signingSecret')}
-              placeholder="選填，儲存後不再顯示"
+              placeholder="選填"
               value={draft.signingSecret}
               inputProps={{ autoComplete: 'new-password' }}
               variant="password"
@@ -791,10 +791,10 @@ function EndpointDraftModal({
         <Typography variant="label-primary-highlight">Headers</Typography>
         {editing ? (
           <BPMFormField
-            hintText={
+            info={
               originChanged
-                ? 'URL 已改到其他主機，必須重新輸入 header（留空代表不帶任何 header）。'
-                : '現有 header 的值不會顯示；開啟後以下列內容取代全部 header。'
+                ? 'URL 已改到其他主機，須重新輸入 header'
+                : '現有 header 值不顯示；開啟後以下列內容取代全部'
             }
             label="取代 headers"
             name="endpointReplaceHeaders"
