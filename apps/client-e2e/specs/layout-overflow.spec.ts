@@ -105,8 +105,11 @@ const DESIGNER_TABS = ['basics', 'form', 'flow', 'access', 'publish'] as const;
 
 const VIEWPORTS = [1440, 1280, 1080, 768, 390] as const;
 
-/** Phone width: card lists, the bottom action bar. */
+/** Phone width: card lists. */
 const PHONE_WIDTH = 390;
+
+/** Widest gated viewport whose case actions sit in the bottom bar. */
+const ACTION_BAR_MAX_WIDTH = 768;
 
 /**
  * The template designer is a canvas plus side panels and is reworked in P3;
@@ -177,22 +180,32 @@ for (const width of VIEWPORTS) {
       );
 
       expect(await collectLayoutFindings(page)).toEqual([]);
+    });
 
-      // Phone width: an approver gets the sticky bottom action bar. Only
-      // checked when the seed member has a pending task on the sample case.
+    test('case waiting for the member', async ({ page }): Promise<void> => {
+      await openAndSettle(page, '/inbox', page.locator('.mzn-page-header'));
+
+      const open = page.getByRole('button', { exact: true, name: '處理' });
+
+      test.skip((await open.count()) === 0, 'no task waiting for the member');
+
+      await open.first().click();
+      await page.waitForURL(/\/instances\//);
+      await waitForStableLayout(page);
+
+      expect(await collectLayoutFindings(page)).toEqual([]);
+
       const bar = page.locator('[data-instance-action-bar]');
 
-      if (width === PHONE_WIDTH && (await bar.count()) > 0) {
-        await expect(bar).toBeVisible();
-        await bar.scrollIntoViewIfNeeded();
+      if (width > ACTION_BAR_MAX_WIDTH) {
+        await expect(bar).toHaveCount(0);
 
-        const box = await bar.boundingBox();
-
-        expect(box).not.toBeNull();
-        expect(box === null ? 0 : box.y + box.height).toBeLessThanOrEqual(860);
-        await expect(bar.getByRole('button').last()).toBeEnabled();
-        await bar.getByRole('button').last().click({ trial: true });
+        return;
       }
+
+      // On a phone or tablet the bar has to be in view before any scrolling.
+      await expect(bar).toBeInViewport({ ratio: 1 });
+      await bar.getByRole('button', { name: '同意' }).click({ trial: true });
     });
 
     for (const tab of DESIGNER_TABS) {

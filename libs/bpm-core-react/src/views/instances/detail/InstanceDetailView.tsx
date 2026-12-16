@@ -97,7 +97,6 @@ import {
 import { BPMFormField } from '../../../components/bpm-form-field';
 import { formatDateTime } from '../../../lib/format-date-time';
 import {
-  BPM_BREAKPOINTS,
   BPMPageContainer,
   type BPMPageAction,
   useContainerWidth,
@@ -265,6 +264,13 @@ const READONLY_FLOW_NODE_TYPES = {
   workflowRuntime: WorkflowRuntimeNodeCard,
 };
 
+/**
+ * Container width under which the case actions leave the header for the bottom
+ * bar. An approver can have eight header buttons (about 650px); below this
+ * they squeeze the case title to a few characters a line.
+ */
+const ACTION_BAR_BELOW = 900;
+
 type RuntimeTone =
   'cancelled' | 'completed' | 'current' | 'neutral' | 'waiting';
 
@@ -408,7 +414,7 @@ export function InstanceDetailView({
   const tasksSectionRef = useRef<InstanceTasksSectionHandle>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const containerWidth = useContainerWidth(pageRef);
-  const compact = containerWidth < BPM_BREAKPOINTS.compact;
+  const actionsAtBottom = containerWidth < ACTION_BAR_BELOW;
   const webhookDeliveryPollCountRef = useRef(0);
   const hasInFlightWebhookDelivery = webhookDeliveries.some(
     (delivery) =>
@@ -1344,7 +1350,7 @@ export function InstanceDetailView({
               流程圖
             </Button>
           ) : null}
-          {!compact && canCancelInstance ? (
+          {!actionsAtBottom && canCancelInstance ? (
             <Button
               disabled={combinedDeciding}
               icon={DangerousOutlineIcon}
@@ -1355,7 +1361,7 @@ export function InstanceDetailView({
               取消案件
             </Button>
           ) : null}
-          {!compact && instance && canInitiatorRecall ? (
+          {!actionsAtBottom && instance && canInitiatorRecall ? (
             <Button
               disabled={combinedDeciding}
               icon={ReverseLeftIcon}
@@ -1368,7 +1374,7 @@ export function InstanceDetailView({
               收回修改
             </Button>
           ) : null}
-          {!compact && instance && recallableTaskId ? (
+          {!actionsAtBottom && instance && recallableTaskId ? (
             <Button
               disabled={combinedDeciding}
               icon={ReverseLeftIcon}
@@ -1379,7 +1385,7 @@ export function InstanceDetailView({
               取回重辦
             </Button>
           ) : null}
-          {!compact && currentTask ? (
+          {!actionsAtBottom && currentTask ? (
             <>
               {/* Stable keys keep these action buttons mounted while the
                   conditional ad-hoc buttons appear, so in-flight clicks are
@@ -1610,7 +1616,7 @@ export function InstanceDetailView({
         ) : null}
       </SectionGroup>
 
-      {compact ? <InstanceActionBar actions={barActions} /> : null}
+      {actionsAtBottom ? <InstanceActionBar actions={barActions} /> : null}
 
       {/* Workflow flow modal */}
       {instance ? (

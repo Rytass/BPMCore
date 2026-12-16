@@ -1,9 +1,4 @@
-import {
-  type ReactElement,
-  type ReactNode,
-  useMemo,
-  useRef,
-} from 'react';
+import { type ReactElement, type ReactNode, useMemo, useRef } from 'react';
 import {
   BaseCard,
   BaseCardSkeleton,
