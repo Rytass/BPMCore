@@ -708,6 +708,88 @@ describe('TemplateService', () => {
     expect(updated.categoryId).toBe('category-2');
   });
 
+  describe('updateApprovalTemplate description', (): void => {
+    const updateWith = async (
+      stored: string | null,
+      patch: { readonly description?: string | null },
+    ): Promise<{
+      readonly saved: readonly ApprovalTemplateEntity[];
+      readonly result: ApprovalTemplateEntity;
+    }> => {
+      const existing = Object.assign(createApprovalTemplate('template-1'), {
+        description: stored,
+      });
+      const saved: ApprovalTemplateEntity[] = [];
+      const templateRepository = {
+        findOne: jest.fn(
+          (): Promise<ApprovalTemplateEntity> => Promise.resolve(existing),
+        ),
+        merge: jest.fn(
+          (
+            target: ApprovalTemplateEntity,
+            value: Partial<ApprovalTemplateEntity>,
+          ): ApprovalTemplateEntity => Object.assign(target, value),
+        ),
+        save: jest.fn(
+          (value: ApprovalTemplateEntity): Promise<ApprovalTemplateEntity> => {
+            saved.push(value);
+
+            return Promise.resolve(value);
+          },
+        ),
+      } as unknown as Repository<ApprovalTemplateEntity>;
+      const service = new TemplateService(
+        withTemplateTransaction(templateRepository),
+        createRepository<ApprovalTemplateCategoryEntity>(),
+        createRepository<ApprovalTemplateVersionEntity>(),
+        createRepository<FormDefinitionVersionEntity>(),
+        new ConditionService(),
+        {} as unknown as FormService,
+        createTemplateModuleRef(),
+      );
+      const result = await service.updateApprovalTemplate({
+        categoryId: null,
+        id: 'template-1',
+        ...patch,
+      });
+
+      return { result, saved };
+    };
+
+    it('keeps the stored description when the field is omitted', async (): Promise<void> => {
+      const { saved } = await updateWith('舊說明', {});
+
+      expect(saved).toHaveLength(0);
+    });
+
+    it('clears the description when null is sent', async (): Promise<void> => {
+      const { saved } = await updateWith('舊說明', { description: null });
+
+      expect(saved[0]?.description).toBeNull();
+    });
+
+    it('clears the description when an empty string is sent', async (): Promise<void> => {
+      const { saved } = await updateWith('舊說明', { description: '' });
+
+      expect(saved[0]?.description).toBeNull();
+    });
+
+    it('sets the description to a non-empty string', async (): Promise<void> => {
+      const { saved } = await updateWith(null, { description: '新說明' });
+
+      expect(saved[0]?.description).toBe('新說明');
+    });
+
+    it('does not save, and does not fail, when nothing changes', async (): Promise<void> => {
+      // Regression: TypeORM throws UpdateValuesMissingError on a save with no
+      // changed column, so clearing an already-empty description (what the
+      // designer autosave sends) answered 500.
+      const { saved } = await updateWith(null, { description: null });
+
+      expect(saved).toHaveLength(0);
+    });
+  });
+
   it('rejects publishing a draft with workflow lint errors before mutating template state', async (): Promise<void> => {
     const draftVersion = Object.assign(new ApprovalTemplateVersionEntity(), {
       archivedAt: null,
@@ -5333,6 +5415,14 @@ describe('TemplateService template key (ADR 27 §6)', () => {
     await service.createApprovalTemplate({ key: '', name: '請款簽核' });
 
     expect(templates[0]?.key).toBeNull();
+  });
+
+  it('stores an empty description on create as no description', async (): Promise<void> => {
+    const { service, templates } = createKeyedCreateFixture();
+
+    await service.createApprovalTemplate({ description: '', name: '請款簽核' });
+
+    expect(templates[0]?.description).toBeNull();
   });
 
   it('stores a valid key on create', async (): Promise<void> => {
