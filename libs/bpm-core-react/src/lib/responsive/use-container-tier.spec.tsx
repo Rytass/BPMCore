@@ -43,9 +43,6 @@ describe('useContainerTier', (): void => {
     disconnect.mockClear();
     (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver =
       FakeResizeObserver;
-    jest
-      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-      .mockImplementation(() => ({ width: 900 }) as unknown as DOMRect);
     host = document.createElement('div');
     root = createRoot(host);
   });
@@ -57,8 +54,11 @@ describe('useContainerTier', (): void => {
       .ResizeObserver;
   });
 
-  it('measures after mount and follows the observer', (): void => {
+  it('starts at the initial tier and follows the observer', (): void => {
     act((): void => root.render(<Probe />));
+    expect(text()).toBe('regular');
+
+    act((): void => callbacks[0]([{ contentRect: { width: 900 } }]));
     expect(text()).toBe('medium');
 
     act((): void => callbacks[0]([{ contentRect: { width: 1500 } }]));

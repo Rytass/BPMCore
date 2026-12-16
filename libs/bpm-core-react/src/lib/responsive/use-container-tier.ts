@@ -23,8 +23,8 @@ export function useContainerTier(
 
     if (!element || typeof ResizeObserver === 'undefined') return;
 
-    setTier(resolveBPMTier(element.getBoundingClientRect().width));
-
+    // Observing reports the current size once, in the same content-box
+    // measure as every later report.
     const observer = new ResizeObserver((entries): void => {
       const entry = entries[entries.length - 1];
 
