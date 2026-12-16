@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../lib/responsive';
 import {
   Key,
   ReactElement,
@@ -24,7 +25,6 @@ import {
   Select,
   Tab,
   TabItem,
-  Table,
   Tooltip,
   Typography,
 } from '@mezzanine-ui/react';
@@ -37,7 +37,7 @@ import {
   BPMPageActions,
   BPMPageContainer,
   useContainerWidth,
-  useResponsiveColumns,
+  BPMResponsiveTable,
   type BPMResponsiveColumn,
 } from '../../lib/responsive';
 import { formatMemberLabel } from '../../lib/format-member-label';
@@ -115,6 +115,8 @@ const SCOPE_OPTIONS: readonly ScopeOption[] = [
 ];
 
 export function DelegationsView(): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const { member } = useAuth();
   const currentMemberId = member?.memberId ?? null;
   const [agentMember, setAgentMember] = useState<MemberOption | null>(null);
@@ -262,9 +264,6 @@ export function DelegationsView(): ReactElement {
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
-    actionsWidth: 88,
-  });
   const handleRevoke = useCallback(
     async (id: string): Promise<void> => {
       if (!currentMemberId) {
@@ -482,12 +481,12 @@ export function DelegationsView(): ReactElement {
               {error}
             </Typography>
           ) : null}
-          <Table
+          <BPMResponsiveTable
             actions={tableActions}
-            columns={columns}
+            actionsWidth={88}
+            columns={allColumns}
+            containerWidth={containerWidth}
             dataSource={rows}
-            expandable={expandable}
-            fullWidth
             loading={loading}
             pagination={{
               current: rulePage,
@@ -511,6 +510,7 @@ export function DelegationsView(): ReactElement {
       </SectionGroup>
 
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmButtonProps={{
           disabled: !agentMember,

@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { resolveBPMTier } from '../../../lib/responsive/breakpoints';
 import {
   AutoComplete,
   Button,
@@ -190,11 +191,11 @@ const FORM_RENDERER_GRID_STYLE: CSSProperties = {
 };
 
 /**
- * Below this width a form stacks: one field per row, label above the input.
- * Two columns of horizontally labelled fields no longer fit a phone, whether
- * the form is on one or in the builder's mobile preview.
+ * Below the compact tier (BPM_BREAKPOINTS.compact, 680px) a form stacks: one
+ * field per row, label above the input. Two columns of horizontally labelled
+ * fields no longer fit a phone, whether the form is on one or in the
+ * builder's mobile preview.
  */
-const NARROW_FORM_WIDTH = 600;
 
 const FORM_RENDERER_EMPTY_STYLE: CSSProperties = {
   gridColumn: '1 / -1',
@@ -331,7 +332,7 @@ export function FormRenderer({
     const observer = new ResizeObserver((entries): void => {
       const width = entries[0]?.contentRect.width ?? 0;
 
-      setNarrow(width > 0 && width < NARROW_FORM_WIDTH);
+      setNarrow(width > 0 && resolveBPMTier(width) === 'compact');
     });
 
     observer.observe(grid);

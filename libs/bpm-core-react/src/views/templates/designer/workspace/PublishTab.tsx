@@ -1,6 +1,6 @@
 'use client';
 
-import { type CSSProperties, type ReactElement, useMemo } from 'react';
+import { type CSSProperties, type ReactElement, useMemo, useRef } from 'react';
 import {
   Badge,
   Description,
@@ -12,6 +12,7 @@ import {
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { ChevronRightIcon } from '@mezzanine-ui/icons';
+import { useContainerWidth } from '../../../../lib/responsive';
 import { InfoTip } from '../InfoTip';
 import { InlineDryRun, type InlineDryRunProps } from './InlineDryRun';
 import type { TemplateChangeItem } from './template-change-summary';
@@ -57,6 +58,15 @@ const LAYOUT_STYLE: CSSProperties = {
   gridTemplateColumns:
     'minmax(200px, 240px) minmax(340px, 1.6fr) minmax(300px, 1fr)',
 };
+
+// The three columns need about 940px; narrower, the checks, the dry run and
+// the publish column stack.
+const LAYOUT_STACK_STYLE: CSSProperties = {
+  ...LAYOUT_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr)',
+};
+
+const THREE_COLUMN_MIN_WIDTH = 940;
 
 const COLUMN_STYLE: CSSProperties = {
   display: 'flex',
@@ -114,8 +124,18 @@ export function PublishTab({
     [issues],
   );
 
+  const layoutRef = useRef<HTMLDivElement | null>(null);
+  const layoutWidth = useContainerWidth(layoutRef);
+
   return (
-    <div style={LAYOUT_STYLE}>
+    <div
+      ref={layoutRef}
+      style={
+        layoutWidth >= THREE_COLUMN_MIN_WIDTH
+          ? LAYOUT_STYLE
+          : LAYOUT_STACK_STYLE
+      }
+    >
       <Section contentHeader={<ContentHeader title="檢查" />}>
         <div style={COLUMN_STYLE}>
           {groups.map((group) => {

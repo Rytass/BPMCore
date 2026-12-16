@@ -1,6 +1,10 @@
 'use client';
 
 import {
+  BPM_FIT_DRAWER_CLASS_NAME,
+  useCompactViewport,
+} from '../../../../lib/responsive';
+import {
   type CSSProperties,
   type ReactElement,
   useMemo,
@@ -119,6 +123,8 @@ export function TemplateVersionsDrawer({
   open,
   record,
 }: TemplateVersionsDrawerProps): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [compareVersionId, setCompareVersionId] = useState<string | null>(null);
   const [replaceVersionId, setReplaceVersionId] = useState<string | null>(null);
   const [viewVersionId, setViewVersionId] = useState<string | null>(null);
@@ -252,6 +258,7 @@ export function TemplateVersionsDrawer({
   return (
     <>
       <Drawer
+        className={BPM_FIT_DRAWER_CLASS_NAME}
         headerTitle="版本紀錄"
         isHeaderDisplay
         onClose={onClose}
@@ -274,6 +281,7 @@ export function TemplateVersionsDrawer({
         </div>
       </Drawer>
       <Modal
+        fullScreen={compactViewport}
         confirmText="關閉"
         modalType="standard"
         onClose={(): void => setViewVersionId(null)}
@@ -309,6 +317,7 @@ export function TemplateVersionsDrawer({
         )}
       </Modal>
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         modalStatusType="warning"
         confirmText="取代草稿"

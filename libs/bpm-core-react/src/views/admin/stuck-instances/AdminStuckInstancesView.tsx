@@ -13,7 +13,6 @@ import {
   PageHeader,
   Section,
   SectionGroup,
-  Table,
   Typography,
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
@@ -28,7 +27,7 @@ import { formatDateTime } from '../../../lib/format-date-time';
 import {
   BPMPageContainer,
   useContainerWidth,
-  useResponsiveColumns,
+  BPMResponsiveTable,
   type BPMResponsiveColumn,
 } from '../../../lib/responsive';
 import { resolveMemberProfilesPerIdOnFailure } from '../../../lib/member-profile-resolution';
@@ -202,10 +201,6 @@ export function AdminStuckInstancesView(): ReactElement {
     ],
     [profilesById],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
-    actionsWidth: 100,
-  });
-
   const actions = useMemo(
     (): TableActions<StuckRow> => ({
       render: ({
@@ -245,12 +240,12 @@ export function AdminStuckInstancesView(): ReactElement {
               </Typography>
             ) : null}
             {loading || instances.length ? (
-              <Table
+              <BPMResponsiveTable
                 actions={actions}
-                columns={columns}
+                actionsWidth={100}
+                columns={allColumns}
+                containerWidth={containerWidth}
                 dataSource={rows}
-                expandable={expandable}
-                fullWidth
                 loading={loading}
                 pagination={{
                   current: page,

@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../../lib/responsive';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -52,6 +53,11 @@ const TWO_COLUMN_STYLE: CSSProperties = {
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
 };
 
+const ONE_COLUMN_STYLE: CSSProperties = {
+  ...TWO_COLUMN_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr)',
+};
+
 /**
  * 模板名稱、分類與說明. They are not versioned and save on their own
  * (`useTemplateInfoDraft`): after a quiet period, or at once on blur.
@@ -60,6 +66,7 @@ export function TemplateInfoSection({
   info,
   template,
 }: TemplateInfoSectionProps): ReactElement {
+  const compactViewport = useCompactViewport();
   const [categories, setCategories] = useState<readonly CategoryOption[]>([]);
   const { autosave, setCategoryId, setDescription, setName, values } = info;
 
@@ -103,7 +110,7 @@ export function TemplateInfoSection({
   return (
     <Section contentHeader={<ContentHeader title="模板資訊" />}>
       <div style={FIELDS_STYLE}>
-        <div style={TWO_COLUMN_STYLE}>
+        <div style={compactViewport ? ONE_COLUMN_STYLE : TWO_COLUMN_STYLE}>
           <BPMFormField
             label="模板名稱"
             layout={FormFieldLayout.VERTICAL}

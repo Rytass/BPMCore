@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../lib/responsive';
 import {
   ChangeEvent,
   CSSProperties,
@@ -46,7 +47,7 @@ import {
   BPMPageActions,
   BPMPageContainer,
   useContainerWidth,
-  useResponsiveColumns,
+  BPMResponsiveTable,
   type BPMResponsiveColumn,
 } from '../../../lib/responsive';
 
@@ -103,6 +104,8 @@ type EndpointDraft = Readonly<{
 const STACK_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-base)',
+  // One shrinkable track, so a wide field cannot stretch the dialog.
+  gridTemplateColumns: 'minmax(0, 1fr)',
 };
 
 const ROW_STYLE: CSSProperties = {
@@ -117,6 +120,17 @@ const HEADER_ROW_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-base)',
   gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr) auto',
+};
+
+// On a phone the five- and three-column rows fold into two columns.
+const ROW_COMPACT_STYLE: CSSProperties = {
+  ...ROW_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+};
+
+const HEADER_ROW_COMPACT_STYLE: CSSProperties = {
+  ...HEADER_ROW_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
 };
 
 const METHOD_OPTIONS: readonly SelectOption[] = [
@@ -169,6 +183,8 @@ const EMPTY_DRAFT: EndpointDraft = {
  * again. Administrator-only on the server.
  */
 export function AdminWebhookEndpointsView(): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [management, setManagement] =
     useState<WorkflowWebhookEndpointManagementRecord | null>(null);
   const [endpoints, setEndpoints] = useState<
@@ -313,10 +329,6 @@ export function AdminWebhookEndpointsView(): ReactElement {
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
-    actionsWidth: 128,
-  });
-
   const actions = useMemo(
     (): TableActions<EndpointRow> => ({
       // Six buttons overflowed a 180px column by more than its own width;
@@ -511,12 +523,12 @@ export function AdminWebhookEndpointsView(): ReactElement {
                 允許的 URL：{management?.allowedUrlPatterns.join('、')}
               </Typography>
             ) : null}
-            <Table
+            <BPMResponsiveTable
               actions={actions}
-              columns={columns}
+              actionsWidth={128}
+              columns={allColumns}
+              containerWidth={containerWidth}
               dataSource={rows}
-              expandable={expandable}
-              fullWidth
               loading={loading}
             />
           </div>
@@ -534,6 +546,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
       ) : null}
 
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmButtonProps={{ disabled: !removeSecret && !nextSecret }}
         confirmText={removeSecret ? '移除金鑰' : '輪替金鑰'}
@@ -572,6 +585,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
       </Modal>
 
       <Modal
+        fullScreen={compactViewport}
         confirmText="關閉"
         modalType="standard"
         onClose={(): void => setAudits(null)}
@@ -579,7 +593,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
         open={Boolean(audits)}
         showModalFooter
         showModalHeader
-        size="wide"
+        size={compactViewport ? 'regular' : 'wide'}
         supportingText="僅記錄變更人、時間與欄位，不含值。"
         title={`異動紀錄：${audits?.endpoint.label ?? ''}`}
       >
@@ -652,6 +666,8 @@ function EndpointDraftModal({
   readonly onConfirm: () => void;
   readonly saving: boolean;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const editing = draft.mode === 'edit';
   // Stored header values must not follow the URL to another host, so a new
   // host always means entering the headers again.
@@ -681,6 +697,7 @@ function EndpointDraftModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmText={editing ? '儲存' : '建立'}
       loading={saving}
@@ -691,7 +708,7 @@ function EndpointDraftModal({
       open
       showModalFooter
       showModalHeader
-      size="wide"
+      size={compactViewport ? 'regular' : 'wide'}
       supportingText={
         editing
           ? '參數鍵、型別與必填無法修改，需變更請建立新版本。'
@@ -823,7 +840,12 @@ function EndpointDraftModal({
         ) : null}
         {replaceHeaders
           ? draft.headers.map((header, index): ReactElement => (
-              <div key={index} style={HEADER_ROW_STYLE}>
+              <div
+                key={index}
+                style={
+                  compactViewport ? HEADER_ROW_COMPACT_STYLE : HEADER_ROW_STYLE
+                }
+              >
                 <Input
                   onChange={(event: ChangeEvent<HTMLInputElement>): void =>
                     updateHeader(index, { name: event.target.value })
@@ -876,7 +898,10 @@ function EndpointDraftModal({
 
         <Typography variant="label-primary-highlight">參數</Typography>
         {draft.parameters.map((parameter, index): ReactElement => (
-          <div key={index} style={ROW_STYLE}>
+          <div
+            key={index}
+            style={compactViewport ? ROW_COMPACT_STYLE : ROW_STYLE}
+          >
             <Input
               {...(editing ? { readonly: true as const } : {})}
               onChange={(event: ChangeEvent<HTMLInputElement>): void =>

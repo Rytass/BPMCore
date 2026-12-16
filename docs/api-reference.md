@@ -2621,6 +2621,11 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `BPM_DEFAULT_CONTAINER_WIDTH` | const | `1080`, the regular tier floor, width before the first measurement |
 | `BPMPageContainer` | Component | Page root `div` that is a CSS size container named `bpm-page` (`container-type: inline-size`), so page SCSS can use `bpm-container-below()` / `bpm-container-at-least()`. Mounted by `DashboardPage`, `ApprovalInstanceListPage` and every list view (inbox, delegations, templates, categories, admin orgs / users / delegations / webhook endpoints / stuck instances). Overlays inside must render in a portal (containment makes it the containing block of fixed descendants) |
 | `BPMPageContainerProps` | type | `ComponentPropsWithRef<'div'>`; pass `ref` to read the tier with `useContainerTier` |
+| `useCompactViewport()` | hook | `true` while the browser viewport is in the compact tier (< 680px), via `matchMedia`; `false` on the server and first client render. Modals and drawers render in a portal outside `BPMPageContainer`, so they follow the viewport instead of the container |
+| `useCoarsePointer()` | hook | `true` while the primary pointer is a finger (`(pointer: coarse)`); used to offer step buttons where a drag is hard on touch |
+| `BPM_COMPACT_VIEWPORT_QUERY` | const | `(max-width: 679px)`, the media query behind `useCompactViewport` |
+| `BPM_COARSE_POINTER_QUERY` | const | `(pointer: coarse)`, the media query behind `useCoarsePointer` |
+| `BPM_FIT_DRAWER_CLASS_NAME` | const | `className` for a Mezzanine `Drawer` that takes the whole viewport in the compact tier (drops the drawer's per-size minimum width) |
 | `BPMColumnPriority` | type | `1 \| 2 \| 3`: 1 always shown; 2 and 3 only while they fit the container (all 2 before any 3) |
 | `BPMResponsiveColumn<T>` | type | Mezzanine `TableColumn<T>` plus optional `priority` (default 1) |
 | `BPM_TABLE_CHROME_PX` | const | `32`, Section padding on both sides; a table can use `container width - 32` |
@@ -2633,6 +2638,9 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `selectResponsiveColumns(columns, containerWidth, { actionsWidth? })` | function | Pure split into `visible` (priority stripped; frees the first width if none is flexible) and `hidden`. Below 680: priority 1 only. Otherwise priority 1, then each priority 2 and then each priority 3 column in original order while fixed widths + actions + 160 flexible minimum + 32 chrome (+ 40 expand column while something is hidden) fit the width |
 | `measureColumnBudget(columns, containerWidth, { actionsWidth?, expandable? })` | function | Fixed-width sum vs. `containerWidth - 32` |
 | `useResponsiveColumns(columns, containerWidth, { actionsWidth? })` | hook | Columns that fit `containerWidth` (rule on `selectResponsiveColumns`) plus `hiddenColumns` and a Mezzanine `expandable` that lists the hidden columns in the expanded row (undefined when nothing is hidden) |
+| `BPMResponsiveTable<T>` | Component | Drop-in for a Mezzanine `Table` that follows the page container width: from 680px up a `Table` with `useResponsiveColumns` columns; below it a card list (`BaseCard`, first column as title, other columns as `label: value`, row `actions` as buttons at the card foot, Mezzanine `Pagination` without jumper / page-size selector fed by the same `pagination`, `BaseCardSkeleton` while loading, `Empty` when empty) |
+| `BPMResponsiveTableProps<T>` | interface | `{ columns, dataSource, containerWidth? (omit inside a section without a page container: the table measures its wrapper), actions?, actionsWidth?, emptyProps?, loading?, pagination?, className? }` |
+| `BPM_CARD_SKELETON_COUNT` | const | `3`, skeleton cards shown while the card list loads |
 | `BPMPageAction` | interface | `{ key, label, onClick, icon?, disabled?, variant? }` for a header action |
 | `BPMPageActionsProps` | interface | `{ title, description?, actions, max?, children? }` |
 | `BPM_PAGE_ACTIONS_MAX` | const | `3`: header actions shown before the rest go into the 更多 dropdown |

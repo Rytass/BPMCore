@@ -1,0 +1,26 @@
+// Bottom bar fixed to the viewport. Layout only; colours and spacing are Mezzanine tokens.
+.bar {
+  align-items: center;
+  background: var(--mzn-color-background-base, #fff);
+  border-top: 1px solid var(--mzn-color-border-neutral, #e0e0e0);
+  bottom: 0;
+  box-sizing: border-box;
+  display: flex;
+  gap: var(--mzn-spacing-gap-tight, 8px);
+  justify-content: flex-end;
+  min-width: 0;
+  padding: var(--mzn-spacing-padding-vertical-tight, 8px)
+    var(--mzn-spacing-padding-horizontal-base, 16px);
+  position: fixed;
+  z-index: 10;
+}
+
+.action {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+// Holds the bar's place at the end of the page, so nothing stays behind it.
+.spacer {
+  margin-top: var(--mzn-spacing-gap-base, 16px);
+}

@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../../lib/responsive';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -725,7 +726,12 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
   stopRef,
   templateId,
 }: WorkspaceAssistantPanelProps<TCheckpoint>): ReactElement | null {
-  const [mode, setMode] = useState<AssistantPanelMode>('float');
+  const compactViewport = useCompactViewport();
+
+  const [chosenMode, setMode] = useState<AssistantPanelMode>('float');
+  // On a phone the panel is always the full-screen sheet; the chosen mode
+  // comes back when the window widens.
+  const mode: AssistantPanelMode = compactViewport ? 'full' : chosenMode;
   const [pinnedWidth, setPinnedWidth] = useState(FLOAT_WIDTH);
   const [view, setView] = useState<'chat' | 'history'>('chat');
   const [draftText, setDraftText] = useState('');
@@ -2985,7 +2991,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
               )}
             </Tooltip>
           ) : null}
-          {view === 'chat' ? (
+          {view === 'chat' && !compactViewport ? (
             <Button
               aria-label={mode === 'full' ? '縮回' : '全螢幕'}
               icon={mode === 'full' ? MinimizeIcon : MaximizeIcon}
@@ -3119,6 +3125,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         ) : null}
       </section>
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmText="儲存"
         modalType="standard"
@@ -3153,6 +3160,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         />
       </Modal>
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmButtonProps={{ variant: 'destructive-primary' }}
         confirmText="刪除"

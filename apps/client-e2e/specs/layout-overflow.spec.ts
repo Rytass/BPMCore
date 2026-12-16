@@ -8,12 +8,11 @@ import {
 } from './_helpers/layout';
 
 /**
- * Layout regression gate (RWD P0/P1). Every page is opened read-only at 1440,
- * 1280, 1080 and 768 (860 high) and must have no sideways overflow (tables
+ * Layout regression gate (RWD plan). Every page is opened read-only at 1440,
+ * 1280, 1080, 768 and 390 (860 high) and must have no sideways overflow (tables
  * included), no overlapping flex/grid siblings, a visible pagination bar on
  * list pages that does not scroll with the columns, and clickable header
- * actions. Designer tabs run the same probes; below 1280 they are `fixme`
- * until the P3 designer pass (see DESIGNER_FIXME_BELOW).
+ * actions. Designer tabs run the same probes at every width.
  *
  * Runs against any deployment: E2E_BASE_URL (client) and, when the API is on
  * another origin, E2E_API_URL. Logs in with the seeded `member-001` test
@@ -86,21 +85,33 @@ const WORKSPACE_PAGES: readonly PageCase[] = [
   },
 ];
 
+/** List pages that turn into card lists (no table) at phone width. */
+const CARD_LIST_PATHS: readonly string[] = [
+  '/inbox',
+  '/sent',
+  '/cc',
+  '/search',
+  '/delegations',
+  '/templates',
+  '/templates/categories',
+  '/admin/users',
+  '/admin/delegations',
+  '/admin/webhook-endpoints',
+  '/admin/stuck-instances',
+];
+
 const DESIGNER_TABS = ['basics', 'form', 'flow', 'access', 'publish'] as const;
 
-const VIEWPORTS = [1440, 1280, 1080, 768] as const;
+const VIEWPORTS = [1440, 1280, 1080, 768, 390] as const;
+
+/** Phone width: card lists. */
+const PHONE_WIDTH = 390;
 
 /**
- * The template designer is a canvas plus side panels and is reworked in P3;
- * below this viewport width its tabs are known to break the probes.
+ * Widest gated viewport whose case actions sit in the bottom bar: beside the
+ * open rail a 1080px screen leaves the page about 800px.
  */
-const DESIGNER_FIXME_BELOW = 1280;
-
-// P2/P3 will bring the phone widths in; the placeholder keeps the gap visible.
-test.describe('layout overflow at 390px', () => {
-  test.fixme('list pages and the shell at phone width (P2/P3)', () =>
-    undefined);
-});
+const ACTION_BAR_MAX_WIDTH = 1080;
 
 for (const width of VIEWPORTS) {
   test.describe(`layout overflow at ${width}px`, () => {
@@ -127,6 +138,10 @@ for (const width of VIEWPORTS) {
             paginationRequired: pageCase.paginationRequired,
           }),
         ).toEqual([]);
+
+        if (width === PHONE_WIDTH && CARD_LIST_PATHS.includes(pageCase.path)) {
+          await expect(page.locator('table:visible')).toHaveCount(0);
+        }
       });
     }
 
@@ -158,13 +173,56 @@ for (const width of VIEWPORTS) {
       expect(await collectLayoutFindings(page)).toEqual([]);
     });
 
+    test('case waiting for the member', async ({ page }): Promise<void> => {
+      await openAndSettle(page, '/inbox', page.locator('.mzn-page-header'));
+
+      const open = page.getByRole('button', { exact: true, name: '處理' });
+
+      test.skip((await open.count()) === 0, 'no task waiting for the member');
+
+      await open.first().click();
+      await page.waitForURL(/\/instances\//);
+      await waitForStableLayout(page);
+
+      expect(await collectLayoutFindings(page)).toEqual([]);
+
+      const bar = page.locator('[data-instance-action-bar]');
+
+      if (width > ACTION_BAR_MAX_WIDTH) {
+        await expect(bar).toHaveCount(0);
+
+        return;
+      }
+
+      // On a phone or tablet the bar has to be in view before any scrolling.
+      await expect(bar).toBeInViewport({ ratio: 1 });
+      await bar.getByRole('button', { name: '同意' }).click({ trial: true });
+    });
+
+    // The flow canvas mounts later here than when the URL names its tab.
+    test('template designer flow tab opened from another tab', async ({
+      page,
+    }): Promise<void> => {
+      const { templateId } = await readSampleIds(page);
+
+      test.skip(templateId === null, 'no template to open');
+
+      await openAndSettle(page, `/templates/${templateId}/designer?tab=basics`);
+      await page.getByText('簽核流程', { exact: true }).first().click();
+      await page.locator('.react-flow').waitFor();
+      await waitForStableLayout(page);
+
+      expect(await collectLayoutFindings(page)).toEqual([]);
+
+      // Up to a 1080px screen the properties sit in a drawer behind this
+      // button; a 1280px laptop keeps the panel beside the canvas.
+      await expect(
+        page.getByRole('button', { exact: true, name: '屬性' }),
+      ).toHaveCount(width <= 1080 ? 1 : 0);
+    });
+
     for (const tab of DESIGNER_TABS) {
       test(`template designer tab ${tab}`, async ({ page }): Promise<void> => {
-        test.fixme(
-          width < DESIGNER_FIXME_BELOW,
-          'designer is reworked in P3 (RWD plan); below 1280 its panels overflow',
-        );
-
         const { templateId } = await readSampleIds(page);
 
         test.skip(templateId === null, 'no template to open');
@@ -174,7 +232,15 @@ for (const width of VIEWPORTS) {
           `/templates/${templateId}/designer?tab=${tab}`,
         );
 
-        expect(await collectLayoutFindings(page)).toEqual([]);
+        const findings = await collectLayoutFindings(page);
+
+        // The access matrix has one column per stage, so it scrolls sideways
+        // by design (its field column stays fixed).
+        expect(
+          tab === 'access'
+            ? findings.filter((finding) => !finding.includes('[table-scroll]'))
+            : findings,
+        ).toEqual([]);
       });
     }
   });

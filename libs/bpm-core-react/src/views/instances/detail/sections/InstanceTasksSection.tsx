@@ -48,6 +48,10 @@ import { readFormDataIssues, readRequestErrorCode } from '@rytass/bpm-core-clien
 import { searchOrgUnitOptions } from '@rytass/bpm-core-client/organization';
 import type { FormDataIssue } from '@rytass/bpm-core-shared/form';
 import { formatDateTime } from '../../../../lib/format-date-time';
+import {
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+} from '../../../../lib/responsive';
 import { readTaskNodeText } from '../../../../lib/task-node-label';
 import { BPMFormField } from '../../../../components/bpm-form-field';
 import {
@@ -492,7 +496,7 @@ export const InstanceTasksSection = forwardRef<
   );
 
   const taskColumns = useMemo(
-    (): TableColumn<TaskRow>[] => [
+    (): BPMResponsiveColumn<TaskRow>[] => [
       { dataIndex: 'nodeLabel', key: 'nodeLabel', title: '節點', width: 180 },
       {
         key: 'assigneeMemberId',
@@ -523,6 +527,7 @@ export const InstanceTasksSection = forwardRef<
               }
             />
           ) : null,
+        priority: 2,
         title: '補填',
         width: 140,
       },
@@ -533,6 +538,7 @@ export const InstanceTasksSection = forwardRef<
             {formatDateTime(record.createdAt)}
           </Typography>
         ),
+        priority: 3,
         title: '建立時間',
         width: 180,
       },
@@ -1237,7 +1243,10 @@ export const InstanceTasksSection = forwardRef<
         </Typography>
       ) : null}
       <div style={SECTION_TABLE_STYLE}>
-        <Table columns={taskColumns} dataSource={taskRows} fullWidth />
+        <BPMResponsiveTable
+          columns={taskColumns}
+          dataSource={taskRows}
+        />
       </div>
 
       {pendingAdhocDirectives.length > 0 ? (
