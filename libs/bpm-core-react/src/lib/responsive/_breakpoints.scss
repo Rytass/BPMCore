@@ -51,3 +51,29 @@ $bpm-container-name: 'bpm-page';
     @content;
   }
 }
+
+// Stacks a Mezzanine FilterArea into one column in the compact tier: every
+// filter takes the full row and the action buttons sit below, right aligned.
+// Include it inside the module class that is passed to `<FilterArea className>`.
+@mixin bpm-stack-filter-area {
+  @include bpm-container-below(compact) {
+    :global(.mzn-filter-area__row) {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    :global(.mzn-filter-area__line) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    :global(.mzn-filter-area__filter) {
+      grid-column: 1 / -1;
+    }
+
+    :global(.mzn-filter-area__actions) {
+      justify-content: flex-end;
+      margin-inline-start: 0;
+      width: 100%;
+    }
+  }
+}

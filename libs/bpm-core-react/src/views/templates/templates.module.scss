@@ -1,3 +1,5 @@
+@use '../../lib/responsive/breakpoints' as bp;
+
 .templateModalFields {
   display: grid;
   gap: 16px;
@@ -24,7 +26,13 @@
 
 // The category list filters as you type, so the area has nothing to submit.
 .templateFilterArea {
+  @include bp.bpm-stack-filter-area;
+
   :global(.mzn-filter-area__actions) {
     display: none;
   }
+}
+
+.templatesListFilterArea {
+  @include bp.bpm-stack-filter-area;
 }

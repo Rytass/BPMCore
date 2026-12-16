@@ -46,6 +46,7 @@ import {
 } from '@rytass/bpm-core-client/template';
 import { listLaunchableTemplates } from '@rytass/bpm-core-client/workflow';
 import { CreateTemplateModal } from './CreateTemplateModal';
+import styles from './templates.module.scss';
 import {
   formatLastEdited,
   formatLatestPublished,
@@ -405,6 +406,7 @@ export function TemplatesView(): ReactElement {
           <Section
             filterArea={
               <FilterArea
+                className={styles.templatesListFilterArea}
                 onReset={(): void => {
                   setSearchTextDraft('');
                   setCategoryDraft(UNCATEGORIZED_TEMPLATE_FILTER_OPTION);
