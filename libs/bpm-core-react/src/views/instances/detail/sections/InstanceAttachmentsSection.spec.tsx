@@ -192,7 +192,7 @@ describe('InstanceAttachmentsSection', () => {
   it('says there are no attachments when the case has none and the viewer cannot add', () => {
     render([]);
 
-    expect(container.textContent).toContain('此案件沒有附件。');
+    expect(container.textContent).toContain('尚無附件');
     expect(tables()).toHaveLength(0);
   });
 

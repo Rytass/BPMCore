@@ -12,6 +12,7 @@ import {
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { ChevronRightIcon } from '@mezzanine-ui/icons';
+import { InfoTip } from '../InfoTip';
 import { InlineDryRun, type InlineDryRunProps } from './InlineDryRun';
 import type { TemplateChangeItem } from './template-change-summary';
 import {
@@ -39,6 +40,12 @@ export interface PublishTabProps {
   /** The version number 發布 will create. */
   readonly nextVersion: number;
 }
+
+const NOTICE_ROW_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  gap: 4,
+};
 
 const LAYOUT_STYLE: CSSProperties = {
   alignItems: 'start',
@@ -218,10 +225,15 @@ export function PublishTab({
               severity={publishRefused ? 'error' : 'warning'}
             />
           ) : null}
-          <InlineMessage
-            content={`發布後新案件改用 v${nextVersion}，進行中的案件不受影響。`}
-            severity="warning"
-          />
+          {/* InlineMessage keeps to one line, so the message stays short and
+              the reassurance about running cases is a tooltip. */}
+          <div style={NOTICE_ROW_STYLE}>
+            <InlineMessage
+              content={`發布後新案件改用 v${nextVersion}`}
+              severity="warning"
+            />
+            <InfoTip text="進行中的案件不受影響" />
+          </div>
         </div>
       </Section>
     </div>

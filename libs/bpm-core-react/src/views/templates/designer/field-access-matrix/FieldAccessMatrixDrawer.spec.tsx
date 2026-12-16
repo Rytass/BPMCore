@@ -123,6 +123,18 @@ jest.mock('@mezzanine-ui/react', () => {
         {props.children as ReactNode}
       </button>
     ),
+    Icon: (): ReactElement => <i />,
+    // The tooltip text is rendered in place so a spec can read what it says.
+    Tooltip: (props: Readonly<Record<string, unknown>>): ReactElement => (
+      <>
+        {(
+          props.children as (
+            options: Readonly<Record<string, unknown>>,
+          ) => ReactElement
+        )({ ref: (): void => undefined })}
+        <span data-tooltip="">{props.title as ReactNode}</span>
+      </>
+    ),
     InlineMessage: (props: Readonly<Record<string, unknown>>): ReactElement => (
       <div data-severity={props.severity as string}>
         {props.content as string}

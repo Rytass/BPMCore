@@ -210,7 +210,7 @@ export function AdminStuckInstancesView(): ReactElement {
     <>
       <PageHeader>
         <ContentHeader
-          description="往下一關失敗、至今仍停在原處的案件。排除原因後由「現在該重按的人」再按一次即可；無法處理時可撤銷。"
+          description="排除原因後，由「現在該重按的人」再按一次；無法處理可撤銷。"
           title="卡住的案件"
         />
       </PageHeader>

@@ -251,7 +251,6 @@ export function TemplateCategoriesView(): ReactElement {
       <>
           <PageHeader>
             <ContentHeader
-              description="維護簽核模板分類，供模板建立、篩選與列表標示使用。"
               title="簽核模板分類"
             >
               <Button
@@ -363,7 +362,7 @@ export function TemplateCategoriesView(): ReactElement {
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="已被模板使用的分類無法刪除，請改用「停用」。"
+        supportingText="已被模板使用的分類無法刪除，請改為停用。"
         title="刪除分類"
       >
         <Typography color="text-neutral" variant="body">

@@ -2623,9 +2623,9 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `BPMNotificationBellButtonProps` | interface | `{ label? }` — override aria-label / tooltip (defaults to `通知中心`). |
 | `NotificationDrawer` | Component | Mezzanine Drawer + NotificationCenter (overlay portal; mounted by `<Providers>`) |
 | `ApprovalInstanceListPage` | Component | Shared list page body (inbox / sent / cc / search). Returns content fragment — host wraps in its own layout. The filter bar has a template picker (`listApprovalTemplates`). With a template chosen, it adds one control per filterable field of that template's current form and offers those fields as sort keys, with `fieldFilters` and `sort` sent to the list query (ADR 25). Without a template, only the time fields can sort. The props are unchanged; the feature is internal to the page |
-| `ApprovalInstanceListPageProps` | interface | `{ defaultState, description, emptyMessage, searchPlaceholder, title, view }` |
+| `ApprovalInstanceListPageProps` | interface | `{ defaultState, description?, emptyMessage, searchPlaceholder, title, view }` |
 | `DashboardPage` | Component | Five-metric workflow dashboard (content fragment); takes no props, so it has no props type |
-| `BPMFormField` | Component | Mezzanine FormField wrapper (TIGHT / HORIZONTAL defaults) |
+| `BPMFormField` | Component | Mezzanine FormField wrapper (TIGHT / HORIZONTAL defaults); optional `info` prop shows a tooltip on an info icon beside the label |
 | `MemberPicker` / `OrgUnitPicker` / `PositionPicker` | Component | Picker components for admin pages |
 | `readMemberOption()` / `readOrgUnitOption()` / `readPositionOption()` | function | record → picker option |
 | `MemberOption` / `OrgUnitOption` / `PositionOption` | type | Picker value types |

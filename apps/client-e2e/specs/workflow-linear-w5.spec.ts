@@ -68,7 +68,7 @@ test.describe('M2 W5 linear workflow', () => {
     await expect(
       page.getByText('同意說明：核准，請依核定條件執行'),
     ).toBeVisible();
-    await expect(page.getByText('此案件沒有附件。')).toBeVisible();
+    await expect(page.getByText('尚無附件')).toBeVisible();
     await page.getByTestId('member-tooltip-member-001').hover();
     await expect(
       page.locator('.mzn-tooltip').getByText('lin.ceo@example.internal'),
@@ -217,7 +217,6 @@ test.describe('M2 W5 linear workflow', () => {
 
     await page.getByRole('button', { name: '退回', exact: true }).click();
     await expect(page.getByRole('heading', { name: '退回簽核' })).toBeVisible();
-    await expect(page.getByText('此關卡設定退回時必須填寫意見。')).toBeVisible();
     await expect(page.getByRole('button', { name: '送出退回' })).toBeDisabled();
 
     await page.getByPlaceholder('請說明退回原因').fill('請補附證明文件');

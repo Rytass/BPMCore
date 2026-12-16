@@ -229,6 +229,7 @@ import {
   ClockIcon,
   DotGridIcon,
   FilterIcon,
+  InfoFilledIcon,
   MailIcon,
   PlusIcon,
   StarFilledIcon,
@@ -522,6 +523,13 @@ const WORKSPACE_BODY_STYLE: CSSProperties = {
   rowGap: 'var(--mzn-spacing-gap-calm)',
 };
 
+// The floating 助理 button is fixed bottom-right; the extra room lets the end
+// of every tab scroll clear of it instead of sitting under it.
+const WORKSPACE_BODY_WITH_FAB_STYLE: CSSProperties = {
+  ...WORKSPACE_BODY_STYLE,
+  paddingBlockEnd: 'calc(var(--mzn-spacing-padding-vertical-spacious) + 64px)',
+};
+
 const ASSISTANT_BANNER_STYLE: CSSProperties = {
   alignItems: 'center',
   display: 'flex',
@@ -540,7 +548,13 @@ const TWO_COLUMN_STYLE: CSSProperties = {
   gridTemplateColumns: 'minmax(0, 1fr) 400px',
 };
 
-const FLOW_FIT_VIEW_OPTIONS = { maxZoom: 1, padding: 0.2 } as const;
+// The bottom is padded by the minimap's height so a fitted flow never ends up
+// underneath it.
+const FLOW_FIT_VIEW_OPTIONS = {
+  maxZoom: 1,
+  padding: { bottom: '140px', left: 0.2, right: 0.2, top: 0.2 },
+} as const;
+const FLOW_MINIMAP_STYLE: CSSProperties = { height: 96, width: 144 };
 
 const FLOW_CANVAS_STYLE: CSSProperties = {
   border: '1px solid var(--mzn-color-border-neutral)',
@@ -571,11 +585,12 @@ const SELECTION_DELETE_CONTROL_ICON_STYLE: CSSProperties = {
 };
 
 const SIDE_PANEL_CLASS_NAME = 'workflow-designer-side-panel';
-const SIDE_PANEL_FORM_LABEL_WIDTH = 96;
+const SIDE_PANEL_FORM_LABEL_WIDTH = 160;
 const SIDE_PANEL_GLOBAL_STYLE = `
 .${SIDE_PANEL_CLASS_NAME} .mzn-form-field--stretch .mzn-form-field__label-area,
 .${SIDE_PANEL_CLASS_NAME} .mzn-form-field--horizontal .mzn-form-field__label-area {
   flex: 0 0 ${SIDE_PANEL_FORM_LABEL_WIDTH}px;
+  white-space: nowrap;
   width: ${SIDE_PANEL_FORM_LABEL_WIDTH}px;
 }
 
@@ -4626,7 +4641,13 @@ export function TemplateDesignerView({
             </TabItem>
           ))}
         </Tab>
-        <div style={WORKSPACE_BODY_STYLE}>
+        <div
+          style={
+            showAiAssistant
+              ? WORKSPACE_BODY_WITH_FAB_STYLE
+              : WORKSPACE_BODY_STYLE
+          }
+        >
           {assistantRunning ? (
             <div style={ASSISTANT_BANNER_STYLE}>
               <InlineMessage
@@ -4655,9 +4676,7 @@ export function TemplateDesignerView({
           {renderWorkspaceMessages()}
           {workspaceTab === 'basics' ? renderBasicsTab() : null}
           {workspaceTab === 'form' ? renderFormTab() : null}
-          {workspaceTab === 'flow' ? (
-            <Section>{renderFlowEditor()}</Section>
-          ) : null}
+          {workspaceTab === 'flow' ? renderFlowEditor() : null}
           {workspaceTab === 'access' ? renderAccessTab() : null}
           {workspaceTab === 'publish' ? renderPublishTab() : null}
         </div>
@@ -4975,7 +4994,6 @@ export function TemplateDesignerView({
       <Section
         contentHeader={
           <ContentHeader
-            description="每個簽核關卡看得到、能填哪些欄位"
             title="欄位權限"
           />
         }
@@ -5248,7 +5266,7 @@ export function TemplateDesignerView({
                   ) : null}
                 </div>
               </Panel>
-              <MiniMap />
+              <MiniMap pannable style={FLOW_MINIMAP_STYLE} zoomable />
             </ReactFlow>
           </FlowEdgeInsertProvider>
         </div>
@@ -5376,7 +5394,7 @@ export function TemplateDesignerView({
         <div style={FORM_STACK_STYLE}>
           {hasWorkflowEntryCondition(node) ? (
             <div style={FORM_STACK_STYLE}>
-              <InspectorSectionTitle>進入條件</InspectorSectionTitle>
+              <InspectorSectionTitle info="不符合時略過這一關；留空代表一律執行。">進入條件</InspectorSectionTitle>
               <EntryConditionEditor
                 expression={node.data.entryCondition ?? ''}
                 formSchema={webhookFormSchema}
@@ -5391,7 +5409,7 @@ export function TemplateDesignerView({
                     dialect={expressionDialect}
                     evaluable
                     formDefinitionVersionId={formDefinitionVersionId}
-                    hintText="不符合時略過這一關；留空代表一律執行。"
+                    labelInformationText="不符合時略過這一關；留空代表一律執行。"
                     label="進入條件"
                     name="entryCondition"
                     onChange={(condition): void =>
@@ -5539,11 +5557,6 @@ export function TemplateDesignerView({
 
     return (
       <BPMFormField
-        hintText={
-          triggerModeLocked
-            ? '這一關只有一條路徑進入，無需設定。'
-            : `${incomingEdgeCount} 條路徑匯入這一關，會依此規則觸發。`
-        }
         label="多條路徑匯入時"
         name="triggerMode"
         required
@@ -5750,9 +5763,13 @@ export function TemplateDesignerView({
           hintText={
             subjectChoice.invalid
               ? '原本儲存的主管層級無效（需為第 1 層以上），請重新選擇；發布前必須修正。'
-              : editorState.mode === 'NODE_ACTOR'
-                ? '選「關卡的簽核者」就是簽核者本人；選主管則往上找他的主管，不會是簽核者自己。'
-                : '選「欄位裡的人」就是欄位選的人；選主管則往上找他的主管，不會是欄位裡的人自己。'
+              : undefined
+          }
+          labelInformationIcon={InfoFilledIcon}
+          labelInformationText={
+            editorState.mode === 'NODE_ACTOR'
+              ? '選主管則往上找簽核者的主管，不會是簽核者自己。'
+              : '選主管則往上找欄位裡那個人的主管，不會是他自己。'
           }
           label="簽核人"
           name="approverSubject"
@@ -5885,7 +5902,8 @@ export function TemplateDesignerView({
               ) : null}
         {resolver.type === 'DIRECT' ? (
           <BPMFormField
-            hintText={readDecisionPolicyHint(node.data.decisionPolicy)}
+            labelInformationIcon={InfoFilledIcon}
+            labelInformationText={readDecisionPolicyHint(node.data.decisionPolicy)}
             label="簽核者"
             name="memberId"
             required
@@ -5936,12 +5954,7 @@ export function TemplateDesignerView({
         {editorState.mode === 'DYNAMIC_FORM' ? (
           <>
             <BPMFormField
-              hintText={
-                dynamicFormChoice?.problem ??
-                (editorState.levelsUp === null
-                  ? '簽核人取自申請人送出表單時在該欄位選的人員。'
-                  : '依申請人送出表單時在該欄位選的人員，往上找他的主管。')
-              }
+              hintText={dynamicFormChoice?.problem ?? undefined}
               label="表單欄位"
               name="approverFormPath"
               required
@@ -5966,7 +5979,6 @@ export function TemplateDesignerView({
         ) : null}
         {resolver.type === 'ORG_MANAGER' ? (
           <BPMFormField
-            hintText="依發起人的有效會員歸屬與主管解析規則決定簽核人。"
             label="主管層級"
             name="managerLevelsUp"
             required
@@ -5993,14 +6005,14 @@ export function TemplateDesignerView({
           <>
             <BPMFormField
               hintText={
-                chainStartMode === 'INITIATOR'
-                  ? '從發起人的直屬主管開始往上，職等比前一位高的主管依序加入，簽到職等達此值的主管為止。沒有職位的主管會略過。'
-                  : `從起點的直屬主管開始往上，職等比前一位高的主管依序加入，簽到職等達此值的主管為止。沒有職位的主管會略過。${
-                      chainStartsAwayFromInitiator && !excludeInitiator
-                        ? CHAIN_MAY_REACH_INITIATOR_HINT
-                        : ''
-                    }`
+                chainStartMode !== 'INITIATOR' &&
+                chainStartsAwayFromInitiator &&
+                !excludeInitiator
+                  ? CHAIN_MAY_REACH_INITIATOR_HINT
+                  : undefined
               }
+              labelInformationIcon={InfoFilledIcon}
+              labelInformationText="從起點的直屬主管往上，職等比前一位高的主管依序加入，到職等達此值為止；沒有職位的主管略過。"
               label="簽到職等"
               name="minPositionLevel"
               required
@@ -6048,10 +6060,9 @@ export function TemplateDesignerView({
             ) : null}
             {chainFormChoice ? (
               <BPMFormField
-                hintText={
-                  chainFormChoice.problem ??
-                  '只能選單選的人員欄位；欄位要必填、不被條件隱藏，否則送出時可能找不到起點。'
-                }
+                hintText={chainFormChoice.problem ?? undefined}
+                labelInformationIcon={InfoFilledIcon}
+                labelInformationText="限單選的人員欄位，且要必填、不被條件隱藏。"
                 label="表單欄位"
                 name="orgManagerChainStartFormPath"
                 required
@@ -6077,8 +6088,10 @@ export function TemplateDesignerView({
                 hintText={
                   chainStageChoice.problems.length > 0
                     ? chainStageChoice.problems.join('；')
-                    : ORG_MANAGER_CHAIN_STAGE_HINT
+                    : undefined
                 }
+                labelInformationIcon={InfoFilledIcon}
+                labelInformationText={ORG_MANAGER_CHAIN_STAGE_HINT}
                 label="關卡"
                 name="orgManagerChainStartNodeIds"
                 required
@@ -6106,8 +6119,10 @@ export function TemplateDesignerView({
                 hintText={
                   chainContinuationChoice.problems.length > 0
                     ? chainContinuationChoice.problems.join('；')
-                    : '只列出每條路徑都會經過、起點為申請人或前面關卡簽核者的主管鏈關卡；本關的簽到職等必須高於它。'
+                    : undefined
                 }
+                labelInformationIcon={InfoFilledIcon}
+                labelInformationText="只列每條路徑都會經過的主管鏈關卡；本關的簽到職等必須高於它。"
                 label="接續哪一關"
                 name="orgManagerChainContinuationNodeId"
                 required
@@ -6134,8 +6149,10 @@ export function TemplateDesignerView({
                   chainStartLevelProblem ??
                   (chainStartLevelChoice.invalid
                     ? '原本儲存的起始職等無效，請重新選擇；發布前必須修正。'
-                    : START_POSITION_LEVEL_HINT)
+                    : undefined)
                 }
+                labelInformationIcon={InfoFilledIcon}
+                labelInformationText={START_POSITION_LEVEL_HINT}
                 label="從職等幾開始簽"
                 name="startPositionLevel"
               >
@@ -6161,9 +6178,11 @@ export function TemplateDesignerView({
                 hintText={
                   isOrgManagerChainSkipToggleDisabled(chainResolver)
                     ? '已選「接續前面某一段主管鏈」，不能同時使用；要用請先改選其他起點。'
-                    : '起點本人在所有在職職務裡的最高職等已達簽到職等時，本關整關略過；起點沒有職等時不略過。'
+                    : undefined
                 }
-                label="起點本人已達簽到職等時略過此關"
+                labelInformationIcon={InfoFilledIcon}
+                labelInformationText="起點本人的最高職等已達簽到職等時整關略過；沒有職等時不略過。"
+                label="起點已達職等時略過"
                 name="orgManagerChainSkipWhenStartReached"
               >
                 <Toggle
@@ -6191,7 +6210,6 @@ export function TemplateDesignerView({
         {editorState.mode === 'ORG_UNIT_MANAGER' ? (
           <>
             <BPMFormField
-              hintText="固定組織：每張單都找同一個組織的主管；表單欄位：找申請人在表單上選的組織的主管。"
               label="組織"
               name="orgUnitSource"
               required
@@ -6221,7 +6239,6 @@ export function TemplateDesignerView({
             </BPMFormField>
             {editorState.orgSource === 'FIXED' ? (
               <BPMFormField
-                hintText="依指定組織或其上層的主管解析規則決定簽核人。"
                 label="指定組織"
                 name="orgUnitId"
                 required
@@ -6243,10 +6260,7 @@ export function TemplateDesignerView({
               </BPMFormField>
             ) : (
               <BPMFormField
-                hintText={
-                  orgFieldChoice?.problem ??
-                  '依申請人送出表單時在該欄位選的組織，找該組織的主管。'
-                }
+                hintText={orgFieldChoice?.problem ?? undefined}
                 label="表單欄位"
                 name="approverOrgFormPath"
                 required
@@ -6275,8 +6289,10 @@ export function TemplateDesignerView({
               hintText={
                 nodeActorChoice && nodeActorChoice.problems.length > 0
                   ? nodeActorChoice.problems.join('；')
-                  : NODE_ACTOR_STAGE_HINT
+                  : undefined
               }
+              labelInformationIcon={InfoFilledIcon}
+              labelInformationText={NODE_ACTOR_STAGE_HINT}
               label="關卡"
               name="approverNodeIds"
               required
@@ -6304,7 +6320,6 @@ export function TemplateDesignerView({
         {resolver.type === 'ORG_UNIT_MEMBER' ||
         resolver.type === 'ORG_UNIT_POSITION' ? (
           <BPMFormField
-            hintText="依指定組織目前有效會員歸屬建立候選簽核人。"
             label="組織"
             name="orgUnitId"
             required
@@ -6337,7 +6352,8 @@ export function TemplateDesignerView({
                 <>
             {managerRule.showPreferClosestOrgUnit ? (
               <BPMFormField
-                hintText="開啟後只取離該員最近一層的主管規則；掛在上層單位、涵蓋範圍較大的規則不會再一併加入簽核人。"
+                labelInformationIcon={InfoFilledIcon}
+                labelInformationText="開啟後只取離該員最近一層的主管規則；掛在上層單位、涵蓋範圍較大的規則不會再一併加入簽核人。"
                 label="只取最近一層主管"
                 name="preferClosestOrgUnit"
               >
@@ -6380,7 +6396,8 @@ export function TemplateDesignerView({
         ) : null}
         {resolver.type === 'POSITION' ? (
           <BPMFormField
-            hintText="指派給目前有效歸屬中擁有此職位的會員；主要歸屬優先。"
+            labelInformationIcon={InfoFilledIcon}
+            labelInformationText="指派給目前有效歸屬中擁有此職位的會員；主要歸屬優先。"
             label="職位"
             name="positionId"
             required
@@ -6404,7 +6421,7 @@ export function TemplateDesignerView({
             hintText={
               orgPositionPicker.isInactive
                 ? ORG_POSITION_INACTIVE_HINT
-                : '只納入指定組織範圍內擁有此職位的有效會員。'
+                : undefined
             }
             label="職位"
             name="orgUnitPositionId"
@@ -6435,9 +6452,6 @@ export function TemplateDesignerView({
         ) : null}
         {inspectorTab === 'pass' ? (
           <>
-            <Typography color="text-neutral" variant="body">
-              簽核人有多位時，怎樣算通過
-            </Typography>
             <DecisionPolicyRadios
               allowedTypes={
                 resolver.type === 'ORG_MANAGER_CHAIN'
@@ -6451,9 +6465,6 @@ export function TemplateDesignerView({
               }
               policyType={decisionPolicyType}
             />
-            <Typography color="text-neutral" variant="caption">
-              {readDecisionPolicyHint(node.data.decisionPolicy)}
-            </Typography>
         {decisionPolicyType === 'QUORUM' ? (
           <>
             <BPMFormField
@@ -6478,10 +6489,11 @@ export function TemplateDesignerView({
               />
             </BPMFormField>
             <BPMFormField
-              hintText={
+              labelInformationIcon={InfoFilledIcon}
+              labelInformationText={
                 quorum.thresholdType === 'PERCENTAGE'
-                  ? '達到簽核者總數的這個百分比即通過，換算人數時無條件進位；超過 100 的輸入會自動夾至 100。'
-                  : '達到這個同意人數即通過；門檻超過實際簽核者人數時，這一關將永遠無法通過，請勿設定超過實際簽核者人數。'
+                  ? '達到簽核者總數的這個百分比即通過，換算人數時無條件進位；超過 100 會自動夾至 100。'
+                  : '達到這個同意人數即通過；超過實際簽核者人數時，這一關永遠無法通過。'
               }
               label={
                 quorum.thresholdType === 'PERCENTAGE'
@@ -6517,7 +6529,8 @@ export function TemplateDesignerView({
           </>
         ) : null}
         <BPMFormField
-          hintText="開啟後，簽核者按下同意時必須填寫意見，未填寫會被擋下；逾時自動同意不受影響。"
+          labelInformationIcon={InfoFilledIcon}
+          labelInformationText="開啟後，簽核者按下同意時必須填寫意見，未填寫會被擋下；逾時自動同意不受影響。"
           label="核准時意見必填"
           name="approvalRequireComment"
         >
@@ -6539,7 +6552,6 @@ export function TemplateDesignerView({
         {inspectorTab === 'ret' ? (
           <>
             <BPMFormField
-              hintText="關閉後，簽核人在這一關看不到「退回」按鈕。"
               label="允許退回"
               name="allowReturn"
             >
@@ -6553,7 +6565,8 @@ export function TemplateDesignerView({
             </BPMFormField>
         {node.data.returnBehavior.allowReturn ? (
           <BPMFormField
-            hintText="簽核者按下退回時，單子要回到哪裡。選「由簽核者選擇」時，可以退回申請人，或這一關之前任一個簽核節點。"
+            labelInformationIcon={InfoFilledIcon}
+            labelInformationText="簽核者按下退回時，單子要回到哪裡。選「由簽核者選擇」時，可以退回申請人，或這一關之前任一個簽核節點。"
             label="可退回到"
             name="returnAllowedTargets"
             required
@@ -6575,7 +6588,8 @@ export function TemplateDesignerView({
         ) : null}
         {node.data.returnBehavior.allowReturn ? (
           <BPMFormField
-            hintText="退回發起人後，重新送出時要從流程開始重跑，或直接回到退回的簽核節點。"
+            labelInformationIcon={InfoFilledIcon}
+            labelInformationText="退回發起人後，重新送出時要從流程開始重跑，或直接回到退回的簽核節點。"
             label="重送策略"
             name="returnResubmitStrategy"
             required
@@ -6597,7 +6611,6 @@ export function TemplateDesignerView({
         ) : null}
         {node.data.returnBehavior.allowReturn ? (
           <BPMFormField
-            hintText="開啟後，簽核者按下退回時必須填寫意見，未填寫會被擋下。"
             label="退回時意見必填"
             name="returnRequireComment"
           >
@@ -6634,8 +6647,9 @@ export function TemplateDesignerView({
             />
             <CapabilityCheckbox
               checked={node.data.allowAddSigner}
-              label="加簽（臨時加入簽核人；會簽平行處理，加簽需等加入者簽完才往下）"
+              label="加簽"
               name="allowAddSigner"
+              tip="臨時加入簽核人；會簽平行處理，加簽需等加入者簽完才往下"
               onChange={(checked): void =>
                 updateUserTaskOptions({ allowAddSigner: checked })
               }
@@ -6645,7 +6659,6 @@ export function TemplateDesignerView({
         {inspectorTab === 'sla' ? (
           <>
         <BPMFormField
-          hintText="開啟後可設定簽核期限，逾時將依下方設定處理。"
           label="啟用時效"
           name="slaEnabled"
         >
@@ -6661,7 +6674,8 @@ export function TemplateDesignerView({
         </BPMFormField>
         {sla && !slaDurationParts ? (
           <BPMFormField
-            hintText="此期限混用了日與時，無法在表單中編輯。請改以單一單位設定，或透過 API 維護。"
+            labelInformationIcon={InfoFilledIcon}
+            labelInformationText="此期限混用了日與時，無法在表單中編輯。請改以單一單位設定，或透過 API 維護。"
             label="時效期限"
             name="slaDurationRaw"
           >
@@ -6710,7 +6724,8 @@ export function TemplateDesignerView({
         ) : null}
         {sla && slaDurationUnit === 'DAY' ? (
           <BPMFormField
-            hintText="工作日會跳過週末與行事曆上的假日，補班日仍計為工作日；行事曆由系統管理者設定。"
+            labelInformationIcon={InfoFilledIcon}
+            labelInformationText="工作日會跳過週末與行事曆上的假日，補班日仍計為工作日；行事曆由系統管理者設定。"
             label="計算方式"
             name="slaCalendar"
             required
@@ -6733,7 +6748,6 @@ export function TemplateDesignerView({
         ) : null}
         {sla ? (
           <BPMFormField
-            hintText="在期限到達前先送出一次提醒。"
             label="到期前提醒"
             name="slaWarningAt"
           >
@@ -6774,7 +6788,8 @@ export function TemplateDesignerView({
         ) : null}
         {sla?.onTimeout === 'ESCALATE' ? (
           <BPMFormField
-            hintText="逾時後改派給簽核者的上層主管，只會升級一次。"
+            labelInformationIcon={InfoFilledIcon}
+            labelInformationText="逾時後改派給簽核者的上層主管，只會升級一次。"
             label="升級層級"
             name="slaEscalateLevelsUp"
             required
@@ -6800,7 +6815,7 @@ export function TemplateDesignerView({
           <>
             {hasWorkflowEntryCondition(node) ? (
               <div style={FORM_STACK_STYLE}>
-                <InspectorSectionTitle>進入條件</InspectorSectionTitle>
+                <InspectorSectionTitle info="不符合時略過這一關；留空代表一律執行。">進入條件</InspectorSectionTitle>
                 <EntryConditionEditor
                   expression={node.data.entryCondition ?? ''}
                   formSchema={webhookFormSchema}
@@ -6819,7 +6834,7 @@ export function TemplateDesignerView({
                       dialect={expressionDialect}
                       evaluable
                       formDefinitionVersionId={formDefinitionVersionId}
-                      hintText="不符合時略過這一關；留空代表一律執行。"
+                      labelInformationText="不符合時略過這一關；留空代表一律執行。"
                       label="進入條件"
                       name="entryCondition"
                       onChange={(condition): void =>
@@ -6841,7 +6856,8 @@ export function TemplateDesignerView({
             {renderNodeTriggerModePanel(node)}
             <InspectorSectionTitle>以運算式指定簽核人</InspectorSectionTitle>
         <BPMFormField
-          hintText="以運算式算出簽核人 id；結果必須是會員 id 的清單。"
+          labelInformationIcon={InfoFilledIcon}
+          labelInformationText="以運算式算出簽核人 id；結果必須是會員 id 的清單。"
           label="以運算式指定"
           name="approverResolverExpressionMode"
         >
@@ -6907,9 +6923,13 @@ export function TemplateDesignerView({
               hintText={
                 unsupportedFallbackType !== null
                   ? '此改派設定來自較新版本的 BPMCore，本版本無法執行也無法編輯；請升級後再編輯。這裡選擇其他模式會覆寫原設定。'
-                  : resolver.type === 'ORG_MANAGER_CHAIN'
-                    ? readOrgManagerChainFallbackHint(resolver)
-                    : '預設會停止流程並提示；若設定固定人，找不到主管時會改派給該會員。'
+                  : undefined
+              }
+              labelInformationIcon={InfoFilledIcon}
+              labelInformationText={
+                resolver.type === 'ORG_MANAGER_CHAIN'
+                  ? readOrgManagerChainFallbackHint(resolver)
+                  : '預設停止流程並提示；設定固定人時，找不到主管會改派給該會員。'
               }
               label="無主管時"
               name="approverFallbackMode"
@@ -7000,7 +7020,8 @@ export function TemplateDesignerView({
                   />
                 </BPMFormField>
                 <BPMFormField
-                  hintText="預設禁止申請人簽自己的案件；只有此流程允許自簽時才開啟。"
+                  labelInformationIcon={InfoFilledIcon}
+                  labelInformationText="預設禁止申請人簽自己的案件；只有此流程允許自簽時才開啟。"
                   label="允許自簽"
                   name="allowInitiatorSelfApproval"
                 >
@@ -7026,7 +7047,8 @@ export function TemplateDesignerView({
             {fallback.type === 'POSITION' ? (
               <>
                 <BPMFormField
-                  hintText="指派給目前有效歸屬中擁有此職位的會員；主要歸屬優先。多人時全部成為簽核人，依上方的決策政策處理。"
+                  labelInformationIcon={InfoFilledIcon}
+                  labelInformationText="指派給目前有效歸屬中擁有此職位的會員；主要歸屬優先。多人時全部成為簽核人，依上方的決策政策處理。"
                   label="改派職位"
                   name="approverFallbackPositionId"
                   required
@@ -7049,7 +7071,8 @@ export function TemplateDesignerView({
                   />
                 </BPMFormField>
                 <BPMFormField
-                  hintText="預設禁止申請人簽自己的案件；只有此流程允許自簽時才開啟。"
+                  labelInformationIcon={InfoFilledIcon}
+                  labelInformationText="預設禁止申請人簽自己的案件；只有此流程允許自簽時才開啟。"
                   label="允許自簽"
                   name="allowInitiatorSelfApproval"
                 >
@@ -7089,7 +7112,8 @@ export function TemplateDesignerView({
         >
           <div style={FORM_STACK_STYLE}>
         <BPMFormField
-          hintText="開啟後，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關。"
+          labelInformationIcon={InfoFilledIcon}
+          labelInformationText="開啟後，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關。"
           label="申請人不可簽核自己的單"
           name="excludeInitiator"
         >
@@ -7151,7 +7175,8 @@ export function TemplateDesignerView({
         >
           <div style={FORM_STACK_STYLE}>
         <BPMFormField
-          hintText="開啟後，實際簽核過所選前面關卡的人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關。例：信管審核與會計審核不能是同一人。臨時加簽、會簽的同意者不在此限。"
+          labelInformationIcon={InfoFilledIcon}
+          labelInformationText="開啟後，實際簽核過所選前面關卡的人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關。例：信管審核與會計審核不能是同一人。臨時加簽、會簽的同意者不在此限。"
           label="不可與前面關卡同一人"
           name="excludeNodeActors"
         >
@@ -7176,9 +7201,13 @@ export function TemplateDesignerView({
               hintText={
                 excludeNodeActorChoice.problems.length > 0
                   ? excludeNodeActorChoice.problems.join('；')
-                  : excludeNodeActorsAllowSkippableStages
-                    ? EXCLUDE_NODE_ACTORS_SKIPPABLE_STAGE_HINT
-                    : EXCLUDE_NODE_ACTORS_STAGE_HINT
+                  : undefined
+              }
+              labelInformationIcon={InfoFilledIcon}
+              labelInformationText={
+                excludeNodeActorsAllowSkippableStages
+                  ? EXCLUDE_NODE_ACTORS_SKIPPABLE_STAGE_HINT
+                  : EXCLUDE_NODE_ACTORS_STAGE_HINT
               }
               label="不能與以下關卡同一人"
               name="excludeNodeActorsNodeIds"
@@ -7406,7 +7435,7 @@ export function TemplateDesignerView({
             dialect={expressionDialect}
             evaluable
             formDefinitionVersionId={formDefinitionVersionId}
-            hintText="運算結果會寫進上面的欄位；畫面上一律以文字顯示。"
+            labelInformationText="運算結果會寫進上面的欄位；畫面上一律以文字顯示。"
             label="寫入的值"
             name="serviceFieldValue"
             onChange={(value): void =>
@@ -7431,19 +7460,18 @@ export function TemplateDesignerView({
           hintText={
             recipientSubjectChoice.invalid
               ? '原本儲存的主管層級無效（需為第 1 層以上），請重新選擇；發布前必須修正。'
-              : recipientState.mode === 'NODE_ACTOR'
-                ? `選「關卡的簽核者」就是簽核者本人；選主管則往上找他的主管，不會是簽核者自己。${
-                    recipientState.levelsUp === null
-                      ? ''
-                      : '簽核者沒有主管、也沒有設定替代人時，流程走到這個知會節點會送出失敗。'
-                  }`
-                : `選「欄位裡的人」就是欄位選的人；選主管則往上找他的主管，不會是欄位裡的人自己。${
-                    recipientState.mode !== 'DYNAMIC_FORM' ||
-                    recipientState.levelsUp === null
-                      ? ''
-                      : '欄位裡的人沒有主管、也沒有設定替代人時，流程走到這個知會節點會送出失敗。'
-                  }`
+              : undefined
           }
+          labelInformationIcon={InfoFilledIcon}
+          labelInformationText={`選主管則往上找${
+            recipientState.mode === 'NODE_ACTOR'
+              ? '簽核者'
+              : '欄位裡那個人'
+          }的主管，不會是他自己。${
+            'levelsUp' in recipientState && recipientState.levelsUp !== null
+              ? '沒有主管、也沒有設定替代人時，流程走到這個知會節點會送出失敗。'
+              : ''
+          }`}
           label="知會對象"
           name="notifySubject"
           required
@@ -7495,7 +7523,10 @@ export function TemplateDesignerView({
         ) : null}
         {recipients.type === 'DIRECT' ? (
           <BPMFormField
-            hintText={
+            labelInformationIcon={
+              action.type === 'NOTIFY' ? InfoFilledIcon : undefined
+            }
+            labelInformationText={
               action.type === 'NOTIFY'
                 ? '可只設定 Webhook，不指定知會對象。'
                 : undefined
@@ -7541,11 +7572,14 @@ export function TemplateDesignerView({
         {recipientState.mode === 'DYNAMIC_FORM' ? (
           <>
             <BPMFormField
-              hintText={
-                recipientFormChoice?.problem ??
-                (recipientState.levelsUp === null
-                  ? '知會對象取自申請人送出表單時在該欄位選的人員。'
-                  : '依申請人送出表單時在該欄位選的人員，往上找他的主管；該人員沒有主管、也沒有設定替代人時，流程走到這個知會節點會送出失敗。')
+              hintText={recipientFormChoice?.problem ?? undefined}
+              labelInformationIcon={
+                recipientState.levelsUp === null ? undefined : InfoFilledIcon
+              }
+              labelInformationText={
+                recipientState.levelsUp === null
+                  ? undefined
+                  : '該人員沒有主管、也沒有設定替代人時，流程走到這個知會節點會送出失敗。'
               }
               label="表單欄位"
               name="notifyFormPath"
@@ -7573,8 +7607,10 @@ export function TemplateDesignerView({
                 recipientNodeActorChoice &&
                 recipientNodeActorChoice.problems.length > 0
                   ? recipientNodeActorChoice.problems.join('；')
-                  : NOTIFY_NODE_ACTOR_STAGE_HINT
+                  : undefined
               }
+              labelInformationIcon={InfoFilledIcon}
+              labelInformationText={NOTIFY_NODE_ACTOR_STAGE_HINT}
               label="關卡"
               name="notifyNodeIds"
               required
@@ -7602,7 +7638,6 @@ export function TemplateDesignerView({
         {recipientState.mode === 'ORG_UNIT_MANAGER' ? (
           <>
             <BPMFormField
-              hintText="固定組織：每張單都找同一個組織的主管；表單欄位：找申請人在表單上選的組織的主管。"
               label="組織"
               name="notifyOrgUnitSource"
               required
@@ -7630,7 +7665,8 @@ export function TemplateDesignerView({
             </BPMFormField>
             {recipientState.orgSource === 'FIXED' ? (
               <BPMFormField
-                hintText="依指定組織或其上層的主管解析規則決定知會對象；組織沒有主管、也沒有設定替代人時，流程走到這個知會節點會送出失敗。"
+                labelInformationIcon={InfoFilledIcon}
+                labelInformationText="組織沒有主管、也沒有設定替代人時，流程走到這個知會節點會送出失敗。"
                 label="指定組織"
                 name="notifyOrgUnitId"
                 required
@@ -7649,10 +7685,9 @@ export function TemplateDesignerView({
               </BPMFormField>
             ) : (
               <BPMFormField
-                hintText={
-                  recipientOrgFieldChoice?.problem ??
-                  '依申請人送出表單時在該欄位選的組織，找該組織的主管；該組織沒有主管、也沒有設定替代人時，流程走到這個知會節點會送出失敗。'
-                }
+                hintText={recipientOrgFieldChoice?.problem ?? undefined}
+                labelInformationIcon={InfoFilledIcon}
+                labelInformationText="該組織沒有主管、也沒有設定替代人時，流程走到這個知會節點會送出失敗。"
                 label="表單欄位"
                 name="notifyOrgFormPath"
                 required
@@ -7675,7 +7710,6 @@ export function TemplateDesignerView({
         {recipients.type === 'ORG_UNIT_MEMBER' ||
         recipients.type === 'ORG_UNIT_POSITION' ? (
           <BPMFormField
-            hintText="依指定組織目前有效會員歸屬決定知會對象。"
             label="組織"
             name="notifyOrgUnitId"
             required
@@ -7718,7 +7752,7 @@ export function TemplateDesignerView({
             hintText={
               isRecipientPositionInactive
                 ? '這個職位目前沒有任何有效歸屬的會員，送出時會找不到收件人，請改選其他職位。'
-                : '通知目前有效歸屬中擁有此職位的會員。'
+                : undefined
             }
             label="職位"
             name="notifyPositionId"
@@ -7742,7 +7776,7 @@ export function TemplateDesignerView({
             hintText={
               recipientOrgPositionPicker.isInactive
                 ? ORG_POSITION_INACTIVE_HINT
-                : '只通知指定組織範圍內擁有此職位的有效會員。'
+                : undefined
             }
             label="職位"
             name="notifyOrgUnitPositionId"
@@ -7871,7 +7905,6 @@ export function TemplateDesignerView({
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="條件分流的輸出連線需要指定條件，條件會直接顯示在線上。"
         title="條件設定"
       >
         {renderConditionEdgeSettingsForm(edge)}
@@ -7971,7 +8004,7 @@ export function TemplateDesignerView({
             )}
             evaluable
             formDefinitionVersionId={formDefinitionVersionId}
-            hintText="結構化條件（欄位＋判斷＋值）能表達時請優先使用；這裡的運算式由後端檢查。"
+            labelInformationText="結構化條件（欄位＋判斷＋值）能表達時請優先使用；這裡的運算式由後端檢查。"
             label="條件運算式"
             name="edgeConditionExpression"
             onChange={(condition): void =>

@@ -501,7 +501,6 @@ function NewApprovalInstanceLoading(): ReactElement {
     <>
         <PageHeader>
           <ContentHeader
-            description="選擇可發起的已發布模板後填寫表單內容。"
             title="發起簽核"
           />
         </PageHeader>

@@ -316,7 +316,7 @@ describe('readApproverResolverDetail (existing types)', () => {
     [{ baseFromInitiator: true, levelsUp: 1, type: 'ORG_MANAGER' }, '主管'],
     [{ minPositionLevel: 1, type: 'ORG_MANAGER_CHAIN' }, '主管鏈'],
     [{ orgUnitId: 'o', type: 'ORG_UNIT_MANAGER' }, '單位主管'],
-    [{ formPath: 'f', type: 'DYNAMIC_FORM' }, '依表單欄位指定'],
+    [{ formPath: 'f', type: 'DYNAMIC_FORM' }, '表單欄位指定'],
     [{ expression: 'x', type: 'EXPRESSION' }, '運算式'],
   ] as const)('labels %j as %s', (resolver, label) => {
     expect(readApproverResolverDetail(resolver)).toBe(label);
@@ -415,7 +415,7 @@ describe('screen options for the new sources', () => {
       APPROVER_RESOLVER_MODE_OPTIONS.find(
         (option) => option.id === 'NODE_ACTOR',
       )?.name,
-    ).toBe('依前面關卡的簽核者');
+    ).toBe('前關簽核者');
     expect(
       APPROVER_RESOLVER_MODE_OPTIONS.find((option) => option.id === 'DIRECT')
         ?.name,
@@ -990,7 +990,7 @@ describe('approver source gating (6b)', () => {
     expect(known.options).toStrictEqual(APPROVER_RESOLVER_MODE_OPTIONS);
     expect(known.selected).toStrictEqual({
       id: 'DYNAMIC_FORM',
-      name: '依表單欄位指定',
+      name: '表單欄位指定',
     });
     expect(known.hint).toBeNull();
     expect(

@@ -212,7 +212,7 @@ export function InstanceWebhookDeliveriesSection({
         />
       ) : (
         <Typography color="text-neutral" variant="body">
-          此案件沒有外部系統通知。
+          沒有外部系統通知
         </Typography>
       )}
       <Modal
@@ -227,7 +227,7 @@ export function InstanceWebhookDeliveriesSection({
         open={Boolean(confirming)}
         showModalFooter
         showModalHeader
-        supportingText="會以相同的投遞編號重新送出，接收端可據此避免重複處理。"
+        supportingText="以相同投遞編號重送，接收端可據此去重。"
         title="重新傳送通知"
       >
         <Typography variant="body">
