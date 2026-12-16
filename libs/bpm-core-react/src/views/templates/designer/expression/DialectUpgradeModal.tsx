@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../../lib/responsive';
 import {
   type CSSProperties,
   type ReactElement,
@@ -86,6 +87,8 @@ export function DialectUpgradeModal({
   open,
   preview = previewWorkflowDialectUpgrade,
 }: DialectUpgradeModalProps): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [result, setResult] =
     useState<WorkflowDialectUpgradePreviewRecord | null>(null);
   const [failed, setFailed] = useState(false);
@@ -150,6 +153,7 @@ export function DialectUpgradeModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{ disabled: !canConfirmDialectUpgrade(result) }}
       confirmText="確認升級"

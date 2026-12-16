@@ -1,7 +1,8 @@
 'use client';
 
-import { type RefObject, useEffect, useState } from 'react';
+import { type RefObject, useState } from 'react';
 import { BPM_DEFAULT_TIER, type BPMTier, resolveBPMTier } from './breakpoints';
+import { useObservedWidth } from './use-observed-width';
 
 /**
  * Tracks the content width of the element behind `ref` and returns its BPM
@@ -18,25 +19,7 @@ export function useContainerTier(
 ): BPMTier {
   const [tier, setTier] = useState<BPMTier>(initialTier);
 
-  useEffect((): (() => void) | void => {
-    const element = ref.current;
-
-    if (!element || typeof ResizeObserver === 'undefined') return;
-
-    // Observing reports the current size once, in the same content-box
-    // measure as every later report.
-    const observer = new ResizeObserver((entries): void => {
-      const entry = entries[entries.length - 1];
-
-      if (!entry) return;
-
-      setTier(resolveBPMTier(entry.contentRect.width));
-    });
-
-    observer.observe(element);
-
-    return (): void => observer.disconnect();
-  }, [ref]);
+  useObservedWidth(ref, (width): void => setTier(resolveBPMTier(width)));
 
   return tier;
 }

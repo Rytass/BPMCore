@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../lib/responsive';
 import {
   ChangeEvent,
   ReactElement,
@@ -420,8 +421,11 @@ function MemberDetailModal({
   readonly positionsById: ReadonlyMap<string, PositionRecord>;
   readonly resolvedManager: ResolvedManagerRecord | null;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="關閉"
       confirmText="關閉"
       modalType="standard"

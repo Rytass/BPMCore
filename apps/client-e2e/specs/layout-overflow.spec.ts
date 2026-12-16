@@ -8,12 +8,11 @@ import {
 } from './_helpers/layout';
 
 /**
- * Layout regression gate (RWD P0-P2). Every page is opened read-only at 1440,
+ * Layout regression gate (RWD plan). Every page is opened read-only at 1440,
  * 1280, 1080, 768 and 390 (860 high) and must have no sideways overflow (tables
  * included), no overlapping flex/grid siblings, a visible pagination bar on
  * list pages that does not scroll with the columns, and clickable header
- * actions. Designer tabs run the same probes; below 1280 they are `fixme`
- * until the P3 designer pass (see DESIGNER_FIXME_BELOW).
+ * actions. Designer tabs run the same probes at every width.
  *
  * Runs against any deployment: E2E_BASE_URL (client) and, when the API is on
  * another origin, E2E_API_URL. Logs in with the seeded `member-001` test
@@ -111,12 +110,6 @@ const PHONE_WIDTH = 390;
 /** Widest gated viewport whose case actions sit in the bottom bar. */
 const ACTION_BAR_MAX_WIDTH = 768;
 
-/**
- * The template designer is a canvas plus side panels and is reworked in P3;
- * below this viewport width its tabs are known to break the probes.
- */
-const DESIGNER_FIXME_BELOW = 1280;
-
 for (const width of VIEWPORTS) {
   test.describe(`layout overflow at ${width}px`, () => {
     test.use({ viewport: { height: 860, width } });
@@ -129,11 +122,6 @@ for (const width of VIEWPORTS) {
       test(`${pageCase.name} (${pageCase.path})`, async ({
         page,
       }): Promise<void> => {
-        test.fixme(
-          width === PHONE_WIDTH && pageCase.path.startsWith('/settings'),
-          'P3',
-        );
-
         await openAndSettle(
           page,
           pageCase.path,
@@ -208,14 +196,30 @@ for (const width of VIEWPORTS) {
       await bar.getByRole('button', { name: '同意' }).click({ trial: true });
     });
 
+    // The flow canvas mounts later here than when the URL names its tab.
+    test('template designer flow tab opened from another tab', async ({
+      page,
+    }): Promise<void> => {
+      const { templateId } = await readSampleIds(page);
+
+      test.skip(templateId === null, 'no template to open');
+
+      await openAndSettle(page, `/templates/${templateId}/designer?tab=basics`);
+      await page.getByText('簽核流程', { exact: true }).first().click();
+      await page.locator('.react-flow').waitFor();
+      await waitForStableLayout(page);
+
+      expect(await collectLayoutFindings(page)).toEqual([]);
+
+      // Up to a 1080px screen the properties sit in a drawer behind this
+      // button; a 1280px laptop keeps the panel beside the canvas.
+      await expect(
+        page.getByRole('button', { exact: true, name: '屬性' }),
+      ).toHaveCount(width <= 1080 ? 1 : 0);
+    });
+
     for (const tab of DESIGNER_TABS) {
       test(`template designer tab ${tab}`, async ({ page }): Promise<void> => {
-        test.fixme(width === PHONE_WIDTH, 'P3');
-        test.fixme(
-          width < DESIGNER_FIXME_BELOW,
-          'designer is reworked in P3 (RWD plan); below 1280 its panels overflow',
-        );
-
         const { templateId } = await readSampleIds(page);
 
         test.skip(templateId === null, 'no template to open');

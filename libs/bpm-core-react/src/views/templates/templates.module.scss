@@ -3,12 +3,19 @@
 .templateModalFields {
   display: grid;
   gap: 16px;
+  // One shrinkable track: a wide field must not stretch the dialog's grid.
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .createNameCategoryRow {
   display: grid;
   gap: var(--mzn-spacing-gap-base);
   grid-template-columns: repeat(2, minmax(0, 1fr));
+
+  // The dialog is a portal outside the page container: follow the viewport.
+  @include bp.bpm-media-below(compact) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .createSourceCards {
@@ -16,6 +23,10 @@
   gap: var(--mzn-spacing-gap-base);
   grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 100%;
+
+  @include bp.bpm-media-below(compact) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 
   // The card sizes to its text; fill the grid cell so both cards match.
   > :global(.mzn-selection-card) {

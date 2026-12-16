@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../lib/responsive';
 import {
   ChangeEvent,
   ReactElement,
@@ -72,6 +73,8 @@ export function MemberTaskReassignModal({
   readonly member: MemberProfileRecord | null;
   readonly onClose: () => void;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [tasks, setTasks] = useState<readonly MemberOpenTaskRecord[]>([]);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [checkedIds, setCheckedIds] = useState<readonly string[]>([]);
@@ -324,6 +327,7 @@ export function MemberTaskReassignModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="關閉"
       confirmButtonProps={{ disabled: !canConfirm || busy }}
       confirmText="確認改派"

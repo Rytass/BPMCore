@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../lib/responsive';
 import type { ChangeEvent, ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import {
@@ -51,6 +52,8 @@ export function CreateTemplateModal({
   onCreated,
   open,
 }: CreateTemplateModalProps): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [name, setName] = useState('');
   // `undefined` = untouched: defaults to the first category, or 未分類 when
   // there is none. `null` = the user cleared it.
@@ -120,6 +123,7 @@ export function CreateTemplateModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{ disabled: !canSubmit }}
       confirmText="建立並進入工作區"

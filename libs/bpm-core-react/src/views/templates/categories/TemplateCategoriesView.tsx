@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../lib/responsive';
 import type { ChangeEvent, Key, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -71,6 +72,8 @@ type DeleteConfirmationState = Readonly<{
 
 
 export function TemplateCategoriesView(): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [categories, setCategories] = useState<
     readonly ApprovalTemplateCategoryRecord[]
   >([]);
@@ -355,6 +358,7 @@ export function TemplateCategoriesView(): ReactElement {
         onSubmit={handleSaveCategory}
       />
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmButtonProps={{ variant: 'destructive-primary' }}
         confirmText="刪除"
@@ -397,6 +401,8 @@ function CategoryModal({
   readonly onClose: () => void;
   readonly onSubmit: (input: CategoryFormInput) => Promise<void>;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -441,6 +447,7 @@ function CategoryModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{ disabled: !name.trim() }}
       confirmText={modal?.type === 'EDIT' ? '儲存' : '建立'}

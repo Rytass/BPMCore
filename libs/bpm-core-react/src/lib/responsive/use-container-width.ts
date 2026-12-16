@@ -1,7 +1,8 @@
 'use client';
 
-import { type RefObject, useEffect, useState } from 'react';
+import { type RefObject, useState } from 'react';
 import { BPM_BREAKPOINTS } from './breakpoints';
+import { useObservedWidth } from './use-observed-width';
 
 /**
  * Width of the first render (server and hydration): the regular tier floor,
@@ -21,23 +22,7 @@ export function useContainerWidth(
 ): number {
   const [width, setWidth] = useState<number>(initialWidth);
 
-  useEffect((): (() => void) | void => {
-    const element = ref.current;
-
-    if (!element || typeof ResizeObserver === 'undefined') return;
-
-    const observer = new ResizeObserver((entries): void => {
-      const entry = entries[entries.length - 1];
-
-      if (!entry) return;
-
-      setWidth(Math.round(entry.contentRect.width));
-    });
-
-    observer.observe(element);
-
-    return (): void => observer.disconnect();
-  }, [ref]);
+  useObservedWidth(ref, (next): void => setWidth(Math.round(next)));
 
   return width;
 }

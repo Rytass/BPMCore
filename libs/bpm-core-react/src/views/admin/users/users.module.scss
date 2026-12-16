@@ -33,6 +33,7 @@
 .detailFields {
   display: grid;
   gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .detailSection {
@@ -43,4 +44,11 @@
 .membershipList {
   display: grid;
   gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+
+  // A long org / position line wraps inside the card instead of running past it.
+  > * {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }

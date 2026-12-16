@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../../lib/responsive';
 import { type CSSProperties, type ReactElement, useMemo } from 'react';
 import {
   Accordion,
@@ -123,6 +124,11 @@ const CARD_GRID_STYLE: CSSProperties = {
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
 };
 
+const CARD_GRID_COMPACT_STYLE: CSSProperties = {
+  ...CARD_GRID_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr)',
+};
+
 // SelectionCard is content-box: at width 100% its padding and border would
 // push it past its grid cell and over the card beside it.
 const CARD_STYLE: CSSProperties = { boxSizing: 'border-box', width: '100%' };
@@ -143,6 +149,11 @@ const TWO_COLUMN_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-comfort)',
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+};
+
+const ONE_COLUMN_STYLE: CSSProperties = {
+  ...TWO_COLUMN_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr)',
 };
 
 const UPGRADE_ROW_STYLE: CSSProperties = {
@@ -349,6 +360,7 @@ export function BasicsTab({
   initiatorRecall,
   template,
 }: BasicsTabProps): ReactElement {
+  const compactViewport = useCompactViewport();
   const activeChoice = readInitiatorChoice(initiator.draft);
   const legacyDialect = advanced.dialect === 'cel-legacy';
 
@@ -359,7 +371,11 @@ export function BasicsTab({
       ) : null}
       <Section contentHeader={<ContentHeader title="誰可以發起" />}>
         <div style={STACK_STYLE}>
-          <div aria-label="發起對象" role="radiogroup" style={CARD_GRID_STYLE}>
+          <div
+            aria-label="發起對象"
+            role="radiogroup"
+            style={compactViewport ? CARD_GRID_COMPACT_STYLE : CARD_GRID_STYLE}
+          >
             {INITIATOR_CARDS.map((card) => (
               <SelectionCard
                 checked={activeChoice === card.choice}
@@ -378,7 +394,11 @@ export function BasicsTab({
         </div>
       </Section>
       <Section contentHeader={<ContentHeader title="發起方式" />}>
-        <div aria-label="發起方式" role="radiogroup" style={CARD_GRID_STYLE}>
+        <div
+          aria-label="發起方式"
+          role="radiogroup"
+          style={compactViewport ? CARD_GRID_COMPACT_STYLE : CARD_GRID_STYLE}
+        >
           {LAUNCH_MODE_OPTIONS.map((option) => (
             <SelectionCard
               checked={launchMode === option.id}
@@ -426,7 +446,9 @@ export function BasicsTab({
               />
             </BPMFormField>
             {advanced.formBinding === 'OTHER' ? (
-              <div style={TWO_COLUMN_STYLE}>
+              <div
+                style={compactViewport ? ONE_COLUMN_STYLE : TWO_COLUMN_STYLE}
+              >
                 <BPMFormField
                   label="已發布的表單版本"
                   layout={FormFieldLayout.VERTICAL}

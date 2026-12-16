@@ -31,6 +31,13 @@ function Probe(): ReactElement {
   return <div ref={ref}>{width}</div>;
 }
 
+function LateProbe({ open }: { readonly open: boolean }): ReactElement {
+  const ref = useRef<HTMLDivElement>(null);
+  const width = useContainerWidth(ref);
+
+  return open ? <div ref={ref}>{width}</div> : <p>{width}</p>;
+}
+
 describe('useContainerWidth', (): void => {
   let host: HTMLDivElement;
   let root: Root;
@@ -61,6 +68,18 @@ describe('useContainerWidth', (): void => {
   it('disconnects on unmount', (): void => {
     act((): void => root.render(<Probe />));
     act((): void => root.render(<div />));
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('measures an element that mounts after the component', (): void => {
+    act((): void => root.render(<LateProbe open={false} />));
+    expect(callbacks).toHaveLength(0);
+
+    act((): void => root.render(<LateProbe open />));
+    act((): void => callbacks[0]([{ contentRect: { width: 358 } }]));
+    expect(host.textContent).toBe('358');
+
+    act((): void => root.render(<LateProbe open={false} />));
     expect(disconnect).toHaveBeenCalledTimes(1);
   });
 

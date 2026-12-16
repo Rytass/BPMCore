@@ -1,5 +1,6 @@
 'use client';
 
+import { BPM_FIT_DRAWER_CLASS_NAME } from '../../../lib/responsive';
 import {
   Fragment,
   useCallback,
@@ -175,6 +176,7 @@ export function WorkflowChatDrawer({
 
   return (
     <Drawer
+      className={BPM_FIT_DRAWER_CLASS_NAME}
       headerTitle="AI 流程助理"
       isHeaderDisplay
       onClose={onClose}

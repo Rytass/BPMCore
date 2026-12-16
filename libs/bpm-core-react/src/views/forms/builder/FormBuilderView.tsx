@@ -1,5 +1,6 @@
 'use client';
 
+import { useCoarsePointer, useCompactViewport } from '../../../lib/responsive';
 import {
   ChangeEvent,
   CSSProperties,
@@ -55,6 +56,8 @@ import {
   InfoFilledIcon,
   CheckedIcon,
   CheckedOutlineIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   CopyIcon,
   CurrencyDollarIcon,
   DotGridIcon,
@@ -431,15 +434,17 @@ const BUILDER_LAYOUT_STYLE: CSSProperties = {
   gap: 'var(--mzn-spacing-gap-spacious)',
 };
 
+// 220px beside the canvas (which outgrows it by far), the whole row once the
+// canvas has wrapped below it.
 const LIBRARY_PANE_STYLE: CSSProperties = {
   display: 'grid',
-  flex: '0 0 220px',
+  flex: '1 0 220px',
   gap: 'var(--mzn-spacing-gap-tight)',
 };
 
 const CANVAS_PANE_STYLE: CSSProperties = {
   display: 'grid',
-  flex: '1 1 480px',
+  flex: '9999 1 480px',
   gap: 'var(--mzn-spacing-gap-base)',
   minWidth: 0,
 };
@@ -454,7 +459,8 @@ const SETTINGS_PANE_TRAILING_SPACE = 260;
 const SETTINGS_PANE_STYLE: CSSProperties = {
   display: 'grid',
   alignContent: 'start',
-  flex: '0 0 360px',
+  // Shrinks below 360px on a phone, where the pane is alone on its row.
+  flex: '0 1 360px',
   gap: 'var(--mzn-spacing-gap-base)',
   // One track no wider than the pane, or a horizontal field label pushes the
   // whole settings form past the viewport edge.
@@ -494,7 +500,7 @@ const STACK_STYLE: CSSProperties = {
 const LIBRARY_GRID_STYLE: CSSProperties = {
   display: 'grid',
   gap: 6,
-  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+  gridTemplateColumns: 'repeat(auto-fill, minmax(104px, 1fr))',
 };
 
 const LIBRARY_BUTTON_STYLE: CSSProperties = {
@@ -548,6 +554,9 @@ const FIELD_CARD_STYLE: CSSProperties = {
   display: 'grid',
   flex: '0 0 auto',
   gap: 6,
+  // A shrinkable track, so a wide preview cannot spill out of a ⅓ / ½ card.
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  minWidth: 0,
   outline: '1px solid transparent',
   padding: 12,
   position: 'relative',
@@ -1097,6 +1106,9 @@ export function FormBuilderView({
   value,
   viewMode: viewModeProp,
 }: FormBuilderViewProps): ReactElement {
+  const compactViewport = useCompactViewport();
+  const coarsePointer = useCoarsePointer();
+  const touchReorder = compactViewport || coarsePointer;
   const initialSchema = value?.schema ?? EMPTY_SCHEMA;
   const initialUiSchema = value?.uiSchema ?? EMPTY_UI_SCHEMA;
   const [schema, setSchema] = useState<FormDefinitionSchema>(initialSchema);
@@ -2517,7 +2529,9 @@ export function FormBuilderView({
     const isDragging = snapshot.isDragging;
     const selected = field.fieldKey === selectedField?.fieldKey;
     const width = readFieldWidth(field.fieldKey);
-    const widthStyle = readFieldWidthStyle(width);
+    // On a phone every card spans the row: ⅓ / ½ cards would be too narrow
+    // to read, and the card toolbar would run off the screen.
+    const widthStyle = readFieldWidthStyle(compactViewport ? 'FULL' : width);
     const providedStyle = draggableProvided.draggableProps.style;
     // Only the dragged card moves: the others hold still and the indicator
     // shows the drop point. The drop lands at once, not by sliding to the
@@ -2594,6 +2608,36 @@ export function FormBuilderView({
             />
             {/* Icon-only, named by their tooltips: a narrow toolbar fits a ⅓
                 card. */}
+            {/* A finger cannot drag a card and scroll the page at once, so a
+                touch screen also gets step buttons for the order. */}
+            {touchReorder ? (
+              <>
+                <Button
+                  aria-label="上移"
+                  disabled={index === 0}
+                  icon={ChevronUpIcon}
+                  iconType="icon-only"
+                  onClick={(): void => moveField(index, index - 1)}
+                  size="sub"
+                  type="button"
+                  variant="base-ghost"
+                >
+                  上移
+                </Button>
+                <Button
+                  aria-label="下移"
+                  disabled={index === schema.fields.length - 1}
+                  icon={ChevronDownIcon}
+                  iconType="icon-only"
+                  onClick={(): void => moveField(index, index + 1)}
+                  size="sub"
+                  type="button"
+                  variant="base-ghost"
+                >
+                  下移
+                </Button>
+              </>
+            ) : null}
             <Button
               aria-label="複製"
               icon={CopyIcon}

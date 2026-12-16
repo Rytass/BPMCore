@@ -1,4 +1,8 @@
 import {
+  BPM_FIT_DRAWER_CLASS_NAME,
+  useCompactViewport,
+} from '../../../../lib/responsive';
+import {
   useMemo,
   useState,
   type CSSProperties,
@@ -607,6 +611,7 @@ export function FieldAccessMatrixDrawer({
   presentation = 'drawer',
   previewCells,
 }: FieldAccessMatrixDrawerProps): ReactElement {
+  const compactViewport = useCompactViewport();
   const inline = presentation === 'inline';
   const open = inline || openProp;
   const [session, setSession] = useState<MatrixSession | null>(null);
@@ -864,7 +869,7 @@ export function FieldAccessMatrixDrawer({
         );
       },
       title: '欄位',
-      width: 180,
+      width: compactViewport ? 140 : 180,
     },
     {
       ellipsis: false,
@@ -876,7 +881,7 @@ export function FieldAccessMatrixDrawer({
             ? FIELD_ACCESS_EFFECTIVE_LABELS.FILL
             : readApplicantText(row, matrix.columns),
       title: '申請人',
-      width: 160,
+      width: compactViewport ? 100 : 160,
     },
     ...matrix.columns.map(
       (column, columnIndex): TableColumn<MatrixTableRow> => ({
@@ -1101,10 +1106,16 @@ export function FieldAccessMatrixDrawer({
               size="sub"
             />
           </div>
-          <InlineMessage
-            content={FIELD_ACCESS_INLINE_WARNING}
-            severity="warning"
-          />
+          {compactViewport ? (
+            // InlineMessage keeps to one line; on a phone the sentence wraps
+            // as a badge text instead of running past the screen.
+            <Badge text={FIELD_ACCESS_INLINE_WARNING} variant="dot-warning" />
+          ) : (
+            <InlineMessage
+              content={FIELD_ACCESS_INLINE_WARNING}
+              severity="warning"
+            />
+          )}
         </>
       ) : (
         <>
@@ -1177,6 +1188,7 @@ export function FieldAccessMatrixDrawer({
 
   return (
     <Drawer
+      className={BPM_FIT_DRAWER_CLASS_NAME}
       bottomGhostActionText="取消"
       bottomOnGhostActionClick={onClose}
       bottomOnPrimaryActionClick={apply}
