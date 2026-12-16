@@ -103,7 +103,7 @@ export function SupplementAttachmentModal({
       open={open}
       showModalFooter
       showModalHeader
-      supportingText="補充的附件會留在案件中，送出後不能刪除或修改；補錯時請再補一筆並在說明註明。"
+      supportingText="送出後不能刪除或修改；補錯請再補一筆並註明。"
       title="補充附件"
     >
       <div style={BODY_STYLE}>

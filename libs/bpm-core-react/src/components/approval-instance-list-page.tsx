@@ -67,7 +67,7 @@ import styles from './approval-instance-list-page.module.scss';
 
 export interface ApprovalInstanceListPageProps {
   readonly defaultState: ApprovalInstanceState | null;
-  readonly description: string;
+  readonly description?: string;
   readonly emptyMessage: string;
   readonly searchPlaceholder: string;
   readonly title: string;

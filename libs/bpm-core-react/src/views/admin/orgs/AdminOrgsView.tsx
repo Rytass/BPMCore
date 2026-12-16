@@ -33,6 +33,7 @@ import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import { CloseIcon, EditIcon, PlusIcon, SaveIcon } from '@mezzanine-ui/icons';
 import type { IconDefinition } from '@mezzanine-ui/icons';
+import { BPMInfoTip } from '../../../components/bpm-info-tip';
 import { BPMFormField } from '../../../components/bpm-form-field';
 import {
   MemberOption,
@@ -509,7 +510,7 @@ export function AdminOrgsView(): ReactElement {
           onClick: (): void =>
             setDeleteConfirmation({
               confirmText: '停用組織',
-              description: `停用「${record.name}」後，這個組織節點將不再出現在可用組織清單中。`,
+              description: `停用「${record.name}」後，將不再出現在可用組織清單。`,
               id: record.id,
               title: '停用組織節點',
               type: 'ORG_UNIT',
@@ -538,7 +539,7 @@ export function AdminOrgsView(): ReactElement {
             // rejection surfaces through the page's error banner.
             setDeleteConfirmation({
               confirmText: '刪除職位',
-              description: `刪除職位「${record.name}」。若仍有會員歸屬、主管解析規則、簽核範本或進行中單據的加簽對象引用它，系統會拒絕刪除並說明原因。`,
+              description: `刪除職位「${record.name}」。仍被引用時系統會拒絕並說明原因。`,
               id: record.id,
               title: '刪除職位',
               type: 'POSITION',
@@ -729,7 +730,6 @@ export function AdminOrgsView(): ReactElement {
     <>
       <PageHeader>
         <ContentHeader
-          description="維護組織樹、職位、會員歸屬與簽核主管解析規則。"
           title="組織管理"
         />
       </PageHeader>
@@ -990,7 +990,6 @@ export function AdminOrgsView(): ReactElement {
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="此操作會立即套用，請確認後再繼續。"
         title={visibleDeleteConfirmation?.title ?? ''}
       >
         <Typography color="text-neutral" variant="body">
@@ -1154,7 +1153,6 @@ function OrgUnitPanel({
             ) : null}
           </>
         }
-        description="組織節點使用 ltree path 維護階層，搬移節點會同步更新子節點 path。"
         onCreate={(): void => {
           if (!isTreeMode) {
             onCreate();
@@ -1292,7 +1290,6 @@ function PositionPanel({
     <>
       <PanelIntro
         actionLabel="新增職位"
-        description="職位提供會員歸屬與主管解析規則使用。"
         onCreate={onCreate}
         title="職位"
       />
@@ -1422,7 +1419,6 @@ function MembershipPanel({
     <>
       <PanelIntro
         actionLabel="新增歸屬"
-        description="會員歸屬是 BPM 內部組織權限、主管解析與條件判斷的來源。"
         onCreate={onCreate}
         title="會員歸屬"
       />
@@ -1597,7 +1593,7 @@ function ManagerPanel({
     <>
       <PanelIntro
         actionLabel="新增主管規則"
-        description="簽核主管規則獨立於組織樹 parent，解析優先序為會員、組織、職位。"
+        info="解析優先序：會員、組織、職位"
         onCreate={onCreate}
         title="簽核主管"
       />
@@ -1752,7 +1748,7 @@ function PanelIntro({
   actionIcon = PlusIcon,
   actionLabel,
   actions,
-  description,
+  info,
   onCreate,
   title,
 }: {
@@ -1760,18 +1756,20 @@ function PanelIntro({
   readonly actionIcon?: IconDefinition;
   readonly actionLabel: string;
   readonly actions?: ReactElement;
-  readonly description: string;
+  readonly info?: string;
   readonly onCreate: () => void;
   readonly title: string;
 }): ReactElement {
   return (
     <div className={styles.tableIntro}>
       <div>
-        <Typography component="h2" variant="h3">
+        <Typography
+          className={styles.tableIntroTitle}
+          component="h2"
+          variant="h3"
+        >
           {title}
-        </Typography>
-        <Typography color="text-neutral" variant="body">
-          {description}
+          {info ? <BPMInfoTip text={info} /> : null}
         </Typography>
       </div>
       <div className={styles.tableIntroActions}>
@@ -2301,7 +2299,7 @@ function ManagerResolutionModal({
           </Typography>
         ) : null}
         <OrgModalTextField
-          hintText="數字越大越優先，同一位成員命中多條規則時只會採用最高的那一層。建議：指定到人 200、部門主管 100、全公司通用的墊底規則 10。"
+          info="數字越大越優先；同一人命中多條規則時採用最高者。建議：個人 200、部門主管 100、全公司 10"
           label="優先序"
           name="managerPriority"
           onChange={setPriority}
@@ -2328,14 +2326,14 @@ function ManagerResolutionModal({
 }
 
 function OrgModalTextField({
-  hintText,
+  info,
   label,
   name,
   onChange,
   placeholder,
   value,
 }: {
-  readonly hintText?: string;
+  readonly info?: string;
   readonly label: string;
   readonly name: string;
   readonly onChange: (value: string) => void;
@@ -2343,7 +2341,7 @@ function OrgModalTextField({
   readonly value: string;
 }): ReactElement {
   return (
-    <BPMFormField hintText={hintText} label={label} name={name}>
+    <BPMFormField info={info} label={label} name={name}>
       <Input
         fullWidth
         name={name}

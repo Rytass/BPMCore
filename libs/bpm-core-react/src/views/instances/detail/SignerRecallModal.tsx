@@ -184,7 +184,7 @@ export function SignerRecallModal({
       {taskId ? (
         <div style={BODY_STYLE}>
           <Typography variant="body">
-            取回後，下一關的待簽任務會取消，這張單會回到你這一關重新簽核。已寄出的通知無法收回。
+            取回後下一關的待簽任務取消，單據回到你這一關。已寄出的通知無法收回。
           </Typography>
           {error ? (
             <Typography color="text-error" role="alert" variant="body">

@@ -369,7 +369,6 @@ export function InboxView(): ReactElement {
     <>
         <PageHeader>
           <ContentHeader
-            description={`目前以 ${member?.name ?? currentMemberId ?? '目前登入會員'} 查詢待處理與歷史簽核任務。`}
             title="我的待簽"
           >
             <Button

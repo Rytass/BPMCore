@@ -169,7 +169,6 @@ export function CreateTemplateModal({
               name="createTemplateSource"
               onChange={(): void => setSource('blank')}
               selector="radio"
-              supportingText="從空白表單與「開始 → 結束」流程開始"
               text="空白模板"
               value="blank"
             />
@@ -178,7 +177,6 @@ export function CreateTemplateModal({
               name="createTemplateSource"
               onChange={(): void => setSource('copy')}
               selector="radio"
-              supportingText="沿用表單與流程後修改"
               text="複製既有模板"
               value="copy"
             />

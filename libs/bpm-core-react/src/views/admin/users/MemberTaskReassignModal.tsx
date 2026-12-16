@@ -343,8 +343,7 @@ export function MemberTaskReassignModal({
       {member ? (
         <div className={styles.detailFields}>
           <Typography variant="body">
-            改派會保留任務編號，但不產生簽核紀錄；原簽核人的待辦會結案為已轉交，
-            接手人會收到新的待辦通知。
+            改派不產生簽核紀錄；原待辦結案為已轉交，接手人會收到通知。
           </Typography>
           {error ? (
             <Typography color="text-error" variant="body">
@@ -411,9 +410,6 @@ export function MemberTaskReassignModal({
             />
           </BPMFormField>
           <div className={styles.membershipList}>
-            <Typography color="text-neutral" variant="caption">
-              先按「預覽」確認每筆任務的結果，確認無誤後再按「確認改派」。
-            </Typography>
             <div>
               <Button
                 disabled={
