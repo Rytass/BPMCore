@@ -167,6 +167,22 @@ describe('AdminStuckInstancesView', () => {
   let root: Root;
 
   beforeEach((): void => {
+    // The wide tier shows every column; jsdom has no ResizeObserver, so the
+    // table would stay at the default (regular) tier and hide the last two.
+    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver =
+      class {
+        constructor(
+          private readonly callback: (
+            entries: readonly { contentRect: { width: number } }[],
+          ) => void,
+        ) {}
+
+        observe(): void {
+          this.callback([{ contentRect: { width: 1500 } }]);
+        }
+
+        disconnect(): void {}
+      };
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -190,6 +206,8 @@ describe('AdminStuckInstancesView', () => {
   });
 
   afterEach((): void => {
+    delete (globalThis as unknown as { ResizeObserver?: unknown })
+      .ResizeObserver;
     act((): void => root.unmount());
     container.remove();
   });

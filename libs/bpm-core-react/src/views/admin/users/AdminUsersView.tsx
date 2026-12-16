@@ -27,6 +27,7 @@ import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import { formatMemberLabel } from '../../../lib/format-member-label';
+import { BPMPageContainer } from '../../../lib/responsive';
 import styles from './users.module.scss';
 import { MemberTaskReassignModal } from './MemberTaskReassignModal';
 import {
@@ -171,7 +172,8 @@ export function AdminUsersView(): ReactElement {
   const inactiveMemberColumns = useMemo(
     (): TableColumn<InactiveMemberRow>[] => [
       { dataIndex: 'name', key: 'name', title: '姓名', width: 160 },
-      { dataIndex: 'email', key: 'email', title: '信箱', width: 260 },
+      // No width on 信箱: it takes whatever the table has left.
+      { dataIndex: 'email', key: 'email', title: '信箱' },
       {
         dataIndex: 'openTaskCount',
         key: 'openTaskCount',
@@ -244,7 +246,8 @@ export function AdminUsersView(): ReactElement {
   const columns = useMemo(
     (): TableColumn<MemberRow>[] => [
       { dataIndex: 'name', key: 'name', title: '姓名', width: 160 },
-      { dataIndex: 'email', key: 'email', title: '信箱', width: 260 },
+      // No width on 信箱: it takes whatever the table has left.
+      { dataIndex: 'email', key: 'email', title: '信箱' },
     ],
     [],
   );
@@ -278,7 +281,7 @@ export function AdminUsersView(): ReactElement {
   }
 
   return (
-    <>
+    <BPMPageContainer>
       <PageHeader>
         <ContentHeader
           title="會員對照"
@@ -389,7 +392,7 @@ export function AdminUsersView(): ReactElement {
         positionsById={positionsById}
         resolvedManager={detailResolvedManager}
       />
-    </>
+    </BPMPageContainer>
   );
 }
 

@@ -94,7 +94,9 @@
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  overflow-x: auto;
+  // Visible, not auto: the Table scrolls its own columns, and a scrolling
+  // frame here would carry the pagination bar away with them.
+  overflow-x: visible;
 }
 
 .orgFilterArea {
