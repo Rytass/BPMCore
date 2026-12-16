@@ -2,6 +2,7 @@ import {
   readApproverResolverIssue,
   readFallbackWorkflowDefinition,
 } from './workflow-graph';
+import { FormDefinitionSchema } from './form';
 import { ApproverResolver } from './workflow';
 import { WorkflowDesignerState } from './workflow-command';
 import {
@@ -220,6 +221,113 @@ describe('executeWorkflowTool', () => {
         items: [{ email: 'amy@example.com', id: 'm-1', name: '財務-王小明' }],
       });
     }
+  });
+});
+
+describe('list_form_fields', () => {
+  const schema: FormDefinitionSchema = {
+    fields: [
+      {
+        fieldKey: 'amount',
+        label: '金額',
+        required: true,
+        type: 'number',
+      },
+      {
+        fieldKey: 'kind',
+        label: '類別',
+        options: [
+          { label: '差旅', value: 'travel' },
+          { label: '採購', value: 'purchase' },
+        ],
+        required: false,
+        type: 'checkbox',
+        visibleWhen: "form.amount > 1000",
+      },
+      {
+        fieldKey: 'level',
+        label: '等級',
+        mode: 'multiple',
+        options: [{ label: 'A', value: 'a' }],
+        required: false,
+        type: 'select',
+      },
+      { fieldKey: 'owner', label: '負責人', required: false, type: 'member' },
+      {
+        fieldKey: 'cc',
+        label: '副本',
+        multiple: true,
+        required: false,
+        type: 'member',
+      },
+      { fieldKey: 'dept', label: '部門', required: false, type: 'org_unit' },
+      {
+        fieldKey: 'trace',
+        hidden: true,
+        label: '追蹤碼',
+        required: false,
+        type: 'text',
+      },
+    ],
+    schemaVersion: 1,
+  };
+
+  async function readFields(): Promise<
+    readonly Readonly<Record<string, unknown>>[]
+  > {
+    const result = await executeWorkflowTool(
+      { ...initialState(), formSchema: schema },
+      'list_form_fields',
+      {},
+    );
+
+    if (!result.ok || result.kind !== 'query') {
+      throw new Error('Expected a query result');
+    }
+
+    return (result.data as { fields: Record<string, unknown>[] }).fields;
+  }
+
+  it('reports the selection mode and options of choice fields', async () => {
+    const fields = await readFields();
+    const byKey = (key: string): Readonly<Record<string, unknown>> | undefined =>
+      fields.find((field) => field['fieldKey'] === key);
+
+    expect(byKey('kind')).toMatchObject({
+      options: [
+        { label: '差旅', value: 'travel' },
+        { label: '採購', value: 'purchase' },
+      ],
+      selection: 'multiple',
+    });
+    expect(byKey('level')).toMatchObject({ selection: 'multiple' });
+    expect(byKey('amount')).not.toHaveProperty('options');
+    expect(byKey('amount')).not.toHaveProperty('selection');
+  });
+
+  it('reports hidden fields and a summary of the visibility condition', async () => {
+    const fields = await readFields();
+    const byKey = (key: string): Readonly<Record<string, unknown>> | undefined =>
+      fields.find((field) => field['fieldKey'] === key);
+
+    expect(byKey('trace')).toMatchObject({ hidden: true, visibility: null });
+    expect(byKey('amount')).toMatchObject({ hidden: false, visibility: null });
+    expect(byKey('kind')?.['visibility']).toEqual(expect.stringContaining('金額'));
+  });
+
+  it('maps member and org_unit fields to the approver sources they feed', async () => {
+    const fields = await readFields();
+    const flowUse = (key: string): unknown =>
+      fields.find((field) => field['fieldKey'] === key)?.['flowUse'];
+
+    expect(flowUse('owner')).toEqual(
+      expect.stringContaining('FORM_MEMBER_MANAGER'),
+    );
+    expect(flowUse('cc')).toEqual(expect.stringContaining('多選'));
+    expect(flowUse('dept')).toEqual(
+      expect.stringContaining('FORM_ORG_UNIT_MANAGER'),
+    );
+    expect(flowUse('amount')).toBeUndefined();
   });
 });
 

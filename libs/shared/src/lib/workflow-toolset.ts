@@ -1,4 +1,5 @@
-import { FormDefinitionSchema } from './form';
+import { FormDefinitionSchema, FormFieldDefinition } from './form';
+import { describeFormCondition } from './form-command';
 import {
   EXPRESSION_USAGE_POINTS,
   ExpressionUsagePoint,
@@ -557,7 +558,8 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     name: 'list_form_fields',
-    description: '列出目前綁定表單的欄位（fieldKey、型別、標籤），供設定條件分流條件時參考。',
+    description:
+      '列出目前綁定表單的欄位，供設定條件分流條件與簽核人來源時參考：fieldKey、型別（type）、標籤、必填、是否隱藏（hidden）、顯示條件摘要（visibility，沒有條件為 null）；單選／下拉／自動完成／複選欄位另有 selection（single＝單選、multiple＝複選）與 options（value 是存的值、label 是畫面文字；選項來自資料來源時沒有 options、optionsFromDataSource 為 true）；人員選擇（member）與組織選擇（org_unit）欄位另有 flowUse，說明可用在哪種簽核人來源，formPath 填 fieldKey。',
     inputSchema: objectSchema({}, []),
     kind: 'query',
   },
@@ -1402,15 +1404,72 @@ function readNodeTypeCatalog(): unknown {
   };
 }
 
+/**
+ * What the form field may feed in the flow: a 人員選擇 single-select field is
+ * a `FORM_MEMBER_MANAGER` / `FORM_MEMBER` source, a 組織選擇 field a
+ * `FORM_ORG_UNIT_MANAGER` source. `formPath` is the field's `fieldKey`.
+ */
+function readFormFieldFlowUse(field: FormFieldDefinition): string | null {
+  if (field.type === 'member') {
+    return field.multiple === true
+      ? '多選人員：不能當簽核人來源（FORM_MEMBER_MANAGER、FORM_MEMBER 只接受單選）'
+      : '可當簽核人來源：FORM_MEMBER_MANAGER（簽這個人往上 levelsUp 層的主管）、ORG_MANAGER_CHAIN 的 startFrom FORM_MEMBER；formPath 填這個 fieldKey';
+  }
+
+  if (field.type === 'org_unit') {
+    return '可當簽核人來源：FORM_ORG_UNIT_MANAGER（簽這個組織的主管）；formPath 填這個 fieldKey';
+  }
+
+  return null;
+}
+
+/**
+ * How many values the field takes: radio is always one and checkbox always
+ * many; select and autocomplete follow `mode` (one unless set).
+ */
+function readFormFieldSelection(
+  field: FormFieldDefinition,
+): 'multiple' | 'single' | null {
+  switch (field.type) {
+    case 'radio':
+      return 'single';
+    case 'checkbox':
+      return 'multiple';
+    case 'select':
+    case 'autocomplete':
+      return field.mode === 'multiple' ? 'multiple' : 'single';
+    default:
+      return null;
+  }
+}
+
 function readFormFieldCatalog(schema: FormDefinitionSchema | null): unknown {
+  const fields = schema?.fields ?? [];
+
   return {
-    fields:
-      schema?.fields.map((field) => ({
+    fields: fields.map((field) => {
+      const selection = readFormFieldSelection(field);
+      const flowUse = readFormFieldFlowUse(field);
+
+      return {
         fieldKey: field.fieldKey,
+        hidden: field.hidden === true,
         label: field.label,
         required: field.required,
         type: field.type,
-      })) ?? [],
+        visibility: field.visibleWhen
+          ? describeFormCondition(field.visibleWhen, fields)
+          : null,
+        ...(selection === null ? {} : { selection }),
+        ...('options' in field && Array.isArray(field.options)
+          ? { options: field.options }
+          : {}),
+        ...('dataSource' in field && field.dataSource !== undefined
+          ? { optionsFromDataSource: true }
+          : {}),
+        ...(flowUse === null ? {} : { flowUse }),
+      };
+    }),
     hasBoundForm: Boolean(schema),
   };
 }
