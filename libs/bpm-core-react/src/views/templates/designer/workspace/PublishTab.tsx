@@ -52,9 +52,10 @@ const LAYOUT_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-calm)',
   // The checks are a short list of tab names, so their column stays narrow
-  // and the dry run, the widest content, takes what is left.
+  // and the dry run, the widest content, takes what is left. The publish
+  // column keeps 300px so its one-line warning fits on a 1280px screen.
   gridTemplateColumns:
-    'minmax(200px, 240px) minmax(360px, 1.6fr) minmax(280px, 1fr)',
+    'minmax(200px, 240px) minmax(340px, 1.6fr) minmax(300px, 1fr)',
 };
 
 const COLUMN_STYLE: CSSProperties = {

@@ -1,0 +1,53 @@
+// Single SCSS source of the BPM responsive breakpoints. `breakpoints.ts`
+// carries the same numbers for TypeScript; `breakpoints.spec.ts` fails when the
+// two drift apart, so change both together.
+//
+// Tiers: compact < 680, medium 680-1079, regular 1080-1439, wide >= 1440.
+// 680 / 1080 are the Mezzanine ContentHeader breakpoints.
+@use 'sass:map';
+
+$bpm-breakpoints: (
+  'compact': 680px,
+  'regular': 1080px,
+  'wide': 1440px,
+);
+
+$bpm-container-name: 'bpm-page';
+
+@function bpm-breakpoint($name) {
+  @if not map.has-key($bpm-breakpoints, $name) {
+    @error 'Unknown BPM breakpoint "#{$name}". Use compact, regular or wide.';
+  }
+
+  @return map.get($bpm-breakpoints, $name);
+}
+
+// Container width strictly below the breakpoint: below(regular) is the
+// compact and medium tiers.
+@mixin bpm-container-below($name) {
+  @container #{$bpm-container-name} (max-width: #{bpm-breakpoint($name) - 1px}) {
+    @content;
+  }
+}
+
+// Container width at or above the breakpoint: at-least(regular) is the
+// regular and wide tiers.
+@mixin bpm-container-at-least($name) {
+  @container #{$bpm-container-name} (min-width: #{bpm-breakpoint($name)}) {
+    @content;
+  }
+}
+
+// Viewport variants, for host chrome only. Library pages use the container
+// mixins above.
+@mixin bpm-media-below($name) {
+  @media (max-width: #{bpm-breakpoint($name) - 1px}) {
+    @content;
+  }
+}
+
+@mixin bpm-media-at-least($name) {
+  @media (min-width: #{bpm-breakpoint($name)}) {
+    @content;
+  }
+}
