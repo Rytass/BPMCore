@@ -28,8 +28,10 @@ import {
   validateFormRendererValuesInWorker,
 } from '@rytass/bpm-core-client/form';
 import {
+  InitiatorOrgUnitScopeOptionRecord,
   LaunchContext,
   LaunchableTemplateRecord,
+  listInitiatorOrgUnitScopeOptions,
   listLaunchableTemplates,
   readFormDataCaseTitle,
   readLaunchContext,
@@ -52,6 +54,7 @@ import {
 } from '../../forms/renderer/form-data-source-field';
 import { useFileUploadFieldStates } from '../../forms/renderer/file-upload-field';
 import { readErrorMessage } from '../instance-error-message';
+import { InitiatorScopeSelect } from './InitiatorScopeSelect';
 
 const FORM_SECTION_STYLE: CSSProperties = {
   display: 'grid',
@@ -134,6 +137,14 @@ function NewApprovalInstanceContent({
       >
     >
   >({});
+  // The organisation trees the applicant may choose between; empty (no
+  // choice shown) unless the host allows scopes, the template leaves the scope
+  // to the applicant, and the applicant sits in more than one tree. A host
+  // that passes `initiatorOrgUnitScopeIds` has already chosen.
+  const [scopeOptions, setScopeOptions] = useState<
+    readonly InitiatorOrgUnitScopeOptionRecord[]
+  >([]);
+  const [scopeChoiceId, setScopeChoiceId] = useState<string | null>(null);
   const fileUploads = useFileUploadFieldStates();
   const readFormDateRuleClock = useReadFormDateRuleClock();
 
@@ -181,6 +192,33 @@ function NewApprovalInstanceContent({
     },
     [],
   );
+
+  const contextTemplateId = context?.template.id ?? null;
+
+  useEffect((): (() => void) => {
+    let cancelled = false;
+
+    if (!contextTemplateId || initiatorOrgUnitScopeIds) {
+      setScopeOptions([]);
+      setScopeChoiceId(null);
+
+      return (): void => undefined;
+    }
+
+    // A server that does not know the query answers an error: no choice.
+    void listInitiatorOrgUnitScopeOptions(contextTemplateId)
+      .catch((): readonly InitiatorOrgUnitScopeOptionRecord[] => [])
+      .then((options): void => {
+        if (!cancelled) {
+          setScopeOptions(options);
+          setScopeChoiceId(options[0]?.orgUnitId ?? null);
+        }
+      });
+
+    return (): void => {
+      cancelled = true;
+    };
+  }, [contextTemplateId, initiatorOrgUnitScopeIds]);
 
   useEffect((): void => {
     if (!templateId) {
@@ -332,7 +370,9 @@ function NewApprovalInstanceContent({
       const instanceId = await submitApprovalInstance({
         formData: submittedValues,
         initiatorMemberId: currentMemberId,
-        initiatorOrgUnitScopeIds,
+        initiatorOrgUnitScopeIds:
+          initiatorOrgUnitScopeIds ??
+          (scopeChoiceId ? [scopeChoiceId] : null),
         templateId: context.template.id,
         title: readFormDataCaseTitle({
           fallbackTitle: context.template.name,
@@ -404,6 +444,15 @@ function NewApprovalInstanceContent({
                 <Typography color="text-neutral" variant="body">
                   載入中...
                 </Typography>
+              ) : null}
+
+              {context && scopeOptions.length > 0 ? (
+                <InitiatorScopeSelect
+                  disabled={submitting}
+                  onChange={setScopeChoiceId}
+                  options={scopeOptions}
+                  value={scopeChoiceId}
+                />
               ) : null}
 
               {context && applicantSchema ? (

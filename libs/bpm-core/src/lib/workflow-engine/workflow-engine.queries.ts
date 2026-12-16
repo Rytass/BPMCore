@@ -32,6 +32,7 @@ import {
   MemberOpenTaskRecord,
   StuckApprovalInstanceRecord,
 } from './workflow-engine.service';
+import { InitiatorOrgUnitScopeOptionObject } from './initiator-org-unit-scope-option.object';
 import { ActivityLogEntity } from './activity-log.entity';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
 import { ApprovalInstanceEntity } from './approval-instance.entity';
@@ -460,6 +461,23 @@ export class WorkflowEngineQueries {
     return this.workflowEngineService.listLaunchableApprovalTemplates(
       currentMemberId,
       currentAuthContext,
+    );
+  }
+
+  @Query(() => [InitiatorOrgUnitScopeOptionObject], {
+    description:
+      'The organisation trees the signed-in member belongs to, for choosing ' +
+      "the submission's initiatorOrgUnitScopeIds. Empty while the host has " +
+      'not turned initiatorOrgUnitScopeEnabled on, for a member in one tree ' +
+      'only, and for a template whose 誰可以發起 names organisations.',
+  })
+  async initiatorOrgUnitScopeOptions(
+    @Args('templateId', { type: () => String }) templateId: string,
+    @BPMCurrentMemberId() currentMemberId: string,
+  ): Promise<readonly InitiatorOrgUnitScopeOptionObject[]> {
+    return this.workflowEngineService.listInitiatorOrgUnitScopeOptions(
+      currentMemberId,
+      templateId,
     );
   }
 

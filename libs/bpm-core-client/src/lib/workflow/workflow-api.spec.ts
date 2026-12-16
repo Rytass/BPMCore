@@ -21,6 +21,7 @@ import {
   reassignMemberTasks,
   reassignTask,
   readApprovalInstance,
+  listInitiatorOrgUnitScopeOptions,
   readApprovalInstanceOrgUnitScope,
   readRecallableTaskId,
   recallTaskApproval,
@@ -436,6 +437,24 @@ describe('@rytass/bpm-core-client/workflow', () => {
         }
       },
     );
+  });
+
+  describe('listInitiatorOrgUnitScopeOptions', () => {
+    it('asks for the trees of one template and returns them', async (): Promise<void> => {
+      const harness = installFetchMock({
+        initiatorOrgUnitScopeOptions: [{ name: 'A', orgUnitId: 'unit-a' }],
+      });
+      try {
+        const result = await listInitiatorOrgUnitScopeOptions('template-1');
+        const request = harness.capture();
+
+        expect(request.query).toContain('initiatorOrgUnitScopeOptions');
+        expect(request.variables).toEqual({ templateId: 'template-1' });
+        expect(result).toEqual([{ name: 'A', orgUnitId: 'unit-a' }]);
+      } finally {
+        harness.restore();
+      }
+    });
   });
 
   describe('submitApprovalInstance initiatorOrgUnitScopeIds', () => {
