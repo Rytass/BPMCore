@@ -1,6 +1,10 @@
 'use client';
 
 import {
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+} from '../../../lib/responsive';
+import {
   CSSProperties,
   ReactElement,
   Suspense,
@@ -14,12 +18,11 @@ import {
   PageHeader,
   Section,
   SectionGroup,
-  Table,
   Typography,
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { CheckedIcon } from '@mezzanine-ui/icons';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { FormFieldDefinition } from '@rytass/bpm-core-shared/form';
 import {
   buildFormRendererValues,
@@ -241,8 +244,8 @@ function NewApprovalInstanceContent({
     [templates],
   );
   const columns = useMemo(
-    (): TableColumn<LaunchableTemplateRow>[] => [
-      { dataIndex: 'name', key: 'name', title: '模板名稱', width: 240 },
+    (): BPMResponsiveColumn<LaunchableTemplateRow>[] => [
+      { dataIndex: 'name', key: 'name', title: '模板名稱' },
       {
         dataIndex: 'versionLabel',
         key: 'versionLabel',
@@ -477,11 +480,10 @@ function NewApprovalInstanceContent({
 
               {!templateId && !loading ? (
                 rows.length > 0 ? (
-                  <Table
+                  <BPMResponsiveTable
                     actions={tableActions}
                     columns={columns}
                     dataSource={rows}
-                    fullWidth
                   />
                 ) : (
                   <Typography color="text-neutral" variant="body">

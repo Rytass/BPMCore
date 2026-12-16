@@ -15,7 +15,6 @@ import {
   SectionGroup,
   Tab,
   TabItem,
-  Table,
   Textarea,
   Typography,
 } from '@mezzanine-ui/react';
@@ -28,7 +27,7 @@ import {
   BPMPageActions,
   BPMPageContainer,
   useContainerWidth,
-  useResponsiveColumns,
+  BPMResponsiveTable,
   type BPMResponsiveColumn,
   limitRowActions,
 } from '../../../lib/responsive';
@@ -166,10 +165,6 @@ export function TemplateCategoriesView(): ReactElement {
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
-    actionsWidth: 128,
-  });
-
   async function handleSaveCategory(input: CategoryFormInput): Promise<void> {
     setSaving(true);
     setError(null);
@@ -327,12 +322,12 @@ export function TemplateCategoriesView(): ReactElement {
                   {error}
                 </Typography>
               ) : null}
-              <Table
+              <BPMResponsiveTable
                 actions={tableActions}
-                columns={columns}
+                actionsWidth={128}
+                columns={allColumns}
+                containerWidth={containerWidth}
                 dataSource={rows}
-                expandable={expandable}
-                fullWidth
                 loading={loading || saving}
                 pagination={{
                   current: categoryPage,

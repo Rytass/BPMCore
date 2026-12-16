@@ -1,7 +1,8 @@
 'use client';
 
+import { BPMResponsiveTable } from '../../../../lib/responsive';
 import { CSSProperties, ReactElement, useMemo, useState } from 'react';
-import { Badge, Modal, Table, Typography } from '@mezzanine-ui/react';
+import { Badge, Modal, Typography } from '@mezzanine-ui/react';
 import { ResetIcon } from '@mezzanine-ui/icons';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import {
@@ -204,11 +205,10 @@ export function InstanceWebhookDeliveriesSection({
         </Typography>
       ) : null}
       {rows.length > 0 ? (
-        <Table
+        <BPMResponsiveTable
           actions={actions}
           columns={columns}
           dataSource={rows}
-          fullWidth
         />
       ) : (
         <Typography color="text-neutral" variant="body">

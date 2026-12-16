@@ -47,7 +47,7 @@ import {
   BPMPageActions,
   BPMPageContainer,
   useContainerWidth,
-  useResponsiveColumns,
+  BPMResponsiveTable,
   type BPMResponsiveColumn,
 } from '../../../lib/responsive';
 
@@ -329,10 +329,6 @@ export function AdminWebhookEndpointsView(): ReactElement {
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
-    actionsWidth: 128,
-  });
-
   const actions = useMemo(
     (): TableActions<EndpointRow> => ({
       // Six buttons overflowed a 180px column by more than its own width;
@@ -527,12 +523,12 @@ export function AdminWebhookEndpointsView(): ReactElement {
                 允許的 URL：{management?.allowedUrlPatterns.join('、')}
               </Typography>
             ) : null}
-            <Table
+            <BPMResponsiveTable
               actions={actions}
-              columns={columns}
+              actionsWidth={128}
+              columns={allColumns}
+              containerWidth={containerWidth}
               dataSource={rows}
-              expandable={expandable}
-              fullWidth
               loading={loading}
             />
           </div>
