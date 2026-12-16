@@ -281,10 +281,21 @@ export function FilterableExpenseExampleView(): ReactElement {
 
   const columns = useMemo(
     (): TableColumn<ExampleRow>[] => [
+      // No width: the case title takes whatever the table has left.
       { dataIndex: 'title', key: 'title', title: '案件' },
-      { dataIndex: 'vendorLabel', key: 'vendorLabel', title: '廠商' },
-      { dataIndex: 'amountText', key: 'amountText', title: '金額（TWD）' },
-      { dataIndex: 'applyDate', key: 'applyDate', title: '申請日' },
+      {
+        dataIndex: 'vendorLabel',
+        key: 'vendorLabel',
+        title: '廠商',
+        width: 140,
+      },
+      {
+        dataIndex: 'amountText',
+        key: 'amountText',
+        title: '金額（TWD）',
+        width: 120,
+      },
+      { dataIndex: 'applyDate', key: 'applyDate', title: '申請日', width: 120 },
       {
         key: 'state',
         render: (row: ExampleRow): ReactElement => (
@@ -294,9 +305,20 @@ export function FilterableExpenseExampleView(): ReactElement {
           />
         ),
         title: '狀態',
+        width: 100,
       },
-      { dataIndex: 'startedAt', key: 'startedAt', title: '送出時間' },
-      { dataIndex: 'completedAt', key: 'completedAt', title: '完成時間' },
+      {
+        dataIndex: 'startedAt',
+        key: 'startedAt',
+        title: '送出時間',
+        width: 180,
+      },
+      {
+        dataIndex: 'completedAt',
+        key: 'completedAt',
+        title: '完成時間',
+        width: 180,
+      },
     ],
     [],
   );
@@ -313,6 +335,8 @@ export function FilterableExpenseExampleView(): ReactElement {
         },
       ],
       title: '操作',
+      variant: 'base-secondary',
+      width: 88,
     }),
     [router, routes],
   );

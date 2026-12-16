@@ -189,7 +189,8 @@ export function InboxView(): ReactElement {
 
   const pendingColumns = useMemo(
     (): TableColumn<InboxTaskRow>[] => [
-      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件', width: 280 },
+      // No width: the case title takes whatever the table has left.
+      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
       { dataIndex: 'nodeText', key: 'nodeText', title: '節點', width: 180 },
       {
         dataIndex: 'statusLabel',
@@ -229,7 +230,7 @@ export function InboxView(): ReactElement {
           </Typography>
         ),
         title: '建立時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],
@@ -249,7 +250,8 @@ export function InboxView(): ReactElement {
   );
   const returnedColumns = useMemo(
     (): TableColumn<ReturnedInstanceRow>[] => [
-      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件', width: 280 },
+      // No width: the case title takes whatever the table has left.
+      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
       {
         key: 'startedAt',
         render: (record: ReturnedInstanceRow): ReactElement => (
@@ -280,7 +282,8 @@ export function InboxView(): ReactElement {
   );
   const historyColumns = useMemo(
     (): TableColumn<ApprovalHistoryRow>[] => [
-      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件', width: 280 },
+      // No width: the case title takes whatever the table has left.
+      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
       { dataIndex: 'nodeText', key: 'nodeText', title: '節點', width: 180 },
       {
         key: 'decisionLabel',
@@ -303,8 +306,8 @@ export function InboxView(): ReactElement {
             {record.decisionCommentText}
           </Typography>
         ),
+        // No width: shares the leftover space with the case title.
         title: '意見',
-        width: 240,
       },
       {
         key: 'instanceStateLabel',
@@ -328,7 +331,7 @@ export function InboxView(): ReactElement {
           </Typography>
         ),
         title: '簽核時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],

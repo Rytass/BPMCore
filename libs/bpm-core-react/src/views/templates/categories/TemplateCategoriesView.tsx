@@ -142,14 +142,14 @@ export function TemplateCategoriesView(): ReactElement {
             {record.description || '無'}
           </Typography>
         ),
+        // No width: the description takes whatever the table has left.
         title: '說明',
-        width: 260,
       },
       {
         dataIndex: 'updatedAtLabel',
         key: 'updatedAtLabel',
         title: '更新時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],
@@ -240,7 +240,8 @@ export function TemplateCategoriesView(): ReactElement {
         },
       ],
       variant: 'base-secondary',
-      width: 192,
+      // Three buttons with their gaps measure 196px; 192 clipped the last.
+      width: 216,
     }),
     [refreshCategories],
   );

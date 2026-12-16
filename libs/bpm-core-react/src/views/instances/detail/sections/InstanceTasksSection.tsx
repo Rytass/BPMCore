@@ -502,7 +502,8 @@ export const InstanceTasksSection = forwardRef<
             {record.assigneeLabel}
           </Typography>
         ),
-        width: 180,
+        // No width: "name (email)" broke mid-address in 180px; the assignee
+        // takes whatever the table has left.
       },
       {
         dataIndex: 'statusLabel',
@@ -533,7 +534,7 @@ export const InstanceTasksSection = forwardRef<
           </Typography>
         ),
         title: '建立時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],
