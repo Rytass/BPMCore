@@ -369,7 +369,9 @@ export function ApprovalInstanceListPage({
 
   const columns = useMemo(
     (): TableColumn<ApprovalInstanceRow>[] => [
-      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件', width: 300 },
+      // No width on 案件: it takes whatever the table has left, so the five
+      // fixed columns stay inside a 1280px screen (1008px of table).
+      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
       {
         key: 'state',
         render: (record: ApprovalInstanceRow): ReactElement => (
@@ -405,7 +407,7 @@ export function ApprovalInstanceListPage({
           </Typography>
         ),
         title: '發起時間',
-        width: 220,
+        width: 190,
       },
       {
         key: 'completedAt',
@@ -415,7 +417,7 @@ export function ApprovalInstanceListPage({
           </Typography>
         ),
         title: '完成時間',
-        width: 220,
+        width: 190,
       },
     ],
     [initiatorProfilesById],
