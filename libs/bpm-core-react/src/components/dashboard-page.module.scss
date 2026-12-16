@@ -1,3 +1,10 @@
+// Five metrics: Mezzanine's default column minimum fits only four across the
+// 1168px content of a 1440px screen, leaving the fifth alone on a second row.
+// A lower minimum keeps one row there and still wraps on narrower screens.
+.metricGroup {
+  --card-group-column-min-width: 200px;
+}
+
 .metricCard {
   color: inherit;
   cursor: pointer;

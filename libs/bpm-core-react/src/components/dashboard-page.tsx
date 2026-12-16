@@ -150,7 +150,7 @@ export function DashboardPage(): ReactElement {
               {error}
             </Typography>
           ) : null}
-          <CardGroup>
+          <CardGroup className={styles.metricGroup}>
             {metrics.map((metric) => (
               <BaseCard
                 aria-label={`前往${metric.label}`}
