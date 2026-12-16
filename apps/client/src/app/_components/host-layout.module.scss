@@ -46,3 +46,11 @@
   min-width: 0;
   overflow: auto;
 }
+
+// The drawer is wider than the rail width Navigation takes by default; the
+// token lets it fill the drawer instead of leaving a blank strip beside it.
+.drawerNavigation {
+  --mzn-spacing-size-container-slim: 100%;
+
+  height: 100%;
+}
