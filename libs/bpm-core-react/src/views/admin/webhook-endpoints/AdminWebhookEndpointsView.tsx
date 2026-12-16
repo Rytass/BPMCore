@@ -247,7 +247,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
           </div>
         ),
         title: '端點',
-        width: 240,
+        width: 220,
       },
       {
         key: 'url',
@@ -256,8 +256,8 @@ export function AdminWebhookEndpointsView(): ReactElement {
             {endpoint.method} {endpoint.url}
           </Typography>
         ),
+        // No width: the URL takes whatever the table has left.
         title: 'URL',
-        width: 320,
       },
       {
         key: 'status',
@@ -305,6 +305,8 @@ export function AdminWebhookEndpointsView(): ReactElement {
 
   const actions = useMemo(
     (): TableActions<EndpointRow> => ({
+      // Six buttons overflowed a 180px column by more than its own width;
+      // the edit stays a button and the rest share one menu.
       render: ({
         endpoint,
       }): ReturnType<TableActions<EndpointRow>['render']> => [
@@ -313,54 +315,56 @@ export function AdminWebhookEndpointsView(): ReactElement {
           onClick: (): void => setDraft(readEditDraft(endpoint, 'edit')),
         },
         {
-          name: '建立新版本',
-          onClick: (): void => setDraft(readEditDraft(endpoint, 'version')),
-        },
-        {
-          name: '測試送出',
-          onClick: (): void => {
-            void run(async () =>
-              readTestNotice(
-                endpoint,
-                await testWorkflowWebhookEndpoint(endpoint.id),
-              ),
-            );
-          },
-        },
-        {
-          name: '輪替金鑰',
-          onClick: (): void => {
-            setNextSecret('');
-            setRemoveSecret(false);
-            setRotating(endpoint);
-          },
-        },
-        {
-          name: endpoint.active ? '停用' : '啟用',
-          onClick: (): void => {
-            void run(async () => {
-              await setWorkflowWebhookEndpointActive(
-                endpoint.id,
-                !endpoint.active,
-              );
+          name: '更多操作',
+          onSelect: (option): void => {
+            switch (option.id) {
+              case 'version':
+                setDraft(readEditDraft(endpoint, 'version'));
+                break;
+              case 'test':
+                void run(async () =>
+                  readTestNotice(
+                    endpoint,
+                    await testWorkflowWebhookEndpoint(endpoint.id),
+                  ),
+                );
+                break;
+              case 'rotate':
+                setNextSecret('');
+                setRemoveSecret(false);
+                setRotating(endpoint);
+                break;
+              case 'toggle':
+                void run(async () => {
+                  await setWorkflowWebhookEndpointActive(
+                    endpoint.id,
+                    !endpoint.active,
+                  );
 
-              return `已${endpoint.active ? '停用' : '啟用'}「${endpoint.label}」。`;
-            });
+                  return `已${endpoint.active ? '停用' : '啟用'}「${endpoint.label}」。`;
+                });
+                break;
+              case 'audits':
+                void listWorkflowWebhookEndpointAudits(endpoint.id)
+                  .then((records): void => setAudits({ endpoint, records }))
+                  .catch((requestError: unknown): void =>
+                    setError(readErrorMessage(requestError)),
+                  );
+                break;
+            }
           },
-        },
-        {
-          name: '異動紀錄',
-          onClick: (): void => {
-            void listWorkflowWebhookEndpointAudits(endpoint.id)
-              .then((records): void => setAudits({ endpoint, records }))
-              .catch((requestError: unknown): void =>
-                setError(readErrorMessage(requestError)),
-              );
-          },
+          options: [
+            { id: 'version', name: '建立新版本' },
+            { id: 'test', name: '測試送出' },
+            { id: 'rotate', name: '輪替金鑰' },
+            { id: 'toggle', name: endpoint.active ? '停用' : '啟用' },
+            { id: 'audits', name: '異動紀錄' },
+          ],
+          type: 'dropdown',
         },
       ],
       variant: 'base-secondary',
-      width: 180,
+      width: 128,
     }),
     [run],
   );

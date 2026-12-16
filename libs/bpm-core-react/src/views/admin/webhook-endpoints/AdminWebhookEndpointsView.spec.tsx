@@ -46,7 +46,13 @@ jest.mock('@mezzanine-ui/react', () => {
             row: unknown,
           ) => readonly {
             readonly name: string;
-            readonly onClick: () => void;
+            readonly onClick?: () => void;
+            readonly onSelect?: (option: { readonly id: string }) => void;
+            readonly options?: readonly {
+              readonly id: string;
+              readonly name: string;
+            }[];
+            readonly type?: 'dropdown';
           }[];
         }
       | undefined;
@@ -58,11 +64,32 @@ jest.mock('@mezzanine-ui/react', () => {
             {columns.map((column): ReactElement => (
               <span key={column.key}>{column.render(row)}</span>
             ))}
-            {(actions?.render(row) ?? []).map((action): ReactElement => (
-              <button key={action.name} onClick={action.onClick} type="button">
-                {action.name}
-              </button>
-            ))}
+            {(actions?.render(row) ?? []).map((action): ReactElement =>
+              action.type === 'dropdown' ? (
+                // The real Dropdown opens on its trigger; the options stay
+                // rendered here so a test only has to open and pick.
+                <div key={action.name}>
+                  <button aria-label={action.name} type="button" />
+                  {(action.options ?? []).map((option): ReactElement => (
+                    <div
+                      key={option.id}
+                      onClick={(): void => action.onSelect?.(option)}
+                      role="option"
+                    >
+                      {option.name}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <button
+                  key={action.name}
+                  onClick={action.onClick}
+                  type="button"
+                >
+                  {action.name}
+                </button>
+              ),
+            )}
           </div>
         ))}
       </div>
@@ -149,6 +176,29 @@ describe('AdminWebhookEndpointsView', () => {
     });
   }
 
+  // Every row action but 編輯 sits in the row's 更多操作 menu.
+  async function chooseRowAction(name: string): Promise<void> {
+    await act(async (): Promise<void> => {
+      [...container.querySelectorAll('button')]
+        .find(
+          (candidate) => candidate.getAttribute('aria-label') === '更多操作',
+        )
+        ?.click();
+    });
+
+    const option = [...document.querySelectorAll('[role="option"]')].find(
+      (candidate) => candidate.textContent?.trim() === name,
+    );
+
+    if (!(option instanceof HTMLElement)) {
+      throw new Error(`menu option ${name} was not rendered`);
+    }
+
+    await act(async (): Promise<void> => {
+      option.click();
+    });
+  }
+
   function button(name: string): HTMLButtonElement {
     const found = [...container.querySelectorAll('button')].find(
       (candidate) => candidate.textContent === name,
@@ -207,9 +257,7 @@ describe('AdminWebhookEndpointsView', () => {
     });
 
     await render();
-    await act(async (): Promise<void> => {
-      button('停用').click();
-    });
+    await chooseRowAction('停用');
 
     expect(api.setWorkflowWebhookEndpointActive).toHaveBeenCalledWith(
       'endpoint-1',
@@ -229,9 +277,7 @@ describe('AdminWebhookEndpointsView', () => {
     );
 
     await render();
-    await act(async (): Promise<void> => {
-      button('測試送出').click();
-    });
+    await chooseRowAction('測試送出');
 
     expect(container.textContent).toContain('測試送出太頻繁');
   });

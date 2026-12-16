@@ -788,11 +788,13 @@ test.describe('database-managed webhook endpoints (real backend)', () => {
       ).toBe('DATABASE');
 
       // Test send: a sample event reaches the receiver; a second one is too soon.
-      await row.getByRole('button', { name: '測試送出' }).click();
+      await row.getByRole('button', { name: '更多操作' }).click();
+      await admin.getByRole('option', { name: '測試送出' }).click();
       await expect(admin.getByText(/測試送出成功：.*HTTP 200/)).toBeVisible({
         timeout: 20_000,
       });
-      await row.getByRole('button', { name: '測試送出' }).click();
+      await row.getByRole('button', { name: '更多操作' }).click();
+      await admin.getByRole('option', { name: '測試送出' }).click();
       await expect(
         admin.getByText('測試送出太頻繁', { exact: false }),
       ).toBeVisible();
@@ -848,8 +850,9 @@ test.describe('database-managed webhook endpoints (real backend)', () => {
       await admin.goto('/admin/webhook-endpoints');
       await admin
         .locator('tr', { hasText: `${key}@1` })
-        .getByRole('button', { name: '停用' })
+        .getByRole('button', { name: '更多操作' })
         .click();
+      await admin.getByRole('option', { name: '停用' }).click();
       await expect(admin.getByText(/已停用「E2E 後台端點/)).toBeVisible();
 
       const disabledInstanceId = await submit(
