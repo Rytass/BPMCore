@@ -1,4 +1,9 @@
-import { type ReactElement, type ReactNode, useMemo } from 'react';
+import {
+  type ReactElement,
+  type ReactNode,
+  useMemo,
+  useRef,
+} from 'react';
 import {
   BaseCard,
   BaseCardSkeleton,
@@ -18,9 +23,11 @@ import type {
 } from '@mezzanine-ui/core/table';
 import { BPM_BREAKPOINTS } from './breakpoints';
 import {
+  BPM_TABLE_CHROME_PX,
   type BPMResponsiveColumn,
   useResponsiveColumns,
 } from './responsive-columns';
+import { useContainerWidth } from './use-container-width';
 import styles from './responsive-table.module.scss';
 
 /** Skeleton cards shown while a card list loads. */
@@ -38,8 +45,12 @@ export interface BPMResponsiveTableProps<T extends TableDataSource> {
    * stays in the card body).
    */
   readonly columns: readonly BPMResponsiveColumn<T>[];
-  /** Content width of the page container (`useContainerWidth`). */
-  readonly containerWidth: number;
+  /**
+   * Content width of the page container (`useContainerWidth`). Omit it for a
+   * table inside a section of a page that has no container of its own: the
+   * table then measures its own wrapper (plus the 32px section padding).
+   */
+  readonly containerWidth?: number;
   readonly dataSource: readonly T[];
   readonly emptyProps?: TableBaseProps<T>['emptyProps'];
   readonly loading?: boolean;
@@ -218,19 +229,23 @@ export function BPMResponsiveTable<T extends TableDataSource>({
   actionsWidth,
   className,
   columns,
-  containerWidth,
+  containerWidth: containerWidthProp,
   dataSource,
   emptyProps,
   loading,
   pagination,
 }: BPMResponsiveTableProps<T>): ReactElement {
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const measuredWidth = useContainerWidth(wrapperRef);
+  const containerWidth =
+    containerWidthProp ?? measuredWidth + BPM_TABLE_CHROME_PX;
   const responsive = useResponsiveColumns(columns, containerWidth, {
     actionsWidth: actionsWidth ?? actions?.width ?? 0,
   });
   const rows = useMemo((): T[] => [...dataSource], [dataSource]);
 
-  if (containerWidth < BPM_BREAKPOINTS.compact) {
-    return (
+  const content =
+    containerWidth < BPM_BREAKPOINTS.compact ? (
       <ResponsiveCardList
         actions={actions}
         columns={columns}
@@ -239,20 +254,25 @@ export function BPMResponsiveTable<T extends TableDataSource>({
         loading={loading}
         pagination={pagination}
       />
+    ) : (
+      <Table
+        actions={actions}
+        className={className}
+        columns={responsive.columns}
+        dataSource={rows}
+        emptyProps={emptyProps}
+        expandable={responsive.expandable}
+        fullWidth
+        loading={loading}
+        pagination={pagination}
+      />
     );
-  }
 
-  return (
-    <Table
-      actions={actions}
-      className={className}
-      columns={responsive.columns}
-      dataSource={rows}
-      emptyProps={emptyProps}
-      expandable={responsive.expandable}
-      fullWidth
-      loading={loading}
-      pagination={pagination}
-    />
+  return containerWidthProp === undefined ? (
+    <div className={styles.measure} ref={wrapperRef}>
+      {content}
+    </div>
+  ) : (
+    content
   );
 }
