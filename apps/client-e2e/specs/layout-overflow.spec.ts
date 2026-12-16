@@ -4,6 +4,7 @@ import {
   loginSeedMember,
   openAndSettle,
   readSampleIds,
+  waitForStableLayout,
 } from './_helpers/layout';
 
 /**
@@ -68,6 +69,20 @@ for (const width of VIEWPORTS) {
             paginationRequired: pageCase.paginationRequired,
           }),
         ).toEqual([]);
+      });
+    }
+
+    for (const tabName of ['職位', '會員歸屬', '簽核主管']) {
+      test(`admin orgs tab ${tabName}`, async ({ page }): Promise<void> => {
+        await openAndSettle(
+          page,
+          '/admin/orgs',
+          page.locator('.mzn-page-header'),
+        );
+        await page.getByText(tabName, { exact: true }).first().click();
+        await waitForStableLayout(page);
+
+        expect(await collectLayoutFindings(page)).toEqual([]);
       });
     }
 

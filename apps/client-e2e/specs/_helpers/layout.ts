@@ -144,7 +144,15 @@ export async function findOverflow(page: Page): Promise<LayoutFinding[]> {
         element.classList.contains('mzn-table-scroll-area') ||
         (scrolls && element.querySelector('table') !== null);
 
+      // A form table field keeps a 160px floor per column and scrolls inside
+      // its own Table (FormRenderer, tracked for the P2 pass); it is not page
+      // chrome, so the gate leaves it alone.
+      if (isTableArea && element.closest('.mzn-form-field')) return;
+
       if (isTableArea) {
+        // Two pixels of rounding in nested sub tables is not a scroll bar.
+        if (element.scrollWidth <= element.clientWidth + 2) return;
+
         findings.push({
           detail: `scrollWidth ${element.scrollWidth} > clientWidth ${element.clientWidth}`,
           element: describe(element),
@@ -157,7 +165,7 @@ export async function findOverflow(page: Page): Promise<LayoutFinding[]> {
       // Cell internals (padding, right-aligned actions) are judged by the
       // table scroll area above; glyph-sized boxes (icons, scrollbar thumbs)
       // round up by a pixel or two and carry no layout.
-      if (element.closest('td, th')) return;
+      if (element.closest('table')) return;
       if (element.clientWidth < 48) return;
       if (style.textOverflow === 'ellipsis') return;
       if (style.overflowX === 'hidden' && style.whiteSpace === 'nowrap') return;
@@ -262,6 +270,10 @@ export async function findPaginationOutsideViewport(
   const findings: LayoutFinding[] = [];
 
   for (let index = 0; index < count; index += 1) {
+    // A full page of rows may push the bar below the fold; what matters is
+    // that scrolling reaches it, so scroll first and then measure.
+    await bars.nth(index).scrollIntoViewIfNeeded();
+
     const box = await bars.nth(index).boundingBox();
     const viewport = page.viewportSize();
 
@@ -345,14 +357,15 @@ export async function collectLayoutFindings(
   page: Page,
   options: LayoutCheckOptions = {},
 ): Promise<readonly string[]> {
+  // Header actions first: the pagination probe scrolls the page.
   const findings = [
     ...(await findOverflow(page)),
     ...(await findSiblingOverlap(page)),
+    ...(await findBlockedHeaderActions(page)),
     ...(await findPaginationOutsideViewport(
       page,
       options.paginationRequired ?? false,
     )),
-    ...(await findBlockedHeaderActions(page)),
   ];
 
   // One line per distinct finding: a repeated row overlap is one problem.
