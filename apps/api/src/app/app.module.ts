@@ -129,6 +129,11 @@ import {
           authContextFactory: buildApiBPMAuthContextFromExecutionContext,
           // Demo host function for expressions; wrapper-app only.
           expressionFunctions: API_DEMO_EXPRESSION_FUNCTIONS,
+          // Submission scope (who finds the managers): off unless the
+          // deployment opts in; the client's designer reads the same switch
+          // from BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED.
+          initiatorOrgUnitScopeEnabled:
+            process.env.API_INITIATOR_ORG_UNIT_SCOPE_ENABLED === 'true',
           // Demo pre-decision guard (ADR 27 §2); outside production only.
           instanceGuard: readApiDemoInstanceGuard(process.env.NODE_ENV),
           // Database-managed webhook endpoints (ADR 18 §3.13). Needs both an

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { WorkflowDefinition } from '@rytass/bpm-core-shared';
 import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import {
+  listInitiatorOrgUnitScopeOptions,
   readLaunchContext,
   submitApprovalInstance,
 } from '@rytass/bpm-core-client/workflow';
@@ -80,6 +81,39 @@ jest.mock('@mezzanine-ui/react', () => {
     );
   }
 
+  // Shows the chosen name and lets a test pick an option or clear it.
+  function MockSelect(props: Readonly<Record<string, unknown>>): ReactElement {
+    const options = (props.options ?? []) as readonly {
+      readonly id: string;
+      readonly name: string;
+    }[];
+    const onChange = props.onChange as
+      | ((option: { readonly id: string; readonly name: string } | null) => void)
+      | undefined;
+    const value = props.value as { readonly name: string } | null | undefined;
+
+    return (
+      <div data-mock-select={String(props.placeholder ?? '')}>
+        <span data-mock-select-value="">{value?.name ?? ''}</span>
+        <button
+          data-mock-select-clear=""
+          onClick={(): void => onChange?.(null)}
+          type="button"
+        />
+        {options.map(
+          (option): ReactElement => (
+            <button
+              data-mock-select-pick={option.id}
+              key={option.id}
+              onClick={(): void => onChange?.(option)}
+              type="button"
+            />
+          ),
+        )}
+      </div>
+    );
+  }
+
   function MockTable(props: Readonly<Record<string, unknown>>): ReactElement {
     const columns = Array.isArray(props.columns) ? props.columns : [];
     const rows = Array.isArray(props.dataSource) ? props.dataSource : [];
@@ -118,7 +152,7 @@ jest.mock('@mezzanine-ui/react', () => {
     RadioGroup: MockContainer,
     Section: MockContainer,
     SectionGroup: MockContainer,
-    Select: MockContainer,
+    Select: MockSelect,
     Table: MockTable,
     Textarea: MockContainer,
     Toggle: MockContainer,
@@ -138,6 +172,7 @@ jest.mock(
 
     return {
       ...actual,
+      listInitiatorOrgUnitScopeOptions: jest.fn(() => Promise.resolve([])),
       listLaunchableTemplates: jest.fn(),
       readLaunchContext: jest.fn(),
       submitApprovalInstance: jest.fn(),
@@ -182,6 +217,9 @@ jest.mock('../../../lib/routes-config', () => ({
 
 const readLaunchContextMock = readLaunchContext as jest.MockedFunction<
   typeof readLaunchContext
+>;
+const scopeOptionsMock = listInitiatorOrgUnitScopeOptions as jest.MockedFunction<
+  typeof listInitiatorOrgUnitScopeOptions
 >;
 const submitMock = submitApprovalInstance as jest.MockedFunction<
   typeof submitApprovalInstance
@@ -276,6 +314,117 @@ describe('InstanceNewView table launch', () => {
           }),
         }),
       );
+    } finally {
+      await unmountLaunchView(harness);
+    }
+  });
+});
+
+describe('InstanceNewView organisation scope', () => {
+  const OPTIONS = [
+    { name: 'Company A', orgUnitId: 'unit-a' },
+    { name: 'Company B', orgUnitId: 'unit-b' },
+  ];
+
+  beforeEach((): void => {
+    readLaunchContextMock.mockResolvedValue({
+      formVersion: {
+        schema: { fields: [], schemaVersion: 1 },
+        uiSchema: { layout: [], schemaVersion: 1 },
+      },
+      template: { id: 'template-1', name: '請購單' },
+      templateVersion: { workflowDefinition: createWorkflowDefinition([]) },
+    } as unknown as Awaited<ReturnType<typeof readLaunchContext>>);
+    submitMock.mockResolvedValue('instance-1');
+    scopeOptionsMock.mockResolvedValue([]);
+  });
+
+  afterEach((): void => {
+    jest.clearAllMocks();
+  });
+
+  it('shows no choice, and sends no scope, for a member in one tree', async (): Promise<void> => {
+    const harness = await mountLaunchView();
+
+    try {
+      expect(scopeOptionsMock).toHaveBeenCalledWith('template-1');
+      expect(
+        harness.container.querySelector('[data-mock-select="不限"]'),
+      ).toBeNull();
+
+      await clickSubmit(harness.container);
+
+      expect(submitMock).toHaveBeenCalledWith(
+        expect.objectContaining({ initiatorOrgUnitScopeIds: null }),
+      );
+    } finally {
+      await unmountLaunchView(harness);
+    }
+  });
+
+  it('offers the trees, starts on the first and sends it', async (): Promise<void> => {
+    scopeOptionsMock.mockResolvedValue(OPTIONS);
+    const harness = await mountLaunchView();
+
+    try {
+      expect(
+        harness.container.querySelector('[data-mock-select-value]')
+          ?.textContent,
+      ).toBe('Company A');
+
+      await clickSubmit(harness.container);
+
+      expect(submitMock).toHaveBeenCalledWith(
+        expect.objectContaining({ initiatorOrgUnitScopeIds: ['unit-a'] }),
+      );
+    } finally {
+      await unmountLaunchView(harness);
+    }
+  });
+
+  it('sends the tree picked instead, and no scope once it is cleared', async (): Promise<void> => {
+    scopeOptionsMock.mockResolvedValue(OPTIONS);
+    const harness = await mountLaunchView();
+
+    try {
+      await act(async (): Promise<void> => {
+        (
+          harness.container.querySelector(
+            '[data-mock-select-pick="unit-b"]',
+          ) as HTMLButtonElement
+        ).click();
+      });
+      await clickSubmit(harness.container);
+
+      expect(submitMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ initiatorOrgUnitScopeIds: ['unit-b'] }),
+      );
+
+      await act(async (): Promise<void> => {
+        (
+          harness.container.querySelector(
+            '[data-mock-select-clear]',
+          ) as HTMLButtonElement
+        ).click();
+      });
+      await clickSubmit(harness.container);
+
+      expect(submitMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ initiatorOrgUnitScopeIds: null }),
+      );
+    } finally {
+      await unmountLaunchView(harness);
+    }
+  });
+
+  it('shows no choice when a server that lacks the query answers an error', async (): Promise<void> => {
+    scopeOptionsMock.mockRejectedValue(new Error('Cannot query field'));
+    const harness = await mountLaunchView();
+
+    try {
+      expect(
+        harness.container.querySelector('[data-mock-select="不限"]'),
+      ).toBeNull();
     } finally {
       await unmountLaunchView(harness);
     }

@@ -48,6 +48,7 @@ import {
   InitiatorRecallSection,
   type InitiatorRecallSectionProps,
 } from './InitiatorRecallSection';
+import { InitiatorScopeCheckbox } from './InitiatorScopeCheckbox';
 import { TemplateInfoSection } from './TemplateInfoSection';
 import type { TemplateInfoDraft } from './use-template-info-draft';
 import type { WorkflowExpressionDialect } from '@rytass/bpm-core-shared/workflow';
@@ -87,6 +88,16 @@ export interface BasicsTabProps {
     readonly onChoose: (choice: InitiatorChoice) => void;
     readonly orgUnits: readonly OrgUnitRecord[];
     readonly positions: readonly PositionRecord[];
+    /**
+     * 主管只從這些組織找, under 指定組織 and 指定職位. Left out, the
+     * checkbox is not shown.
+     */
+    readonly scope?: {
+      readonly checked: boolean;
+      /** The host's `initiatorOrgUnitScopeEnabled`. */
+      readonly hostEnabled: boolean;
+      readonly onChange: (checked: boolean) => void;
+    };
     readonly today: string;
   };
   readonly launchMode: ApprovalTemplateLaunchMode;
@@ -177,42 +188,53 @@ function InitiatorDetail({
     .filter((option): option is NonNullable<typeof option> => option !== null);
   const firstOrgUnitId = draft.orgUnitIds[0] ?? '';
 
+  const scopeCheckbox = initiator.scope ? (
+    <InitiatorScopeCheckbox
+      checked={initiator.scope.checked}
+      hostEnabled={initiator.scope.hostEnabled}
+      onChange={initiator.scope.onChange}
+    />
+  ) : null;
+
   if (draft.mode === 'ORG_UNIT') {
     return (
-      <div style={ORG_ROW_STYLE}>
-        <BPMFormField
-          label="組織"
-          layout={FormFieldLayout.VERTICAL}
-          name="initiatorOrgUnitIds"
-          required
-        >
-          <Select
-            clearable
-            flip
-            fullWidth
-            menuMaxHeight={320}
-            mode="multiple"
-            onChange={(options): void =>
+      <div style={STACK_STYLE}>
+        <div style={ORG_ROW_STYLE}>
+          <BPMFormField
+            label="組織"
+            layout={FormFieldLayout.VERTICAL}
+            name="initiatorOrgUnitIds"
+            required
+          >
+            <Select
+              clearable
+              flip
+              fullWidth
+              menuMaxHeight={320}
+              mode="multiple"
+              onChange={(options): void =>
+                initiator.onChange({
+                  ...draft,
+                  orgUnitIds: options.map((option) => option.id),
+                })
+              }
+              options={[...orgOptions]}
+              placeholder="選擇組織"
+              value={selectedOrgOptions}
+            />
+          </BPMFormField>
+          <Checkbox
+            checked={Boolean(draft.includeDescendants)}
+            label="包含下層組織"
+            onChange={(event): void =>
               initiator.onChange({
                 ...draft,
-                orgUnitIds: options.map((option) => option.id),
+                includeDescendants: event.target.checked,
               })
             }
-            options={[...orgOptions]}
-            placeholder="選擇組織"
-            value={selectedOrgOptions}
           />
-        </BPMFormField>
-        <Checkbox
-          checked={Boolean(draft.includeDescendants)}
-          label="包含下層組織"
-          onChange={(event): void =>
-            initiator.onChange({
-              ...draft,
-              includeDescendants: event.target.checked,
-            })
-          }
-        />
+        </div>
+        {scopeCheckbox}
       </div>
     );
   }
@@ -291,6 +313,7 @@ function InitiatorDetail({
             )}
           />
         </BPMFormField>
+        {scopeCheckbox}
       </div>
     );
   }

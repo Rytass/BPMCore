@@ -1193,6 +1193,40 @@ export async function readLaunchContext(
   };
 }
 
+/**
+ * One organisation tree the signed-in member belongs to: the top unit, which
+ * as a submission scope covers everything below it.
+ */
+export interface InitiatorOrgUnitScopeOptionRecord {
+  readonly name: string;
+  readonly orgUnitId: string;
+}
+
+/**
+ * The organisation trees the signed-in member may limit a submission to, for
+ * `initiatorOrgUnitScopeIds`. Empty (so the launch page shows no choice)
+ * while the host has not turned `initiatorOrgUnitScopeEnabled` on, for a
+ * member in a single tree, and for a template whose 誰可以發起 names
+ * organisations.
+ */
+export async function listInitiatorOrgUnitScopeOptions(
+  templateId: string,
+): Promise<readonly InitiatorOrgUnitScopeOptionRecord[]> {
+  const data = await requestGraphQl<{
+    readonly initiatorOrgUnitScopeOptions: readonly InitiatorOrgUnitScopeOptionRecord[];
+  }>(
+    `query InitiatorOrgUnitScopeOptions($templateId: String!) {
+      initiatorOrgUnitScopeOptions(templateId: $templateId) {
+        name
+        orgUnitId
+      }
+    }`,
+    { templateId },
+  );
+
+  return data.initiatorOrgUnitScopeOptions;
+}
+
 export async function listLaunchableTemplates(): Promise<
   readonly LaunchableTemplateRecord[]
 > {

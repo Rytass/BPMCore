@@ -1170,6 +1170,29 @@ describe('workflow definition validator', () => {
     });
   });
 
+  describe('scopeManagersToInitiatorPolicyOrgUnits', (): void => {
+    const lint = (value: unknown): readonly string[] =>
+      lintWorkflowDefinition({
+        ...EMPTY_WORKFLOW_DEFINITION,
+        scopeManagersToInitiatorPolicyOrgUnits:
+          value as WorkflowDefinition['scopeManagersToInitiatorPolicyOrgUnits'],
+      }).errors.filter((error) =>
+        error.includes('scopeManagersToInitiatorPolicyOrgUnits'),
+      );
+
+    it('accepts true, false and an absent switch', (): void => {
+      expect(lint(true)).toEqual([]);
+      expect(lint(false)).toEqual([]);
+      expect(lint(undefined)).toEqual([]);
+    });
+
+    it('refuses anything but a boolean', (): void => {
+      expect(lint('true')).toEqual([
+        'workflow.scopeManagersToInitiatorPolicyOrgUnits must be a boolean',
+      ]);
+    });
+  });
+
   describe('NOTIFY webhooks', (): void => {
     const ERP_WEBHOOK = {
       bindings: [

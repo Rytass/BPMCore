@@ -25,6 +25,10 @@ export default async function TemplateDesignerPage({
   // host's `BPMRootModule` option of the same meaning, so the designer offers
   // only the stages that host's publish check accepts.
   //
+  // `BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED=true` mirrors the API host's
+  // `initiatorOrgUnitScopeEnabled`; without it the 主管只從這些組織找 checkbox
+  // shows disabled.
+  //
   // `assistantLinks` are the pages the assistant may send the user to when it
   // declines a request that belongs elsewhere. They are the default
   // `BPMRoutes` paths (this shim is a server component, so it cannot read a
@@ -39,6 +43,9 @@ export default async function TemplateDesignerPage({
       ]}
       excludeNodeActorsAllowSkippableStages={
         process.env.BPM_EXCLUDE_NODE_ACTORS_ALLOW_SKIPPABLE_STAGES === 'true'
+      }
+      initiatorOrgUnitScopeEnabled={
+        process.env.BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED === 'true'
       }
       showAiAssistant={process.env.BPM_AI_ASSISTANT_ENABLED === 'true'}
       showDryRun={process.env.BPM_TEMPLATE_DRY_RUN_ENABLED !== 'false'}

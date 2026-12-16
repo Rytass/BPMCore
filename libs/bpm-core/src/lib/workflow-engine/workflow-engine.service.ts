@@ -185,6 +185,8 @@ import {
   MAX_INITIATOR_ORG_UNIT_SCOPE_IDS,
   SubmitApprovalInstanceInput,
 } from './dto/submit-approval-instance.input';
+import { readInitiatorPolicyOrgUnitIds } from './initiator-policy-org-units';
+import { InitiatorOrgUnitScopeOptionObject } from './initiator-org-unit-scope-option.object';
 import { fillMissingFormFields } from './missing-form-fields';
 import { ActivityLogEntity } from './activity-log.entity';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
@@ -1951,6 +1953,17 @@ export class WorkflowEngineService {
       );
     }
 
+    // A submission that names no scope of its own takes the one its template
+    // asks for (the organisations 誰可以發起 lists). Worked out after the
+    // policy passed, and never an error: no match files the case unscoped.
+    const filedOrgUnitScopeIds =
+      initiatorOrgUnitScopeIds ??
+      (await this.resolveInitiatorPolicyOrgUnitScopeIds(
+        this.approvalInstanceRepository.manager,
+        input.initiatorMemberId,
+        templateVersion,
+      ));
+
     // Named here, before the transaction, so the completion notice that later
     // says "由 X 代為送出" reads it from the started activity instead of
     // asking the identity source while an approval holds the instance's locks.
@@ -2019,7 +2032,7 @@ export class WorkflowEngineService {
           businessKey,
           initiatorMemberId: input.initiatorMemberId,
           initiatorMetadataSnapshot,
-          initiatorOrgUnitScopeIds,
+          initiatorOrgUnitScopeIds: filedOrgUnitScopeIds,
           startedAt,
           state: ApprovalInstanceStateEnum.RUNNING,
           submittedByMemberId,
@@ -12421,6 +12434,144 @@ export class WorkflowEngineService {
     return memberships.filter((membership) =>
       orgUnitIdsInScope.has(membership.orgUnitId),
     );
+  }
+
+  /**
+   * The organisation trees the member holds effective memberships in, one top
+   * unit each, for the launch page's scope choice. Empty while the host has
+   * not turned `initiatorOrgUnitScopeEnabled` on, when the member sits in
+   * one tree only (nothing to choose between), and for a template whose
+   * 誰可以發起 names organisations: it either scopes the case itself
+   * (`scopeManagersToInitiatorPolicyOrgUnits`) or leaves the scope alone.
+   */
+  async listInitiatorOrgUnitScopeOptions(
+    memberId: string,
+    templateId: string,
+  ): Promise<readonly InitiatorOrgUnitScopeOptionObject[]> {
+    if (!this.initiatorOrgUnitScopeEnabled) {
+      return [];
+    }
+
+    const template = await this.approvalTemplateRepository.findOne({
+      where: { id: templateId },
+    });
+    const templateVersion = template?.currentVersionId
+      ? await this.approvalTemplateVersionRepository.findOne({
+          where: { id: template.currentVersionId },
+        })
+      : null;
+
+    if (!templateVersion || hasExpressionText(templateVersion.initiatorPolicyCel)) {
+      return [];
+    }
+
+    const manager = this.approvalInstanceRepository.manager;
+    const date = this.readOrganizationToday();
+    const memberships = (
+      await manager.getRepository(MembershipEntity).find({ where: { memberId } })
+    ).filter((membership) => isDateRangeActive(membership, date));
+
+    if (memberships.length === 0) {
+      return [];
+    }
+
+    const heldOrgUnits = await manager.getRepository(OrgUnitEntity).find({
+      where: {
+        deletedAt: IsNull(),
+        id: In(uniqueTexts(memberships.map(({ orgUnitId }) => orgUnitId))),
+      },
+    });
+    const rootPaths = uniqueTexts(
+      heldOrgUnits.map((orgUnit) => orgUnit.path.split('.')[0] ?? orgUnit.path),
+    );
+
+    if (rootPaths.length < 2) {
+      return [];
+    }
+
+    const rootOrgUnits = await manager.getRepository(OrgUnitEntity).find({
+      where: { deletedAt: IsNull(), path: In([...rootPaths]) },
+    });
+
+    return [...rootOrgUnits]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((orgUnit) => ({ name: orgUnit.name, orgUnitId: orgUnit.id }));
+  }
+
+  /**
+   * The scope a template asks for through
+   * `scopeManagersToInitiatorPolicyOrgUnits`, or `null` for none: the
+   * organisations its `initiatorPolicyCel` lists, narrowed to those the
+   * initiator holds an effective membership in (or below). Units listed with
+   * their descendants collapse to the topmost ones, since a scope already
+   * covers everything below. `null` also when the host has not turned
+   * `initiatorOrgUnitScopeEnabled` on, when the policy names no organisation,
+   * or when the initiator sits in none of them — the policy admitted him
+   * some other way, so the case is filed unscoped instead of refused.
+   */
+  private async resolveInitiatorPolicyOrgUnitScopeIds(
+    manager: EntityManager,
+    initiatorMemberId: string,
+    templateVersion: Pick<
+      ApprovalTemplateVersionEntity,
+      'initiatorPolicyCel' | 'workflowDefinition'
+    >,
+  ): Promise<readonly string[] | null> {
+    if (
+      !this.initiatorOrgUnitScopeEnabled ||
+      templateVersion.workflowDefinition
+        ?.scopeManagersToInitiatorPolicyOrgUnits !== true
+    ) {
+      return null;
+    }
+
+    const listedIds = readInitiatorPolicyOrgUnitIds(
+      templateVersion.initiatorPolicyCel,
+    );
+
+    if (listedIds.length === 0) {
+      return null;
+    }
+
+    const listedOrgUnits = await manager.getRepository(OrgUnitEntity).find({
+      where: { deletedAt: IsNull(), id: In([...listedIds]) },
+    });
+    const topOrgUnits = listedOrgUnits.filter(
+      (orgUnit) =>
+        !listedOrgUnits.some(
+          (other) =>
+            other.id !== orgUnit.id &&
+            isOrgUnitPathWithin(orgUnit.path, other.path),
+        ),
+    );
+
+    if (topOrgUnits.length === 0) {
+      return null;
+    }
+
+    const date = this.readOrganizationToday();
+    const memberships = (
+      await manager.getRepository(MembershipEntity).find({
+        where: { memberId: initiatorMemberId },
+      })
+    ).filter((membership) => isDateRangeActive(membership, date));
+    const heldIds = (
+      await Promise.all(
+        topOrgUnits.map(async (orgUnit) =>
+          (
+            await this.filterMembershipsInOrgUnitScope(manager, memberships, [
+              orgUnit.path,
+            ])
+          ).length > 0
+            ? orgUnit.id
+            : null,
+        ),
+      )
+    ).filter((id): id is string => id !== null);
+
+    return heldIds.length > 0
+      ? heldIds.slice(0, MAX_INITIATOR_ORG_UNIT_SCOPE_IDS)
+      : null;
   }
 
   /**

@@ -110,6 +110,10 @@ environment variables. Set them in the host's `.env.local` or deployment config.
   host sets `BPMRootModule` `excludeNodeActorsAllowSkippableStages: true`. The
   不可與前面關卡同一人 picker then also offers stages that can be skipped,
   matching that host's publish check. Off by default.
+- `BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED=true`: set it only when the API host sets
+  `BPMRootModule` `initiatorOrgUnitScopeEnabled: true`. The 主管只從這些組織找
+  checkbox under 誰可以發起 (指定組織 / 指定職位) is then usable; otherwise it
+  shows disabled with a tooltip. Off by default.
 
 For direct control, `TemplateDesignerView` accepts `showAiAssistant`,
 `aiAssistantAvailable`, and `showDryRun` props.

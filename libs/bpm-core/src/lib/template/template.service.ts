@@ -72,6 +72,7 @@ import {
   BPM_ROOT_OPTIONS,
   BPMRootRuntimeOptions,
 } from '../bpm/bpm-root-options';
+import { readInitiatorPolicyOrgUnitIds } from '../workflow-engine/initiator-policy-org-units';
 import {
   BPM_EXPRESSION_FUNCTION_REGISTRY,
   BPMExpressionFunctionRegistry,
@@ -1452,8 +1453,19 @@ export class TemplateService {
           manager,
         )
       : [];
+    // The switch reads organisations out of 誰可以發起; without any it would
+    // quietly do nothing, so publish says so.
+    const policyScopeErrors =
+      version.workflowDefinition.scopeManagersToInitiatorPolicyOrgUnits ===
+        true &&
+      readInitiatorPolicyOrgUnitIds(version.initiatorPolicyCel).length === 0
+        ? [
+            'workflow.scopeManagersToInitiatorPolicyOrgUnits needs initiatorPolicyCel to name organisations (指定組織 or 指定職位)',
+          ]
+        : [];
     const errors = [
       ...workflowResult.errors,
+      ...policyScopeErrors,
       ...conditionErrors,
       ...setFormFieldPathErrors,
       ...tableReferenceErrors,
