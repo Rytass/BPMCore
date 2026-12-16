@@ -6165,3 +6165,39 @@ describe('TemplateService compose host-managed flag (ADR 27 §6.2)', () => {
     expect(second.template.hostManaged).toBe(true);
   });
 });
+
+describe('TemplateService scopeManagersToInitiatorPolicyOrgUnits publish check', () => {
+  const ORG = '00000000-0000-4000-8000-00000000a000';
+  const publish = (
+    initiatorPolicyCel: string | null,
+    scopeManagersToInitiatorPolicyOrgUnits: boolean | undefined,
+  ): Promise<unknown> =>
+    createTableConditionPublishService({
+      initiatorPolicyCel,
+      workflowDefinition: {
+        ...createFieldAccessWorkflow([[], []]),
+        scopeManagersToInitiatorPolicyOrgUnits,
+      },
+    }).publishApprovalTemplateVersion('template-version-1');
+
+  it('publishes when the policy names organisations', async (): Promise<void> => {
+    await expect(
+      publish(`("${ORG}" in subject.orgUnitIds)`, true),
+    ).resolves.toMatchObject({ id: 'template-version-1' });
+  });
+
+  it.each([[null], ['subject.isAdmin']])(
+    'refuses the switch when the policy is %s',
+    async (cel): Promise<void> => {
+      await expect(publish(cel, true)).rejects.toThrow(
+        'scopeManagersToInitiatorPolicyOrgUnits needs initiatorPolicyCel to name organisations',
+      );
+    },
+  );
+
+  it('does not mind the policy while the switch is off', async (): Promise<void> => {
+    await expect(publish(null, undefined)).resolves.toMatchObject({
+      id: 'template-version-1',
+    });
+  });
+});

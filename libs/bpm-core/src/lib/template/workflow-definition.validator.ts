@@ -131,6 +131,7 @@ export function lintWorkflowDefinition(
     ),
     ...lintSupplementAttachments(definition),
     ...lintAllowInitiatorRecall(definition),
+    ...lintScopeManagersToInitiatorPolicyOrgUnits(definition),
     ...lintAsyncNotifyOutgoingEdges(nodes, edges),
     ...lintExclusiveGateways(nodes, edges),
     ...lintParallelGateways(nodes, edges),
@@ -174,6 +175,17 @@ function lintAllowInitiatorRecall(
   return allowed === undefined || typeof allowed === 'boolean'
     ? []
     : ['workflow.allowInitiatorRecall must be a boolean'];
+}
+
+/** `scopeManagersToInitiatorPolicyOrgUnits` is a plain switch too. */
+function lintScopeManagersToInitiatorPolicyOrgUnits(
+  definition: WorkflowDefinition,
+): readonly string[] {
+  const enabled: unknown = definition.scopeManagersToInitiatorPolicyOrgUnits;
+
+  return enabled === undefined || typeof enabled === 'boolean'
+    ? []
+    : ['workflow.scopeManagersToInitiatorPolicyOrgUnits must be a boolean'];
 }
 
 /**
