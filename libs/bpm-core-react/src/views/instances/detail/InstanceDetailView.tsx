@@ -96,6 +96,13 @@ import {
 } from '@rytass/bpm-core-client/workflow';
 import { BPMFormField } from '../../../components/bpm-form-field';
 import { formatDateTime } from '../../../lib/format-date-time';
+import {
+  BPM_BREAKPOINTS,
+  BPMPageContainer,
+  type BPMPageAction,
+  useContainerWidth,
+} from '../../../lib/responsive';
+import { InstanceActionBar } from './InstanceActionBar';
 import { useAuth } from '../../../lib/auth-provider';
 import { useReadFormDateRuleClock } from '../../../lib/use-form-date-rule-clock';
 import { isBPMAdminMember } from '../../../lib/use-bpm-member';
@@ -259,11 +266,7 @@ const READONLY_FLOW_NODE_TYPES = {
 };
 
 type RuntimeTone =
-  | 'cancelled'
-  | 'completed'
-  | 'current'
-  | 'neutral'
-  | 'waiting';
+  'cancelled' | 'completed' | 'current' | 'neutral' | 'waiting';
 
 interface RuntimeNodeData extends Record<string, unknown> {
   readonly kindLabel: string;
@@ -385,7 +388,10 @@ export function InstanceDetailView({
     Readonly<
       Record<
         string,
-        Pick<FormDataSourceFieldState, 'hasValue' | 'selectionExpired' | 'status'>
+        Pick<
+          FormDataSourceFieldState,
+          'hasValue' | 'selectionExpired' | 'status'
+        >
       >
     >
   >({});
@@ -400,6 +406,9 @@ export function InstanceDetailView({
 
   // Ref to the TasksSection imperative handle, used by PageHeader buttons.
   const tasksSectionRef = useRef<InstanceTasksSectionHandle>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+  const compact = containerWidth < BPM_BREAKPOINTS.compact;
   const webhookDeliveryPollCountRef = useRef(0);
   const hasInFlightWebhookDelivery = webhookDeliveries.some(
     (delivery) =>
@@ -468,8 +477,7 @@ export function InstanceDetailView({
   // Derived from tasks (needed for PageHeader actions — read from ref for
   // deciding/hasCurrentTask, but we need these synchronously for rendering).
   const currentTask = useMemo(
-    (): TaskRecord | null =>
-      readActingTask(tasks, currentMemberId),
+    (): TaskRecord | null => readActingTask(tasks, currentMemberId),
     [currentMemberId, tasks],
   );
   const currentTaskNode = useMemo(
@@ -491,17 +499,16 @@ export function InstanceDetailView({
     currentTaskNode?.type === 'userTask' &&
     currentTaskNode.data.allowTransfer !== false;
   const canAddSignerCurrentTask =
-    currentTaskNode?.type === 'userTask' &&
-    currentTaskNode.data.allowAddSigner;
+    currentTaskNode?.type === 'userTask' && currentTaskNode.data.allowAddSigner;
   const canCancelInstance = Boolean(
     instance &&
-      instance.initiatorMemberId === currentMemberId &&
-      (instance.state === 'RUNNING' || instance.state === 'RETURNED'),
+    instance.initiatorMemberId === currentMemberId &&
+    (instance.state === 'RUNNING' || instance.state === 'RETURNED'),
   );
   const canResubmitInstance = Boolean(
     instance &&
-      instance.initiatorMemberId === currentMemberId &&
-      instance.state === 'RETURNED',
+    instance.initiatorMemberId === currentMemberId &&
+    instance.state === 'RETURNED',
   );
   // The viewer's own task at a node that lets its approver fill in fields;
   // an ad-hoc signer at that node only reads them (ADR 20 §3.3).
@@ -516,7 +523,8 @@ export function InstanceDetailView({
     [currentTask, currentTaskNode],
   );
   const fillFieldCount = useMemo(
-    (): FillFieldCount | null => (fillNode ? readFillFieldCount(fillNode) : null),
+    (): FillFieldCount | null =>
+      fillNode ? readFillFieldCount(fillNode) : null,
     [fillNode],
   );
   const fillTaskId = fillNode ? (currentTask?.id ?? null) : null;
@@ -655,12 +663,10 @@ export function InstanceDetailView({
               ),
               fillOrgUnitNames,
               new Map([
-                ...attachments.map(
-                  (attachment): readonly [string, string] => [
-                    attachment.id,
-                    attachment.filename,
-                  ],
-                ),
+                ...attachments.map((attachment): readonly [string, string] => [
+                  attachment.id,
+                  attachment.filename,
+                ]),
                 ...uploadedFillNames,
               ]),
             ),
@@ -995,9 +1001,7 @@ export function InstanceDetailView({
 
   // The attachments section, the preview and a form's file_upload field all
   // download through here, so a failed request is reported in one place.
-  async function handleDownloadAttachment(
-    attachmentId: string,
-  ): Promise<void> {
+  async function handleDownloadAttachment(attachmentId: string): Promise<void> {
     if (!currentMemberId) {
       return;
     }
@@ -1189,8 +1193,126 @@ export function InstanceDetailView({
   // once the decision settled, since nothing re-renders this view then.
   const combinedDeciding = deciding || taskSectionDeciding || checkingFill;
 
+  const barActions: readonly BPMPageAction[] = [
+    ...(currentTask && canReturnCurrentTask
+      ? [
+          {
+            disabled: combinedDeciding,
+            icon: RefreshCcwIcon,
+            key: 'task-return',
+            label: '退回',
+            onClick: (): void => tasksSectionRef.current?.openReturnModal(),
+          },
+        ]
+      : []),
+    ...(currentTask && canRejectCurrentTask
+      ? [
+          {
+            disabled: combinedDeciding,
+            icon: DangerousOutlineIcon,
+            key: 'task-reject',
+            label: '拒絕',
+            onClick: (): void => tasksSectionRef.current?.openRejectModal(),
+            variant: 'destructive-secondary' as const,
+          },
+        ]
+      : []),
+    ...(currentTask && canTransferCurrentTask
+      ? [
+          {
+            disabled: combinedDeciding,
+            icon: UserIcon,
+            key: 'task-transfer',
+            label: '轉派',
+            onClick: (): void => tasksSectionRef.current?.openTransferModal(),
+          },
+        ]
+      : []),
+    ...(currentTask && canAddSignerCurrentTask
+      ? [
+          {
+            disabled: combinedDeciding,
+            icon: PlusIcon,
+            key: 'adhoc-countersign',
+            label: '會簽',
+            onClick: (): void =>
+              tasksSectionRef.current?.openAdhocModal('COUNTERSIGN'),
+          },
+          {
+            disabled: combinedDeciding,
+            icon: PlusIcon,
+            key: 'adhoc-pre-approval',
+            label: '加簽',
+            onClick: (): void =>
+              tasksSectionRef.current?.openAdhocModal('PRE_APPROVAL'),
+          },
+        ]
+      : []),
+    ...(currentTask
+      ? [
+          {
+            disabled: combinedDeciding,
+            icon: NotificationUnreadIcon,
+            key: 'adhoc-notify',
+            label: '通知設定',
+            onClick: (): void =>
+              tasksSectionRef.current?.openAdhocModal('STAGE_NOTIFY'),
+          },
+        ]
+      : []),
+    ...(instance && canInitiatorRecall
+      ? [
+          {
+            disabled: combinedDeciding,
+            icon: ReverseLeftIcon,
+            key: 'initiator-recall',
+            label: '收回修改',
+            onClick: (): void =>
+              setInitiatorRecallWindowInstanceId(instance.id),
+          },
+        ]
+      : []),
+    ...(instance && recallableTaskId
+      ? [
+          {
+            disabled: combinedDeciding,
+            icon: ReverseLeftIcon,
+            key: 'task-recall',
+            label: '取回重辦',
+            onClick: (): void => setRecallWindowTaskId(recallableTaskId),
+          },
+        ]
+      : []),
+    ...(canCancelInstance
+      ? [
+          {
+            disabled: combinedDeciding,
+            icon: DangerousOutlineIcon,
+            key: 'cancel-instance',
+            label: '取消案件',
+            onClick: (): void => setCancelModalOpen(true),
+            variant: 'destructive-secondary' as const,
+          },
+        ]
+      : []),
+    ...(currentTask
+      ? [
+          {
+            disabled: combinedDeciding,
+            icon: CheckedIcon,
+            key: 'task-approve',
+            label: '同意',
+            onClick: (): void => {
+              void handleApproveClick();
+            },
+            variant: 'base-primary' as const,
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <>
+    <BPMPageContainer ref={pageRef}>
       <PageHeader>
         <ContentHeader
           description={
@@ -1222,7 +1344,7 @@ export function InstanceDetailView({
               流程圖
             </Button>
           ) : null}
-          {canCancelInstance ? (
+          {!compact && canCancelInstance ? (
             <Button
               disabled={combinedDeciding}
               icon={DangerousOutlineIcon}
@@ -1233,7 +1355,7 @@ export function InstanceDetailView({
               取消案件
             </Button>
           ) : null}
-          {instance && canInitiatorRecall ? (
+          {!compact && instance && canInitiatorRecall ? (
             <Button
               disabled={combinedDeciding}
               icon={ReverseLeftIcon}
@@ -1246,7 +1368,7 @@ export function InstanceDetailView({
               收回修改
             </Button>
           ) : null}
-          {instance && recallableTaskId ? (
+          {!compact && instance && recallableTaskId ? (
             <Button
               disabled={combinedDeciding}
               icon={ReverseLeftIcon}
@@ -1257,7 +1379,7 @@ export function InstanceDetailView({
               取回重辦
             </Button>
           ) : null}
-          {currentTask ? (
+          {!compact && currentTask ? (
             <>
               {/* Stable keys keep these action buttons mounted while the
                   conditional ad-hoc buttons appear, so in-flight clicks are
@@ -1308,7 +1430,9 @@ export function InstanceDetailView({
                   icon={RefreshCcwIcon}
                   iconType="leading"
                   key="task-return"
-                  onClick={(): void => tasksSectionRef.current?.openReturnModal()}
+                  onClick={(): void =>
+                    tasksSectionRef.current?.openReturnModal()
+                  }
                   variant="base-secondary"
                 >
                   退回
@@ -1334,7 +1458,9 @@ export function InstanceDetailView({
                   icon={DangerousOutlineIcon}
                   iconType="leading"
                   key="task-reject"
-                  onClick={(): void => tasksSectionRef.current?.openRejectModal()}
+                  onClick={(): void =>
+                    tasksSectionRef.current?.openRejectModal()
+                  }
                   variant="destructive-secondary"
                 >
                   拒絕
@@ -1484,6 +1610,8 @@ export function InstanceDetailView({
         ) : null}
       </SectionGroup>
 
+      {compact ? <InstanceActionBar actions={barActions} /> : null}
+
       {/* Workflow flow modal */}
       {instance ? (
         <Modal
@@ -1548,7 +1676,8 @@ export function InstanceDetailView({
             fileUrl={previewUrl}
             onDownload={
               previewAttachment
-                ? (): void => void handleDownloadAttachment(previewAttachment.id)
+                ? (): void =>
+                    void handleDownloadAttachment(previewAttachment.id)
                 : undefined
             }
           />
@@ -1578,9 +1707,7 @@ export function InstanceDetailView({
           </Typography>
           <BPMFormField label="取消原因" name="cancelComment">
             <Textarea
-              onChange={(event): void =>
-                setCancelComment(event.target.value)
-              }
+              onChange={(event): void => setCancelComment(event.target.value)}
               placeholder="可填寫取消原因"
               resize="vertical"
               rows={3}
@@ -1599,7 +1726,7 @@ export function InstanceDetailView({
         onRecalled={handleRecalled}
         taskId={recallWindowTaskId}
       />
-    </>
+    </BPMPageContainer>
   );
 }
 
@@ -1686,8 +1813,7 @@ function layoutRuntimeWorkflowDefinition(
     ...workflow,
     nodes: workflow.nodes.map((node): WorkflowNode => {
       const positionedNode = graph.node(node.id) as
-        | { readonly x: number; readonly y: number }
-        | undefined;
+        { readonly x: number; readonly y: number } | undefined;
 
       return positionedNode
         ? {
