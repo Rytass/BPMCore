@@ -86,6 +86,25 @@ describe('BPMResponsiveTable', (): void => {
     unmount();
   });
 
+  it('leaves out a card line whose cell renders nothing', (): void => {
+    const { host, unmount } = mount({
+      columns: [
+        ...COLUMNS,
+        {
+          key: 'fill',
+          render: (record): string | null =>
+            record.key === 'a' ? '需補填' : null,
+          title: '補填',
+        },
+      ],
+    });
+    const cards = host.querySelectorAll('li');
+
+    expect(cards[0]?.textContent).toContain('補填');
+    expect(cards[1]?.textContent).not.toContain('補填');
+    unmount();
+  });
+
   it('puts row actions on the card and calls them with the record', (): void => {
     const clicked: string[] = [];
     const actions: TableActions<Row> = {

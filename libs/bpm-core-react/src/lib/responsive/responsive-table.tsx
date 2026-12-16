@@ -164,24 +164,34 @@ function ResponsiveCardList<T extends TableDataSource>({
               <li className={styles.card} key={String(record.key)}>
                 <BaseCard title={title} type="default">
                   <dl className={styles.fields}>
-                    {bodyColumns.map((column): ReactElement => (
-                      <div className={styles.field} key={column.key}>
-                        {column.title ? (
-                          <dt className={styles.label}>
-                            <Typography
-                              color="text-neutral"
-                              component="span"
-                              variant="caption"
-                            >
-                              {column.title}
+                    {bodyColumns.map((column): ReactElement | null => {
+                      const value = readCardValue(column, record, index);
+
+                      // An empty cell keeps a table aligned; a card has
+                      // nothing to align, so the line is left out.
+                      if (value === null || value === undefined) return null;
+
+                      return (
+                        <div className={styles.field} key={column.key}>
+                          {column.title ? (
+                            <dt className={styles.label}>
+                              <Typography
+                                color="text-neutral"
+                                component="span"
+                                variant="caption"
+                              >
+                                {column.title}
+                              </Typography>
+                            </dt>
+                          ) : null}
+                          <dd className={styles.value}>
+                            <Typography component="div" variant="body">
+                              {value}
                             </Typography>
-                          </dt>
-                        ) : null}
-                        <dd className={styles.value}>
-                          {readCardValue(column, record, index)}
-                        </dd>
-                      </div>
-                    ))}
+                          </dd>
+                        </div>
+                      );
+                    })}
                   </dl>
                   {items.length > 0 ? (
                     <div className={styles.actions}>
