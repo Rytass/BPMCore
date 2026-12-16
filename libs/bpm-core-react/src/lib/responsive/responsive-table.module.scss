@@ -52,6 +52,20 @@
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+
+  // Link buttons and other cell content may not keep one line in a card.
+  > * {
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  :global(.mzn-button) {
+    height: auto;
+    max-width: 100%;
+    text-align: start;
+    white-space: normal;
+  }
 }
 
 .actions {
