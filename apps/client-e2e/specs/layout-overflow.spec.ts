@@ -23,6 +23,8 @@ import {
 interface PageCase {
   /** Known failure below this viewport width, with the reason (`fixme`). */
   readonly fixmeBelow?: { readonly reason: string; readonly width: number };
+  /** Primary header actions that must render and accept a click. */
+  readonly headerActions?: readonly string[];
   readonly listPage?: boolean;
   readonly name: string;
   readonly paginationRequired?: boolean;
@@ -31,18 +33,31 @@ interface PageCase {
 
 const WORKSPACE_PAGES: readonly PageCase[] = [
   { name: 'dashboard', path: '/dashboard' },
-  { listPage: true, name: 'inbox', paginationRequired: true, path: '/inbox' },
+  {
+    headerActions: ['發起簽核'],
+    listPage: true,
+    name: 'inbox',
+    paginationRequired: true,
+    path: '/inbox',
+  },
   { listPage: true, name: 'sent', paginationRequired: true, path: '/sent' },
   { listPage: true, name: 'cc', paginationRequired: true, path: '/cc' },
   { listPage: true, name: 'search', paginationRequired: true, path: '/search' },
-  { listPage: true, name: 'delegations', path: '/delegations' },
   {
+    headerActions: ['建立代理'],
+    listPage: true,
+    name: 'delegations',
+    path: '/delegations',
+  },
+  {
+    headerActions: ['建立模板', '管理分類'],
     listPage: true,
     name: 'templates',
     paginationRequired: true,
     path: '/templates',
   },
   {
+    headerActions: ['建立分類'],
     listPage: true,
     name: 'template categories',
     path: '/templates/categories',
@@ -50,8 +65,14 @@ const WORKSPACE_PAGES: readonly PageCase[] = [
   { name: 'new instance', path: '/instances/new' },
   { listPage: true, name: 'admin orgs', path: '/admin/orgs' },
   { listPage: true, name: 'admin users', path: '/admin/users' },
-  { listPage: true, name: 'admin delegations', path: '/admin/delegations' },
   {
+    headerActions: ['建立代理'],
+    listPage: true,
+    name: 'admin delegations',
+    path: '/admin/delegations',
+  },
+  {
+    headerActions: ['新增端點'],
     listPage: true,
     name: 'admin webhook endpoints',
     path: '/admin/webhook-endpoints',
@@ -115,6 +136,7 @@ for (const width of VIEWPORTS) {
 
         expect(
           await collectLayoutFindings(page, {
+            headerActions: pageCase.headerActions,
             listPage: pageCase.listPage,
             paginationRequired: pageCase.paginationRequired,
           }),

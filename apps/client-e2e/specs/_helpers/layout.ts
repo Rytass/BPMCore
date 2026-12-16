@@ -24,7 +24,9 @@ export interface LayoutFinding {
     | 'document-overflow'
     | 'overflow'
     | 'overlap'
+    | 'action-missing'
     | 'action-not-clickable'
+    | 'header-empty'
     | 'pagination-outside-viewport'
     | 'pagination-scrolls-with-table'
     | 'table-scroll';
@@ -417,7 +419,59 @@ export async function findUnclickableHeaderActions(
   return findings;
 }
 
+/**
+ * The page header must render its title, and each named primary action must
+ * be there and accept a click. An empty header (a wrapper Mezzanine's
+ * PageHeader rejects) would otherwise pass every other probe.
+ */
+export async function findHeaderProblems(
+  page: Page,
+  actionNames: readonly string[],
+): Promise<LayoutFinding[]> {
+  const findings: LayoutFinding[] = [];
+  const header = page.locator('.mzn-page-header').first();
+  const box = await header.boundingBox();
+  const title = (
+    (await header.locator('h1').first().textContent()) ?? ''
+  ).trim();
+
+  if (!box || box.height < 32 || title === '') {
+    findings.push({
+      detail: `height ${Math.round(box?.height ?? 0)}, title "${title}"`,
+      element: '.mzn-page-header',
+      kind: 'header-empty',
+    });
+  }
+
+  for (const name of actionNames) {
+    const action = header.getByRole('button', { exact: true, name });
+
+    if ((await action.count()) === 0) {
+      findings.push({
+        detail: 'not rendered in the header',
+        element: `action "${name}"`,
+        kind: 'action-missing',
+      });
+      continue;
+    }
+
+    try {
+      await action.first().click({ timeout: 2_000, trial: true });
+    } catch (error) {
+      findings.push({
+        detail: String(error).split('\n')[0],
+        element: `action "${name}"`,
+        kind: 'action-not-clickable',
+      });
+    }
+  }
+
+  return findings;
+}
+
 export interface LayoutCheckOptions {
+  /** Primary header actions (button names) that must be present and clickable. */
+  readonly headerActions?: readonly string[];
   /** List page: also check the pagination bar and every header action click. */
   readonly listPage?: boolean;
   readonly paginationRequired?: boolean;
@@ -435,6 +489,7 @@ export async function collectLayoutFindings(
     ...(await findBlockedHeaderActions(page)),
     ...(options.listPage
       ? [
+          ...(await findHeaderProblems(page, options.headerActions ?? [])),
           ...(await findUnclickableHeaderActions(page)),
           ...(await findPaginationInScrollArea(page)),
         ]
