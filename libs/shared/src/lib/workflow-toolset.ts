@@ -120,7 +120,7 @@ const QUORUM_THRESHOLD_TYPE_ENUM = ['COUNT', 'PERCENTAGE'] as const;
 
 const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
   description:
-    '簽核人員解析策略，以 type 區分。DIRECT: { type, memberIds[] }；POSITION: { type, positionId }；' +
+    '簽核人員解析策略，以 type 區分。DIRECT: { type, memberIds[] }；POSITION: { type, positionId, limitToInitiatorOrgUnitScope? }（limitToInitiatorOrgUnitScope 為 true 時只取職位歸屬落在案件送件歸屬範圍內的持有人；送件沒帶範圍時走到這關會報錯，不會取全部持有人）；' +
     'ORG_UNIT_MEMBER: { type, orgUnitId, includeDescendants? }；ORG_UNIT_POSITION: { type, orgUnitId, positionId, includeDescendants? }；' +
     'ORG_MANAGER: { type, baseFromInitiator, levelsUp, fallback? }；' +
     'ORG_MANAGER_CHAIN: { type, minPositionLevel, startFrom?, startPositionLevel?, skipWhenStartReached?, fallback? }（沿主管鏈往上簽到職等 minPositionLevel 為止，需全部同意；決策方式請用 SEQUENTIAL 由近到遠依序簽，或 PARALLEL_ALL 同時簽。' +
@@ -128,7 +128,7 @@ const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
     'skipWhenStartReached 為 true 時，起點本人的職等已達 minPositionLevel 就整關略過（不能與 CHAIN_CONTINUATION 並用，知會節點不能用；這種可能被略過的關卡不能有簽核人補填的欄位）。' +
     "startPositionLevel 為起始職等，職等低於它的主管穿過不簽、第一位達到的主管才開始簽，省略＝第一位有職等的主管就開始簽，不可高於 minPositionLevel。改寫簽核人時，若沒有帶 startFrom／startPositionLevel／skipWhenStartReached 這三個 key，會沿用節點原有的設定；要改回從發起人起算請傳 startFrom: { type: 'INITIATOR' } 或 null，要清掉起始職等請傳 startPositionLevel: null，要取消略過請傳 skipWhenStartReached: false 或 null。" +
     '只有真的互斥時才不沿用：這次傳 CHAIN_CONTINUATION 起點就不沿用原有的 skipWhenStartReached；這次傳 skipWhenStartReached: true 而節點原本是接續起點，就不沿用原有的起點（改回從發起人起算，節點摘要會顯示主管鏈起點=發起人））；ORG_UNIT_MANAGER: { type, orgUnitId, fallback? }；' +
-    "fallback（無主管時的改派）可為 { type: 'NONE' }（預設，停止流程）、{ type: 'DIRECT', memberId, allowInitiatorSelfApproval? }（改派固定會員）、或 { type: 'POSITION', positionId, allowInitiatorSelfApproval? }（改派給該職位目前的有效成員，多人時全部成為簽核人）；" +
+    "fallback（無主管時的改派）可為 { type: 'NONE' }（預設，停止流程）、{ type: 'DIRECT', memberId, allowInitiatorSelfApproval? }（改派固定會員）、或 { type: 'POSITION', positionId, allowInitiatorSelfApproval?, limitToInitiatorOrgUnitScope? }（改派給該職位目前的有效成員，多人時全部成為簽核人；limitToInitiatorOrgUnitScope 同 POSITION 來源）；" +
     'DYNAMIC_FORM: { type, formPath }；EXPRESSION: { type, expression }；' +
     'FORM_ORG_UNIT_MANAGER: { type, formPath, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「組織選擇」欄位，簽該組織的主管）；' +
     'FORM_MEMBER_MANAGER: { type, formPath, levelsUp, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「人員選擇」單選欄位，簽該成員往上 levelsUp 層的主管）；' +
@@ -1630,7 +1630,11 @@ function parseApproverResolver(value: unknown): ApproverResolver {
       const positionId = readNonEmptyString(value['positionId']);
 
       return positionId
-        ? { positionId, type: 'POSITION' }
+        ? {
+            ...readScopeLimitField(value),
+            positionId,
+            type: 'POSITION',
+          }
         : DEFAULT_MANAGER_RESOLVER;
     }
     case 'ORG_UNIT_MEMBER': {
@@ -2053,7 +2057,12 @@ function parseApproverResolverFallback(
     const positionId = readNonEmptyString(value['positionId']);
 
     return positionId
-      ? { ...selfApprovalField, positionId, type: 'POSITION' }
+      ? {
+          ...selfApprovalField,
+          ...readScopeLimitField(value),
+          positionId,
+          type: 'POSITION',
+        }
       : null;
   }
 
@@ -2064,6 +2073,19 @@ function parseApproverResolverFallback(
   }
 
   return { ...selfApprovalField, memberId, type: 'DIRECT' };
+}
+
+/**
+ * `limitToInitiatorOrgUnitScope` of a POSITION source or fallback, kept only
+ * when it is `true`: anything else reads as the default (every holder), so a
+ * malformed value never fails the call.
+ */
+function readScopeLimitField(value: Readonly<Record<string, unknown>>): {
+  readonly limitToInitiatorOrgUnitScope?: true;
+} {
+  return value['limitToInitiatorOrgUnitScope'] === true
+    ? { limitToInitiatorOrgUnitScope: true }
+    : {};
 }
 
 function readNonEmptyString(value: unknown): string | null {

@@ -59,6 +59,7 @@ import {
   readMemberEmailSummary,
   readMemberSelectOption,
   updateApproverResolverFallback,
+  withPositionScopeLimit,
 } from './approver-resolver-model';
 
 const ORG_UNITS = [
@@ -2063,5 +2064,38 @@ describe('manager chain continuation and 略過 settings', () => {
         null,
       ),
     ).toBe('主管鏈：簽到職等 5（起點本人已達簽到職等時略過此關）');
+  });
+});
+
+describe('withPositionScopeLimit', () => {
+  it('turns the scope limit on for a POSITION source, keeping its other keys', () => {
+    expect(
+      withPositionScopeLimit<ApproverResolver & { type: 'POSITION' }>(
+        { positionId: 'p1', type: 'POSITION' },
+        true,
+      ),
+    ).toEqual({
+      limitToInitiatorOrgUnitScope: true,
+      positionId: 'p1',
+      type: 'POSITION',
+    });
+  });
+
+  it('drops the key when turned off, so an untouched definition reads back as saved', () => {
+    expect(
+      withPositionScopeLimit<ApproverResolverFallback & { type: 'POSITION' }>(
+        {
+          allowInitiatorSelfApproval: true,
+          limitToInitiatorOrgUnitScope: true,
+          positionId: 'p1',
+          type: 'POSITION',
+        },
+        false,
+      ),
+    ).toEqual({
+      allowInitiatorSelfApproval: true,
+      positionId: 'p1',
+      type: 'POSITION',
+    });
   });
 });
