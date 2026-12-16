@@ -1,6 +1,8 @@
-import { type ReactElement, type ReactNode, useMemo } from 'react';
+import { type ReactElement, useMemo } from 'react';
 import { Button, Dropdown } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
+import ContentHeader, {
+  type ContentHeaderProps,
+} from '@mezzanine-ui/react/ContentHeader';
 import { DotHorizontalIcon, type IconDefinition } from '@mezzanine-ui/icons';
 import type { DropdownOption } from '@mezzanine-ui/core/dropdown';
 import type {
@@ -58,7 +60,8 @@ export function splitActions<T>(
 
 export interface BPMPageActionsProps {
   readonly actions: readonly BPMPageAction[];
-  readonly children?: ReactNode;
+  /** Extra `ContentHeader` children, e.g. a filter or a back link. */
+  readonly children?: ContentHeaderProps['children'];
   readonly description?: string;
   /** Visible actions before overflow. Default {@link BPM_PAGE_ACTIONS_MAX}. */
   readonly max?: number;
@@ -105,24 +108,27 @@ export function BPMPageActions({
       description={description}
       title={title}
     >
-      {children}
-      {overflow.length > 0 ? (
-        <Dropdown
-          onSelect={(option): void =>
-            overflow.find((action) => action.key === option.id)?.onClick()
-          }
-          options={options}
-          placement="bottom-end"
-        >
-          <Button
-            aria-label={MORE_LABEL}
-            icon={DotHorizontalIcon}
-            iconType="icon-only"
-            title={MORE_LABEL}
-            type="button"
-          />
-        </Dropdown>
-      ) : null}
+      {[
+        children,
+        overflow.length > 0 ? (
+          <Dropdown
+            key="more"
+            onSelect={(option): void =>
+              overflow.find((action) => action.key === option.id)?.onClick()
+            }
+            options={options}
+            placement="bottom-end"
+          >
+            <Button
+              aria-label={MORE_LABEL}
+              icon={DotHorizontalIcon}
+              iconType="icon-only"
+              title={MORE_LABEL}
+              type="button"
+            />
+          </Dropdown>
+        ) : null,
+      ].flat()}
     </ContentHeader>
   );
 }

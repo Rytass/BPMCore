@@ -12,7 +12,6 @@ import {
 } from 'react';
 import {
   Badge,
-  Button,
   PageHeader,
   Section,
   SectionGroup,
@@ -21,7 +20,6 @@ import {
   Table,
   Typography,
 } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon } from '@mezzanine-ui/icons';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import {
@@ -43,6 +41,13 @@ import { readTaskNodeText } from '../../lib/task-node-label';
 import { readLatestTaskDecision } from '../../lib/task-decision';
 import { useRouterAdapter } from '../../lib/router-adapter';
 import { useBPMRoutes } from '../../lib/routes-config';
+import {
+  BPMPageActions,
+  BPMPageContainer,
+  useContainerTier,
+  useResponsiveColumns,
+  type BPMResponsiveColumn,
+} from '../../lib/responsive';
 
 type InboxTabKey = 'history' | 'pending' | 'tracking';
 
@@ -187,11 +192,20 @@ export function InboxView(): ReactElement {
     );
   }, [currentMemberId]);
 
-  const pendingColumns = useMemo(
-    (): TableColumn<InboxTaskRow>[] => [
-      // No width: the case title takes whatever the table has left.
+  const pageRef = useRef<HTMLDivElement>(null);
+  const tier = useContainerTier(pageRef);
+  const allPendingColumns = useMemo(
+    (): readonly BPMResponsiveColumn<InboxTaskRow>[] => [
+      // No width: the case title takes whatever the table has left. Priority 1
+      // (案件, 狀態, 補填) fits the medium tier; the rest return from regular up.
       { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
-      { dataIndex: 'nodeText', key: 'nodeText', title: '節點', width: 180 },
+      {
+        dataIndex: 'nodeText',
+        key: 'nodeText',
+        priority: 2,
+        title: '節點',
+        width: 180,
+      },
       {
         dataIndex: 'statusLabel',
         key: 'statusLabel',
@@ -219,6 +233,7 @@ export function InboxView(): ReactElement {
             {record.slaStatusText}
           </Typography>
         ),
+        priority: 2,
         title: 'SLA',
         width: 180,
       },
@@ -229,12 +244,14 @@ export function InboxView(): ReactElement {
             {formatDateTime(record.createdAt)}
           </Typography>
         ),
+        priority: 2,
         title: '建立時間',
         width: 180,
       },
     ],
     [],
   );
+  const pendingResponsive = useResponsiveColumns(allPendingColumns, tier);
   const pendingTableActions = useMemo(
     (): TableActions<InboxTaskRow> => ({
       render: (record): ReturnType<TableActions<InboxTaskRow>['render']> => [
@@ -280,11 +297,18 @@ export function InboxView(): ReactElement {
     }),
     [router, routes],
   );
-  const historyColumns = useMemo(
-    (): TableColumn<ApprovalHistoryRow>[] => [
-      // No width: the case title takes whatever the table has left.
+  const allHistoryColumns = useMemo(
+    (): readonly BPMResponsiveColumn<ApprovalHistoryRow>[] => [
+      // No width: the case title takes whatever the table has left. Priority 1
+      // (案件, 決議, 簽核時間) fits the medium tier.
       { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
-      { dataIndex: 'nodeText', key: 'nodeText', title: '節點', width: 180 },
+      {
+        dataIndex: 'nodeText',
+        key: 'nodeText',
+        priority: 2,
+        title: '節點',
+        width: 180,
+      },
       {
         key: 'decisionLabel',
         render: (record: ApprovalHistoryRow): ReactElement => (
@@ -307,6 +331,7 @@ export function InboxView(): ReactElement {
           </Typography>
         ),
         // No width: shares the leftover space with the case title.
+        priority: 2,
         title: '意見',
       },
       {
@@ -320,6 +345,7 @@ export function InboxView(): ReactElement {
             {record.instanceStateLabel}
           </Typography>
         ),
+        priority: 2,
         title: '流程狀態',
         width: 140,
       },
@@ -336,6 +362,7 @@ export function InboxView(): ReactElement {
     ],
     [],
   );
+  const historyResponsive = useResponsiveColumns(allHistoryColumns, tier);
   const historyTableActions = useMemo(
     (): TableActions<ApprovalHistoryRow> => ({
       render: (
@@ -366,20 +393,20 @@ export function InboxView(): ReactElement {
   }
 
   return (
-    <>
+    <BPMPageContainer ref={pageRef}>
         <PageHeader>
-          <ContentHeader
+          <BPMPageActions
+            actions={[
+              {
+                icon: PlusIcon,
+                key: 'new-case',
+                label: '發起簽核',
+                onClick: (): void => router.push(routes.caseNew()),
+                variant: 'base-primary',
+              },
+            ]}
             title="我的待簽"
-          >
-            <Button
-              icon={PlusIcon}
-              iconType="leading"
-              onClick={(): void => router.push(routes.caseNew())}
-              variant="base-primary"
-            >
-              發起簽核
-            </Button>
-          </ContentHeader>
+          />
         </PageHeader>
 
         <SectionGroup>
@@ -436,8 +463,9 @@ export function InboxView(): ReactElement {
             {activeTab === 'pending' ? (
               <Table
                 actions={pendingTableActions}
-                columns={pendingColumns}
+                columns={pendingResponsive.columns}
                 dataSource={[...pending.rows]}
+                expandable={pendingResponsive.expandable}
                 fullWidth
                 loading={pending.loading}
                 pagination={readTablePagination(
@@ -450,8 +478,9 @@ export function InboxView(): ReactElement {
             {activeTab === 'tracking' ? (
               <Table
                 actions={historyTableActions}
-                columns={historyColumns}
+                columns={historyResponsive.columns}
                 dataSource={[...tracking.rows]}
+                expandable={historyResponsive.expandable}
                 fullWidth
                 loading={tracking.loading}
                 pagination={readTablePagination(
@@ -464,8 +493,9 @@ export function InboxView(): ReactElement {
             {activeTab === 'history' ? (
               <Table
                 actions={historyTableActions}
-                columns={historyColumns}
+                columns={historyResponsive.columns}
                 dataSource={[...history.rows]}
+                expandable={historyResponsive.expandable}
                 fullWidth
                 loading={history.loading}
                 pagination={readTablePagination(
@@ -477,7 +507,7 @@ export function InboxView(): ReactElement {
             ) : null}
           </Section>
         </SectionGroup>
-      </>
+      </BPMPageContainer>
   );
 }
 

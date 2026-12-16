@@ -22,7 +22,7 @@ import {
   ControlFieldSlotLayout,
   FormFieldLayout,
 } from '@mezzanine-ui/core/form';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import {
   resolveMembers,
   type MemberProfileRecord,
@@ -47,7 +47,12 @@ import {
   type FilterableFieldPath,
   type FormDefinitionSchema,
 } from '@rytass/bpm-core-shared';
-import { BPMPageContainer } from '../lib/responsive';
+import {
+  BPMPageContainer,
+  useContainerTier,
+  useResponsiveColumns,
+  type BPMResponsiveColumn,
+} from '../lib/responsive';
 import { useRouterAdapter } from '../lib/router-adapter';
 import { useBPMRoutes } from '../lib/routes-config';
 import { formatDateTime } from '../lib/format-date-time';
@@ -155,6 +160,8 @@ export function ApprovalInstanceListPage({
   const [fieldDrafts, setFieldDrafts] = useState<FieldFilterDrafts>({});
   const [sortDraft, setSortDraft] = useState<SortDraft>(DEFAULT_SORT_DRAFT);
   const refreshRequestIdRef = useRef(0);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const tier = useContainerTier(pageRef);
 
   const fieldPaths = useMemo(
     (): readonly FilterableFieldPath[] =>
@@ -367,10 +374,11 @@ export function ApprovalInstanceListPage({
     [],
   );
 
-  const columns = useMemo(
-    (): TableColumn<ApprovalInstanceRow>[] => [
-      // No width on 案件: it takes whatever the table has left, so the five
-      // fixed columns stay inside a 1280px screen (1008px of table).
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<ApprovalInstanceRow>[] => [
+      // No width on 案件: it takes whatever the table has left. Priority 1
+      // columns (案件, 狀態, 發起時間) fit the medium tier; 發起人 and 完成時間
+      // come back from the regular tier up, and sit in the expanded row below.
       { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
       {
         key: 'state',
@@ -396,6 +404,7 @@ export function ApprovalInstanceListPage({
             )}
           </Typography>
         ),
+        priority: 2,
         title: '發起人',
         width: 180,
       },
@@ -416,12 +425,14 @@ export function ApprovalInstanceListPage({
             {formatDateTime(record.completedAt)}
           </Typography>
         ),
+        priority: 2,
         title: '完成時間',
         width: 190,
       },
     ],
     [initiatorProfilesById],
   );
+  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
   const tableActions = useMemo(
     (): TableActions<ApprovalInstanceRow> => ({
       render: (
@@ -594,7 +605,7 @@ export function ApprovalInstanceListPage({
   );
 
   return (
-    <BPMPageContainer>
+    <BPMPageContainer ref={pageRef}>
       <PageHeader>
         <ContentHeader description={description} title={title} />
       </PageHeader>
@@ -639,6 +650,7 @@ export function ApprovalInstanceListPage({
             columns={columns}
             dataSource={[...rows]}
             emptyProps={{ title: emptyMessage }}
+            expandable={expandable}
             fullWidth
             loading={loading}
             pagination={{

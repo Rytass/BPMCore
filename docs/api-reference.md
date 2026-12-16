@@ -2617,8 +2617,8 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `resolveBPMTier(width)` | function | Pure width (CSS px) → `BPMTier` |
 | `isBPMTierAtMost(tier, limit)` | function | `true` when `tier` is the same as or narrower than `limit` |
 | `useContainerTier(ref, initialTier?)` | hook | `BPMTier` of the element's content width via ResizeObserver; renders `initialTier` (default `'regular'`) on the server and first client render, cleans up on unmount |
-| `BPMPageContainer` | Component | Page root `div` that is a CSS size container named `bpm-page` (`container-type: inline-size`), so page SCSS can use `bpm-container-below()` / `bpm-container-at-least()`. Mounted by `DashboardPage` and `ApprovalInstanceListPage`. Overlays inside must render in a portal (containment makes it the containing block of fixed descendants) |
-| `BPMPageContainerProps` | type | `HTMLAttributes<HTMLDivElement>` |
+| `BPMPageContainer` | Component | Page root `div` that is a CSS size container named `bpm-page` (`container-type: inline-size`), so page SCSS can use `bpm-container-below()` / `bpm-container-at-least()`. Mounted by `DashboardPage`, `ApprovalInstanceListPage` and every list view (inbox, delegations, templates, categories, admin orgs / users / delegations / webhook endpoints / stuck instances). Overlays inside must render in a portal (containment makes it the containing block of fixed descendants) |
+| `BPMPageContainerProps` | type | `ComponentPropsWithRef<'div'>`; pass `ref` to read the tier with `useContainerTier` |
 | `BPMColumnPriority` | type | `1 \| 2 \| 3`: 1 always shown, 2 from the regular tier up, 3 only in the wide tier |
 | `BPMResponsiveColumn<T>` | type | Mezzanine `TableColumn<T>` plus optional `priority` (default 1) |
 | `BPM_MAX_COLUMN_PRIORITY` | const | Highest priority shown per tier: `{ compact: 1, medium: 1, regular: 2, wide: 3 }` |

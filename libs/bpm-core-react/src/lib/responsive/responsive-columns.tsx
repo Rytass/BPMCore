@@ -97,9 +97,9 @@ function priorityOf<T extends TableDataSource>(
 function stripPriority<T extends TableDataSource>(
   column: BPMResponsiveColumn<T>,
 ): TableColumn<T> {
-  const { priority: _priority, ...rest } = column;
-
-  return rest as TableColumn<T>;
+  return Object.fromEntries(
+    Object.entries(column).filter(([key]) => key !== 'priority'),
+  ) as TableColumn<T>;
 }
 
 /**
@@ -177,22 +177,22 @@ function renderHiddenColumns<T extends TableDataSource>(
   record: T,
 ): ReactElement {
   return (
-    <dl className={styles.hiddenColumns}>
+    <div className={styles.hiddenColumns}>
       {hidden.map((column): ReactElement => (
         <div className={styles.hiddenColumn} key={column.key}>
-          <Typography color="text-neutral" component="dt" variant="caption">
+          <Typography color="text-neutral" component="span" variant="caption">
             {column.title}
           </Typography>
           <Typography
             className={styles.hiddenColumnValue}
-            component="dd"
+            component="span"
             variant="body"
           >
             {readCell(column, record, 0)}
           </Typography>
         </div>
       ))}
-    </dl>
+    </div>
   );
 }
 
