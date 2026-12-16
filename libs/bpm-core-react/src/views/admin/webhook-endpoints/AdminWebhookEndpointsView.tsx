@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -14,7 +15,6 @@ import {
   Button,
   Input,
   Modal,
-  PageHeader,
   Section,
   SectionGroup,
   Select,
@@ -23,7 +23,6 @@ import {
   Toggle,
   Typography,
 } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon, TrashIcon } from '@mezzanine-ui/icons';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import { NotifyWebhookParameterType } from '@rytass/bpm-core-shared/workflow';
@@ -43,6 +42,13 @@ import {
 } from '@rytass/bpm-core-client/template';
 import { BPMFormField } from '../../../components/bpm-form-field';
 import { formatDateTime } from '../../../lib/format-date-time';
+import {
+  BPMPageActions,
+  BPMPageContainer,
+  useContainerWidth,
+  useResponsiveColumns,
+  type BPMResponsiveColumn,
+} from '../../../lib/responsive';
 
 type SelectOption = Readonly<{ id: string; name: string }>;
 
@@ -231,8 +237,10 @@ export function AdminWebhookEndpointsView(): ReactElement {
     [endpoints],
   );
 
-  const columns = useMemo(
-    (): TableColumn<EndpointRow>[] => [
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<EndpointRow>[] => [
       {
         key: 'label',
         render: ({ endpoint }: EndpointRow): ReactElement => (
@@ -269,6 +277,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
           ) : (
             <Badge size="sub" text="啟用中" variant="dot-success" />
           ),
+        priority: 2,
         title: '狀態',
         width: 120,
       },
@@ -286,6 +295,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
             </Typography>
           </div>
         ),
+        priority: 2,
         title: '憑證',
         width: 200,
       },
@@ -296,12 +306,16 @@ export function AdminWebhookEndpointsView(): ReactElement {
             {formatDateTime(endpoint.updatedAt)}
           </Typography>
         ),
+        priority: 2,
         title: '更新時間',
         width: 180,
       },
     ],
     [],
   );
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 128,
+  });
 
   const actions = useMemo(
     (): TableActions<EndpointRow> => ({
@@ -456,23 +470,21 @@ export function AdminWebhookEndpointsView(): ReactElement {
   const enabled = Boolean(management?.enabled);
 
   return (
-    <>
-      <PageHeader>
-        <ContentHeader
+    <BPMPageContainer ref={pageRef}>
+      <BPMPageActions
+          actions={[
+            {
+              disabled: !enabled,
+              icon: PlusIcon,
+              key: 'create',
+              label: '新增端點',
+              onClick: (): void => setDraft(EMPTY_DRAFT),
+              variant: 'base-primary',
+            },
+          ]}
           description="Header 值與簽章金鑰加密保存，儲存後不再顯示。"
           title="Webhook 端點"
-        >
-          <Button
-            disabled={!enabled}
-            icon={PlusIcon}
-            iconType="leading"
-            onClick={(): void => setDraft(EMPTY_DRAFT)}
-            variant="base-primary"
-          >
-            新增端點
-          </Button>
-        </ContentHeader>
-      </PageHeader>
+        />
 
       <SectionGroup>
         <Section>
@@ -503,6 +515,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
               actions={actions}
               columns={columns}
               dataSource={rows}
+              expandable={expandable}
               fullWidth
               loading={loading}
             />
@@ -579,7 +592,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
           fullWidth
         />
       </Modal>
-    </>
+    </BPMPageContainer>
   );
 }
 

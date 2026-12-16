@@ -1,3 +1,5 @@
+@use '../../../lib/responsive/breakpoints' as bp;
+
 .preferenceFilter {
   :global(.mzn-filter-area__actions) {
     display: none;
@@ -10,6 +12,26 @@
   :global(.mzn-form-field__control-field-slot--main) {
     width: 100%;
     min-width: 0;
+  }
+
+  // Narrower than the regular tier the three segment filters wrap onto new
+  // lines instead of keeping their 190 / 200 / 280px minimums on one line.
+  @include bp.bpm-container-below(regular) {
+    :global(.mzn-filter-line),
+    :global(.mzn-filter-area__line) {
+      flex-wrap: wrap;
+    }
+
+    :global(.mzn-filter),
+    :global(.mzn-filter-area__filter) {
+      flex: 1 1 280px;
+      min-width: 0 !important;
+    }
+
+    .segmentFilterControl {
+      flex-wrap: wrap;
+      white-space: normal;
+    }
   }
 }
 

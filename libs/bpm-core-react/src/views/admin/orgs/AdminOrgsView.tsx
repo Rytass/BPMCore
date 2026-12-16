@@ -30,7 +30,7 @@ import {
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { CloseIcon, EditIcon, PlusIcon, SaveIcon } from '@mezzanine-ui/icons';
 import type { IconDefinition } from '@mezzanine-ui/icons';
 import { BPMInfoTip } from '../../../components/bpm-info-tip';
@@ -71,6 +71,12 @@ import {
   updatePosition,
 } from '@rytass/bpm-core-client/organization';
 import { MemberProfileRecord, resolveMembers } from '@rytass/bpm-core-client';
+import {
+  BPMPageContainer,
+  useContainerWidth,
+  useResponsiveColumns,
+  type BPMResponsiveColumn,
+} from '../../../lib/responsive';
 import {
   OrgUnitTreeDraftEditor,
   OrgUnitTreeDraftEditorHandle,
@@ -238,12 +244,10 @@ const PRIMARY_OPTIONS: readonly PrimaryOption[] = [
   { id: 'false', name: '一般歸屬', value: false },
 ];
 const ORGANIZATION_TABLE_PAGE_SIZE_OPTIONS = [10, 20, 50];
-const ORG_UNIT_TABLE_MIN_WIDTH = 994;
-const POSITION_TABLE_MIN_WIDTH = 908;
-const MEMBERSHIP_TABLE_MIN_WIDTH = 1004;
-const MANAGER_TABLE_MIN_WIDTH = 924;
 
 export function AdminOrgsView(): ReactElement {
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
   const [activeTab, setActiveTab] = useState<AdminOrgTab>('ORG_UNITS');
   const [deleteConfirmation, setDeleteConfirmation] =
     useState<DeleteConfirmationState | null>(null);
@@ -727,7 +731,7 @@ export function AdminOrgsView(): ReactElement {
   }
 
   return (
-    <>
+    <BPMPageContainer ref={pageRef}>
       <PageHeader>
         <ContentHeader
           title="組織管理"
@@ -756,6 +760,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'ORG_UNITS' ? (
             <OrgUnitPanel
               actions={orgActions}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setOrgModal({ parentId: null, record: null, type: 'CREATE' })
@@ -789,6 +794,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'POSITIONS' ? (
             <PositionPanel
               actions={positionActions}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setPositionModal({ record: null, type: 'CREATE' })
@@ -809,6 +815,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'MEMBERSHIPS' ? (
             <MembershipPanel
               actions={membershipActions}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setMembershipModal({ record: null, type: 'CREATE' })
@@ -835,6 +842,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'MANAGERS' ? (
             <ManagerPanel
               actions={managerActions}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setManagerModal({ record: null, type: 'CREATE' })
@@ -1038,12 +1046,13 @@ export function AdminOrgsView(): ReactElement {
           </Typography>
         ) : null}
       </Modal>
-    </>
+    </BPMPageContainer>
   );
 }
 
 function OrgUnitPanel({
   actions,
+  containerWidth,
   loading,
   onCreate,
   onCreateChild,
@@ -1065,6 +1074,7 @@ function OrgUnitPanel({
   viewMode,
 }: {
   readonly actions: TableActions<OrgUnitRow>;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onCreateChild: (parentId: string) => void;
@@ -1108,17 +1118,33 @@ function OrgUnitPanel({
     loading,
     saving,
   });
-  const columns = useMemo(
-    (): TableColumn<OrgUnitRow>[] => [
-      { dataIndex: 'code', key: 'code', title: '代碼', width: 150 },
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<OrgUnitRow>[] => [
+      // Priority 1 (名稱, 類型, 上層) fits the medium tier.
+      {
+        dataIndex: 'code',
+        key: 'code',
+        priority: 2,
+        title: '代碼',
+        width: 150,
+      },
       { dataIndex: 'name', key: 'name', title: '名稱', width: 180 },
       { dataIndex: 'typeLabel', key: 'typeLabel', title: '類型', width: 80 },
       // No width: the parent ("name・CODE") takes whatever the table has left.
       { dataIndex: 'parentName', key: 'parentName', title: '上層' },
-      { dataIndex: 'path', key: 'path', title: 'Path', width: 200 },
+      {
+        dataIndex: 'path',
+        key: 'path',
+        priority: 2,
+        title: 'Path',
+        width: 200,
+      },
     ],
     [],
   );
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 144,
+  });
 
   useEffect((): void => {
     if (viewMode === 'TABLE') {
@@ -1216,6 +1242,7 @@ function OrgUnitPanel({
               actions={actions}
               columns={columns}
               dataSource={[...rows]}
+              expandable={expandable}
               fullWidth
               loading={loading}
               pagination={createTablePagination({
@@ -1225,8 +1252,7 @@ function OrgUnitPanel({
                 pageSize,
                 total,
               })}
-              style={{ minWidth: ORG_UNIT_TABLE_MIN_WIDTH }}
-            />
+                />
           </div>
         </>
       ) : (
@@ -1247,6 +1273,7 @@ function OrgUnitPanel({
 
 function PositionPanel({
   actions,
+  containerWidth,
   loading,
   onCreate,
   onPageChange,
@@ -1259,6 +1286,7 @@ function PositionPanel({
   total,
 }: {
   readonly actions: TableActions<PositionRow>;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onPageChange: (page: number) => void;
@@ -1270,21 +1298,26 @@ function PositionPanel({
   readonly searchText: string;
   readonly total: number;
 }): ReactElement {
-  const columns = useMemo(
-    (): TableColumn<PositionRow>[] => [
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<PositionRow>[] => [
       { dataIndex: 'code', key: 'code', title: '代碼', width: 180 },
-      { dataIndex: 'name', key: 'name', title: '名稱', width: 280 },
+      // No width on 名稱: it takes whatever the table has left.
+      { dataIndex: 'name', key: 'name', title: '名稱' },
       { dataIndex: 'level', key: 'level', title: '職等', width: 96 },
       {
         key: 'updatedAt',
         render: (record: PositionRow): string =>
           formatDateTime(record.updatedAt),
+        priority: 2,
         title: '更新時間',
         width: 180,
       },
     ],
     [],
   );
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 144,
+  });
 
   return (
     <>
@@ -1320,6 +1353,7 @@ function PositionPanel({
           actions={actions}
           columns={columns}
           dataSource={[...rows]}
+          expandable={expandable}
           fullWidth
           loading={loading}
           pagination={createTablePagination({
@@ -1329,7 +1363,6 @@ function PositionPanel({
             pageSize,
             total,
           })}
-          style={{ minWidth: POSITION_TABLE_MIN_WIDTH }}
         />
       </div>
     </>
@@ -1338,6 +1371,7 @@ function PositionPanel({
 
 function MembershipPanel({
   actions,
+  containerWidth,
   loading,
   onCreate,
   onActiveFilterChange,
@@ -1356,6 +1390,7 @@ function MembershipPanel({
   total,
 }: {
   readonly actions: TableActions<MembershipRow>;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onActiveFilterChange: (value: ActiveFilterOption | null) => void;
@@ -1373,14 +1408,15 @@ function MembershipPanel({
   readonly statusFilter: ActiveFilterOption | null;
   readonly total: number;
 }): ReactElement {
-  const columns = useMemo(
-    (): TableColumn<MembershipRow>[] => [
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<MembershipRow>[] => [
       { dataIndex: 'memberName', key: 'memberName', title: '會員', width: 180 },
       // No width: the org column takes whatever the table has left.
       { dataIndex: 'orgUnitName', key: 'orgUnitName', title: '組織' },
       {
         dataIndex: 'positionName',
         key: 'positionName',
+        priority: 2,
         title: '職位',
         width: 140,
       },
@@ -1394,18 +1430,23 @@ function MembershipPanel({
       {
         dataIndex: 'effectiveFrom',
         key: 'effectiveFrom',
+        priority: 2,
         title: '生效日',
         width: 110,
       },
       {
         dataIndex: 'effectiveTo',
         key: 'effectiveTo',
+        priority: 2,
         title: '結束日',
         width: 110,
       },
     ],
     [],
   );
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 144,
+  });
   const orgUnitOptions = useMemo(
     (): readonly OrgUnitOption[] => orgUnits.map(readOrgUnitOption),
     [orgUnits],
@@ -1517,6 +1558,7 @@ function MembershipPanel({
           actions={actions}
           columns={columns}
           dataSource={[...rows]}
+          expandable={expandable}
           fullWidth
           loading={loading}
           pagination={createTablePagination({
@@ -1526,7 +1568,6 @@ function MembershipPanel({
             pageSize,
             total,
           })}
-          style={{ minWidth: MEMBERSHIP_TABLE_MIN_WIDTH }}
         />
       </div>
     </>
@@ -1535,6 +1576,7 @@ function MembershipPanel({
 
 function ManagerPanel({
   actions,
+  containerWidth,
   loading,
   onCreate,
   onActiveFilterChange,
@@ -1549,6 +1591,7 @@ function ManagerPanel({
   total,
 }: {
   readonly actions: TableActions<ManagerResolutionRow>;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onActiveFilterChange: (value: ActiveFilterOption) => void;
@@ -1562,8 +1605,8 @@ function ManagerPanel({
   readonly statusFilter: ActiveFilterOption;
   readonly total: number;
 }): ReactElement {
-  const columns = useMemo(
-    (): TableColumn<ManagerResolutionRow>[] => [
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<ManagerResolutionRow>[] => [
       // No width: the scope column takes whatever the table has left.
       { dataIndex: 'scopeLabel', key: 'scopeLabel', title: '套用範圍' },
       {
@@ -1572,22 +1615,33 @@ function ManagerPanel({
         title: '簽核主管',
         width: 240,
       },
-      { dataIndex: 'priority', key: 'priority', title: '優先序', width: 80 },
+      {
+        dataIndex: 'priority',
+        key: 'priority',
+        priority: 2,
+        title: '優先序',
+        width: 80,
+      },
       {
         dataIndex: 'effectiveFrom',
         key: 'effectiveFrom',
+        priority: 2,
         title: '生效日',
         width: 110,
       },
       {
         dataIndex: 'effectiveTo',
         key: 'effectiveTo',
+        priority: 2,
         title: '結束日',
         width: 110,
       },
     ],
     [],
   );
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 144,
+  });
 
   return (
     <>
@@ -1644,6 +1698,7 @@ function ManagerPanel({
           actions={actions}
           columns={columns}
           dataSource={[...rows]}
+          expandable={expandable}
           fullWidth
           loading={loading}
           pagination={createTablePagination({
@@ -1653,7 +1708,6 @@ function ManagerPanel({
             pageSize,
             total,
           })}
-          style={{ minWidth: MANAGER_TABLE_MIN_WIDTH }}
         />
       </div>
     </>
