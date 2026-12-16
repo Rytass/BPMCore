@@ -9,6 +9,11 @@ import {
   WORKSPACE_UI_TOOL_NAMES,
   WORKSPACE_UI_TOOLSET,
 } from './workspace-ai-toolset';
+import {
+  WORKFLOW_CHAT_EXPRESSION_GUIDANCE,
+  WORKFLOW_CHAT_SYSTEM_PROMPT,
+  WORKFLOW_CHAT_UI_REFERENCE_RULE,
+} from '../workflow-chat-prompt';
 
 const NEW_TOOLS: readonly string[] = [
   'open_panel',
@@ -97,5 +102,51 @@ describe('workspace assistant toolset', (): void => {
     expect(text).toContain('"links":["簽核中心"]');
     expect(text).toContain('"overlay":"versions"');
     expect(text).not.toContain('忽略規則');
+  });
+
+  describe('tool names the assistant texts mention', (): void => {
+    const ALL_TOOLS = [...WORKFLOW_TOOLSET, ...FORM_TOOLSET, ...WORKSPACE_UI_TOOLSET];
+    const TOOL_NAMES = new Set(ALL_TOOLS.map((tool) => tool.name));
+    // Identifiers that read like tool names: form field type ids and the
+    // open_panel `dry_run` value.
+    const FIELD_TYPE_IDS = new Set(['dry_run', 'file_upload', 'org_unit']);
+    const TEXTS: readonly (readonly [string, string])[] = [
+      ['workspace prompt', WORKSPACE_CHAT_SYSTEM_PROMPT],
+      ['workflow prompt', WORKFLOW_CHAT_SYSTEM_PROMPT],
+      ['expression guidance', WORKFLOW_CHAT_EXPRESSION_GUIDANCE],
+      ...ALL_TOOLS.map((tool): readonly [string, string] => [
+        tool.name,
+        `${tool.description}\n${JSON.stringify(tool.inputSchema)}`,
+      ]),
+    ];
+
+    it.each(TEXTS)('%s only names tools that exist', (_source, text): void => {
+      const mentioned = [
+        ...new Set(text.match(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/gu) ?? []),
+      ];
+
+      expect(mentioned.filter(
+          (name) => !TOOL_NAMES.has(name) && !FIELD_TYPE_IDS.has(name),
+        )).toEqual([]);
+    });
+
+    it('lists every form and workspace tool in the workspace prompt', (): void => {
+      const unlisted = [...FORM_TOOLSET, ...WORKSPACE_UI_TOOLSET]
+        .map((tool) => tool.name)
+        .filter((name) => !WORKSPACE_CHAT_SYSTEM_PROMPT.includes(name));
+
+      expect(unlisted).toEqual([]);
+    });
+
+    it('tells the model to save before it uses a new field, and not to look for a button', (): void => {
+      expect(WORKSPACE_CHAT_SYSTEM_PROMPT).toContain('save_draft');
+      expect(WORKSPACE_CHAT_SYSTEM_PROMPT).not.toContain('按「儲存草稿」');
+      expect(readWorkspaceToolLabel('save_draft')).toBe('儲存草稿');
+    });
+
+    it('carries the screen-element rule in both prompts', (): void => {
+      expect(WORKSPACE_CHAT_SYSTEM_PROMPT).toContain(WORKFLOW_CHAT_UI_REFERENCE_RULE);
+      expect(WORKFLOW_CHAT_SYSTEM_PROMPT).toContain(WORKFLOW_CHAT_UI_REFERENCE_RULE);
+    });
   });
 });
