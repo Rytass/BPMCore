@@ -2631,6 +2631,13 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `selectResponsiveColumns(columns, tier)` | function | Pure split into `visible` (priority stripped; frees the first width if none is flexible) and `hidden` |
 | `measureColumnBudget(columns, tier, { actionsWidth?, expandable? })` | function | Fixed-width sum vs. the tier's available width |
 | `useResponsiveColumns(columns, tier)` | hook | Columns for a tier plus `hiddenColumns` and a Mezzanine `expandable` that lists the hidden columns in the expanded row (undefined when nothing is hidden) |
+| `BPMPageAction` | interface | `{ key, label, onClick, icon?, disabled?, variant? }` for a header action |
+| `BPMPageActionsProps` | interface | `{ title, description?, actions, max?, children? }` |
+| `BPM_PAGE_ACTIONS_MAX` | const | `3`: header actions shown before the rest go into the 更多 dropdown |
+| `BPM_ROW_ACTIONS_MAX` | const | `2`: row actions shown before the rest go into the 更多 dropdown |
+| `splitActions(items, max, isPrimary)` | function | Pure split into `visible` and `overflow`; the menu takes one of the `max` slots, primary items stay first |
+| `limitRowActions(items, record, max?)` | function | For Table `actions.render`: keeps `max - 1` buttons and folds the rest into one `type: 'dropdown'` 更多 item |
+| `BPMPageActions` | Component | Mezzanine `ContentHeader` with `title`, `description` and the actions above; more than `max` (3) actions leave the primary ones and a 更多 icon dropdown |
 | `useBPMRoutes()` | hook | Read the active `BPMRoutes` (falls back to default when no provider) |
 | `NotificationDrawerProvider` | Component | Drawer open/close context |
 | `useNotificationDrawer()` | hook | Drawer state + open/close handlers (host wires its own trigger here) |
