@@ -19,16 +19,22 @@ import {
   Table,
   Typography,
 } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon } from '@mezzanine-ui/icons';
 import type { DropdownOption } from '@mezzanine-ui/core/dropdown/dropdown';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import {
   defaultBrowserSearchParams,
   useRouterAdapter,
 } from '../../lib/router-adapter';
 import { useBPMRoutes } from '../../lib/routes-config';
+import {
+  BPMPageActions,
+  BPMPageContainer,
+  useContainerTier,
+  useResponsiveColumns,
+  type BPMResponsiveColumn,
+} from '../../lib/responsive';
 import {
   ApprovalTemplateListRecord,
   ApprovalTemplateListStatus,
@@ -270,8 +276,12 @@ export function TemplatesView(): ReactElement {
       })),
     [memberNames, templates],
   );
-  const columns = useMemo(
-    (): TableColumn<TemplateRow>[] => [
+  const pageRef = useRef<HTMLDivElement>(null);
+  const tier = useContainerTier(pageRef);
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<TemplateRow>[] => [
+      // No width on 模板名稱: it takes whatever the table has left. Priority 1
+      // (名稱, 狀態, 分類) fits the medium tier.
       {
         key: 'name',
         render: (record: TemplateRow): ReactElement => (
@@ -286,7 +296,6 @@ export function TemplatesView(): ReactElement {
           </Button>
         ),
         title: '模板名稱',
-        width: 240,
       },
       {
         key: 'status',
@@ -307,18 +316,21 @@ export function TemplatesView(): ReactElement {
       {
         dataIndex: 'latestPublished',
         key: 'latestPublished',
+        priority: 2,
         title: '最近發布',
         width: 160,
       },
       {
         dataIndex: 'lastEdited',
         key: 'lastEdited',
+        priority: 2,
         title: '最近編輯',
         width: 200,
       },
     ],
     [router, routes],
   );
+  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
   const tableActions = useMemo(
     (): TableActions<TemplateRow> => ({
       render: (record): ReturnType<TableActions<TemplateRow>['render']> => [
@@ -368,28 +380,30 @@ export function TemplatesView(): ReactElement {
   );
 
   return (
-    <>
+    <BPMPageContainer ref={pageRef}>
       <>
         <PageHeader>
-          <ContentHeader title="簽核模板">
-            <Button
-              onClick={(): void => router.push(routes.templateCategories())}
-              variant="base-secondary"
-            >
-              管理分類
-            </Button>
-            <Button
-              icon={PlusIcon}
-              iconType="leading"
-              onClick={(): void => {
-                setCopySource(null);
-                setCreateOpen(true);
-              }}
-              variant="base-primary"
-            >
-              建立模板
-            </Button>
-          </ContentHeader>
+          <BPMPageActions
+            actions={[
+              {
+                key: 'categories',
+                label: '管理分類',
+                onClick: (): void => router.push(routes.templateCategories()),
+                variant: 'base-secondary',
+              },
+              {
+                icon: PlusIcon,
+                key: 'create',
+                label: '建立模板',
+                onClick: (): void => {
+                  setCopySource(null);
+                  setCreateOpen(true);
+                },
+                variant: 'base-primary',
+              },
+            ]}
+            title="簽核模板"
+          />
         </PageHeader>
 
         <SectionGroup>
@@ -486,6 +500,7 @@ export function TemplatesView(): ReactElement {
               actions={tableActions}
               columns={columns}
               dataSource={rows}
+              expandable={expandable}
               fullWidth
               loading={loading}
               pagination={{
@@ -519,7 +534,7 @@ export function TemplatesView(): ReactElement {
         }}
         open={createOpen}
       />
-    </>
+    </BPMPageContainer>
   );
 }
 
