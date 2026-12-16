@@ -14,3 +14,10 @@
   gap: var(--mzn-spacing-gap-base);
   width: 100%;
 }
+
+// The category list filters as you type, so the area has nothing to submit.
+.templateFilterArea {
+  :global(.mzn-filter-area__actions) {
+    display: none;
+  }
+}
