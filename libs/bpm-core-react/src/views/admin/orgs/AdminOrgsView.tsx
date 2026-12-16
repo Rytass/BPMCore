@@ -76,6 +76,7 @@ import {
   OrgUnitTreeDraftEditorState,
 } from '../../../components/org-unit-tree-draft-editor';
 import type { OrgUnitHierarchyDraftChange } from '../../../lib/org-tree-draft';
+import { formatDateTime } from '../../../lib/format-date-time';
 import { formatMemberLabel } from '../../../lib/format-member-label';
 import styles from './orgs.module.scss';
 
@@ -1277,8 +1278,9 @@ function PositionPanel({
       { dataIndex: 'name', key: 'name', title: '名稱', width: 280 },
       { dataIndex: 'level', key: 'level', title: '職等', width: 96 },
       {
-        dataIndex: 'updatedAt',
         key: 'updatedAt',
+        render: (record: PositionRow): string =>
+          formatDateTime(record.updatedAt),
         title: '更新時間',
         width: 180,
       },
