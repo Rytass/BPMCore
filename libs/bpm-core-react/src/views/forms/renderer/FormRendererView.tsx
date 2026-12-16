@@ -340,6 +340,16 @@ export function FormRenderer({
   }, [hasVisibleFields]);
 
   const stacked = singleColumn || narrow;
+  // A form that mixes ⅓ / ½ fields with full rows puts every label above its
+  // input, so labels line up whatever the row holds, and lifts Mezzanine's
+  // 640px input cap so a full row ends at the same edge as its neighbours.
+  const mixedWidths =
+    !stacked &&
+    visibleFields.some(
+      (field) =>
+        !isTableFieldDefinition(field) &&
+        readFieldColumnSpan(field, uiSchema) < 12,
+    );
 
   if (!visibleFields.length) {
     return (
@@ -398,9 +408,9 @@ export function FormRenderer({
           schema={schema}
           stackLabel={
             // A ⅓ or ½ field has no room for a label column beside its
-            // input, so its label goes above it; a full-width row keeps the
-            // column. Below 600px every field is stacked.
-            narrow || (!stacked && readFieldColumnSpan(field, uiSchema) < 12)
+            // input, so once one is present every label goes above its
+            // input. Below 600px every field is stacked.
+            narrow || mixedWidths
           }
           tableAccess={readOwnTableAccess(tableAccess, field.fieldKey)}
           style={{
@@ -409,6 +419,7 @@ export function FormRenderer({
               stacked ? 12 : readFieldColumnSpan(field, uiSchema)
             }`,
             ...(stacked && !isTableFieldDefinition(field) ? { maxWidth } : {}),
+            ...(mixedWidths ? UNCAPPED_INPUT_STYLE : {}),
           }}
           value={values[field.fieldKey]}
           values={values}
@@ -688,6 +699,11 @@ const TABLE_FIELD_ACTIONS_STYLE: CSSProperties = {
 // the defence for tables wide enough that even the full width would squeeze
 // them, and it is what makes the Table's own scroller scroll when that happens.
 const TABLE_COLUMN_MIN_WIDTH = 160;
+
+// Mezzanine caps a field's input area at this container size (640px).
+const UNCAPPED_INPUT_STYLE = {
+  '--mzn-spacing-size-container-wide': 'none',
+} as CSSProperties;
 
 // Every other layout caps the input area at the wide container (640px), so a
 // FULL-width table would scroll inside 640px of a much wider row. A stretch

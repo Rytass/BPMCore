@@ -24,7 +24,11 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 jest.mock('@mezzanine-ui/core/form', () => ({
   FormFieldDensity: { BASE: 'BASE', TIGHT: 'TIGHT' },
-  FormFieldLayout: { HORIZONTAL: 'HORIZONTAL', STRETCH: 'STRETCH' },
+  FormFieldLayout: {
+    HORIZONTAL: 'HORIZONTAL',
+    STRETCH: 'STRETCH',
+    VERTICAL: 'VERTICAL',
+  },
 }));
 
 jest.mock('@mezzanine-ui/react', () => {
@@ -729,6 +733,61 @@ describe('FormRenderer table field', () => {
       expect(readRowCount(harness.container)).toBe(1);
       expect(readAddRowButton(harness.container)).toBeNull();
       expect(readTableAction(harness.container, '刪除此列', 0)).toBeNull();
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+});
+
+describe('FormRenderer label layout', () => {
+  const fields: FormDefinitionSchema['fields'] = [
+    { fieldKey: 'vendor', label: '廠商', required: false, type: 'text' },
+    { fieldKey: 'amount', label: '金額', required: false, type: 'text' },
+    { fieldKey: 'purpose', label: '事由', required: false, type: 'text' },
+  ];
+  const readLayout = (container: HTMLElement, fieldKey: string): string =>
+    container.querySelector<HTMLElement>(`[data-mock-form-field="${fieldKey}"]`)
+      ?.dataset.mockFormFieldLayout ?? '';
+
+  it('puts every label above its input once a row holds a partial-width field', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: { fields, schemaVersion: 1 },
+      uiSchema: {
+        layout: [
+          { fieldKey: 'vendor', width: 'HALF' },
+          { fieldKey: 'amount', width: 'HALF' },
+          { fieldKey: 'purpose', width: 'FULL' },
+        ],
+        schemaVersion: 1,
+      },
+    });
+
+    try {
+      expect(readLayout(harness.container, 'vendor')).toBe('VERTICAL');
+      expect(readLayout(harness.container, 'purpose')).toBe('VERTICAL');
+      // The full row ends at the same edge as the half-width row above it.
+      expect(
+        readFieldWrapper(harness.container, 'purpose')?.style.getPropertyValue(
+          '--mzn-spacing-size-container-wide',
+        ),
+      ).toBe('none');
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('keeps labels beside their inputs when every field is a full row', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema: { fields, schemaVersion: 1 },
+    });
+
+    try {
+      expect(readLayout(harness.container, 'purpose')).toBe('HORIZONTAL');
+      expect(
+        readFieldWrapper(harness.container, 'purpose')?.style.getPropertyValue(
+          '--mzn-spacing-size-container-wide',
+        ),
+      ).toBe('');
     } finally {
       await unmountRenderer(harness);
     }
@@ -2282,6 +2341,7 @@ async function mountRenderer({
   schema,
   singleColumn,
   tableAccess,
+  uiSchema,
   value,
 }: {
   readonly errors?: Readonly<Record<string, string>>;
@@ -2298,6 +2358,7 @@ async function mountRenderer({
   readonly schema: FormDefinitionSchema;
   readonly singleColumn?: boolean;
   readonly tableAccess?: Readonly<Record<string, FormRendererTableAccess>>;
+  readonly uiSchema?: FormUiSchema;
   readonly value?: FormRendererValues;
 }): Promise<RendererHarness> {
   const container = document.createElement('div');
@@ -2320,7 +2381,7 @@ async function mountRenderer({
         schema={schema}
         {...(singleColumn ? { singleColumn: true } : {})}
         {...(tableAccess ? { tableAccess } : {})}
-        uiSchema={createUiSchema()}
+        uiSchema={uiSchema ?? createUiSchema()}
         {...(value ? { value } : {})}
       />,
     );

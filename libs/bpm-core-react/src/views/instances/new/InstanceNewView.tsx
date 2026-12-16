@@ -413,7 +413,6 @@ function NewApprovalInstanceContent({
                     templateId: context.template.id,
                   }}
                   errors={formErrors}
-                  maxWidth={480}
                   onChange={(values): void => {
                     setFormValues(values);
                     setFormErrors({});
@@ -422,7 +421,6 @@ function NewApprovalInstanceContent({
                   onFileUploadStateChange={fileUploads.onFileUploadStateChange}
                   onUploadAttachment={handleUploadAttachment}
                   schema={applicantSchema}
-                  singleColumn
                   uiSchema={context.formVersion.uiSchema}
                   value={formValues}
                 />
