@@ -589,6 +589,14 @@ const FIELD_CARD_CONTROL_STYLE: CSSProperties = {
   padding: '0 10px',
 };
 
+// A one-line control keeps its placeholder on one line, as the real input does.
+const FIELD_CARD_CONTROL_TEXT_STYLE: CSSProperties = {
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
+
 const FIELD_CARD_TALL_CONTROL_STYLE: CSSProperties = {
   ...FIELD_CARD_CONTROL_STYLE,
   alignItems: 'flex-start',
@@ -2665,7 +2673,13 @@ export function FormBuilderView({
               : FIELD_CARD_CONTROL_STYLE
           }
         >
-          {readFieldPreviewText(field)}
+          {field.type === 'textarea' ? (
+            readFieldPreviewText(field)
+          ) : (
+            <span style={FIELD_CARD_CONTROL_TEXT_STYLE}>
+              {readFieldPreviewText(field)}
+            </span>
+          )}
         </div>
       </>
     );
