@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../lib/responsive';
 import {
   Key,
   ReactElement,
@@ -115,6 +116,8 @@ const SCOPE_OPTIONS: readonly ScopeOption[] = [
 ];
 
 export function DelegationsView(): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const { member } = useAuth();
   const currentMemberId = member?.memberId ?? null;
   const [agentMember, setAgentMember] = useState<MemberOption | null>(null);
@@ -511,6 +514,7 @@ export function DelegationsView(): ReactElement {
       </SectionGroup>
 
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmButtonProps={{
           disabled: !agentMember,

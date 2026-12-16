@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../lib/responsive';
 import {
   ChangeEvent,
   ReactElement,
@@ -246,6 +247,8 @@ const PRIMARY_OPTIONS: readonly PrimaryOption[] = [
 const ORGANIZATION_TABLE_PAGE_SIZE_OPTIONS = [10, 20, 50];
 
 export function AdminOrgsView(): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const pageRef = useRef<HTMLDivElement>(null);
   const containerWidth = useContainerWidth(pageRef);
   const [activeTab, setActiveTab] = useState<AdminOrgTab>('ORG_UNITS');
@@ -978,6 +981,7 @@ export function AdminOrgsView(): ReactElement {
         saving={saving}
       />
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmButtonProps={{
           disabled: retirementBlocked,
@@ -1859,6 +1863,8 @@ function OrgUnitModal({
   readonly orgUnits: readonly OrgUnitRecord[];
   readonly saving: boolean;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [parent, setParent] = useState<OrgUnitOption | null>(null);
@@ -1886,6 +1892,7 @@ function OrgUnitModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{ disabled: !code || !name }}
       confirmText={modal?.type === 'EDIT' ? '儲存' : '建立'}
@@ -1963,6 +1970,8 @@ function PositionModal({
   }) => Promise<void>;
   readonly saving: boolean;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [code, setCode] = useState('');
   const [level, setLevel] = useState('0');
   const [name, setName] = useState('');
@@ -1979,6 +1988,7 @@ function PositionModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{ disabled: !code || !name }}
       confirmText={modal?.type === 'EDIT' ? '儲存' : '建立'}
@@ -2050,6 +2060,8 @@ function MembershipModal({
   readonly positions: readonly PositionRecord[];
   readonly saving: boolean;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [effectiveFrom, setEffectiveFrom] = useState(today());
   const [effectiveTo, setEffectiveTo] = useState('');
   const [isPrimary, setIsPrimary] = useState<PrimaryOption>(PRIMARY_OPTIONS[1]);
@@ -2088,6 +2100,7 @@ function MembershipModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       // An edit never sends the member, and the picker is locked; requiring it
       // would leave a membership whose member the host no longer resolves
@@ -2197,6 +2210,8 @@ function ManagerResolutionModal({
   readonly positions: readonly PositionRecord[];
   readonly saving: boolean;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [effectiveFrom, setEffectiveFrom] = useState(today());
   const [effectiveTo, setEffectiveTo] = useState('');
   const [manager, setManager] = useState<MemberOption | null>(null);
@@ -2269,6 +2284,7 @@ function ManagerResolutionModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{
         disabled: !manager || !scopeId || isSelfManagerResolution,
