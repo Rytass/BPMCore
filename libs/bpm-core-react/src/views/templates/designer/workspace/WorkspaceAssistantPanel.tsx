@@ -73,7 +73,10 @@ import {
   type ProgressRow,
   type TurnProgress,
 } from './assistant-progress';
-import { readWorkspaceToolLabel } from './workspace-ai-toolset';
+import {
+  readWorkspaceToolErrorForAuthor,
+  readWorkspaceToolLabel,
+} from './workspace-ai-toolset';
 import { AssistantMarkdown } from './assistant-markdown';
 import {
   describeContextChange,
@@ -1046,7 +1049,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           ? 'label' in outcome
             ? outcome.label
             : readWorkspaceToolLabel(name)
-          : `${readWorkspaceToolLabel(name)}：${outcome.error}`,
+          : `${readWorkspaceToolLabel(name)}：${readWorkspaceToolErrorForAuthor(outcome.error)}`,
         ok: outcome.ok,
         tab: outcome.ok && 'tab' in outcome ? outcome.tab : null,
       });
@@ -1638,7 +1641,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       id: `confirm-${confirmation.id}`,
       kind: !outcome.ok ? 'fail' : changed ? 'change' : 'read',
       label: !outcome.ok
-        ? `${confirmation.title.replace(/？$/u, '')}失敗：${outcome.error}`
+        ? `${confirmation.title.replace(/？$/u, '')}失敗：${readWorkspaceToolErrorForAuthor(outcome.error)}`
         : 'label' in outcome
           ? outcome.label
           : (confirmation.doneLabel ?? `已完成：${confirmation.title}`),

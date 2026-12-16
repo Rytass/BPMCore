@@ -480,7 +480,7 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   set_user_task_exclude_node_actors: '設定排除前關簽核人',
   set_user_task_options: '設定關卡選項',
   set_user_task_allow_return: '設定允許退回',
-  set_user_task_return_allowed_targets: '設定可退回到',
+  set_user_task_return_allowed_targets: '設定可退回對象',
   set_user_task_require_approval_comment: '設定核准需填意見',
   set_user_task_return_require_comment: '設定退回需填意見',
   set_user_task_return_resubmit_strategy: '設定退回重送方式',
@@ -494,6 +494,22 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
 export interface WorkspaceToolNames {
   readonly field?: (fieldKey: string) => string | null;
   readonly node?: (nodeId: string) => string | null;
+}
+
+/**
+ * A tool's refusal is written for the assistant and may name other tools
+ * (「先用 set_launch_policy 設定」). Shown to the author, each tool name reads
+ * as its step label instead.
+ */
+export function readWorkspaceToolErrorForAuthor(error: string): string {
+  return error.replace(
+    / ?\b([a-z]+(?:_[a-z]+)+)\b ?/gu,
+    (match: string, name: string): string => {
+      const label = WORKSPACE_TOOL_LABELS[name];
+
+      return label === undefined ? match : `「${label}」`;
+    },
+  );
 }
 
 /** A short step label for a tool call, naming its subject when it has one. */
