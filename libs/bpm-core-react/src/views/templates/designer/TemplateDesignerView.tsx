@@ -1,6 +1,12 @@
 'use client';
 
 import {
+  BPM_FIT_DRAWER_CLASS_NAME,
+  isBPMTierAtMost,
+  useCompactViewport,
+  useContainerTier,
+} from '../../../lib/responsive';
+import {
   ChangeEvent,
   CSSProperties,
   MouseEvent as ReactMouseEvent,
@@ -552,6 +558,13 @@ const TWO_COLUMN_STYLE: CSSProperties = {
   gridTemplateColumns: 'minmax(0, 1fr) 400px',
 };
 
+const ONE_COLUMN_STYLE: CSSProperties = {
+  alignItems: 'start',
+  display: 'grid',
+  gap: 16,
+  gridTemplateColumns: 'minmax(0, 1fr)',
+};
+
 // The bottom is padded by the minimap's height so a fitted flow never ends up
 // underneath it.
 const FLOW_FIT_VIEW_OPTIONS = {
@@ -566,6 +579,13 @@ const FLOW_CANVAS_STYLE: CSSProperties = {
   height: 620,
   minWidth: 0,
   overflow: 'hidden',
+};
+
+// Phone widths: the canvas follows the viewport height instead of a fixed
+// 620px, and leaves the page scrollable around it.
+const FLOW_CANVAS_COMPACT_STYLE: CSSProperties = {
+  ...FLOW_CANVAS_STYLE,
+  height: 'min(70dvh, 620px)',
 };
 
 const SELECTION_DELETE_CONTROL_BUTTON_STYLE: CSSProperties = {
@@ -671,6 +691,13 @@ const INSPECTOR_PANEL_STYLE: CSSProperties = {
   padding: 'var(--mzn-spacing-padding-vertical-comfort) var(--mzn-spacing-padding-horizontal-comfort)',
 };
 
+const INSPECTOR_DRAWER_STYLE: CSSProperties = {
+  ...PANEL_STYLE,
+  alignContent: 'start',
+  boxSizing: 'border-box',
+  padding: 'var(--mzn-spacing-padding-vertical-comfort) var(--mzn-spacing-padding-horizontal-comfort)',
+};
+
 const FLOW_ADD_NODE_OPTIONS: readonly { readonly icon: IconDefinition; readonly id: string; readonly name: string }[] = [
   { icon: UserIcon, id: 'userTask', name: '簽核關卡' },
   { icon: MailIcon, id: 'serviceTask', name: '知會' },
@@ -684,10 +711,22 @@ const FORM_STACK_STYLE: CSSProperties = {
   minWidth: 0,
 };
 
+// A tab strip wider than a phone scrolls sideways instead of widening the page.
+const TAB_SCROLL_STYLE: CSSProperties = {
+  maxWidth: '100%',
+  overflowX: 'auto',
+};
+
 const BUTTON_ROW_STYLE: CSSProperties = {
   display: 'flex',
   flexWrap: 'wrap',
   gap: 8,
+};
+
+const BUTTON_ROW_NOWRAP_STYLE: CSSProperties = {
+  ...BUTTON_ROW_STYLE,
+  alignItems: 'center',
+  flexWrap: 'nowrap',
 };
 
 // Keep the form-version dropdown and the "編輯表單" button on a single line
@@ -984,6 +1023,8 @@ export function TemplateDesignerView({
   showDryRun = true,
   templateId,
 }: TemplateDesignerViewProps): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const router = useRouterAdapter();
   const routes = useBPMRoutes();
   const language = useBPMLanguage();
@@ -1010,6 +1051,13 @@ export function TemplateDesignerView({
     'actors' | 'fallback' | 'initiator' | null
   >(null);
   const flowCanvasRef = useRef<HTMLDivElement | null>(null);
+  const flowEditorRef = useRef<HTMLDivElement | null>(null);
+  // Below the regular tier the properties panel leaves the page and opens in
+  // a drawer, so the canvas keeps the whole row.
+  const flowEditorTier = useContainerTier(flowEditorRef);
+  const inspectorInDrawer = isBPMTierAtMost(flowEditorTier, 'medium');
+  const flowEditorCompact = flowEditorTier === 'compact';
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [flowViewport, setFlowViewport] = useState<Viewport | undefined>(
     undefined,
   );
@@ -1468,6 +1516,7 @@ export function TemplateDesignerView({
         .filter((edge): edge is WorkflowEdge => Boolean(edge)),
     [selectedEdgeIds, workflowDefinition.edges],
   );
+  const hasInspectorSelection = selectedEdges.length > 0 || selectedNode !== null;
   const initiatorPolicyDraft = useMemo(
     (): InitiatorPolicyDraft =>
       initiatorPolicyCustomDraft
@@ -2990,6 +3039,7 @@ export function TemplateDesignerView({
         changeWorkspaceTab('flow');
         setSelectedEdgeIds([]);
         setSelectedNodeId(node.id);
+        setInspectorOpen(true);
 
         return view(`選取「${node.data.label || node.id}」`, { ok: true });
       }
@@ -3309,6 +3359,7 @@ export function TemplateDesignerView({
         changeWorkspaceTab('flow');
         setSelectedEdgeIds([]);
         setSelectedNodeId(node.id);
+        setInspectorOpen(true);
         await waitForFlowCanvas();
 
         const nextViewport = readWorkflowViewport(
@@ -4154,6 +4205,7 @@ export function TemplateDesignerView({
         : [edge.id],
     );
     setSelectedNodeId(null);
+    setInspectorOpen(true);
   }
 
   function closeEdgeSettingsModal(): void {
@@ -4686,6 +4738,7 @@ export function TemplateDesignerView({
       ) : null}
       {!embedded ? (
         <Drawer
+          className={BPM_FIT_DRAWER_CLASS_NAME}
           headerTitle="編輯表單"
           isHeaderDisplay
           onClose={discardFormEdit}
@@ -4828,6 +4881,7 @@ export function TemplateDesignerView({
         ) : null}
         <Tab
           activeKey={workspaceTab}
+          style={TAB_SCROLL_STYLE}
           onChange={(key): void => {
             if (isWorkspaceTabKey(key)) {
               changeWorkspaceTab(key);
@@ -5360,8 +5414,16 @@ export function TemplateDesignerView({
 
   function renderFlowEditor(): ReactElement {
     return (
-      <div style={TWO_COLUMN_STYLE}>
-        <div ref={flowCanvasRef} style={FLOW_CANVAS_STYLE}>
+      <div
+        ref={flowEditorRef}
+        style={inspectorInDrawer ? ONE_COLUMN_STYLE : TWO_COLUMN_STYLE}
+      >
+        <div
+          ref={flowCanvasRef}
+          style={
+            flowEditorCompact ? FLOW_CANVAS_COMPACT_STYLE : FLOW_CANVAS_STYLE
+          }
+        >
           <FlowEdgeInsertProvider value={insertNodeOnEdge}>
             <ReactFlow
               connectionMode={ConnectionMode.Strict}
@@ -5381,6 +5443,7 @@ export function TemplateDesignerView({
               onNodeClick={(_, node): void => {
                 setSelectedNodeId(node.id);
                 setSelectedEdgeIds([]);
+                setInspectorOpen(true);
               }}
               onNodesChange={handleNodeChanges}
               onPaneClick={(): void => {
@@ -5458,8 +5521,22 @@ export function TemplateDesignerView({
                   ) : null}
                 </div>
               </Panel>
-              <Panel position="top-right">
-                <div style={BUTTON_ROW_STYLE}>
+              <Panel position={flowEditorCompact ? 'bottom-center' : 'top-right'}>
+                <div
+                  style={
+                    flowEditorCompact ? BUTTON_ROW_NOWRAP_STYLE : BUTTON_ROW_STYLE
+                  }
+                >
+                  {inspectorInDrawer ? (
+                    <Button
+                      disabled={!hasInspectorSelection}
+                      onClick={(): void => setInspectorOpen(true)}
+                      size="sub"
+                      variant="base-secondary"
+                    >
+                      屬性
+                    </Button>
+                  ) : null}
                   <Button
                     onClick={(): void => changeWorkspaceTab('publish')}
                     size="sub"
@@ -5472,27 +5549,52 @@ export function TemplateDesignerView({
                   ) : null}
                 </div>
               </Panel>
-              <MiniMap pannable style={FLOW_MINIMAP_STYLE} zoomable />
+              {flowEditorCompact ? null : (
+                <MiniMap pannable style={FLOW_MINIMAP_STYLE} zoomable />
+              )}
             </ReactFlow>
           </FlowEdgeInsertProvider>
         </div>
-        <div className={SIDE_PANEL_CLASS_NAME} style={INSPECTOR_PANEL_STYLE}>
-          {selectedEdges.length > 1
-            ? renderSelectedEdgesPanel(selectedEdges)
-            : null}
-          {selectedEdges.length === 1 && selectedEdge
-            ? renderEdgePanel(selectedEdge)
-            : null}
-          {selectedEdges.length === 0 && selectedNode
-            ? renderNodePanel(selectedNode)
-            : null}
-          {selectedEdges.length === 0 && !selectedNode ? (
-            <Typography color="text-neutral" variant="body">
-              點選畫布上的關卡或連線，在這裡編輯屬性；連線中間的「＋」可以插入關卡。
-            </Typography>
-          ) : null}
-        </div>
+        {inspectorInDrawer ? (
+          <Drawer
+            className={BPM_FIT_DRAWER_CLASS_NAME}
+            headerTitle="屬性"
+            isHeaderDisplay
+            onClose={(): void => setInspectorOpen(false)}
+            open={inspectorOpen && hasInspectorSelection}
+            size="medium"
+          >
+            <div className={SIDE_PANEL_CLASS_NAME} style={INSPECTOR_DRAWER_STYLE}>
+              {renderInspectorContent()}
+            </div>
+          </Drawer>
+        ) : (
+          <div className={SIDE_PANEL_CLASS_NAME} style={INSPECTOR_PANEL_STYLE}>
+            {renderInspectorContent()}
+          </div>
+        )}
       </div>
+    );
+  }
+
+  function renderInspectorContent(): ReactElement {
+    return (
+      <>
+        {selectedEdges.length > 1
+          ? renderSelectedEdgesPanel(selectedEdges)
+          : null}
+        {selectedEdges.length === 1 && selectedEdge
+          ? renderEdgePanel(selectedEdge)
+          : null}
+        {selectedEdges.length === 0 && selectedNode
+          ? renderNodePanel(selectedNode)
+          : null}
+        {selectedEdges.length === 0 && !selectedNode ? (
+          <Typography color="text-neutral" variant="body">
+            點選畫布上的關卡或連線，在這裡編輯屬性；連線中間的「＋」可以插入關卡。
+          </Typography>
+        ) : null}
+      </>
     );
   }
 
@@ -6063,6 +6165,7 @@ export function TemplateDesignerView({
           activeKey={inspectorTab}
           onChange={(key): void => setInspectorTab(readInspectorTab(key))}
           size="sub"
+          style={TAB_SCROLL_STYLE}
         >
           {INSPECTOR_TABS.map((tab) => (
             <TabItem key={tab.key}>
@@ -7112,6 +7215,7 @@ export function TemplateDesignerView({
           </>
         ) : null}
         <Modal
+          fullScreen={compactViewport}
           cancelText="關閉"
           confirmText="完成"
           modalType="standard"
@@ -7304,6 +7408,7 @@ export function TemplateDesignerView({
           </div>
         </Modal>
         <Modal
+          fullScreen={compactViewport}
           cancelText="關閉"
           confirmText="完成"
           modalType="standard"
@@ -7367,6 +7472,7 @@ export function TemplateDesignerView({
           </div>
         </Modal>
         <Modal
+          fullScreen={compactViewport}
           cancelText="關閉"
           confirmText="完成"
           modalType="standard"
@@ -8098,6 +8204,7 @@ export function TemplateDesignerView({
 
     return (
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmButtonProps={{
           disabled: isIncompleteConditionEdge(edge, workflowDefinition),

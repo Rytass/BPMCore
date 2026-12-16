@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../lib/responsive';
 import {
   ChangeEvent,
   CSSProperties,
@@ -454,7 +455,8 @@ const SETTINGS_PANE_TRAILING_SPACE = 260;
 const SETTINGS_PANE_STYLE: CSSProperties = {
   display: 'grid',
   alignContent: 'start',
-  flex: '0 0 360px',
+  // Shrinks below 360px on a phone, where the pane is alone on its row.
+  flex: '0 1 360px',
   gap: 'var(--mzn-spacing-gap-base)',
   // One track no wider than the pane, or a horizontal field label pushes the
   // whole settings form past the viewport edge.
@@ -548,6 +550,9 @@ const FIELD_CARD_STYLE: CSSProperties = {
   display: 'grid',
   flex: '0 0 auto',
   gap: 6,
+  // A shrinkable track, so a wide preview cannot spill out of a ⅓ / ½ card.
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  minWidth: 0,
   outline: '1px solid transparent',
   padding: 12,
   position: 'relative',
@@ -1097,6 +1102,7 @@ export function FormBuilderView({
   value,
   viewMode: viewModeProp,
 }: FormBuilderViewProps): ReactElement {
+  const compactViewport = useCompactViewport();
   const initialSchema = value?.schema ?? EMPTY_SCHEMA;
   const initialUiSchema = value?.uiSchema ?? EMPTY_UI_SCHEMA;
   const [schema, setSchema] = useState<FormDefinitionSchema>(initialSchema);
@@ -2517,7 +2523,9 @@ export function FormBuilderView({
     const isDragging = snapshot.isDragging;
     const selected = field.fieldKey === selectedField?.fieldKey;
     const width = readFieldWidth(field.fieldKey);
-    const widthStyle = readFieldWidthStyle(width);
+    // On a phone every card spans the row: ⅓ / ½ cards would be too narrow
+    // to read, and the card toolbar would run off the screen.
+    const widthStyle = readFieldWidthStyle(compactViewport ? 'FULL' : width);
     const providedStyle = draggableProvided.draggableProps.style;
     // Only the dragged card moves: the others hold still and the indicator
     // shows the drop point. The drop lands at once, not by sliding to the
