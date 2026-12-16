@@ -131,6 +131,43 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
+      '設定基本設定分頁的「申請人收回」（勾選「允許申請人收回修改」）：送出後還沒有人簽核前，申請人可以收回修改再送出，簽核從頭開始。和畫面一樣直接寫入草稿，不出確認卡；只適用於發布後送出的案件，且系統端也要開放此功能才會生效，要告訴使用者。allowed：true=允許、false=不允許。',
+    inputSchema: {
+      properties: { allowed: { type: 'boolean' } },
+      required: ['allowed'],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'set_initiator_recall',
+  },
+  {
+    description:
+      '設定基本設定分頁的「結案後補件」：案件核准或退件後，誰可以補上附件（補件不能刪除或修改）。和畫面一樣直接寫入草稿，不出確認卡。只傳要改的項目：allowInitiator=「申請人可補件」、allowApprovers=「簽核過的人可補件」、positionIds=「指定職位可補件」（補件當下擔任這些職位的成員即使沒參與簽核也能讀取並補件；會整份取代目前的職位清單，先用 list_positions 查 id，要保留原有的就連同一起傳）。三項都關閉、職位清空就是不開放補件。',
+    inputSchema: {
+      properties: {
+        allowApprovers: { type: 'boolean' },
+        allowInitiator: { type: 'boolean' },
+        positionIds: { items: { type: 'string' }, type: 'array' },
+      },
+      required: [],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'set_supplement_attachments',
+  },
+  {
+    description:
+      '設定基本設定分頁「誰可以發起」底下的「主管只從這些組織找」：勾選後發起時以上面選的組織（含下層）作為送出範圍，找主管只看發起人在這些組織內的歸屬。只在「誰可以發起」是指定組織或指定職位、且系統端已開啟 initiatorOrgUnitScopeEnabled 時能設定，否則回傳原因，照實告訴使用者；和畫面一樣直接寫入草稿。enabled：true=勾選、false=取消勾選。',
+    inputSchema: {
+      properties: { enabled: { type: 'boolean' } },
+      required: ['enabled'],
+      type: 'object',
+    },
+    kind: 'mutation',
+    name: 'set_manager_org_scope',
+  },
+  {
+    description:
       '要把流程條件語法升級到新版時使用：只會在畫面打開升級確認視窗，不會自動升級，按下確認的是使用者。',
     inputSchema: { properties: {}, required: [], type: 'object' },
     kind: 'mutation',
@@ -290,7 +327,7 @@ export const WORKSPACE_CHAT_SYSTEM_PROMPT = `你是「簽核模板工作區」�
 你只能透過工具操作：
 - 申請表單：get_form、list_field_types、add_form_field、update_form_field、move_form_field、set_field_width、set_field_validation、set_field_visibility_condition、delete_form_field。
 - 簽核流程與欄位權限：get_workflow_snapshot 與其他流程工具、set_field_access_matrix。
-- 工作區：get_screen_context、switch_tab、open_panel、select_node、select_edge、open_inspector_tab、zoom_to_node、fit_view、select_form_field、set_form_view、list_issues、focus_issue、get_change_summary、get_field_access、save_draft、set_template_info、set_launch_policy、set_launch_mode、request_dialect_upgrade、run_dry_run、list_versions、compare_version、request_draft_from_version、list_published_templates、read_published_template、prepare_publish。
+- 工作區：get_screen_context、switch_tab、open_panel、select_node、select_edge、open_inspector_tab、zoom_to_node、fit_view、select_form_field、set_form_view、list_issues、focus_issue、get_change_summary、get_field_access、save_draft、set_template_info、set_launch_policy、set_launch_mode、set_manager_org_scope、set_initiator_recall、set_supplement_attachments、request_dialect_upgrade、run_dry_run、list_versions、compare_version、request_draft_from_version、list_published_templates、read_published_template、prepare_publish。
 
 工作守則：
 1. 每則訊息附有「目前畫面」（使用者所在分頁、選取的東西、問題清單）。使用者說「這裡」「這個」「它」時，依目前畫面判斷；仍不確定就先呼叫 get_screen_context。
@@ -314,7 +351,8 @@ export const WORKSPACE_CHAT_SYSTEM_PROMPT = `你是「簽核模板工作區」�
 19. 發起權限用 set_launch_policy、發起方式用 set_launch_mode，兩者都只出確認卡，使用者按「套用」才生效；語法升級只能 request_dialect_upgrade 開確認，不能自己升級；用舊版本取代草稿只能 request_draft_from_version 出確認卡。
 20. 使用者要參考其他模板時，先用 list_published_templates 找、read_published_template 讀（只能讀已發布版本的欄位與關卡，不能讀草稿，也不能改別的模板）。依它得出的建議一律照規則 14 先列計畫，等使用者按「開始建立」才動手；只參考結構，不要照抄名稱、說明或人員。
 21. ${WORKFLOW_CHAT_UI_REFERENCE_RULE}
-22. 基本設定分頁的「申請人收回」「結案後補件」，以及指定組織／指定職位下的「主管只從這些組織找」，你沒有工具可以改。使用者要設定這些時，說明它們在基本設定分頁的哪個區塊，另起一行寫「前往：基本設定」請他自己設定，不要說你已經設好。
+22. 基本設定分頁的設定，你可以改：模板名稱與說明（set_template_info）、誰可以發起與發起方式（規則 19，出確認卡）、「申請人收回」（set_initiator_recall）、「結案後補件」（set_supplement_attachments）、「主管只從這些組織找」（set_manager_org_scope）；後三項和畫面一樣直接寫入草稿，不出確認卡，改完用一句話說明，不用再請使用者確認。「申請人收回」只適用於發布後送出的案件，且系統端也要開放才會生效，改完要提醒。「主管只從這些組織找」只在誰可以發起是指定組織或指定職位、且系統端有開啟時能設定，工具回傳原因時照實轉述，不要自己改發起權限去湊。你沒有工具可以改的只有「分類」與「進階」裡的表單版本；使用者要設定這些時，說明在基本設定分頁的哪個區塊，另起一行寫「前往：基本設定」請他自己設定，不要說你已經設好。
+23. 簽核關卡的退回（允許退回、可退回到）與進入條件是流程工具：set_user_task_allow_return、set_user_task_return_allowed_targets、set_node_entry_condition。寫進入條件前依運算式規則先查目錄、檢查，且條件只能讀已儲存的表單欄位（規則 11）。使用者沒提到時不要主動改這些設定。
 
 ${WORKFLOW_CHAT_EXPRESSION_GUIDANCE}
 
@@ -335,6 +373,7 @@ const SCREEN_CONTEXT_KEYS: readonly string[] = [
   'links',
   'overlay',
   'selection',
+  'settings',
   'tab',
   'template',
 ];
@@ -417,7 +456,10 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   run_dry_run: '試跑流程',
   select_form_field: '選取欄位',
   set_form_view: '切換表單檢視',
+  set_initiator_recall: '設定申請人收回',
   set_launch_mode: '設定發起方式',
+  set_manager_org_scope: '設定主管只從這些組織找',
+  set_supplement_attachments: '設定結案後補件',
   set_launch_policy: '設定誰可以發起',
   zoom_to_node: '放大到節點',
   set_edge_condition: '設定分流條件',
@@ -428,6 +470,7 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   set_field_visibility_condition: '設定欄位顯示條件',
   set_field_width: '設定欄位寬度',
   set_initiator_policy_cel: '設定發起權限',
+  set_node_entry_condition: '設定進入條件',
   set_node_trigger_mode: '設定觸發方式',
   set_service_action: '設定自動動作',
   set_template_info: '修改模板資訊',
@@ -436,6 +479,8 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   set_user_task_exclude_initiator: '設定排除申請人',
   set_user_task_exclude_node_actors: '設定排除前關簽核人',
   set_user_task_options: '設定關卡選項',
+  set_user_task_allow_return: '設定允許退回',
+  set_user_task_return_allowed_targets: '設定可退回對象',
   set_user_task_require_approval_comment: '設定核准需填意見',
   set_user_task_return_require_comment: '設定退回需填意見',
   set_user_task_return_resubmit_strategy: '設定退回重送方式',
@@ -449,6 +494,22 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
 export interface WorkspaceToolNames {
   readonly field?: (fieldKey: string) => string | null;
   readonly node?: (nodeId: string) => string | null;
+}
+
+/**
+ * A tool's refusal is written for the assistant and may name other tools
+ * (「先用 set_launch_policy 設定」). Shown to the author, each tool name reads
+ * as its step label instead.
+ */
+export function readWorkspaceToolErrorForAuthor(error: string): string {
+  return error.replace(
+    / ?\b([a-z]+(?:_[a-z]+)+)\b ?/gu,
+    (match: string, name: string): string => {
+      const label = WORKSPACE_TOOL_LABELS[name];
+
+      return label === undefined ? match : `「${label}」`;
+    },
+  );
 }
 
 /** A short step label for a tool call, naming its subject when it has one. */

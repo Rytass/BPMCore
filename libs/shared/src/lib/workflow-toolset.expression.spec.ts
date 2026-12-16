@@ -225,3 +225,92 @@ describe('expression tools in the workflow toolset', (): void => {
     ).resolves.toEqual(expect.objectContaining({ ok: false }));
   });
 });
+
+describe('set_node_entry_condition', (): void => {
+  function entryConditionOf(
+    result: Awaited<ReturnType<typeof executeWorkflowTool>>,
+    nodeId: string,
+  ): unknown {
+    if (!result.ok || result.kind === 'query') {
+      throw new Error('Expected a mutation result');
+    }
+
+    const node = result.result.state.definition.nodes.find(
+      (candidate) => candidate.id === nodeId,
+    );
+
+    return node && 'entryCondition' in node.data
+      ? node.data.entryCondition
+      : undefined;
+  }
+
+  it('lints the condition as an ENTRY_CONDITION and then writes it', async (): Promise<void> => {
+    const tools = createTools();
+    const result = await executeWorkflowTool(
+      state('cel-v2'),
+      'set_node_entry_condition',
+      { condition: 'form.amount > 1000', nodeId: 'svc' },
+      { expressions: tools },
+    );
+
+    expect(entryConditionOf(result, 'svc')).toBe('form.amount > 1000');
+    expect(tools.requests).toEqual([
+      {
+        dialect: 'cel-v2',
+        edgeSourceNodeType: null,
+        expression: 'form.amount > 1000',
+        targetFieldKey: null,
+        usagePoint: 'ENTRY_CONDITION',
+      },
+    ]);
+  });
+
+  it('refuses an expression the lint rejects and writes nothing', async (): Promise<void> => {
+    const result = await executeWorkflowTool(
+      state('cel-v2'),
+      'set_node_entry_condition',
+      { condition: 'form.amount > 1000', nodeId: 'svc' },
+      { expressions: createTools([ERROR]) },
+    );
+
+    expect(result).toEqual({
+      error: expect.stringContaining('EXPR_FIELD_UNKNOWN') as unknown as string,
+      ok: false,
+    });
+  });
+
+  it('refuses without a lint, but a blank condition clears without one', async (): Promise<void> => {
+    const withCondition = await executeWorkflowTool(
+      state(),
+      'set_node_entry_condition',
+      { condition: 'form.amount > 1000', nodeId: 'svc' },
+    );
+    const cleared = await executeWorkflowTool(
+      state(),
+      'set_node_entry_condition',
+      { condition: '  ', nodeId: 'svc' },
+    );
+
+    expect(withCondition).toEqual(expect.objectContaining({ ok: false }));
+    expect(entryConditionOf(cleared, 'svc')).toBeUndefined();
+  });
+
+  it('only takes user tasks and service tasks', async (): Promise<void> => {
+    const tools = createTools();
+    const onGateway = await executeWorkflowTool(
+      state('cel-v2'),
+      'set_node_entry_condition',
+      { condition: 'true', nodeId: 'gw' },
+      { expressions: tools },
+    );
+    const missing = await executeWorkflowTool(
+      state('cel-v2'),
+      'set_node_entry_condition',
+      { condition: 'true', nodeId: 'nope' },
+      { expressions: tools },
+    );
+
+    expect(onGateway).toEqual(expect.objectContaining({ ok: false }));
+    expect(missing).toEqual(expect.objectContaining({ ok: false }));
+  });
+});

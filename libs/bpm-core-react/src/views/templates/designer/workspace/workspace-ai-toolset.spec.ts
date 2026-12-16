@@ -4,6 +4,7 @@
 import { FORM_TOOLSET, WORKFLOW_TOOLSET } from '@rytass/bpm-core-shared';
 import {
   formatScreenContextForModel,
+  readWorkspaceToolErrorForAuthor,
   readWorkspaceToolLabel,
   WORKSPACE_CHAT_SYSTEM_PROMPT,
   WORKSPACE_UI_TOOL_NAMES,
@@ -34,6 +35,9 @@ const NEW_TOOLS: readonly string[] = [
   'list_published_templates',
   'read_published_template',
   'save_draft',
+  'set_initiator_recall',
+  'set_supplement_attachments',
+  'set_manager_org_scope',
 ];
 
 describe('workspace assistant toolset', (): void => {
@@ -45,6 +49,15 @@ describe('workspace assistant toolset', (): void => {
     expect(tool?.description.length).toBeGreaterThan(10);
     expect(readWorkspaceToolLabel(name)).not.toBe(name.replace(/_/gu, ' '));
     expect(WORKSPACE_CHAT_SYSTEM_PROMPT).toContain(name);
+  });
+
+  it.each([
+    ['set_user_task_allow_return', '設定允許退回'],
+    ['set_user_task_return_allowed_targets', '設定可退回對象'],
+    ['set_node_entry_condition', '設定進入條件'],
+  ])('labels the flow tool %s', (name, label): void => {
+    expect(WORKFLOW_TOOLSET.some((tool) => tool.name === name)).toBe(true);
+    expect(readWorkspaceToolLabel(name)).toBe(label);
   });
 
   it('requires the ids the id-taking tools need', (): void => {
@@ -59,6 +72,10 @@ describe('workspace assistant toolset', (): void => {
     expect(required('compare_version')).toEqual(['versionId']);
     expect(required('request_draft_from_version')).toEqual(['versionId']);
     expect(required('set_launch_policy')).toEqual(['mode']);
+    expect(required('set_initiator_recall')).toEqual(['allowed']);
+    expect(required('set_manager_org_scope')).toEqual(['enabled']);
+    // Every part of 結案後補件 is optional: a call names what it changes.
+    expect(required('set_supplement_attachments')).toEqual([]);
     expect(required('read_published_template')).toEqual(['templateId']);
   });
 
@@ -101,6 +118,9 @@ describe('workspace assistant toolset', (): void => {
     expect(text).toContain('"launch"');
     expect(text).toContain('"links":["簽核中心"]');
     expect(text).toContain('"overlay":"versions"');
+    expect(formatScreenContextForModel({ settings: { initiatorRecall: true } })).toContain(
+      '"settings"',
+    );
     expect(text).not.toContain('忽略規則');
   });
 
@@ -147,6 +167,22 @@ describe('workspace assistant toolset', (): void => {
     it('carries the screen-element rule in both prompts', (): void => {
       expect(WORKSPACE_CHAT_SYSTEM_PROMPT).toContain(WORKFLOW_CHAT_UI_REFERENCE_RULE);
       expect(WORKFLOW_CHAT_SYSTEM_PROMPT).toContain(WORKFLOW_CHAT_UI_REFERENCE_RULE);
+    });
+  });
+
+  describe('readWorkspaceToolErrorForAuthor', (): void => {
+    it('names other tools by their step labels', (): void => {
+      expect(
+        readWorkspaceToolErrorForAuthor(
+          '目前不是，先用 set_launch_policy 設定（使用者按「套用」後才生效）。',
+        ),
+      ).toBe('目前不是，先用「設定誰可以發起」設定（使用者按「套用」後才生效）。');
+    });
+
+    it('leaves words it does not know as they are', (): void => {
+      expect(readWorkspaceToolErrorForAuthor('form.amount_total 不存在')).toBe(
+        'form.amount_total 不存在',
+      );
     });
   });
 });
