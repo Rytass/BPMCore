@@ -1,3 +1,9 @@
+.hostLayout {
+  // Mezzanine keeps the main content at least 720px wide unless this is 0
+  // (its documented knob); below ~770px that overflows the icon rail layout.
+  --mzn-layout-main-content-min-inline-size: 0;
+}
+
 .logo {
   display: block;
   height: 24px;

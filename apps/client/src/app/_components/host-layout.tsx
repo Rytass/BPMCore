@@ -233,7 +233,7 @@ export function HostLayout({ children }: HostLayoutProps): ReactElement {
   }
 
   return (
-    <Layout>
+    <Layout className={styles.hostLayout}>
       <Navigation
         collapsed={navigation.collapsed}
         exactActivatedMatch
