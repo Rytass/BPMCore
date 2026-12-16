@@ -84,7 +84,7 @@ function readReadOnlyNotifyRecipientName(type: string): string {
     case 'ORG_MANAGER':
       return '發起人主管';
     case 'ORG_MANAGER_CHAIN':
-      return '主管鏈（簽到指定職等）';
+      return '主管鏈';
     case 'EXPRESSION':
       return '運算式';
     default:

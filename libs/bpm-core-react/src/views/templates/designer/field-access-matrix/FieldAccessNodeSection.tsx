@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactElement } from 'react';
 import { Badge, Button, InlineMessage, Typography } from '@mezzanine-ui/react';
+import { InfoTip } from '../InfoTip';
 import { readNodeFieldAccessIssues } from '@rytass/bpm-core-shared';
 import type {
   UserTaskNode,
@@ -28,6 +29,12 @@ const SECTION_STYLE: CSSProperties = {
   display: 'grid',
   gap: 8,
   paddingTop: 12,
+};
+
+const TITLE_ROW_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  gap: 4,
 };
 
 const HEADING_ROW_STYLE: CSSProperties = {
@@ -62,9 +69,12 @@ export function FieldAccessNodeSection({
   return (
     <section aria-label="欄位顯示與補填" style={SECTION_STYLE}>
       <div style={HEADING_ROW_STYLE}>
-        <Typography component="h3" variant="h3">
-          欄位顯示與補填
-        </Typography>
+        <div style={TITLE_ROW_STYLE}>
+          <Typography component="h3" variant="h3">
+            欄位顯示與補填
+          </Typography>
+          <InfoTip text={FIELD_ACCESS_HIDE_NOTE} />
+        </div>
         <Button
           disabled={openDisabledReason !== null}
           onClick={onOpenMatrix}
@@ -89,9 +99,6 @@ export function FieldAccessNodeSection({
           {openDisabledReason}
         </Typography>
       ) : null}
-      <Typography color="text-neutral" variant="caption">
-        {FIELD_ACCESS_HIDE_NOTE}
-      </Typography>
       {node.data.fieldPermissions !== undefined ? (
         <>
           <InlineMessage
