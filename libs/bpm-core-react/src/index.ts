@@ -16,6 +16,7 @@ export * from './lib/notification-drawer-provider';
 export * from './lib/notification-unread-provider';
 export * from './lib/organization-time-zone-provider';
 export * from './lib/providers';
+export * from './lib/responsive';
 export * from './lib/router-adapter';
 export * from './lib/routes-config';
 export * from './lib/use-bpm-logout';

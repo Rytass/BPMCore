@@ -1,0 +1,13 @@
+// Makes the page root a size container: descendants react to the width of the
+// content area (`bpm-container-below` / `bpm-container-at-least`) instead of
+// the viewport. Inline-size containment also makes this box the containing
+// block of fixed or absolute descendants, so overlays must render in a portal
+// (Mezzanine modals and drawers already do).
+@use './breakpoints' as bp;
+
+.pageContainer {
+  container-name: #{bp.$bpm-container-name};
+  container-type: inline-size;
+  min-width: 0;
+  width: 100%;
+}

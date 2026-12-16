@@ -2610,6 +2610,15 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `BPMRoutesProvider` | Component | Override host BPM internal paths |
 | `BPMRoutesProviderProps` | interface | `{ value?, children }` |
 | `createDefaultBPMRoutes()` | function | Factory returning the default `BPMRoutes` literal map |
+| `BPM_BREAKPOINTS` | const | Responsive tier bounds in CSS px: `{ compact: 680, regular: 1080, wide: 1440 }`. SCSS twin `lib/responsive/_breakpoints.scss` (in-repo only, not shipped); `breakpoints.spec.ts` fails when they differ |
+| `BPMTier` | type | `'compact' \| 'medium' \| 'regular' \| 'wide'` (<680, 680-1079, 1080-1439, >=1440) |
+| `BPM_TIERS` | const | `readonly BPMTier[]`, narrowest to widest |
+| `BPM_DEFAULT_TIER` | const | `'regular'`, the tier before the first measurement |
+| `resolveBPMTier(width)` | function | Pure width (CSS px) → `BPMTier` |
+| `isBPMTierAtMost(tier, limit)` | function | `true` when `tier` is the same as or narrower than `limit` |
+| `useContainerTier(ref, initialTier?)` | hook | `BPMTier` of the element's content width via ResizeObserver; renders `initialTier` (default `'regular'`) on the server and first client render, cleans up on unmount |
+| `BPMPageContainer` | Component | Page root `div` that is a CSS size container named `bpm-page` (`container-type: inline-size`), so page SCSS can use `bpm-container-below()` / `bpm-container-at-least()`. Mounted by `DashboardPage` and `ApprovalInstanceListPage`. Overlays inside must render in a portal (containment makes it the containing block of fixed descendants) |
+| `BPMPageContainerProps` | type | `HTMLAttributes<HTMLDivElement>` |
 | `useBPMRoutes()` | hook | Read the active `BPMRoutes` (falls back to default when no provider) |
 | `NotificationDrawerProvider` | Component | Drawer open/close context |
 | `useNotificationDrawer()` | hook | Drawer state + open/close handlers (host wires its own trigger here) |
