@@ -1,6 +1,6 @@
 'use client';
 
-import { useCompactViewport } from '../../../lib/responsive';
+import { useCoarsePointer, useCompactViewport } from '../../../lib/responsive';
 import {
   ChangeEvent,
   CSSProperties,
@@ -56,6 +56,8 @@ import {
   InfoFilledIcon,
   CheckedIcon,
   CheckedOutlineIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   CopyIcon,
   CurrencyDollarIcon,
   DotGridIcon,
@@ -1103,6 +1105,8 @@ export function FormBuilderView({
   viewMode: viewModeProp,
 }: FormBuilderViewProps): ReactElement {
   const compactViewport = useCompactViewport();
+  const coarsePointer = useCoarsePointer();
+  const touchReorder = compactViewport || coarsePointer;
   const initialSchema = value?.schema ?? EMPTY_SCHEMA;
   const initialUiSchema = value?.uiSchema ?? EMPTY_UI_SCHEMA;
   const [schema, setSchema] = useState<FormDefinitionSchema>(initialSchema);
@@ -2602,6 +2606,36 @@ export function FormBuilderView({
             />
             {/* Icon-only, named by their tooltips: a narrow toolbar fits a ⅓
                 card. */}
+            {/* A finger cannot drag a card and scroll the page at once, so a
+                touch screen also gets step buttons for the order. */}
+            {touchReorder ? (
+              <>
+                <Button
+                  aria-label="上移"
+                  disabled={index === 0}
+                  icon={ChevronUpIcon}
+                  iconType="icon-only"
+                  onClick={(): void => moveField(index, index - 1)}
+                  size="sub"
+                  type="button"
+                  variant="base-ghost"
+                >
+                  上移
+                </Button>
+                <Button
+                  aria-label="下移"
+                  disabled={index === schema.fields.length - 1}
+                  icon={ChevronDownIcon}
+                  iconType="icon-only"
+                  onClick={(): void => moveField(index, index + 1)}
+                  size="sub"
+                  type="button"
+                  variant="base-ghost"
+                >
+                  下移
+                </Button>
+              </>
+            ) : null}
             <Button
               aria-label="複製"
               icon={CopyIcon}

@@ -3,6 +3,7 @@
 import {
   BPM_FIT_DRAWER_CLASS_NAME,
   isBPMTierAtMost,
+  useCoarsePointer,
   useCompactViewport,
   useContainerTier,
 } from '../../../lib/responsive';
@@ -1056,6 +1057,7 @@ export function TemplateDesignerView({
   // a drawer, so the canvas keeps the whole row.
   const flowEditorTier = useContainerTier(flowEditorRef);
   const inspectorInDrawer = isBPMTierAtMost(flowEditorTier, 'medium');
+  const coarsePointer = useCoarsePointer();
   const flowEditorCompact = flowEditorTier === 'compact';
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [flowViewport, setFlowViewport] = useState<Viewport | undefined>(
@@ -5436,6 +5438,13 @@ export function TemplateDesignerView({
               }
               nodeTypes={nodeTypes}
               nodes={displayedFlowNodes}
+              // Touch: a finger on the empty canvas pans it, two fingers
+              // pinch to zoom, and a node is dragged by touching it. A wider
+              // connection radius makes the small handles easier to hit.
+              connectionRadius={coarsePointer ? 40 : 20}
+              panOnDrag
+              zoomOnDoubleClick
+              zoomOnPinch
               deleteKeyCode={null}
               multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
               onConnect={handleConnect}
