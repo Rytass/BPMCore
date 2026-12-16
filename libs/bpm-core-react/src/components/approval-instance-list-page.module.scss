@@ -1,4 +1,8 @@
+@use '../lib/responsive/breakpoints' as bp;
+
 .instanceFilterArea {
+  @include bp.bpm-stack-filter-area;
+
   :global(.mzn-form-field__label-area) {
     display: none;
   }

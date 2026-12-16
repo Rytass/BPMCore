@@ -8,8 +8,8 @@ import {
 } from './_helpers/layout';
 
 /**
- * Layout regression gate (RWD P0/P1). Every page is opened read-only at 1440,
- * 1280, 1080 and 768 (860 high) and must have no sideways overflow (tables
+ * Layout regression gate (RWD P0-P2). Every page is opened read-only at 1440,
+ * 1280, 1080, 768 and 390 (860 high) and must have no sideways overflow (tables
  * included), no overlapping flex/grid siblings, a visible pagination bar on
  * list pages that does not scroll with the columns, and clickable header
  * actions. Designer tabs run the same probes; below 1280 they are `fixme`
@@ -86,21 +86,33 @@ const WORKSPACE_PAGES: readonly PageCase[] = [
   },
 ];
 
+/** List pages that turn into card lists (no table) at phone width. */
+const CARD_LIST_PATHS: readonly string[] = [
+  '/inbox',
+  '/sent',
+  '/cc',
+  '/search',
+  '/delegations',
+  '/templates',
+  '/templates/categories',
+  '/admin/users',
+  '/admin/delegations',
+  '/admin/webhook-endpoints',
+  '/admin/stuck-instances',
+];
+
 const DESIGNER_TABS = ['basics', 'form', 'flow', 'access', 'publish'] as const;
 
-const VIEWPORTS = [1440, 1280, 1080, 768] as const;
+const VIEWPORTS = [1440, 1280, 1080, 768, 390] as const;
+
+/** Phone width: card lists, the bottom action bar. */
+const PHONE_WIDTH = 390;
 
 /**
  * The template designer is a canvas plus side panels and is reworked in P3;
  * below this viewport width its tabs are known to break the probes.
  */
 const DESIGNER_FIXME_BELOW = 1280;
-
-// P2/P3 will bring the phone widths in; the placeholder keeps the gap visible.
-test.describe('layout overflow at 390px', () => {
-  test.fixme('list pages and the shell at phone width (P2/P3)', () =>
-    undefined);
-});
 
 for (const width of VIEWPORTS) {
   test.describe(`layout overflow at ${width}px`, () => {
@@ -114,6 +126,11 @@ for (const width of VIEWPORTS) {
       test(`${pageCase.name} (${pageCase.path})`, async ({
         page,
       }): Promise<void> => {
+        test.fixme(
+          width === PHONE_WIDTH && pageCase.path.startsWith('/settings'),
+          'P3',
+        );
+
         await openAndSettle(
           page,
           pageCase.path,
@@ -127,6 +144,10 @@ for (const width of VIEWPORTS) {
             paginationRequired: pageCase.paginationRequired,
           }),
         ).toEqual([]);
+
+        if (width === PHONE_WIDTH && CARD_LIST_PATHS.includes(pageCase.path)) {
+          await expect(page.locator('table:visible')).toHaveCount(0);
+        }
       });
     }
 
@@ -156,10 +177,27 @@ for (const width of VIEWPORTS) {
       );
 
       expect(await collectLayoutFindings(page)).toEqual([]);
+
+      // Phone width: an approver gets the sticky bottom action bar. Only
+      // checked when the seed member has a pending task on the sample case.
+      const bar = page.locator('[data-instance-action-bar]');
+
+      if (width === PHONE_WIDTH && (await bar.count()) > 0) {
+        await expect(bar).toBeVisible();
+        await bar.scrollIntoViewIfNeeded();
+
+        const box = await bar.boundingBox();
+
+        expect(box).not.toBeNull();
+        expect(box === null ? 0 : box.y + box.height).toBeLessThanOrEqual(860);
+        await expect(bar.getByRole('button').last()).toBeEnabled();
+        await bar.getByRole('button').last().click({ trial: true });
+      }
     });
 
     for (const tab of DESIGNER_TABS) {
       test(`template designer tab ${tab}`, async ({ page }): Promise<void> => {
+        test.fixme(width === PHONE_WIDTH, 'P3');
         test.fixme(
           width < DESIGNER_FIXME_BELOW,
           'designer is reworked in P3 (RWD plan); below 1280 its panels overflow',
