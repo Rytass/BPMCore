@@ -25,7 +25,6 @@ import {
   Select,
   Tab,
   TabItem,
-  Table,
   Typography,
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
@@ -74,7 +73,7 @@ import { MemberProfileRecord, resolveMembers } from '@rytass/bpm-core-client';
 import {
   BPMPageContainer,
   useContainerWidth,
-  useResponsiveColumns,
+  BPMResponsiveTable,
   type BPMResponsiveColumn,
 } from '../../../lib/responsive';
 import {
@@ -1142,10 +1141,6 @@ function OrgUnitPanel({
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
-    actionsWidth: 144,
-  });
-
   useEffect((): void => {
     if (viewMode === 'TABLE') {
       setTreeEditorState(INITIAL_ORG_TREE_EDITOR_STATE);
@@ -1238,12 +1233,12 @@ function OrgUnitPanel({
             </FilterLine>
           </FilterArea>
           <div className={styles.tableFrame}>
-            <Table
+            <BPMResponsiveTable
               actions={actions}
-              columns={columns}
-              dataSource={[...rows]}
-              expandable={expandable}
-              fullWidth
+              actionsWidth={144}
+              columns={allColumns}
+              containerWidth={containerWidth}
+              dataSource={rows}
               loading={loading}
               pagination={createTablePagination({
                 onPageChange,
@@ -1315,10 +1310,6 @@ function PositionPanel({
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
-    actionsWidth: 144,
-  });
-
   return (
     <>
       <PanelIntro
@@ -1349,12 +1340,12 @@ function PositionPanel({
         </FilterLine>
       </FilterArea>
       <div className={styles.tableFrame}>
-        <Table
+        <BPMResponsiveTable
           actions={actions}
-          columns={columns}
-          dataSource={[...rows]}
-          expandable={expandable}
-          fullWidth
+          actionsWidth={144}
+          columns={allColumns}
+          containerWidth={containerWidth}
+          dataSource={rows}
           loading={loading}
           pagination={createTablePagination({
             onPageChange,
@@ -1444,9 +1435,6 @@ function MembershipPanel({
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
-    actionsWidth: 144,
-  });
   const orgUnitOptions = useMemo(
     (): readonly OrgUnitOption[] => orgUnits.map(readOrgUnitOption),
     [orgUnits],
@@ -1554,12 +1542,12 @@ function MembershipPanel({
         </FilterLine>
       </FilterArea>
       <div className={styles.tableFrame}>
-        <Table
+        <BPMResponsiveTable
           actions={actions}
-          columns={columns}
-          dataSource={[...rows]}
-          expandable={expandable}
-          fullWidth
+          actionsWidth={144}
+          columns={allColumns}
+          containerWidth={containerWidth}
+          dataSource={rows}
           loading={loading}
           pagination={createTablePagination({
             onPageChange,
@@ -1639,10 +1627,6 @@ function ManagerPanel({
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
-    actionsWidth: 144,
-  });
-
   return (
     <>
       <PanelIntro
@@ -1694,12 +1678,12 @@ function ManagerPanel({
         </FilterLine>
       </FilterArea>
       <div className={styles.tableFrame}>
-        <Table
+        <BPMResponsiveTable
           actions={actions}
-          columns={columns}
-          dataSource={[...rows]}
-          expandable={expandable}
-          fullWidth
+          actionsWidth={144}
+          columns={allColumns}
+          containerWidth={containerWidth}
+          dataSource={rows}
           loading={loading}
           pagination={createTablePagination({
             onPageChange,

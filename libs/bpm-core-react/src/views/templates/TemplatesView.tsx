@@ -15,7 +15,6 @@ import {
   Select,
   Tab,
   TabItem,
-  Table,
   Typography,
 } from '@mezzanine-ui/react';
 import { PlusIcon } from '@mezzanine-ui/icons';
@@ -31,7 +30,7 @@ import {
   BPMPageActions,
   BPMPageContainer,
   useContainerWidth,
-  useResponsiveColumns,
+  BPMResponsiveTable,
   type BPMResponsiveColumn,
 } from '../../lib/responsive';
 import {
@@ -329,9 +328,6 @@ export function TemplatesView(): ReactElement {
     ],
     [router, routes],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
-    actionsWidth: 120,
-  });
   const tableActions = useMemo(
     (): TableActions<TemplateRow> => ({
       render: (record): ReturnType<TableActions<TemplateRow>['render']> => [
@@ -495,12 +491,12 @@ export function TemplatesView(): ReactElement {
                 {error}
               </Typography>
             ) : null}
-            <Table
+            <BPMResponsiveTable
               actions={tableActions}
-              columns={columns}
+              actionsWidth={120}
+              columns={allColumns}
+              containerWidth={containerWidth}
               dataSource={rows}
-              expandable={expandable}
-              fullWidth
               loading={loading}
               pagination={{
                 current: templatePage,

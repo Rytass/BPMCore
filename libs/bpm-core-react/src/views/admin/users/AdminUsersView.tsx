@@ -20,14 +20,18 @@ import {
   PageHeader,
   Section,
   SectionGroup,
-  Table,
   Typography,
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { formatMemberLabel } from '../../../lib/format-member-label';
-import { BPMPageContainer } from '../../../lib/responsive';
+import {
+  BPMPageContainer,
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+  useContainerWidth,
+} from '../../../lib/responsive';
 import styles from './users.module.scss';
 import { MemberTaskReassignModal } from './MemberTaskReassignModal';
 import {
@@ -105,6 +109,9 @@ export function AdminUsersView(): ReactElement {
     [positions],
   );
 
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+
   const refreshMembers = useCallback(async (): Promise<void> => {
     setLoading(true);
     setError(null);
@@ -170,7 +177,7 @@ export function AdminUsersView(): ReactElement {
     [inactiveMembers],
   );
   const inactiveMemberColumns = useMemo(
-    (): TableColumn<InactiveMemberRow>[] => [
+    (): BPMResponsiveColumn<InactiveMemberRow>[] => [
       { dataIndex: 'name', key: 'name', title: '姓名', width: 160 },
       // No width on 信箱: it takes whatever the table has left.
       { dataIndex: 'email', key: 'email', title: '信箱' },
@@ -244,7 +251,7 @@ export function AdminUsersView(): ReactElement {
   );
 
   const columns = useMemo(
-    (): TableColumn<MemberRow>[] => [
+    (): BPMResponsiveColumn<MemberRow>[] => [
       { dataIndex: 'name', key: 'name', title: '姓名', width: 160 },
       // No width on 信箱: it takes whatever the table has left.
       { dataIndex: 'email', key: 'email', title: '信箱' },
@@ -281,7 +288,7 @@ export function AdminUsersView(): ReactElement {
   }
 
   return (
-    <BPMPageContainer>
+    <BPMPageContainer ref={pageRef}>
       <PageHeader>
         <ContentHeader
           title="會員對照"
@@ -303,11 +310,11 @@ export function AdminUsersView(): ReactElement {
                   {inactiveMembersError}
                 </Typography>
               ) : (
-                <Table
+                <BPMResponsiveTable
                   actions={inactiveMemberActions}
                   columns={inactiveMemberColumns}
+                  containerWidth={containerWidth}
                   dataSource={inactiveMemberRows}
-                  fullWidth
                 />
               )}
             </div>
@@ -347,11 +354,11 @@ export function AdminUsersView(): ReactElement {
               {error}
             </Typography>
           ) : null}
-          <Table
+          <BPMResponsiveTable
             actions={tableActions}
             columns={columns}
+            containerWidth={containerWidth}
             dataSource={rows}
-            fullWidth
             loading={loading}
             pagination={{
               current: memberPage,

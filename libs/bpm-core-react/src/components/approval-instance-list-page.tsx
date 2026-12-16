@@ -13,7 +13,6 @@ import {
   Section,
   SectionGroup,
   Select,
-  Table,
   Typography,
   type FilterLineProps,
 } from '@mezzanine-ui/react';
@@ -50,7 +49,7 @@ import {
 import {
   BPMPageContainer,
   useContainerWidth,
-  useResponsiveColumns,
+  BPMResponsiveTable,
   type BPMResponsiveColumn,
 } from '../lib/responsive';
 import { useRouterAdapter } from '../lib/router-adapter';
@@ -432,9 +431,6 @@ export function ApprovalInstanceListPage({
     ],
     [initiatorProfilesById],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
-    actionsWidth: 88,
-  });
   const tableActions = useMemo(
     (): TableActions<ApprovalInstanceRow> => ({
       render: (
@@ -647,13 +643,12 @@ export function ApprovalInstanceListPage({
               此範本沒有可篩選的欄位。
             </Typography>
           ) : null}
-          <Table
+          <BPMResponsiveTable
             actions={tableActions}
-            columns={columns}
-            dataSource={[...rows]}
+            columns={allColumns}
+            containerWidth={containerWidth}
+            dataSource={rows}
             emptyProps={{ title: emptyMessage }}
-            expandable={expandable}
-            fullWidth
             loading={loading}
             pagination={{
               current: instancePage,

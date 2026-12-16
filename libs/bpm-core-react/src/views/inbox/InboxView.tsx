@@ -16,7 +16,6 @@ import {
   SectionGroup,
   Tab,
   TabItem,
-  Table,
   Typography,
 } from '@mezzanine-ui/react';
 import { PlusIcon } from '@mezzanine-ui/icons';
@@ -44,7 +43,7 @@ import {
   BPMPageActions,
   BPMPageContainer,
   useContainerWidth,
-  useResponsiveColumns,
+  BPMResponsiveTable,
   type BPMResponsiveColumn,
 } from '../../lib/responsive';
 
@@ -250,9 +249,6 @@ export function InboxView(): ReactElement {
     ],
     [],
   );
-  const pendingResponsive = useResponsiveColumns(allPendingColumns, containerWidth, {
-    actionsWidth: 88,
-  });
   const pendingTableActions = useMemo(
     (): TableActions<InboxTaskRow> => ({
       render: (record): ReturnType<TableActions<InboxTaskRow>['render']> => [
@@ -363,9 +359,6 @@ export function InboxView(): ReactElement {
     ],
     [],
   );
-  const historyResponsive = useResponsiveColumns(allHistoryColumns, containerWidth, {
-    actionsWidth: 88,
-  });
   const historyTableActions = useMemo(
     (): TableActions<ApprovalHistoryRow> => ({
       render: (
@@ -452,22 +445,21 @@ export function InboxView(): ReactElement {
                   )}
                 </Typography>
                 {returnedRows.length > 0 ? (
-                  <Table
+                  <BPMResponsiveTable
                     actions={returnedTableActions}
                     columns={returnedColumns}
-                    dataSource={[...returnedRows]}
-                    fullWidth
+                    containerWidth={containerWidth}
+                    dataSource={returnedRows}
                   />
                 ) : null}
               </div>
             ) : null}
             {activeTab === 'pending' ? (
-              <Table
+              <BPMResponsiveTable
                 actions={pendingTableActions}
-                columns={pendingResponsive.columns}
-                dataSource={[...pending.rows]}
-                expandable={pendingResponsive.expandable}
-                fullWidth
+                columns={allPendingColumns}
+                containerWidth={containerWidth}
+                dataSource={pending.rows}
                 loading={pending.loading}
                 pagination={readTablePagination(
                   pendingPaging,
@@ -477,12 +469,11 @@ export function InboxView(): ReactElement {
               />
             ) : null}
             {activeTab === 'tracking' ? (
-              <Table
+              <BPMResponsiveTable
                 actions={historyTableActions}
-                columns={historyResponsive.columns}
-                dataSource={[...tracking.rows]}
-                expandable={historyResponsive.expandable}
-                fullWidth
+                columns={allHistoryColumns}
+                containerWidth={containerWidth}
+                dataSource={tracking.rows}
                 loading={tracking.loading}
                 pagination={readTablePagination(
                   trackingPaging,
@@ -492,12 +483,11 @@ export function InboxView(): ReactElement {
               />
             ) : null}
             {activeTab === 'history' ? (
-              <Table
+              <BPMResponsiveTable
                 actions={historyTableActions}
-                columns={historyResponsive.columns}
-                dataSource={[...history.rows]}
-                expandable={historyResponsive.expandable}
-                fullWidth
+                columns={allHistoryColumns}
+                containerWidth={containerWidth}
+                dataSource={history.rows}
                 loading={history.loading}
                 pagination={readTablePagination(
                   historyPaging,
