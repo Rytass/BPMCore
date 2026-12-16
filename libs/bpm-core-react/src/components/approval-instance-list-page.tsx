@@ -47,6 +47,7 @@ import {
   type FilterableFieldPath,
   type FormDefinitionSchema,
 } from '@rytass/bpm-core-shared';
+import { BPMPageContainer } from '../lib/responsive';
 import { useRouterAdapter } from '../lib/router-adapter';
 import { useBPMRoutes } from '../lib/routes-config';
 import { formatDateTime } from '../lib/format-date-time';
@@ -368,7 +369,9 @@ export function ApprovalInstanceListPage({
 
   const columns = useMemo(
     (): TableColumn<ApprovalInstanceRow>[] => [
-      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件', width: 300 },
+      // No width on 案件: it takes whatever the table has left, so the five
+      // fixed columns stay inside a 1280px screen (1008px of table).
+      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
       {
         key: 'state',
         render: (record: ApprovalInstanceRow): ReactElement => (
@@ -404,7 +407,7 @@ export function ApprovalInstanceListPage({
           </Typography>
         ),
         title: '發起時間',
-        width: 220,
+        width: 190,
       },
       {
         key: 'completedAt',
@@ -414,7 +417,7 @@ export function ApprovalInstanceListPage({
           </Typography>
         ),
         title: '完成時間',
-        width: 220,
+        width: 190,
       },
     ],
     [initiatorProfilesById],
@@ -591,7 +594,7 @@ export function ApprovalInstanceListPage({
   );
 
   return (
-    <>
+    <BPMPageContainer>
       <PageHeader>
         <ContentHeader description={description} title={title} />
       </PageHeader>
@@ -631,15 +634,11 @@ export function ApprovalInstanceListPage({
               此範本沒有可篩選的欄位。
             </Typography>
           ) : null}
-          {!error && !loading && rows.length === 0 ? (
-            <Typography color="text-neutral" variant="body">
-              {emptyMessage}
-            </Typography>
-          ) : null}
           <Table
             actions={tableActions}
             columns={columns}
             dataSource={[...rows]}
+            emptyProps={{ title: emptyMessage }}
             fullWidth
             loading={loading}
             pagination={{
@@ -662,7 +661,7 @@ export function ApprovalInstanceListPage({
           />
         </Section>
       </SectionGroup>
-    </>
+    </BPMPageContainer>
   );
 }
 

@@ -18,6 +18,7 @@ import {
   type WorkflowDashboardSummaryRecord,
 } from '@rytass/bpm-core-client/workflow';
 import { useAuth } from '../lib/auth-provider';
+import { BPMPageContainer } from '../lib/responsive';
 import { useRouterAdapter } from '../lib/router-adapter';
 import { useBPMRoutes } from '../lib/routes-config';
 import styles from './dashboard-page.module.scss';
@@ -126,7 +127,7 @@ export function DashboardPage(): ReactElement {
   );
 
   return (
-    <>
+    <BPMPageContainer>
       <PageHeader>
         <ContentHeader
           title="工作台"
@@ -175,7 +176,7 @@ export function DashboardPage(): ReactElement {
           </CardGroup>
         </Section>
       </SectionGroup>
-    </>
+    </BPMPageContainer>
   );
 }
 

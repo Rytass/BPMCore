@@ -219,9 +219,10 @@ export function DelegationsView(): ReactElement {
           />
         ),
         title: '代理人',
-        width: 220,
+        width: 200,
       },
-      { dataIndex: 'scopeLabel', key: 'scope', title: '代理範圍', width: 220 },
+      // No width on 代理範圍: it takes whatever the table has left.
+      { dataIndex: 'scopeLabel', key: 'scope', title: '代理範圍' },
       {
         key: 'status',
         render: (record: DelegationRuleRow): ReactElement => (
@@ -238,7 +239,7 @@ export function DelegationsView(): ReactElement {
           </Typography>
         ),
         title: '開始時間',
-        width: 220,
+        width: 190,
       },
       {
         key: 'endAt',
@@ -248,7 +249,7 @@ export function DelegationsView(): ReactElement {
           </Typography>
         ),
         title: '結束時間',
-        width: 220,
+        width: 190,
       },
     ],
     [],
