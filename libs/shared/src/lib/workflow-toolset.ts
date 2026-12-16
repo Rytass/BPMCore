@@ -120,7 +120,7 @@ const QUORUM_THRESHOLD_TYPE_ENUM = ['COUNT', 'PERCENTAGE'] as const;
 
 const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
   description:
-    '簽核人員解析策略，以 type 區分。DIRECT: { type, memberIds[] }；POSITION: { type, positionId, limitToInitiatorOrgUnitScope? }（limitToInitiatorOrgUnitScope 為 true 時只取職位歸屬落在案件送件歸屬範圍內的持有人；送件沒帶範圍時仍取全部持有人）；' +
+    '簽核人員解析策略，以 type 區分。DIRECT: { type, memberIds[] }；POSITION: { type, positionId, limitToInitiatorOrgUnitScope? }（limitToInitiatorOrgUnitScope 為 true 時只取職位歸屬落在案件送件歸屬範圍內的持有人；送件沒帶範圍時走到這關會報錯，不會取全部持有人）；' +
     'ORG_UNIT_MEMBER: { type, orgUnitId, includeDescendants? }；ORG_UNIT_POSITION: { type, orgUnitId, positionId, includeDescendants? }；' +
     'ORG_MANAGER: { type, baseFromInitiator, levelsUp, fallback? }；' +
     'ORG_MANAGER_CHAIN: { type, minPositionLevel, startFrom?, startPositionLevel?, skipWhenStartReached?, fallback? }（沿主管鏈往上簽到職等 minPositionLevel 為止，需全部同意；決策方式請用 SEQUENTIAL 由近到遠依序簽，或 PARALLEL_ALL 同時簽。' +

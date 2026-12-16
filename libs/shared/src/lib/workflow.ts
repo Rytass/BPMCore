@@ -184,8 +184,9 @@ export type ApproverResolver =
        * `true` keeps only the holders whose membership in this position sits
        * inside the case's submission scope (`initiatorOrgUnitScopeIds`: a
        * scope unit or a unit below it). A case submitted without a scope
-       * still reaches every holder. Omitted or `false` keeps today's
-       * behaviour. Older engines ignore this key and reach every holder.
+       * fails the stage (409) rather than reaching every holder. Omitted or
+       * `false` keeps today's behaviour. Older engines ignore this key and
+       * reach every holder.
        */
       readonly limitToInitiatorOrgUnitScope?: boolean;
       readonly positionId: string;
@@ -286,7 +287,8 @@ export type ApproverResolverFallback =
       readonly allowInitiatorSelfApproval?: boolean;
       /**
        * `true` keeps only the holders inside the case's submission scope, as
-       * on a POSITION node. Omitted or `false` keeps today's behaviour. Older
+       * on a POSITION node; a case without a scope fails when the fallback
+       * is reached. Omitted or `false` keeps today's behaviour. Older
        * engines ignore this key and reach every holder.
        */
       readonly limitToInitiatorOrgUnitScope?: boolean;

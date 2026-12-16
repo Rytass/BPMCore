@@ -11254,6 +11254,7 @@ export class WorkflowEngineService {
           manager,
           instance,
           resolver.limitToInitiatorOrgUnitScope === true,
+          `${label} 找不到${subject}：`,
         ),
         label,
         subject,
@@ -11661,8 +11662,12 @@ export class WorkflowEngineService {
 
   /**
    * The ltree paths a POSITION node or fallback keeps its holders to, or
-   * `null` when it reaches every holder: the node did not opt in, or the case
-   * was submitted without a scope. When none of the scope's units can be read
+   * `null` when it reaches every holder because it did not opt in.
+   *
+   * An opted-in stage on a case submitted without a scope throws (409,
+   * `failurePrefix` first) instead of reaching every holder: the stage asked
+   * for one company's holder, and every company's holders would be the
+   * wrong answer, not a safe one. When none of the scope's units can be read
    * any more, the holders are kept to an empty scope, so nobody: the engine
    * never widens a scoped case back to every holder, as with a manager walk.
    */
@@ -11670,11 +11675,18 @@ export class WorkflowEngineService {
     manager: EntityManager,
     instance: Pick<ApprovalInstanceEntity, 'initiatorOrgUnitScopeIds'>,
     limitToInitiatorOrgUnitScope: boolean,
+    failurePrefix: string,
   ): Promise<readonly string[] | null> {
+    if (!limitToInitiatorOrgUnitScope) {
+      return null;
+    }
+
     const scopeIds = instance.initiatorOrgUnitScopeIds;
 
-    if (!limitToInitiatorOrgUnitScope || !scopeIds?.length) {
-      return null;
+    if (!scopeIds?.length) {
+      throw new ConflictException(
+        `${failurePrefix}此關的職位限送件歸屬範圍（limitToInitiatorOrgUnitScope），但案件送件時沒有帶歸屬範圍（initiatorOrgUnitScopeIds）。請由送件系統帶入歸屬範圍，或請流程管理員關閉此設定。`,
+      );
     }
 
     // A unit retired after the case was filed still marks the same subtree.
@@ -12136,6 +12148,7 @@ export class WorkflowEngineService {
       manager,
       instance,
       fallback.limitToInitiatorOrgUnitScope === true,
+      `${label} ${failure}：${failureReason}，且改派`,
     );
     const holderMemberIds = await this.readActivePositionMemberIds(
       manager,

@@ -264,7 +264,7 @@ export function updateApproverResolverFallback(
 
 /** The hint of the 限送件歸屬範圍 toggle on a POSITION source or fallback. */
 export const POSITION_SCOPE_LIMIT_HINT =
-  '只派給職位歸屬在案件送件歸屬範圍內（範圍單位本身或其下層）的持有人；送件沒帶範圍時仍派給全部持有人。';
+  '只派給職位歸屬在案件送件歸屬範圍內（範圍單位本身或其下層）的持有人；送件沒帶範圍時，走到這關會報錯（不會派給全部持有人）。';
 
 /**
  * Switches `limitToInitiatorOrgUnitScope` of a POSITION source or fallback.

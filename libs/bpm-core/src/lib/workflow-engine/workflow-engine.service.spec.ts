@@ -39503,12 +39503,26 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
         }
       });
 
-      it('reaches every holder of a case submitted without a scope, as before', async (): Promise<void> => {
+      it('refuses, rather than reaching every holder, a case submitted without a scope', async (): Promise<void> => {
+        const fixture = createScopeFixture({
+          processMemberships: gmMemberships,
+          resolver: positionNode(true),
+        });
+
+        await expect(
+          fixture.service.processInstance('instance-1'),
+        ).rejects.toThrow(
+          '找不到簽核人：此關的職位限送件歸屬範圍（limitToInitiatorOrgUnitScope），但案件送件時沒有帶歸屬範圍（initiatorOrgUnitScopeIds）',
+        );
+        expect(fixture.savedTaskCandidates).toEqual([]);
+      });
+
+      it('reaches every holder of a case without a scope when the node does not opt in, as before', async (): Promise<void> => {
         expect(
           await readAssignees(
             createScopeFixture({
               processMemberships: gmMemberships,
-              resolver: positionNode(true),
+              resolver: positionNode(),
             }),
           ),
         ).toEqual(['member-a-gm', 'member-b-gm']);
@@ -39602,16 +39616,32 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
         ).toEqual(['member-a-gm', 'member-b-gm']);
       });
 
-      it('hands the task to every holder of a case submitted without a scope', async (): Promise<void> => {
+      it('refuses, rather than reaching every holder, a case submitted without a scope', async (): Promise<void> => {
+        const fixture = createScopeFixture({
+          managerRules: [],
+          processMemberships: gmMemberships,
+          resolver: managerWithPositionFallback(true),
+        });
+
+        await expect(
+          fixture.service.processInstance('instance-1'),
+        ).rejects.toThrow(
+          '且改派此關的職位限送件歸屬範圍（limitToInitiatorOrgUnitScope），但案件送件時沒有帶歸屬範圍（initiatorOrgUnitScopeIds）',
+        );
+        expect(fixture.savedTaskCandidates).toEqual([]);
+      });
+
+      it('leaves a case without a scope alone while a manager is found', async (): Promise<void> => {
+        // The fallback is read only when nobody is found, so its scope limit
+        // must not refuse a case that never needs it.
         expect(
           await readAssignees(
             createScopeFixture({
-              managerRules: [],
               processMemberships: gmMemberships,
               resolver: managerWithPositionFallback(true),
             }),
           ),
-        ).toEqual(['member-a-gm', 'member-b-gm']);
+        ).toEqual(['member-a-head', 'member-b-head']);
       });
 
       it('says the scope was applied when no holder is inside it', async (): Promise<void> => {
