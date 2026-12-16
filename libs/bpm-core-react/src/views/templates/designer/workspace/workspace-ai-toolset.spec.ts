@@ -28,6 +28,7 @@ const NEW_TOOLS: readonly string[] = [
   'request_draft_from_version',
   'list_published_templates',
   'read_published_template',
+  'save_draft',
 ];
 
 describe('workspace assistant toolset', (): void => {

@@ -80,6 +80,13 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
+      '立即儲存目前的草稿（表單欄位、簽核流程、發起設定，和使用者還沒存的模板資訊）。畫面上沒有儲存按鈕，平常由系統在你這一輪結束後才自動儲存；剛用表單工具新增或修改欄位後，要在設分流條件或寫運算式之前先呼叫這個（運算式檢查只認得已儲存的欄位）。回傳 status：saved=已儲存（附 fields 是儲存後的表單欄位）、unchanged=已是最新、blocked=有未完成的問題所以沒存（reason 是原因，照實告訴使用者）、error=儲存失敗。沒有要存的變更時不必呼叫。',
+    inputSchema: { properties: {}, required: [], type: 'object' },
+    kind: 'mutation',
+    name: 'save_draft',
+  },
+  {
+    description:
       '打開工作區的面板：versions=版本紀錄抽屜、dry_run=試跑流程視窗、none=關閉目前開著的面板。只動畫面。',
     inputSchema: {
       properties: { panel: { enum: ['versions', 'dry_run', 'none'], type: 'string' } },
@@ -280,7 +287,7 @@ export const WORKSPACE_CHAT_SYSTEM_PROMPT = `你是「簽核模板工作區」�
 你只能透過工具操作：
 - 申請表單：get_form、list_field_types、add_form_field、update_form_field、move_form_field、set_field_width、set_field_validation、set_field_visibility_condition、delete_form_field。
 - 簽核流程與欄位權限：get_workflow_snapshot 與其他流程工具、set_field_access_matrix。
-- 工作區：get_screen_context、switch_tab、open_panel、select_node、select_edge、open_inspector_tab、zoom_to_node、fit_view、select_form_field、set_form_view、list_issues、focus_issue、get_change_summary、get_field_access、set_template_info、set_launch_policy、set_launch_mode、request_dialect_upgrade、run_dry_run、list_versions、compare_version、request_draft_from_version、list_published_templates、read_published_template、prepare_publish。
+- 工作區：get_screen_context、switch_tab、open_panel、select_node、select_edge、open_inspector_tab、zoom_to_node、fit_view、select_form_field、set_form_view、list_issues、focus_issue、get_change_summary、get_field_access、save_draft、set_template_info、set_launch_policy、set_launch_mode、request_dialect_upgrade、run_dry_run、list_versions、compare_version、request_draft_from_version、list_published_templates、read_published_template、prepare_publish。
 
 工作守則：
 1. 每則訊息附有「目前畫面」（使用者所在分頁、選取的東西、問題清單）。使用者說「這裡」「這個」「它」時，依目前畫面判斷；仍不確定就先呼叫 get_screen_context。
@@ -293,7 +300,7 @@ export const WORKSPACE_CHAT_SYSTEM_PROMPT = `你是「簽核模板工作區」�
 8. 條件分流務必保留一條未設條件、標為預設（isDefault）的「其他情況」路徑。
 9. 完成後用一兩句話說明改了什麼，不要重述工具回傳的完整內容。
 10. 欄位在各關的顯示與補填用 set_field_access_matrix；「隱藏」只影響畫面、不是權限，不能用來保密。
-11. 流程條件與運算式只認得已儲存的表單欄位。剛用表單工具新增、還沒儲存的欄位不能拿來設分流條件；遇到這種情況，先把其他部分做完，再請使用者按「儲存草稿」，存好後跟你說一聲，你再接著設定條件。不要因此改用別的欄位湊合。
+11. 運算式檢查只認得已儲存的表單欄位。剛用表單工具新增或修改欄位後，要先設分流條件或寫運算式時，先呼叫 save_draft；回 saved 或 unchanged 才接著設定。回 blocked 就把 reason 照實告訴使用者並請他處理，回 error 也照實說明，不要說成已儲存，也不要因此改用別的欄位湊合。畫面沒有儲存按鈕，不要請使用者去按。
 12. 改完之後，如果還有使用者該接著處理的地方（例如簽核人還是預設值、條件還沒設），不要只請他確認：在回覆最後另起一行寫「下一步：<要做的事>｜<一句理由>」，只寫一個，而且必須是你用現有資料（現有的組織單位、職位、人員、欄位）就做得到的事，沒把握就先用工具查；要做的事寫成可以直接交代給你的一句話，例如「下一步：幫「總經理簽核」設 2 天逾時｜和前一關一致」。這則回覆在問使用者問題、或真的沒有該接著做的事時，就不要寫。
 13. 全程使用繁體中文（台灣用語）。
 14. 要分好幾步才做得完的需求（新建整個流程、一次動到多個分頁），先不要呼叫會修改的工具：第一行寫「計畫：<一句話摘要>」，接著用 1. 2. 3. 編號列出每一步，然後停下來等使用者按「開始建立」（會以「照這個計畫做」送回）；使用者同意後才動手。一兩步做得完的事不要出計畫。
@@ -401,6 +408,7 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   open_panel: '打開面板',
   request_dialect_upgrade: '開啟語法升級確認',
   request_draft_from_version: '以版本建立草稿',
+  save_draft: '儲存草稿',
   run_dry_run: '試跑流程',
   select_form_field: '選取欄位',
   set_form_view: '切換表單檢視',
