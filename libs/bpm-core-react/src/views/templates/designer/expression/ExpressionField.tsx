@@ -17,6 +17,7 @@ import {
   Textarea,
   Typography,
 } from '@mezzanine-ui/react';
+import { InfoFilledIcon } from '@mezzanine-ui/icons';
 import type { ExpressionUsagePoint } from '@rytass/bpm-core-shared';
 import type { WorkflowExpressionDialect } from '@rytass/bpm-core-shared/workflow';
 import type { GraphQlRequestOptions } from '@rytass/bpm-core-client';
@@ -76,6 +77,8 @@ export interface ExpressionFieldProps {
   readonly formDefinitionVersionId?: string | null;
   readonly hintText?: string;
   readonly label: string;
+  /** Explanation shown in a tooltip beside the label. */
+  readonly labelInformationText?: string;
   readonly name: string;
   readonly onChange: (value: string) => void;
   /** Every change of the backend check, so a host can block applying. */
@@ -249,6 +252,7 @@ export function ExpressionField({
   formDefinitionVersionId = null,
   hintText,
   label,
+  labelInformationText,
   name,
   onChange,
   onLintChange,
@@ -393,6 +397,10 @@ export function ExpressionField({
     <BPMFormField
       hintText={hintText}
       label={label}
+      labelInformationIcon={
+        labelInformationText ? InfoFilledIcon : undefined
+      }
+      labelInformationText={labelInformationText}
       name={name}
       required={required}
       severity={lint.status === 'INVALID' ? 'error' : 'info'}

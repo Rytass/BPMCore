@@ -114,12 +114,12 @@ describe('notify recipient source choice', () => {
     ]);
     expect(NOTIFY_RECIPIENT_MODE_OPTIONS.map((option) => option.name)).toEqual([
       '指定會員',
-      '依表單欄位指定',
-      '依前面關卡的簽核者',
+      '表單欄位指定',
+      '前關簽核者',
       '指定組織主管',
       '組織任一人',
-      '組織特定職位',
-      '指定職位',
+      '組織內職位',
+      '全公司職位',
     ]);
   });
 
@@ -134,7 +134,7 @@ describe('notify recipient source choice', () => {
 
   it.each([
     ['ORG_MANAGER', '發起人主管'],
-    ['ORG_MANAGER_CHAIN', '主管鏈（簽到指定職等）'],
+    ['ORG_MANAGER_CHAIN', '主管鏈'],
     ['EXPRESSION', '運算式'],
   ])('%s is shown as a read-only current value (%s)', (type, name) => {
     const recipients = CLOSED_BUT_VALID.find(

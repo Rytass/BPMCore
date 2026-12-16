@@ -6,9 +6,9 @@ describe('readApproverSourceGroups', () => {
     const groups = readApproverSourceGroups(APPROVER_RESOLVER_MODE_OPTIONS);
 
     expect(groups.map((group) => group.label)).toEqual([
-      '依組織關係',
+      '組織關係',
       '指定對象',
-      '依申請內容',
+      '申請內容',
     ]);
     expect(groups.flatMap((group) => group.options.map((o) => o.id)).sort()).toEqual(
       APPROVER_RESOLVER_MODE_OPTIONS.map((option) => option.id).sort(),
