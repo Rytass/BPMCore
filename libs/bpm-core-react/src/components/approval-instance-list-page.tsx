@@ -47,6 +47,7 @@ import {
   type FilterableFieldPath,
   type FormDefinitionSchema,
 } from '@rytass/bpm-core-shared';
+import { BPMPageContainer } from '../lib/responsive';
 import { useRouterAdapter } from '../lib/router-adapter';
 import { useBPMRoutes } from '../lib/routes-config';
 import { formatDateTime } from '../lib/format-date-time';
@@ -591,7 +592,7 @@ export function ApprovalInstanceListPage({
   );
 
   return (
-    <>
+    <BPMPageContainer>
       <PageHeader>
         <ContentHeader description={description} title={title} />
       </PageHeader>
@@ -662,7 +663,7 @@ export function ApprovalInstanceListPage({
           />
         </Section>
       </SectionGroup>
-    </>
+    </BPMPageContainer>
   );
 }
 
