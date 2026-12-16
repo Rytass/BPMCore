@@ -479,6 +479,42 @@ export function renameWorkflowNode(
   return { ...node, data: { ...node.data, label } };
 }
 
+/** Nodes that may carry `entryCondition`. */
+export function hasWorkflowEntryCondition(
+  node: WorkflowNode,
+): node is Extract<WorkflowNode, { type: 'serviceTask' | 'userTask' }> {
+  return node.type === 'userTask' || node.type === 'serviceTask';
+}
+
+/**
+ * Sets (or, for blank text, removes) a node's entry condition. The designer's
+ * 進入條件 editor and the assistant's `set_node_entry_condition` both write
+ * through this, so they cannot disagree on what a blank condition means.
+ */
+export function setWorkflowNodeEntryCondition(
+  definition: WorkflowDefinition,
+  nodeId: string,
+  condition: string,
+): WorkflowDefinition {
+  return {
+    ...definition,
+    nodes: definition.nodes.map((node): WorkflowNode => {
+      if (node.id !== nodeId || !hasWorkflowEntryCondition(node)) {
+        return node;
+      }
+
+      const rest = Object.fromEntries(
+        Object.entries(node.data).filter(([key]) => key !== 'entryCondition'),
+      );
+
+      return {
+        ...node,
+        data: condition.trim() ? { ...rest, entryCondition: condition } : rest,
+      } as WorkflowNode;
+    }),
+  };
+}
+
 export function applyWorkflowNodeTriggerMode(
   node: WorkflowNode,
   triggerMode: WorkflowNodeTriggerMode,

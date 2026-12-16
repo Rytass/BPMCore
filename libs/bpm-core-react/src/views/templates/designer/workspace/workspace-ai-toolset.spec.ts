@@ -50,6 +50,7 @@ describe('workspace assistant toolset', (): void => {
   it.each([
     ['set_user_task_allow_return', '設定允許退回'],
     ['set_user_task_return_allowed_targets', '設定可退回到'],
+    ['set_node_entry_condition', '設定進入條件'],
   ])('labels the flow tool %s', (name, label): void => {
     expect(WORKFLOW_TOOLSET.some((tool) => tool.name === name)).toBe(true);
     expect(readWorkspaceToolLabel(name)).toBe(label);

@@ -428,6 +428,7 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   set_field_visibility_condition: '設定欄位顯示條件',
   set_field_width: '設定欄位寬度',
   set_initiator_policy_cel: '設定發起權限',
+  set_node_entry_condition: '設定進入條件',
   set_node_trigger_mode: '設定觸發方式',
   set_service_action: '設定自動動作',
   set_template_info: '修改模板資訊',

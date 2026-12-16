@@ -314,6 +314,19 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
     kind: 'mutation',
   },
   {
+    name: 'set_node_entry_condition',
+    description:
+      '設定簽核關卡或系統節點的進入條件（畫面上節點「進階」分頁的「進入條件」）：條件不成立時略過這一關，空字串＝清除條件、一律執行。condition 是 CEL 運算式，寫入前依規則先用 get_expression_catalog（usagePoint=ENTRY_CONDITION）取得可用的欄位與函式，再用 preview_expression（usagePoint=ENTRY_CONDITION）檢查（LINT）；寫入時系統會再檢查一次，有 ERROR 會拒絕。表單欄位須已儲存（先 save_draft）。寫入後用 validate_workflow 看有沒有不允許略過的關卡等問題。',
+    inputSchema: objectSchema(
+      {
+        condition: { type: 'string' },
+        nodeId: { type: 'string' },
+      },
+      ['nodeId', 'condition'],
+    ),
+    kind: 'mutation',
+  },
+  {
     name: 'set_user_task_return_resubmit_strategy',
     description:
       '設定簽核節點退回後的重送策略：RESTART=從頭重跑；FROM_RETURN_POINT=回到退回節點。',
@@ -1319,6 +1332,19 @@ function buildPrimitiveCommand(
         nodeId: readString(input, 'nodeId'),
         type: 'setUserTaskReturnAllowedTargets',
       };
+    case 'set_node_entry_condition': {
+      const condition = input['condition'];
+
+      if (typeof condition !== 'string') {
+        throw new Error('參數 condition 必須為字串（空字串＝清除條件）。');
+      }
+
+      return {
+        condition,
+        nodeId: readString(input, 'nodeId'),
+        type: 'setNodeEntryCondition',
+      };
+    }
     case 'set_user_task_return_resubmit_strategy':
       return {
         nodeId: readString(input, 'nodeId'),
@@ -2282,6 +2308,17 @@ function readCommandExpressions(
               expression: command.cel,
               targetFieldKey: null,
               usagePoint: 'INITIATOR_POLICY',
+            },
+          ]
+        : [];
+    case 'setNodeEntryCondition':
+      return command.condition.trim()
+        ? [
+            {
+              edgeId: null,
+              expression: command.condition,
+              targetFieldKey: null,
+              usagePoint: 'ENTRY_CONDITION',
             },
           ]
         : [];
