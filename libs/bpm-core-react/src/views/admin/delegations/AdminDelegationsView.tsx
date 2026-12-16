@@ -230,7 +230,7 @@ export function AdminDelegationsView(): ReactElement {
           />
         ),
         title: '原簽核人',
-        width: 220,
+        width: 160,
       },
       {
         key: 'agent',
@@ -241,9 +241,10 @@ export function AdminDelegationsView(): ReactElement {
           />
         ),
         title: '代理人',
-        width: 220,
+        width: 160,
       },
-      { dataIndex: 'scopeLabel', key: 'scope', title: '代理範圍', width: 220 },
+      // No width: the scope takes whatever the table has left.
+      { dataIndex: 'scopeLabel', key: 'scope', title: '代理範圍' },
       {
         key: 'status',
         render: (record: DelegationRuleRow): ReactElement => (
@@ -252,7 +253,7 @@ export function AdminDelegationsView(): ReactElement {
         title: '狀態',
         width: 120,
       },
-      { dataIndex: 'priority', key: 'priority', title: '優先序', width: 100 },
+      { dataIndex: 'priority', key: 'priority', title: '優先序', width: 80 },
       {
         key: 'startAt',
         render: (record: DelegationRuleRow): ReactElement => (
@@ -261,7 +262,7 @@ export function AdminDelegationsView(): ReactElement {
           </Typography>
         ),
         title: '開始時間',
-        width: 220,
+        width: 180,
       },
       {
         key: 'endAt',
@@ -271,7 +272,7 @@ export function AdminDelegationsView(): ReactElement {
           </Typography>
         ),
         title: '結束時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],

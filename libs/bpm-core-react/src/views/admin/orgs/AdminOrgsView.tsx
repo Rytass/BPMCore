@@ -236,10 +236,10 @@ const PRIMARY_OPTIONS: readonly PrimaryOption[] = [
   { id: 'false', name: '一般歸屬', value: false },
 ];
 const ORGANIZATION_TABLE_PAGE_SIZE_OPTIONS = [10, 20, 50];
-const ORG_UNIT_TABLE_MIN_WIDTH = 1368;
-const POSITION_TABLE_MIN_WIDTH = 948;
-const MEMBERSHIP_TABLE_MIN_WIDTH = 1292;
-const MANAGER_TABLE_MIN_WIDTH = 1124;
+const ORG_UNIT_TABLE_MIN_WIDTH = 1084;
+const POSITION_TABLE_MIN_WIDTH = 908;
+const MEMBERSHIP_TABLE_MIN_WIDTH = 1144;
+const MANAGER_TABLE_MIN_WIDTH = 1024;
 
 export function AdminOrgsView(): ReactElement {
   const [activeTab, setActiveTab] = useState<AdminOrgTab>('ORG_UNITS');
@@ -517,7 +517,7 @@ export function AdminOrgsView(): ReactElement {
         },
       ],
       variant: 'base-secondary',
-      width: 128,
+      width: 144,
     }),
     [],
   );
@@ -546,7 +546,7 @@ export function AdminOrgsView(): ReactElement {
         },
       ],
       variant: 'base-secondary',
-      width: 128,
+      width: 144,
     }),
     [],
   );
@@ -571,7 +571,7 @@ export function AdminOrgsView(): ReactElement {
         },
       ],
       variant: 'base-secondary',
-      width: 128,
+      width: 144,
     }),
     [],
   );
@@ -598,7 +598,7 @@ export function AdminOrgsView(): ReactElement {
         },
       ],
       variant: 'base-secondary',
-      width: 128,
+      width: 144,
     }),
     [],
   );
@@ -1111,10 +1111,11 @@ function OrgUnitPanel({
   const columns = useMemo(
     (): TableColumn<OrgUnitRow>[] => [
       { dataIndex: 'code', key: 'code', title: '代碼', width: 180 },
-      { dataIndex: 'name', key: 'name', title: '名稱', width: 240 },
-      { dataIndex: 'typeLabel', key: 'typeLabel', title: '類型', width: 120 },
-      { dataIndex: 'parentName', key: 'parentName', title: '上層', width: 280 },
-      { dataIndex: 'path', key: 'path', title: 'Path', width: 420 },
+      { dataIndex: 'name', key: 'name', title: '名稱', width: 200 },
+      { dataIndex: 'typeLabel', key: 'typeLabel', title: '類型', width: 80 },
+      // No width: the parent ("name・CODE") takes whatever the table has left.
+      { dataIndex: 'parentName', key: 'parentName', title: '上層' },
+      { dataIndex: 'path', key: 'path', title: 'Path', width: 240 },
     ],
     [],
   );
@@ -1279,7 +1280,7 @@ function PositionPanel({
         dataIndex: 'updatedAt',
         key: 'updatedAt',
         title: '更新時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],
@@ -1375,37 +1376,33 @@ function MembershipPanel({
 }): ReactElement {
   const columns = useMemo(
     (): TableColumn<MembershipRow>[] => [
-      { dataIndex: 'memberName', key: 'memberName', title: '會員', width: 280 },
-      {
-        dataIndex: 'orgUnitName',
-        key: 'orgUnitName',
-        title: '組織',
-        width: 280,
-      },
+      { dataIndex: 'memberName', key: 'memberName', title: '會員', width: 260 },
+      // No width: the org column takes whatever the table has left.
+      { dataIndex: 'orgUnitName', key: 'orgUnitName', title: '組織' },
       {
         dataIndex: 'positionName',
         key: 'positionName',
         title: '職位',
-        width: 220,
+        width: 200,
       },
       {
         key: 'isPrimary',
         render: (record: MembershipRow): string =>
           record.isPrimary ? '主要' : '一般',
         title: '類型',
-        width: 104,
+        width: 80,
       },
       {
         dataIndex: 'effectiveFrom',
         key: 'effectiveFrom',
         title: '生效日',
-        width: 140,
+        width: 120,
       },
       {
         dataIndex: 'effectiveTo',
         key: 'effectiveTo',
         title: '結束日',
-        width: 140,
+        width: 120,
       },
     ],
     [],
@@ -1569,30 +1566,26 @@ function ManagerPanel({
 }): ReactElement {
   const columns = useMemo(
     (): TableColumn<ManagerResolutionRow>[] => [
-      {
-        dataIndex: 'scopeLabel',
-        key: 'scopeLabel',
-        title: '套用範圍',
-        width: 320,
-      },
+      // No width: the scope column takes whatever the table has left.
+      { dataIndex: 'scopeLabel', key: 'scopeLabel', title: '套用範圍' },
       {
         dataIndex: 'managerName',
         key: 'managerName',
         title: '簽核主管',
-        width: 300,
+        width: 280,
       },
-      { dataIndex: 'priority', key: 'priority', title: '優先序', width: 96 },
+      { dataIndex: 'priority', key: 'priority', title: '優先序', width: 80 },
       {
         dataIndex: 'effectiveFrom',
         key: 'effectiveFrom',
         title: '生效日',
-        width: 140,
+        width: 120,
       },
       {
         dataIndex: 'effectiveTo',
         key: 'effectiveTo',
         title: '結束日',
-        width: 140,
+        width: 120,
       },
     ],
     [],
