@@ -21,8 +21,6 @@ import {
  */
 
 interface PageCase {
-  /** Known failure below this viewport width, with the reason (`fixme`). */
-  readonly fixmeBelow?: { readonly reason: string; readonly width: number };
   /** Primary header actions that must render and accept a click. */
   readonly headerActions?: readonly string[];
   readonly listPage?: boolean;
@@ -83,11 +81,6 @@ const WORKSPACE_PAGES: readonly PageCase[] = [
     path: '/admin/stuck-instances',
   },
   {
-    fixmeBelow: {
-      reason:
-        'settings page, not a P1 list: its 3-up filter row (minWidth 190 each) overflows below 1280; reworked with the P2 form pass',
-      width: 1280,
-    },
     name: 'notification settings',
     path: '/settings/notifications',
   },
@@ -121,13 +114,6 @@ for (const width of VIEWPORTS) {
       test(`${pageCase.name} (${pageCase.path})`, async ({
         page,
       }): Promise<void> => {
-        if (pageCase.fixmeBelow) {
-          test.fixme(
-            width < pageCase.fixmeBelow.width,
-            pageCase.fixmeBelow.reason,
-          );
-        }
-
         await openAndSettle(
           page,
           pageCase.path,
