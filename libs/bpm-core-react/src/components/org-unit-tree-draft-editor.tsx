@@ -513,7 +513,7 @@ export const OrgUnitTreeDraftEditor = forwardRef<
         readNearestParentNodeId(node, nodes);
 
       if (nearestParent === undefined) {
-        setDraftMessage('拖曳到目標父節點附近，或從父節點拉線到子節點。');
+        setDraftMessage('請拖曳到父節點附近。');
         return;
       }
 
@@ -528,7 +528,7 @@ export const OrgUnitTreeDraftEditor = forwardRef<
   function startEditing(): void {
     setIsEditing(true);
     setParentDraft(createOrgUnitParentDraftMap(orgUnits));
-    setDraftMessage('已進入編輯模式，拖曳節點或拉線只會更新前端草稿。');
+    setDraftMessage('編輯中，變更為草稿，儲存後生效。');
   }
 
   function cancelEditing(): void {

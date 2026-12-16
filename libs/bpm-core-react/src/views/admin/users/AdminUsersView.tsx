@@ -281,7 +281,6 @@ export function AdminUsersView(): ReactElement {
     <>
       <PageHeader>
         <ContentHeader
-          description="會員資料由 host member resolver 提供，BPM 僅維護組織歸屬與主管解析。"
           title="會員對照"
         />
       </PageHeader>
@@ -291,7 +290,6 @@ export function AdminUsersView(): ReactElement {
           <Section
             contentHeader={
               <ContentHeader
-                description="這些會員已停用，身上仍有待簽，請改派給在職的人。"
                 title="已停用、仍有待簽的會員"
               />
             }

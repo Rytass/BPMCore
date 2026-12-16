@@ -129,7 +129,6 @@ export function DashboardPage(): ReactElement {
     <>
       <PageHeader>
         <ContentHeader
-          description="查看待處理簽核、近期通知與你發起的案件進度。"
           title="工作台"
         >
           <Button

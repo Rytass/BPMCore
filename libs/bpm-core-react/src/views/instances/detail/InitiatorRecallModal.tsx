@@ -160,7 +160,7 @@ export function InitiatorRecallModal({
       {instanceId ? (
         <div style={BODY_STYLE}>
           <Typography variant="body">
-            收回後，待簽的任務會取消，這張單會回到你手上，修改後可以重新送出，簽核會從頭開始。已寄出的通知無法收回。
+            收回後待簽任務取消，單據回到你手上，修改後重新送出，簽核從頭開始。已寄出的通知無法收回。
           </Typography>
           {error ? (
             <Typography color="text-error" role="alert" variant="body">

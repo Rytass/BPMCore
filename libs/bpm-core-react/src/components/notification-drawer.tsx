@@ -567,7 +567,6 @@ export function NotificationDrawer(): ReactElement | null {
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="可以留下同意說明，內容會記錄在簽核歷程；不填也可以直接送出。"
         title="簽核意見"
       >
         {error ? (
@@ -581,7 +580,7 @@ export function NotificationDrawer(): ReactElement | null {
             onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => {
               setApproveComment(event.target.value);
             }}
-            placeholder="選填，例如補充核准條件或提醒事項"
+            placeholder="選填"
             rows={4}
             value={approveComment}
           />
@@ -606,7 +605,6 @@ export function NotificationDrawer(): ReactElement | null {
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="拒絕案件時必須留下原因，供發起人與後續追蹤查看。"
         title="拒絕原因"
       >
         <Textarea

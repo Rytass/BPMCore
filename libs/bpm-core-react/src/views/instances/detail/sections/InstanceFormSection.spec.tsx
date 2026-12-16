@@ -372,7 +372,7 @@ describe('InstanceFormSection fill mode', () => {
 
     expect(container.querySelector('[data-mock-inline-message]')).toBeNull();
     expect(container.textContent).toContain(
-      '本關有 2 個選填欄位，可視需要填寫，按「同意」時會一併送出。',
+      '本關有 2 個選填欄位，按「同意」時一併送出。',
     );
   });
 

@@ -204,7 +204,7 @@ export function InstanceAttachmentsSection({
       </div>
       {!hasAny && !supplementEnabled ? (
         <Typography color="text-neutral" variant="body">
-          此案件沒有附件。
+          尚無附件
         </Typography>
       ) : (
         <>
@@ -221,7 +221,7 @@ export function InstanceAttachmentsSection({
               />
             ) : (
               <Typography color="text-neutral" variant="body">
-                此案件沒有表單附件。
+                沒有表單附件
               </Typography>
             )}
           </div>
