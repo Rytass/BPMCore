@@ -153,9 +153,6 @@ export function InlineDryRun({
 
   return (
     <div ref={hostRef} style={COLUMN_STYLE}>
-      <Typography color="text-neutral" variant="caption">
-        不建立案件、不發送通知
-      </Typography>
       <Typography variant="label-primary">申請人</Typography>
       <AutoComplete
         asyncData

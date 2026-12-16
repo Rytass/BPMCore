@@ -48,7 +48,6 @@ import {
   readSimpleConditionFields,
 } from './entry-condition-simple';
 
-
 // InlineMessage is a single nowrap line; the node summary is a sentence that
 // must wrap inside the 400px inspector.
 const SUMMARY_STYLE: CSSProperties = {
@@ -86,7 +85,8 @@ const CARD_STYLE: CSSProperties = {
   ...STACK_STYLE,
   background: 'var(--mzn-color-background-neutral-faint)',
   borderRadius: 'var(--mzn-radius-base)',
-  padding: 'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
+  padding:
+    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
 };
 
 const LIST_STYLE: CSSProperties = {
@@ -98,10 +98,27 @@ const LIST_ROW_STYLE: CSSProperties = {
   ...ROW_STYLE,
   borderBottom: '1px solid var(--mzn-color-border-neutral-faint)',
   gap: 'var(--mzn-spacing-gap-base)',
-  padding: 'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
+  padding:
+    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
 };
 
 const GROW_STYLE: CSSProperties = { flex: 1, minWidth: 0 };
+
+const TITLE_ROW_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  gap: 'var(--mzn-spacing-gap-tight)',
+};
+
+// The label keeps one line; a long value is cut and read in its edit modal.
+const NO_WRAP_STYLE: CSSProperties = { flex: 'none', whiteSpace: 'nowrap' };
+
+const TRUNCATE_STYLE: CSSProperties = {
+  ...GROW_STYLE,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
 
 /** A tinted panel that holds one source's settings under the source list. */
 export function InspectorDetailCard({
@@ -114,13 +131,25 @@ export function InspectorDetailCard({
 
 export function InspectorSectionTitle({
   children,
+  info,
 }: {
   readonly children: ReactNode;
+  /** Read on demand from an info icon, so the title stays one line. */
+  readonly info?: string;
 }): ReactElement {
-  return (
+  const title = (
     <Typography component="h3" variant="label-primary-highlight">
       {children}
     </Typography>
+  );
+
+  return info === undefined ? (
+    title
+  ) : (
+    <div style={TITLE_ROW_STYLE}>
+      {title}
+      <InfoTip text={info} />
+    </div>
   );
 }
 
@@ -178,7 +207,11 @@ export function NodeInspectorHeader({
             {accessLink.text}
           </Typography>
           <span style={GROW_STYLE} />
-          <Button onClick={accessLink.onOpen} size="sub" variant="base-text-link">
+          <Button
+            onClick={accessLink.onOpen}
+            size="sub"
+            variant="base-text-link"
+          >
             在欄位權限調整 →
           </Button>
         </div>
@@ -355,11 +388,16 @@ export function ExceptionSummaryList({
       <div style={LIST_STYLE}>
         {rows.map((row) => (
           <div key={row.title} style={LIST_ROW_STYLE}>
-            <Typography color="text-neutral" style={GROW_STYLE} variant="body">
+            <Typography
+              color="text-neutral"
+              style={NO_WRAP_STYLE}
+              variant="body"
+            >
               {row.title}
             </Typography>
             <Typography
               color={row.warn ? 'text-warning' : 'text-neutral'}
+              style={TRUNCATE_STYLE}
               variant="label-primary-highlight"
             >
               {row.value}
@@ -500,9 +538,7 @@ function readInitialDraft(
 ): ConditionDraft {
   const parsed = parseSimpleEntryCondition(schema, expression);
 
-  return parsed
-    ? { ...parsed }
-    : { fieldKey: '', operator: null, value: '' };
+  return parsed ? { ...parsed } : { fieldKey: '', operator: null, value: '' };
 }
 
 /**
@@ -582,10 +618,14 @@ export function EntryConditionEditor({
 
   return (
     <div style={TIGHT_STACK_STYLE}>
-      <Typography color="text-neutral" variant="caption">
-        不符合時略過這一關；留空代表一律執行。
-      </Typography>
-      <div style={{ ...CARD_STYLE, alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap' }}>
+      <div
+        style={{
+          ...CARD_STYLE,
+          alignItems: 'center',
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+        }}
+      >
         <Typography variant="body">當</Typography>
         <Select
           clearable
@@ -605,9 +645,7 @@ export function EntryConditionEditor({
             name: candidate.label,
           }))}
           placeholder="選擇欄位"
-          value={
-            field ? { id: field.fieldKey, name: field.label } : undefined
-          }
+          value={field ? { id: field.fieldKey, name: field.label } : undefined}
         />
         {field ? (
           <Select
@@ -616,15 +654,17 @@ export function EntryConditionEditor({
               commit({
                 ...draft,
                 operator:
-                  operatorOptions.find((candidate) => candidate.id === option?.id)
-                    ?.id ?? draft.operator,
+                  operatorOptions.find(
+                    (candidate) => candidate.id === option?.id,
+                  )?.id ?? draft.operator,
                 value: '',
               })
             }
             options={operatorOptions.map((candidate) => ({ ...candidate }))}
             value={
-              operatorOptions.find((candidate) => candidate.id === draft.operator) ??
-              undefined
+              operatorOptions.find(
+                (candidate) => candidate.id === draft.operator,
+              ) ?? undefined
             }
           />
         ) : null}
@@ -638,8 +678,9 @@ export function EntryConditionEditor({
               options={valueOptions.map((candidate) => ({ ...candidate }))}
               placeholder="選擇值"
               value={
-                valueOptions.find((candidate) => candidate.id === draft.value) ??
-                undefined
+                valueOptions.find(
+                  (candidate) => candidate.id === draft.value,
+                ) ?? undefined
               }
             />
           ) : (

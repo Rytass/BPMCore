@@ -5394,7 +5394,7 @@ export function TemplateDesignerView({
         <div style={FORM_STACK_STYLE}>
           {hasWorkflowEntryCondition(node) ? (
             <div style={FORM_STACK_STYLE}>
-              <InspectorSectionTitle>進入條件</InspectorSectionTitle>
+              <InspectorSectionTitle info="不符合時略過這一關；留空代表一律執行。">進入條件</InspectorSectionTitle>
               <EntryConditionEditor
                 expression={node.data.entryCondition ?? ''}
                 formSchema={webhookFormSchema}
@@ -6815,7 +6815,7 @@ export function TemplateDesignerView({
           <>
             {hasWorkflowEntryCondition(node) ? (
               <div style={FORM_STACK_STYLE}>
-                <InspectorSectionTitle>進入條件</InspectorSectionTitle>
+                <InspectorSectionTitle info="不符合時略過這一關；留空代表一律執行。">進入條件</InspectorSectionTitle>
                 <EntryConditionEditor
                   expression={node.data.entryCondition ?? ''}
                   formSchema={webhookFormSchema}
