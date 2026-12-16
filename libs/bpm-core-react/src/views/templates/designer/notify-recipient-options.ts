@@ -296,7 +296,7 @@ export function withNotifyPosition(
   positionId: string,
 ): ApproverResolver {
   if (recipients.type === 'POSITION') {
-    return { positionId, type: 'POSITION' };
+    return { ...recipients, positionId };
   }
 
   if (recipients.type === 'ORG_UNIT_POSITION') {

@@ -387,7 +387,9 @@ import {
   readOrgManagerChainStartPick,
   readSelectedOrgUnitOption,
   readSelectedPositionOption,
+  POSITION_SCOPE_LIMIT_HINT,
   updateApproverResolverFallback,
+  withPositionScopeLimit,
   withOrgManagerChainContinuationNodeId,
   withOrgManagerChainMinPositionLevel,
   withOrgManagerChainSkipWhenStartReached,
@@ -6356,13 +6358,33 @@ export function TemplateDesignerView({
               name="positionId"
               onChange={(option): void =>
                 updateUserTaskResolver({
+                  ...resolver,
                   positionId: option?.id ?? '',
-                  type: 'POSITION',
                 })
               }
               placeholder="選擇職位"
               positions={positions}
               value={selectedPosition}
+            />
+          </BPMFormField>
+        ) : null}
+        {resolver.type === 'POSITION' ? (
+          <BPMFormField
+            hintText={POSITION_SCOPE_LIMIT_HINT}
+            label="限送件歸屬範圍"
+            name="limitToInitiatorOrgUnitScope"
+          >
+            <Toggle
+              checked={resolver.limitToInitiatorOrgUnitScope === true}
+              inputProps={{
+                id: 'limitToInitiatorOrgUnitScope',
+                name: 'limitToInitiatorOrgUnitScope',
+              }}
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                updateUserTaskResolver(
+                  withPositionScopeLimit(resolver, event.target.checked),
+                )
+              }
             />
           </BPMFormField>
         ) : null}
@@ -7003,10 +7025,8 @@ export function TemplateDesignerView({
                     onChange={(option): void =>
                       updateUserTaskResolver(
                         updateApproverResolverFallback(resolver, {
-                          allowInitiatorSelfApproval:
-                            fallback.allowInitiatorSelfApproval,
+                          ...fallback,
                           positionId: option?.id ?? '',
-                          type: 'POSITION',
                         }),
                       )
                     }
@@ -7029,10 +7049,33 @@ export function TemplateDesignerView({
                     onChange={(event: ChangeEvent<HTMLInputElement>): void =>
                       updateUserTaskResolver(
                         updateApproverResolverFallback(resolver, {
+                          ...fallback,
                           allowInitiatorSelfApproval: event.target.checked,
-                          positionId: fallback.positionId,
-                          type: 'POSITION',
                         }),
+                      )
+                    }
+                  />
+                </BPMFormField>
+                <BPMFormField
+                  hintText={POSITION_SCOPE_LIMIT_HINT}
+                  label="限送件歸屬範圍"
+                  name="approverFallbackLimitToInitiatorOrgUnitScope"
+                >
+                  <Toggle
+                    checked={fallback.limitToInitiatorOrgUnitScope === true}
+                    inputProps={{
+                      id: 'approverFallbackLimitToInitiatorOrgUnitScope',
+                      name: 'approverFallbackLimitToInitiatorOrgUnitScope',
+                    }}
+                    onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                      updateUserTaskResolver(
+                        updateApproverResolverFallback(
+                          resolver,
+                          withPositionScopeLimit(
+                            fallback,
+                            event.target.checked,
+                          ),
+                        ),
                       )
                     }
                   />

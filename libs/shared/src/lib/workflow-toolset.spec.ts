@@ -894,6 +894,59 @@ describe('set_user_task_decision_policy', () => {
     });
   });
 
+  it('keeps limitToInitiatorOrgUnitScope on a POSITION fallback when it is true', async () => {
+    const { nodeId, state } = await stateWithUserTask();
+    const afterApprover = await runTool(state, 'set_user_task_approver', {
+      approverResolver: {
+        fallback: {
+          limitToInitiatorOrgUnitScope: true,
+          positionId: 'position-gm',
+          type: 'POSITION',
+        },
+        levelsUp: 1,
+        type: 'ORG_MANAGER',
+      },
+      nodeId,
+    });
+
+    expect(readApproverResolver(afterApprover)).toEqual({
+      baseFromInitiator: true,
+      fallback: {
+        limitToInitiatorOrgUnitScope: true,
+        positionId: 'position-gm',
+        type: 'POSITION',
+      },
+      levelsUp: 1,
+      preferClosestOrgUnit: false,
+      type: 'ORG_MANAGER',
+    });
+  });
+
+  it.each([
+    ['true', true, { limitToInitiatorOrgUnitScope: true }],
+    ['false', false, {}],
+    ['not a boolean', 'yes', {}],
+  ])(
+    'reads limitToInitiatorOrgUnitScope %s on a POSITION source without failing the call',
+    async (_label, limitToInitiatorOrgUnitScope, expected) => {
+      const { nodeId, state } = await stateWithUserTask();
+      const afterApprover = await runTool(state, 'set_user_task_approver', {
+        approverResolver: {
+          limitToInitiatorOrgUnitScope,
+          positionId: 'position-gm',
+          type: 'POSITION',
+        },
+        nodeId,
+      });
+
+      expect(readApproverResolver(afterApprover)).toEqual({
+        ...expected,
+        positionId: 'position-gm',
+        type: 'POSITION',
+      });
+    },
+  );
+
   it.each([
     ['a POSITION fallback without a position id', { type: 'POSITION' }],
     ['a blank position id', { positionId: '  ', type: 'POSITION' }],

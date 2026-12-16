@@ -262,6 +262,28 @@ export function updateApproverResolverFallback(
   return resolver;
 }
 
+/** The hint of the 限送件歸屬範圍 toggle on a POSITION source or fallback. */
+export const POSITION_SCOPE_LIMIT_HINT =
+  '只派給職位歸屬在案件送件歸屬範圍內（範圍單位本身或其下層）的持有人；送件沒帶範圍時仍派給全部持有人。';
+
+/**
+ * Switches `limitToInitiatorOrgUnitScope` of a POSITION source or fallback.
+ * Turning it off drops the key instead of writing `false`, so a definition
+ * that never used it reads back exactly as saved.
+ */
+export function withPositionScopeLimit<
+  T extends { readonly limitToInitiatorOrgUnitScope?: boolean },
+>(value: T, limitToInitiatorOrgUnitScope: boolean): T {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { limitToInitiatorOrgUnitScope: _previous, ...rest } = value;
+
+  return (
+    limitToInitiatorOrgUnitScope
+      ? { ...rest, limitToInitiatorOrgUnitScope: true }
+      : rest
+  ) as T;
+}
+
 export function readManagerLevelOption(levelsUp: number): ManagerLevelOption {
   return (
     MANAGER_LEVEL_OPTIONS.find((option) => option.value === levelsUp) ??
