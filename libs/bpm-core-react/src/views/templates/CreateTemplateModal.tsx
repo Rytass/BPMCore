@@ -13,6 +13,7 @@ import {
   ApprovalTemplateRecord,
   listApprovalTemplates,
 } from '@rytass/bpm-core-client/template';
+import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import { BPMFormField } from '../../components/bpm-form-field';
 import { createTemplateDraft } from './create-template-draft';
 import styles from './templates.module.scss';
@@ -137,7 +138,12 @@ export function CreateTemplateModal({
     >
       <div className={styles.templateModalFields}>
         <div className={styles.createNameCategoryRow}>
-          <BPMFormField label="模板名稱" name="createTemplateName" required>
+          <BPMFormField
+            label="模板名稱"
+            layout={FormFieldLayout.VERTICAL}
+            name="createTemplateName"
+            required
+          >
             <Input
               fullWidth
               onChange={(event: ChangeEvent<HTMLInputElement>): void =>
@@ -148,7 +154,11 @@ export function CreateTemplateModal({
               variant="base"
             />
           </BPMFormField>
-          <BPMFormField label="分類" name="createTemplateCategory">
+          <BPMFormField
+            label="分類"
+            layout={FormFieldLayout.VERTICAL}
+            name="createTemplateCategory"
+          >
             <Select
               clearable
               fullWidth
@@ -162,7 +172,11 @@ export function CreateTemplateModal({
             />
           </BPMFormField>
         </div>
-        <BPMFormField label="內容" name="createTemplateSource">
+        <BPMFormField
+          label="內容"
+          layout={FormFieldLayout.VERTICAL}
+          name="createTemplateSource"
+        >
           <div className={styles.createSourceCards}>
             <SelectionCard
               checked={source === 'blank'}
@@ -185,7 +199,12 @@ export function CreateTemplateModal({
           </div>
         </BPMFormField>
         {source === 'copy' ? (
-          <BPMFormField label="來源模板" name="createTemplateSourceId" required>
+          <BPMFormField
+            label="來源模板"
+            layout={FormFieldLayout.VERTICAL}
+            name="createTemplateSourceId"
+            required
+          >
             <Select
               clearable={false}
               fullWidth
