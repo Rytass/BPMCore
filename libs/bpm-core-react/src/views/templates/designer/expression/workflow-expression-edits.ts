@@ -1,48 +1,23 @@
 import type {
   WorkflowDefinition,
   WorkflowEdge,
-  WorkflowNode,
 } from '@rytass/bpm-core-shared/workflow';
 
 /**
- * Pure designer edits for the free-text expressions the command layer has no
- * primitive for (Phase 23 P4): a node's entry condition and an edge's
- * hand-written CEL condition. The designer applies them through
- * `controller.replaceState`; the assistant cannot reach them (its toolset
- * offers `set_edge_condition`, the structured builder, instead).
+ * Pure designer edits for free-text expressions (Phase 23 P4): a node's entry
+ * condition and an edge's hand-written CEL condition. The designer applies
+ * them through `controller.replaceState`. The assistant writes an entry
+ * condition through `set_node_entry_condition` (linted first); for an edge it
+ * has only `set_edge_condition`, the structured builder.
  */
 
-/** Nodes that may carry `entryCondition`. */
-export function hasWorkflowEntryCondition(
-  node: WorkflowNode,
-): node is Extract<WorkflowNode, { type: 'serviceTask' | 'userTask' }> {
-  return node.type === 'userTask' || node.type === 'serviceTask';
-}
-
-/** Sets (or, for blank text, removes) a node's entry condition. */
-export function setWorkflowNodeEntryCondition(
-  definition: WorkflowDefinition,
-  nodeId: string,
-  condition: string,
-): WorkflowDefinition {
-  return {
-    ...definition,
-    nodes: definition.nodes.map((node): WorkflowNode => {
-      if (node.id !== nodeId || !hasWorkflowEntryCondition(node)) {
-        return node;
-      }
-
-      const rest = Object.fromEntries(
-        Object.entries(node.data).filter(([key]) => key !== 'entryCondition'),
-      );
-
-      return {
-        ...node,
-        data: condition.trim() ? { ...rest, entryCondition: condition } : rest,
-      } as WorkflowNode;
-    }),
-  };
-}
+// A node's entry condition is written by the command layer too (the
+// assistant's `set_node_entry_condition`), so the edit lives in the shared
+// package; the designer's own editor keeps using it from here.
+export {
+  hasWorkflowEntryCondition,
+  setWorkflowNodeEntryCondition,
+} from '@rytass/bpm-core-shared/workflow-graph';
 
 /**
  * An edge whose condition was written by hand rather than by the structured

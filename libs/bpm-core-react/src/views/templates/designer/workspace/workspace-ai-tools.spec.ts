@@ -12,21 +12,35 @@ import type {
 } from '@rytass/bpm-core-client/template';
 import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import type { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
+import { readAllowInitiatorRecall, withAllowInitiatorRecall } from '../initiator-recall-setting';
+import {
+  readScopeManagersToInitiatorPolicyOrgUnits,
+  withScopeManagersToInitiatorPolicyOrgUnits,
+} from '../initiator-scope-setting';
 import { readInitiatorPolicyCel } from '../initiator-policy';
+import {
+  EMPTY_SUPPLEMENT_ATTACHMENTS_POLICY,
+  readSupplementAttachmentsPolicy,
+  withSupplementAttachmentsPolicy,
+} from '../supplement-attachments-policy';
 import type { WorkspaceIssue } from './workspace-issues';
 import {
   buildWorkspaceScreenContext,
   parseFormViewInput,
   parseInspectorTabInput,
   parseLaunchModeInput,
+  parseInitiatorRecallInput,
   parseLaunchPolicyInput,
+  parseManagerOrgScopeInput,
   parseOpenPanelInput,
+  parseSupplementAttachmentsInput,
   readAssistantContextLine,
   readFieldAccessOverview,
   readFieldAccessPreview,
   readPublishedTemplateList,
   readPublishedTemplateReference,
   readRequiredStringArg,
+  readSupplementAttachmentsSummary,
   readVersionComparison,
   readVersionList,
   readWorkspaceLinks,
@@ -64,7 +78,7 @@ const ORG_UNITS = [
   { id: 'o1', name: '財務部' },
   { id: 'o2', name: '人資部' },
 ] as unknown as readonly OrgUnitRecord[];
-const POSITIONS = [{ id: 'p1', name: '經理' }] as unknown as readonly PositionRecord[];
+const POSITIONS = [{ id: 'p1', level: 3, name: '經理' }, { id: 'p2', level: 1, name: '專員' }] as unknown as readonly PositionRecord[];
 
 describe('tool input parsers', (): void => {
   it('reads enums and required strings, and says why an input is refused', (): void => {
@@ -136,6 +150,132 @@ describe('parseLaunchPolicyInput', (): void => {
         POSITIONS,
       ),
     ).toMatchObject({ ok: true, value: { positionId: 'p1' } });
+  });
+});
+
+const IDLE = { busy: false } as const;
+
+describe('parseInitiatorRecallInput', (): void => {
+  it('takes a boolean and writes it the way the checkbox does', (): void => {
+    const on = parseInitiatorRecallInput({ allowed: true }, IDLE);
+    const off = parseInitiatorRecallInput({ allowed: false }, IDLE);
+
+    expect(on).toEqual({ ok: true, value: true });
+    expect(off).toEqual({ ok: true, value: false });
+
+    const enabled = withAllowInitiatorRecall(flow(), true);
+
+    expect(readAllowInitiatorRecall(enabled)).toBe(true);
+    // Off is dropped, not stored, like on the screen.
+    expect(withAllowInitiatorRecall(enabled, false)).not.toHaveProperty(
+      'allowInitiatorRecall',
+    );
+  });
+
+  it('refuses a missing or non-boolean value and a workspace that is still saving', (): void => {
+    expect(parseInitiatorRecallInput({}, IDLE).ok).toBe(false);
+    expect(parseInitiatorRecallInput({ allowed: 'yes' }, IDLE).ok).toBe(false);
+    expect(parseInitiatorRecallInput({ allowed: true }, { busy: true }).ok).toBe(false);
+  });
+});
+
+describe('parseManagerOrgScopeInput', (): void => {
+  const ready = { busy: false, hostEnabled: true, policyMode: 'ORG_UNIT' } as const;
+
+  it('takes true and false under 指定組織 and 指定職位 when the host allows it', (): void => {
+    expect(parseManagerOrgScopeInput({ enabled: true }, ready)).toEqual({
+      ok: true,
+      value: true,
+    });
+    expect(
+      parseManagerOrgScopeInput({ enabled: false }, { ...ready, policyMode: 'ORG_UNIT_POSITION' }),
+    ).toEqual({ ok: true, value: false });
+
+    const scoped = withScopeManagersToInitiatorPolicyOrgUnits(flow(), true);
+
+    expect(readScopeManagersToInitiatorPolicyOrgUnits(scoped)).toBe(true);
+    expect(withScopeManagersToInitiatorPolicyOrgUnits(scoped, false)).not.toHaveProperty(
+      'scopeManagersToInitiatorPolicyOrgUnits',
+    );
+  });
+
+  it.each(['ALL', 'NONE', 'CUSTOM'] as const)(
+    'says why when 誰可以發起 is %s, where the screen has no such box',
+    (policyMode): void => {
+      const result = parseManagerOrgScopeInput({ enabled: true }, { ...ready, policyMode });
+
+      expect(result).toMatchObject({ ok: false });
+      expect(result.ok ? '' : result.error).toContain('set_launch_policy');
+    },
+  );
+
+  it('says the host has not turned it on, as the disabled box does', (): void => {
+    const result = parseManagerOrgScopeInput({ enabled: true }, { ...ready, hostEnabled: false });
+
+    expect(result.ok ? '' : result.error).toContain('initiatorOrgUnitScopeEnabled');
+  });
+
+  it('refuses a missing value and a workspace that is still saving', (): void => {
+    expect(parseManagerOrgScopeInput({}, ready).ok).toBe(false);
+    expect(parseManagerOrgScopeInput({ enabled: 1 }, ready).ok).toBe(false);
+    expect(parseManagerOrgScopeInput({ enabled: true }, { ...ready, busy: true }).ok).toBe(false);
+  });
+});
+
+describe('parseSupplementAttachmentsInput', (): void => {
+  const none = EMPTY_SUPPLEMENT_ATTACHMENTS_POLICY;
+
+  it('changes only the keys the call names', (): void => {
+    const current = { allowApprovers: true, allowInitiator: false, positionIds: ['p1'] };
+
+    expect(parseSupplementAttachmentsInput({ allowInitiator: true }, current, POSITIONS, IDLE)).toEqual({
+      ok: true,
+      value: { allowApprovers: true, allowInitiator: true, positionIds: ['p1'] },
+    });
+    expect(parseSupplementAttachmentsInput({ positionIds: ['p2', 'p2'] }, current, POSITIONS, IDLE)).toEqual({
+      ok: true,
+      value: { allowApprovers: true, allowInitiator: false, positionIds: ['p2'] },
+    });
+  });
+
+  it('stores nothing once everybody is switched off again, as the section does', (): void => {
+    const parsed = parseSupplementAttachmentsInput(
+      { allowApprovers: false, allowInitiator: false, positionIds: [] },
+      { allowApprovers: true, allowInitiator: true, positionIds: ['p1'] },
+      POSITIONS,
+      IDLE,
+    );
+
+    expect(parsed.ok).toBe(true);
+
+    if (parsed.ok) {
+      const written = withSupplementAttachmentsPolicy(
+        withSupplementAttachmentsPolicy(flow(), { ...none, allowInitiator: true }),
+        parsed.value,
+      );
+
+      expect(written).not.toHaveProperty('supplementAttachments');
+      expect(readSupplementAttachmentsPolicy(written)).toEqual(none);
+    }
+  });
+
+  it('refuses an unknown position, a bad shape, an empty call and a busy workspace', (): void => {
+    expect(parseSupplementAttachmentsInput({ positionIds: ['nope'] }, none, POSITIONS, IDLE).ok).toBe(false);
+    expect(parseSupplementAttachmentsInput({ positionIds: [''] }, none, POSITIONS, IDLE).ok).toBe(false);
+    expect(parseSupplementAttachmentsInput({ positionIds: 'p1' }, none, POSITIONS, IDLE).ok).toBe(false);
+    expect(parseSupplementAttachmentsInput({ allowInitiator: 'x' }, none, POSITIONS, IDLE).ok).toBe(false);
+    expect(parseSupplementAttachmentsInput({}, none, POSITIONS, IDLE).ok).toBe(false);
+    expect(parseSupplementAttachmentsInput({ allowInitiator: true }, none, POSITIONS, { busy: true }).ok).toBe(false);
+  });
+
+  it('summarises who may add attachments', (): void => {
+    expect(readSupplementAttachmentsSummary(none, POSITIONS)).toBe('不開放補件');
+    expect(
+      readSupplementAttachmentsSummary(
+        { allowApprovers: true, allowInitiator: true, positionIds: ['p1', 'gone'] },
+        POSITIONS,
+      ),
+    ).toBe('申請人、簽核過的人、職位：經理、gone');
   });
 });
 
@@ -339,6 +479,11 @@ describe('buildWorkspaceScreenContext', (): void => {
     publishedVersion: 3,
     selectedEdgeId: null,
     selectedNodeId: 'u1',
+    settings: {
+      initiatorRecall: true,
+      managerOrgScope: null,
+      supplementAttachments: '申請人',
+    },
     status: 'DRAFT' as const,
     tab: 'flow' as const,
     templateName: '請假',
@@ -359,6 +504,11 @@ describe('buildWorkspaceScreenContext', (): void => {
     });
     expect(context.form).toMatchObject({ selectedFieldKey: 'amount', view: 'mobile' });
     expect(context.launch).toMatchObject({ dialect: 'cel-v2', mode: 'OPEN' });
+    expect(context.settings).toEqual({
+      initiatorRecall: true,
+      managerOrgScope: null,
+      supplementAttachments: '申請人',
+    });
   });
 
   it('selects an edge on the flow tab and a field on the form tab', (): void => {

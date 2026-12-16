@@ -1,4 +1,10 @@
-import { FormDefinitionSchema } from './form';
+import {
+  FormDefinitionSchema,
+  FormFieldDefinition,
+  isFormOptionFieldDefinition,
+  readFormFieldSelectionMode,
+} from './form';
+import { describeFormCondition } from './form-command';
 import {
   EXPRESSION_USAGE_POINTS,
   ExpressionUsagePoint,
@@ -11,6 +17,7 @@ import {
   ExcludeInitiatorConfig,
   ExcludeNodeActorsConfig,
   OrgManagerChainStart,
+  ReturnBehavior,
   ReturnResubmitStrategy,
   FieldAccessColumnEntry,
   ServiceAction,
@@ -90,6 +97,11 @@ const TRIGGER_MODE_ENUM: readonly WorkflowNodeTriggerMode[] = ['AND', 'OR'];
 const RESUBMIT_STRATEGY_ENUM: readonly ReturnResubmitStrategy[] = [
   'FROM_RETURN_POINT',
   'RESTART',
+];
+const RETURN_TARGET_ENUM: readonly ReturnBehavior['allowedTargets'][] = [
+  'INITIATOR',
+  'PREVIOUS',
+  'ANY',
 ];
 const CONDITION_OPERATOR_ENUM: readonly WorkflowEdgeConditionOperator[] =
   CONDITION_OPERATOR_OPTIONS.map((option) => option.id);
@@ -272,6 +284,45 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
         description: { type: 'string' },
       },
       ['nodeId'],
+    ),
+    kind: 'mutation',
+  },
+  {
+    name: 'set_user_task_allow_return',
+    description:
+      '設定簽核關卡是否允許退回（畫面上簽核關卡「退回與權限」的「允許退回」）。false=簽核人在這一關不能退回；true=可以退回，退回到哪裡用 set_user_task_return_allowed_targets 設定。',
+    inputSchema: objectSchema(
+      {
+        allowReturn: { type: 'boolean' },
+        nodeId: { type: 'string' },
+      },
+      ['nodeId', 'allowReturn'],
+    ),
+    kind: 'mutation',
+  },
+  {
+    name: 'set_user_task_return_allowed_targets',
+    description:
+      '設定簽核關卡退回時可以退到哪裡（畫面上的「可退回到」）：INITIATOR=退回申請人；PREVIOUS=退回上一個節點；ANY=由簽核者選擇（申請人或這一關之前的簽核節點）。只有該關已允許退回（set_user_task_allow_return）才能設定，和畫面一致；退回後重送的方式、退回是否必填意見另用 set_user_task_return_resubmit_strategy、set_user_task_return_require_comment。',
+    inputSchema: objectSchema(
+      {
+        allowedTargets: { enum: [...RETURN_TARGET_ENUM], type: 'string' },
+        nodeId: { type: 'string' },
+      },
+      ['nodeId', 'allowedTargets'],
+    ),
+    kind: 'mutation',
+  },
+  {
+    name: 'set_node_entry_condition',
+    description:
+      '設定簽核關卡或系統節點的進入條件（畫面上節點「進階」分頁的「進入條件」）：條件不成立時略過這一關，空字串＝清除條件、一律執行。condition 是 CEL 運算式，寫入前依規則先用 get_expression_catalog（usagePoint=ENTRY_CONDITION）取得可用的欄位與函式，再用 preview_expression（usagePoint=ENTRY_CONDITION）檢查（LINT）；寫入時系統會再檢查一次，有 ERROR 會拒絕。表單欄位須已儲存（先 save_draft）。寫入後用 validate_workflow 看有沒有不允許略過的關卡等問題。',
+    inputSchema: objectSchema(
+      {
+        condition: { type: 'string' },
+        nodeId: { type: 'string' },
+      },
+      ['nodeId', 'condition'],
     ),
     kind: 'mutation',
   },
@@ -557,7 +608,8 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     name: 'list_form_fields',
-    description: '列出目前綁定表單的欄位（fieldKey、型別、標籤），供設定條件分流條件時參考。',
+    description:
+      '列出目前綁定表單的欄位，供設定條件分流條件與簽核人來源時參考：fieldKey、型別（type）、標籤、必填、是否隱藏（hidden）、顯示條件摘要（visibility，沒有條件為 null）；單選／下拉／自動完成／複選欄位另有 selection（single＝單選、multiple＝複選）與 options（value 是存的值、label 是畫面文字；選項來自資料來源時沒有 options、optionsFromDataSource 為 true）；人員選擇（member）與組織選擇（org_unit）欄位另有 flowUse，說明可用在哪種簽核人來源，formPath 填 fieldKey。',
     inputSchema: objectSchema({}, []),
     kind: 'query',
   },
@@ -577,7 +629,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'list_positions',
     description:
-      '列出職位（id、名稱），供指定 POSITION / ORG_UNIT_POSITION 簽核人時取得真實 positionId。',
+      '列出職位（id、名稱、職等 level），供指定 POSITION / ORG_UNIT_POSITION 簽核人時取得真實 positionId；ORG_MANAGER_CHAIN 的 minPositionLevel／startPositionLevel 填職等數字，要從這裡的 level 挑，不要編造。',
     inputSchema: objectSchema({}, []),
     kind: 'query',
   },
@@ -824,6 +876,8 @@ export interface WorkflowDirectoryItem {
   readonly id: string;
   readonly name: string;
   readonly email?: string;
+  /** A position's 職等 (`list_positions` only). */
+  readonly level?: number;
 }
 
 /**
@@ -951,6 +1005,12 @@ export async function executeWorkflowTool(
       state,
       input,
     );
+    const unmet = readCommandPrecondition(state, command);
+
+    if (unmet !== null) {
+      return { error: unmet, ok: false };
+    }
+
     const refusal = await lintWrittenExpressions(
       state,
       readCommandExpressions(command),
@@ -967,6 +1027,28 @@ export async function executeWorkflowTool(
   } catch (error: unknown) {
     return { error: readToolError(error), ok: false };
   }
+}
+
+/**
+ * What the designer's own screen requires before a setting can be reached,
+ * so the assistant cannot do what the user could not: 「可退回到」 only shows
+ * once the stage allows returning.
+ */
+function readCommandPrecondition(
+  state: WorkflowDesignerState,
+  command: WorkflowCommand,
+): string | null {
+  if (command.type !== 'setUserTaskReturnAllowedTargets') {
+    return null;
+  }
+
+  const node = state.definition.nodes.find(
+    (candidate) => candidate.id === command.nodeId,
+  );
+
+  return node?.type === 'userTask' && !node.data.returnBehavior.allowReturn
+    ? '這一關目前不允許退回，先用 set_user_task_allow_return 開啟，再設定可退回到哪裡。'
+    : null;
 }
 
 type FallbackCapableApproverResolver = Extract<
@@ -1238,6 +1320,31 @@ function buildPrimitiveCommand(
         ...readOptionalBoolean(input, 'allowAddSigner', 'allowAddSigner'),
         ...readOptionalString(input, 'description', 'description'),
       };
+    case 'set_user_task_allow_return':
+      return {
+        allowReturn: readBoolean(input, 'allowReturn'),
+        nodeId: readString(input, 'nodeId'),
+        type: 'setUserTaskAllowReturn',
+      };
+    case 'set_user_task_return_allowed_targets':
+      return {
+        allowedTargets: readEnum(input, 'allowedTargets', RETURN_TARGET_ENUM),
+        nodeId: readString(input, 'nodeId'),
+        type: 'setUserTaskReturnAllowedTargets',
+      };
+    case 'set_node_entry_condition': {
+      const condition = input['condition'];
+
+      if (typeof condition !== 'string') {
+        throw new Error('參數 condition 必須為字串（空字串＝清除條件）。');
+      }
+
+      return {
+        condition,
+        nodeId: readString(input, 'nodeId'),
+        type: 'setNodeEntryCondition',
+      };
+    }
     case 'set_user_task_return_resubmit_strategy':
       return {
         nodeId: readString(input, 'nodeId'),
@@ -1402,15 +1509,54 @@ function readNodeTypeCatalog(): unknown {
   };
 }
 
+/**
+ * What the form field may feed in the flow: a 人員選擇 single-select field is
+ * a `FORM_MEMBER_MANAGER` / `FORM_MEMBER` source, a 組織選擇 field a
+ * `FORM_ORG_UNIT_MANAGER` source. `formPath` is the field's `fieldKey`.
+ */
+function readFormFieldFlowUse(field: FormFieldDefinition): string | null {
+  if (field.type === 'member') {
+    return field.multiple === true
+      ? '多選人員：不能當簽核人來源（FORM_MEMBER_MANAGER、FORM_MEMBER 只接受單選）'
+      : '可當簽核人來源：FORM_MEMBER_MANAGER（簽這個人往上 levelsUp 層的主管）、ORG_MANAGER_CHAIN 的 startFrom FORM_MEMBER；formPath 填這個 fieldKey';
+  }
+
+  if (field.type === 'org_unit') {
+    return '可當簽核人來源：FORM_ORG_UNIT_MANAGER（簽這個組織的主管）；formPath 填這個 fieldKey';
+  }
+
+  return null;
+}
+
 function readFormFieldCatalog(schema: FormDefinitionSchema | null): unknown {
+  const fields = schema?.fields ?? [];
+
   return {
-    fields:
-      schema?.fields.map((field) => ({
+    fields: fields.map((field) => {
+      const selection = isFormOptionFieldDefinition(field)
+        ? readFormFieldSelectionMode(field)
+        : null;
+      const flowUse = readFormFieldFlowUse(field);
+
+      return {
         fieldKey: field.fieldKey,
+        hidden: field.hidden === true,
         label: field.label,
         required: field.required,
         type: field.type,
-      })) ?? [],
+        visibility: field.visibleWhen
+          ? describeFormCondition(field.visibleWhen, fields)
+          : null,
+        ...(selection === null ? {} : { selection }),
+        ...('options' in field && Array.isArray(field.options)
+          ? { options: field.options }
+          : {}),
+        ...('dataSource' in field && field.dataSource !== undefined
+          ? { optionsFromDataSource: true }
+          : {}),
+        ...(flowUse === null ? {} : { flowUse }),
+      };
+    }),
     hasBoundForm: Boolean(schema),
   };
 }
@@ -2162,6 +2308,17 @@ function readCommandExpressions(
               expression: command.cel,
               targetFieldKey: null,
               usagePoint: 'INITIATOR_POLICY',
+            },
+          ]
+        : [];
+    case 'setNodeEntryCondition':
+      return command.condition.trim()
+        ? [
+            {
+              edgeId: null,
+              expression: command.condition,
+              targetFieldKey: null,
+              usagePoint: 'ENTRY_CONDITION',
             },
           ]
         : [];
