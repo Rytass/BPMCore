@@ -73,10 +73,9 @@ import {
 import { MemberProfileRecord, resolveMembers } from '@rytass/bpm-core-client';
 import {
   BPMPageContainer,
-  useContainerTier,
+  useContainerWidth,
   useResponsiveColumns,
   type BPMResponsiveColumn,
-  type BPMTier,
 } from '../../../lib/responsive';
 import {
   OrgUnitTreeDraftEditor,
@@ -248,7 +247,7 @@ const ORGANIZATION_TABLE_PAGE_SIZE_OPTIONS = [10, 20, 50];
 
 export function AdminOrgsView(): ReactElement {
   const pageRef = useRef<HTMLDivElement>(null);
-  const tier = useContainerTier(pageRef);
+  const containerWidth = useContainerWidth(pageRef);
   const [activeTab, setActiveTab] = useState<AdminOrgTab>('ORG_UNITS');
   const [deleteConfirmation, setDeleteConfirmation] =
     useState<DeleteConfirmationState | null>(null);
@@ -761,7 +760,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'ORG_UNITS' ? (
             <OrgUnitPanel
               actions={orgActions}
-              tier={tier}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setOrgModal({ parentId: null, record: null, type: 'CREATE' })
@@ -795,7 +794,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'POSITIONS' ? (
             <PositionPanel
               actions={positionActions}
-              tier={tier}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setPositionModal({ record: null, type: 'CREATE' })
@@ -816,7 +815,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'MEMBERSHIPS' ? (
             <MembershipPanel
               actions={membershipActions}
-              tier={tier}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setMembershipModal({ record: null, type: 'CREATE' })
@@ -843,7 +842,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'MANAGERS' ? (
             <ManagerPanel
               actions={managerActions}
-              tier={tier}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setManagerModal({ record: null, type: 'CREATE' })
@@ -1053,7 +1052,7 @@ export function AdminOrgsView(): ReactElement {
 
 function OrgUnitPanel({
   actions,
-  tier,
+  containerWidth,
   loading,
   onCreate,
   onCreateChild,
@@ -1075,7 +1074,7 @@ function OrgUnitPanel({
   viewMode,
 }: {
   readonly actions: TableActions<OrgUnitRow>;
-  readonly tier: BPMTier;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onCreateChild: (parentId: string) => void;
@@ -1143,7 +1142,9 @@ function OrgUnitPanel({
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 144,
+  });
 
   useEffect((): void => {
     if (viewMode === 'TABLE') {
@@ -1272,7 +1273,7 @@ function OrgUnitPanel({
 
 function PositionPanel({
   actions,
-  tier,
+  containerWidth,
   loading,
   onCreate,
   onPageChange,
@@ -1285,7 +1286,7 @@ function PositionPanel({
   total,
 }: {
   readonly actions: TableActions<PositionRow>;
-  readonly tier: BPMTier;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onPageChange: (page: number) => void;
@@ -1314,7 +1315,9 @@ function PositionPanel({
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 144,
+  });
 
   return (
     <>
@@ -1368,7 +1371,7 @@ function PositionPanel({
 
 function MembershipPanel({
   actions,
-  tier,
+  containerWidth,
   loading,
   onCreate,
   onActiveFilterChange,
@@ -1387,7 +1390,7 @@ function MembershipPanel({
   total,
 }: {
   readonly actions: TableActions<MembershipRow>;
-  readonly tier: BPMTier;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onActiveFilterChange: (value: ActiveFilterOption | null) => void;
@@ -1441,7 +1444,9 @@ function MembershipPanel({
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 144,
+  });
   const orgUnitOptions = useMemo(
     (): readonly OrgUnitOption[] => orgUnits.map(readOrgUnitOption),
     [orgUnits],
@@ -1571,7 +1576,7 @@ function MembershipPanel({
 
 function ManagerPanel({
   actions,
-  tier,
+  containerWidth,
   loading,
   onCreate,
   onActiveFilterChange,
@@ -1586,7 +1591,7 @@ function ManagerPanel({
   total,
 }: {
   readonly actions: TableActions<ManagerResolutionRow>;
-  readonly tier: BPMTier;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onActiveFilterChange: (value: ActiveFilterOption) => void;
@@ -1634,7 +1639,9 @@ function ManagerPanel({
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 144,
+  });
 
   return (
     <>

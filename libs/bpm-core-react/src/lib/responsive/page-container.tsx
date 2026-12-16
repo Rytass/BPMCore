@@ -7,7 +7,7 @@ export type BPMPageContainerProps = ComponentPropsWithRef<'div'>;
  * Root wrapper of a BPM page. Turns the page into a CSS size container named
  * `bpm-page`, so page styles can use `bpm-container-below(regular)` and
  * friends from `lib/responsive/_breakpoints.scss`. Pass `ref` to read the
- * container tier with `useContainerTier`.
+ * container width with `useContainerWidth` or tier with `useContainerTier`.
  */
 export function BPMPageContainer({
   className,

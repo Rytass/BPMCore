@@ -30,7 +30,7 @@ import { useBPMRoutes } from '../../lib/routes-config';
 import {
   BPMPageActions,
   BPMPageContainer,
-  useContainerTier,
+  useContainerWidth,
   useResponsiveColumns,
   type BPMResponsiveColumn,
 } from '../../lib/responsive';
@@ -276,7 +276,7 @@ export function TemplatesView(): ReactElement {
     [memberNames, templates],
   );
   const pageRef = useRef<HTMLDivElement>(null);
-  const tier = useContainerTier(pageRef);
+  const containerWidth = useContainerWidth(pageRef);
   const allColumns = useMemo(
     (): readonly BPMResponsiveColumn<TemplateRow>[] => [
       // No width on 模板名稱: it takes whatever the table has left. Priority 1
@@ -329,7 +329,9 @@ export function TemplatesView(): ReactElement {
     ],
     [router, routes],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 120,
+  });
   const tableActions = useMemo(
     (): TableActions<TemplateRow> => ({
       render: (record): ReturnType<TableActions<TemplateRow>['render']> => [

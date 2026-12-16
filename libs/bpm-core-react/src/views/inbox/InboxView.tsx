@@ -43,7 +43,7 @@ import { useBPMRoutes } from '../../lib/routes-config';
 import {
   BPMPageActions,
   BPMPageContainer,
-  useContainerTier,
+  useContainerWidth,
   useResponsiveColumns,
   type BPMResponsiveColumn,
 } from '../../lib/responsive';
@@ -192,7 +192,7 @@ export function InboxView(): ReactElement {
   }, [currentMemberId]);
 
   const pageRef = useRef<HTMLDivElement>(null);
-  const tier = useContainerTier(pageRef);
+  const containerWidth = useContainerWidth(pageRef);
   const allPendingColumns = useMemo(
     (): readonly BPMResponsiveColumn<InboxTaskRow>[] => [
       // No width: the case title takes whatever the table has left. Priority 1
@@ -250,7 +250,9 @@ export function InboxView(): ReactElement {
     ],
     [],
   );
-  const pendingResponsive = useResponsiveColumns(allPendingColumns, tier);
+  const pendingResponsive = useResponsiveColumns(allPendingColumns, containerWidth, {
+    actionsWidth: 88,
+  });
   const pendingTableActions = useMemo(
     (): TableActions<InboxTaskRow> => ({
       render: (record): ReturnType<TableActions<InboxTaskRow>['render']> => [
@@ -361,7 +363,9 @@ export function InboxView(): ReactElement {
     ],
     [],
   );
-  const historyResponsive = useResponsiveColumns(allHistoryColumns, tier);
+  const historyResponsive = useResponsiveColumns(allHistoryColumns, containerWidth, {
+    actionsWidth: 88,
+  });
   const historyTableActions = useMemo(
     (): TableActions<ApprovalHistoryRow> => ({
       render: (

@@ -1,14 +1,11 @@
 import type { TableColumn } from '@mezzanine-ui/core/table';
 import {
   BPM_FLEXIBLE_COLUMN_MIN_PX,
-  BPM_MAX_COLUMN_PRIORITY,
   BPM_TABLE_CHROME_PX,
-  BPM_TIER_MIN_WIDTH,
   type BPMResponsiveColumn,
   measureColumnBudget,
   selectResponsiveColumns,
 } from './responsive-columns';
-import type { BPMTier } from './breakpoints';
 
 type Row = Readonly<Record<string, unknown> & { key: string }>;
 
@@ -38,20 +35,98 @@ const COLUMNS: readonly BPMResponsiveColumn<Row>[] = [
 const keys = (columns: readonly TableColumn<Row>[]): string[] =>
   columns.map((column) => column.key);
 
+const select = (
+  width: number,
+  columns: readonly BPMResponsiveColumn<Row>[] = COLUMNS,
+): ReturnType<typeof selectResponsiveColumns<Row>> =>
+  selectResponsiveColumns(columns, width, { actionsWidth: ACTIONS_WIDTH });
+
+// Budget of every column at once: 120+180+180+190 fixed, 88 actions, 160 flex.
+const ALL = 120 + 180 + 180 + 190 + ACTIONS_WIDTH + BPM_FLEXIBLE_COLUMN_MIN_PX;
+
 describe('selectResponsiveColumns', (): void => {
-  it.each<[BPMTier, string[]]>([
-    ['wide', ['title', 'state', 'node', 'startedAt', 'completedAt']],
-    ['regular', ['title', 'state', 'node', 'startedAt']],
-    ['medium', ['title', 'state']],
-    ['compact', ['title', 'state']],
-  ])('shows the right columns at %s', (tier, expected): void => {
-    expect(keys(selectResponsiveColumns(COLUMNS, tier).visible)).toEqual(
-      expected,
-    );
+  it('shows every column when they all fit without the expand column', (): void => {
+    const { hidden, visible } = select(ALL + BPM_TABLE_CHROME_PX);
+
+    expect(keys(visible)).toEqual([
+      'title',
+      'state',
+      'node',
+      'startedAt',
+      'completedAt',
+    ]);
+    expect(hidden).toEqual([]);
+  });
+
+  it('drops priority 3 first, then priority 2 columns from the last', (): void => {
+    // 949: one short of everything; 800: priority 1 + 2 with the expand
+    // column; 680: only 節點 fits beside priority 1; 679: compact.
+    const widths = [ALL + 32 - 1, 800, 680, 679];
+
+    expect(widths.map((width) => keys(select(width).visible))).toEqual([
+      ['title', 'state', 'node', 'startedAt'],
+      ['title', 'state', 'node', 'startedAt'],
+      ['title', 'state', 'node'],
+      ['title', 'state'],
+    ]);
+  });
+
+  it('shows every column that fits at 1040, the laptop container', (): void => {
+    const { hidden, visible } = select(1040);
+
+    expect(keys(visible)).toHaveLength(5);
+    expect(hidden).toEqual([]);
+  });
+
+  it('hides only what does not fit at 900', (): void => {
+    const { hidden, visible } = select(900);
+
+    expect(keys(visible)).toEqual(['title', 'state', 'node', 'startedAt']);
+    expect(hidden.map((column) => column.key)).toEqual(['completedAt']);
+  });
+
+  it('tries priority 2 before priority 3 whatever the column order', (): void => {
+    const reordered: readonly BPMResponsiveColumn<Row>[] = [
+      COLUMNS[0],
+      COLUMNS[1],
+      COLUMNS[4],
+      COLUMNS[2],
+      COLUMNS[3],
+    ];
+    const { visible } = select(900, reordered);
+
+    expect(keys(visible)).toEqual(['title', 'state', 'node', 'startedAt']);
+  });
+
+  it('lets a later narrower column in when a wider one does not fit', (): void => {
+    const mixed: readonly BPMResponsiveColumn<Row>[] = [
+      { dataIndex: 'title', key: 'title', title: '案件' },
+      { dataIndex: 'wide', key: 'wide', priority: 2, title: '寬', width: 400 },
+      {
+        dataIndex: 'narrow',
+        key: 'narrow',
+        priority: 2,
+        title: '窄',
+        width: 80,
+      },
+    ];
+    const { visible } = select(700, mixed);
+
+    expect(keys(visible)).toEqual(['title', 'narrow']);
+  });
+
+  it('keeps priority 1 only below 680', (): void => {
+    expect(keys(select(679).visible)).toEqual(['title', 'state']);
+    expect(keys(select(360).visible)).toEqual(['title', 'state']);
+    expect(keys(select(680).visible)).not.toEqual(['title', 'state']);
+  });
+
+  it('keeps priority 1 even when it does not fit', (): void => {
+    expect(keys(select(100).visible)).toEqual(['title', 'state']);
   });
 
   it('returns the hidden columns and strips priority', (): void => {
-    const { hidden, visible } = selectResponsiveColumns(COLUMNS, 'medium');
+    const { hidden, visible } = select(619);
 
     expect(hidden.map((column) => column.key)).toEqual([
       'node',
@@ -66,7 +141,7 @@ describe('selectResponsiveColumns', (): void => {
       { dataIndex: 'a', key: 'a', title: 'A', width: 100 },
       { dataIndex: 'b', key: 'b', title: 'B', width: 100 },
     ];
-    const { visible } = selectResponsiveColumns(fixed, 'regular');
+    const { visible } = select(1000, fixed);
 
     expect(visible.filter((column) => column.width === undefined)).toHaveLength(
       1,
@@ -74,82 +149,51 @@ describe('selectResponsiveColumns', (): void => {
     expect(visible[0].key).toBe('a');
   });
 
-  it('keeps exactly one flexible column at every tier', (): void => {
-    (['compact', 'medium', 'regular', 'wide'] as const).forEach(
-      (tier): void => {
-        const { visible } = selectResponsiveColumns(COLUMNS, tier);
-
-        expect(
-          visible.filter((column) => column.width === undefined),
-        ).toHaveLength(1);
-      },
-    );
-  });
-});
-
-describe('measureColumnBudget', (): void => {
-  it('derives the available width from the tier minimum and chrome', (): void => {
-    expect(BPM_TIER_MIN_WIDTH).toEqual({
-      compact: 360,
-      medium: 680,
-      regular: 1080,
-      wide: 1440,
+  it('keeps exactly one flexible column at every width', (): void => {
+    [360, 679, 700, 1040, 1500, 2000].forEach((width): void => {
+      expect(
+        select(width).visible.filter((column) => column.width === undefined),
+      ).toHaveLength(1);
     });
-    expect(
-      measureColumnBudget(
-        selectResponsiveColumns(COLUMNS, 'medium').visible,
-        'medium',
-        { actionsWidth: ACTIONS_WIDTH },
-      ).available,
-    ).toBe(680 - BPM_TABLE_CHROME_PX);
   });
 
-  // Fixed widths plus the flexible minimum must fit the narrowest container of
-  // each tier: regular 1080 - 32, medium 680 - 32, wide 1440 - 32. Compact is
-  // sized by the phone pass (P2).
-  it.each<BPMTier>(['medium', 'regular', 'wide'])(
-    'fits the %s minimum width',
-    (tier): void => {
-      const budget = measureColumnBudget(
-        selectResponsiveColumns(COLUMNS, tier).visible,
-        tier,
-        { actionsWidth: ACTIONS_WIDTH },
-      );
+  // The fixed widths plus the flexible minimum, actions and chrome of what is
+  // shown never exceed the container, from 680 up (priority 1 set fits 680).
+  it.each([680, 800, 900, 1040, 1080, 1280, 1440, 1700])(
+    'fits a %p wide container',
+    (width): void => {
+      const { visible, hidden } = select(width);
+      const budget = measureColumnBudget(visible, width, {
+        actionsWidth: ACTIONS_WIDTH,
+        expandable: hidden.length > 0,
+      });
 
       expect(budget.flexibleCount).toBe(1);
-      expect(
-        budget.fixedWidth + BPM_FLEXIBLE_COLUMN_MIN_PX,
-      ).toBeLessThanOrEqual(budget.available);
       expect(budget.fits).toBe(true);
     },
   );
+});
+
+describe('measureColumnBudget', (): void => {
+  it('derives the available width from the container and chrome', (): void => {
+    expect(measureColumnBudget(COLUMNS.slice(0, 2), 1040).available).toBe(
+      1040 - BPM_TABLE_CHROME_PX,
+    );
+  });
 
   it('flags a set that does not fit', (): void => {
-    const budget = measureColumnBudget(COLUMNS.slice(), 'medium', {
-      actionsWidth: ACTIONS_WIDTH,
-    });
-
-    expect(budget.fits).toBe(false);
+    expect(
+      measureColumnBudget(COLUMNS.slice(), 700, { actionsWidth: ACTIONS_WIDTH })
+        .fits,
+    ).toBe(false);
   });
 
   it('counts the expand column', (): void => {
-    const columns = selectResponsiveColumns(COLUMNS, 'medium').visible;
-    const plain = measureColumnBudget(columns, 'medium');
-    const expandable = measureColumnBudget(columns, 'medium', {
+    const plain = measureColumnBudget(COLUMNS.slice(0, 2), 700);
+    const expandable = measureColumnBudget(COLUMNS.slice(0, 2), 700, {
       expandable: true,
     });
 
     expect(expandable.fixedWidth - plain.fixedWidth).toBe(40);
-  });
-});
-
-describe('BPM_MAX_COLUMN_PRIORITY', (): void => {
-  it('hides priority 3 below wide and priority 2 below regular', (): void => {
-    expect(BPM_MAX_COLUMN_PRIORITY).toEqual({
-      compact: 1,
-      medium: 1,
-      regular: 2,
-      wide: 3,
-    });
   });
 });

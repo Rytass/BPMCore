@@ -49,7 +49,7 @@ import {
 } from '@rytass/bpm-core-shared';
 import {
   BPMPageContainer,
-  useContainerTier,
+  useContainerWidth,
   useResponsiveColumns,
   type BPMResponsiveColumn,
 } from '../lib/responsive';
@@ -161,7 +161,7 @@ export function ApprovalInstanceListPage({
   const [sortDraft, setSortDraft] = useState<SortDraft>(DEFAULT_SORT_DRAFT);
   const refreshRequestIdRef = useRef(0);
   const pageRef = useRef<HTMLDivElement>(null);
-  const tier = useContainerTier(pageRef);
+  const containerWidth = useContainerWidth(pageRef);
 
   const fieldPaths = useMemo(
     (): readonly FilterableFieldPath[] =>
@@ -432,7 +432,9 @@ export function ApprovalInstanceListPage({
     ],
     [initiatorProfilesById],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 88,
+  });
   const tableActions = useMemo(
     (): TableActions<ApprovalInstanceRow> => ({
       render: (

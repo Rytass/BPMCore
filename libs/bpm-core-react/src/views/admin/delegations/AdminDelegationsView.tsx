@@ -39,7 +39,7 @@ import { formatDateTime } from '../../../lib/format-date-time';
 import {
   BPMPageActions,
   BPMPageContainer,
-  useContainerTier,
+  useContainerWidth,
   useResponsiveColumns,
   type BPMResponsiveColumn,
 } from '../../../lib/responsive';
@@ -225,7 +225,7 @@ export function AdminDelegationsView(): ReactElement {
     SCOPE_OPTIONS.find((option) => option.id === scopeType.id) ??
     SCOPE_OPTIONS[0];
   const pageRef = useRef<HTMLDivElement>(null);
-  const tier = useContainerTier(pageRef);
+  const containerWidth = useContainerWidth(pageRef);
   const allColumns = useMemo(
     (): readonly BPMResponsiveColumn<DelegationRuleRow>[] => [
       {
@@ -293,7 +293,9 @@ export function AdminDelegationsView(): ReactElement {
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 88,
+  });
   const handleRevoke = useCallback(
     async (id: string): Promise<void> => {
       if (!currentMemberId) {

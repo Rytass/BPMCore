@@ -5,12 +5,12 @@ import type {
   TableDataSource,
   TableExpandable,
 } from '@mezzanine-ui/core/table';
-import { BPM_BREAKPOINTS, type BPMTier } from './breakpoints';
+import { BPM_BREAKPOINTS } from './breakpoints';
 import styles from './responsive-columns.module.scss';
 
 /**
- * Column priority. 1 = always shown, 2 = shown from the regular tier up,
- * 3 = shown only in the wide tier.
+ * Column priority. 1 = always shown; 2 and 3 are shown only while they fit
+ * the container (priority 2 columns are tried before priority 3 ones).
  */
 export type BPMColumnPriority = 1 | 2 | 3;
 
@@ -20,66 +20,45 @@ export type BPMResponsiveColumn<T extends TableDataSource> = TableColumn<T> & {
 };
 
 /**
- * Highest priority shown in each tier:
- *
- * | tier    | container width | shown       |
- * | ------- | --------------- | ----------- |
- * | wide    | >= 1440         | 1, 2 and 3  |
- * | regular | 1080 - 1439     | 1 and 2     |
- * | medium  | 680 - 1079      | 1           |
- * | compact | < 680           | 1           |
- *
- * Compact shows the same columns as medium; the card style list for phones is
- * the P2 pass. The hidden columns stay reachable from the row's expand button.
- */
-export const BPM_MAX_COLUMN_PRIORITY: Readonly<
-  Record<BPMTier, BPMColumnPriority>
-> = {
-  compact: 1,
-  medium: 1,
-  regular: 2,
-  wide: 3,
-};
-
-/**
  * Horizontal space between the page container edge and the table edge (the
- * Section padding, both sides; measured: container 1200px gives a 1168px table). The table can use at most
- * `lowerBound(tier) - BPM_TABLE_CHROME_PX`.
+ * Section padding, both sides; measured: container 1200px gives a 1168px
+ * table). The table can use at most `container width - BPM_TABLE_CHROME_PX`.
  */
 export const BPM_TABLE_CHROME_PX = 32;
 
-/** Minimum width the one flexible column (no `width`) must be able to keep. */
+/** Minimum width the flexible column (no `width`) must be able to keep. */
 export const BPM_FLEXIBLE_COLUMN_MIN_PX = 160;
 
 /** Width of the Mezzanine expand button column added by `expandable`. */
 export const BPM_EXPAND_COLUMN_PX = 40;
 
-/**
- * Smallest container width a tier can see, used as the width budget of its
- * columns. Compact has no lower bound of its own; it is budgeted at 360.
- */
-export const BPM_TIER_MIN_WIDTH: Readonly<Record<BPMTier, number>> = {
-  compact: 360,
-  medium: BPM_BREAKPOINTS.compact,
-  regular: BPM_BREAKPOINTS.regular,
-  wide: BPM_BREAKPOINTS.wide,
-};
+export interface BPMColumnBudgetOptions {
+  /** `width` of the table's actions column; 0 or absent when there is none. */
+  readonly actionsWidth?: number;
+  /** Count the Mezzanine expand column. */
+  readonly expandable?: boolean;
+}
 
 export interface BPMColumnBudget {
-  /** Width left for columns: tier minimum minus chrome. */
+  /** Width left for columns: container width minus chrome. */
   readonly available: number;
   /** Sum of `width` over the fixed-width columns, actions column included. */
   readonly fixedWidth: number;
-  /** Number of visible columns without a `width`. */
+  /** Number of columns without a `width`. */
   readonly flexibleCount: number;
   /** True when fixed columns plus the flexible minimum fit the available width. */
   readonly fits: boolean;
 }
 
+export interface BPMResponsiveColumnsOptions {
+  /** `width` of the table's actions column (default 0). */
+  readonly actionsWidth?: number;
+}
+
 export interface BPMResponsiveColumnsResult<T extends TableDataSource> {
   /** Columns to pass to `<Table columns>`. */
   readonly columns: TableColumn<T>[];
-  /** Columns hidden at this tier. */
+  /** Columns that did not fit. */
   readonly hiddenColumns: readonly BPMResponsiveColumn<T>[];
   /**
    * Pass to `<Table expandable>`: the hidden columns of a row as an expanded
@@ -102,44 +81,28 @@ function stripPriority<T extends TableDataSource>(
   ) as TableColumn<T>;
 }
 
-/**
- * Splits `columns` into the ones shown at `tier` and the ones hidden (see
- * {@link BPM_MAX_COLUMN_PRIORITY}). Order is kept. If every shown column has a
- * `width`, the first shown column loses its width, so exactly one column
- * absorbs the leftover space.
- */
-export function selectResponsiveColumns<T extends TableDataSource>(
-  columns: readonly BPMResponsiveColumn<T>[],
-  tier: BPMTier,
-): {
-  readonly hidden: readonly BPMResponsiveColumn<T>[];
-  readonly visible: TableColumn<T>[];
-} {
-  const max = BPM_MAX_COLUMN_PRIORITY[tier];
-  const shown = columns.filter((column) => priorityOf(column) <= max);
-  const hidden = columns.filter((column) => priorityOf(column) > max);
-  const hasFlexible = shown.some((column) => column.width === undefined);
-  const visible = shown.map((column, index): TableColumn<T> =>
-    !hasFlexible && index === 0
-      ? ({ ...stripPriority(column), width: undefined } as TableColumn<T>)
-      : stripPriority(column),
-  );
+/** If no column is flexible, the first one gives up its width to be. */
+function ensureFlexible<T extends TableDataSource>(
+  columns: readonly TableColumn<T>[],
+): TableColumn<T>[] {
+  const hasFlexible = columns.some((column) => column.width === undefined);
 
-  return { hidden, visible };
+  return columns.map((column, index): TableColumn<T> =>
+    !hasFlexible && index === 0
+      ? ({ ...column, width: undefined } as TableColumn<T>)
+      : column,
+  );
 }
 
 /**
- * Width budget of a column set at `tier`. `actionsWidth` is the `width` of the
- * table's actions column (0 when there is none). With `expandable`, the expand
- * column is counted too.
+ * Width budget of a column set in a container `containerWidth` wide.
+ * `actionsWidth` is the `width` of the table's actions column (0 when there is
+ * none). With `expandable`, the expand column is counted too.
  */
 export function measureColumnBudget<T extends TableDataSource>(
   columns: readonly TableColumn<T>[],
-  tier: BPMTier,
-  options: {
-    readonly actionsWidth?: number;
-    readonly expandable?: boolean;
-  } = {},
+  containerWidth: number,
+  options: BPMColumnBudgetOptions = {},
 ): BPMColumnBudget {
   const fixedWidth =
     columns.reduce((sum, column) => sum + (column.width ?? 0), 0) +
@@ -148,7 +111,7 @@ export function measureColumnBudget<T extends TableDataSource>(
   const flexibleCount = columns.filter(
     (column) => column.width === undefined,
   ).length;
-  const available = BPM_TIER_MIN_WIDTH[tier] - BPM_TABLE_CHROME_PX;
+  const available = containerWidth - BPM_TABLE_CHROME_PX;
   const flexibleMin = flexibleCount > 0 ? BPM_FLEXIBLE_COLUMN_MIN_PX : 0;
 
   return {
@@ -156,6 +119,66 @@ export function measureColumnBudget<T extends TableDataSource>(
     fits: fixedWidth + flexibleMin <= available,
     fixedWidth,
     flexibleCount,
+  };
+}
+
+/**
+ * Picks the columns shown in a container `containerWidth` wide.
+ *
+ * - Below the compact breakpoint (680): priority 1 only.
+ * - Otherwise priority 1 columns are always shown. Then every priority 2
+ *   column, then every priority 3 column, each in its original order, is added
+ *   one by one while "fixed widths + actions + 160 for the flexible column +
+ *   32 chrome" stays within `containerWidth`. A column that does not fit is
+ *   hidden; later (narrower) ones may still be added.
+ * - While anything is hidden the 40px expand column is part of the budget; if
+ *   every column fits without it, all columns are shown and there is no
+ *   expand column.
+ *
+ * Order is kept. If no shown column is flexible, the first loses its width.
+ */
+export function selectResponsiveColumns<T extends TableDataSource>(
+  columns: readonly BPMResponsiveColumn<T>[],
+  containerWidth: number,
+  options: BPMResponsiveColumnsOptions = {},
+): {
+  readonly hidden: readonly BPMResponsiveColumn<T>[];
+  readonly visible: TableColumn<T>[];
+} {
+  const actionsWidth = options.actionsWidth ?? 0;
+  const fits = (
+    chosen: readonly BPMResponsiveColumn<T>[],
+    expandable: boolean,
+  ): boolean =>
+    measureColumnBudget(
+      ensureFlexible(chosen.map(stripPriority)),
+      containerWidth,
+      { actionsWidth, expandable },
+    ).fits;
+  const base = columns.filter((column) => priorityOf(column) === 1);
+  const candidates = ([2, 3] as const).flatMap((priority) =>
+    columns.filter((column) => priorityOf(column) === priority),
+  );
+  const chosen = candidates.reduce<readonly BPMResponsiveColumn<T>[]>(
+    (current, column) => {
+      const next = columns.filter(
+        (item) => item === column || current.includes(item),
+      );
+
+      return fits(next, true) ? next : current;
+    },
+    base,
+  );
+  const shownColumns: readonly BPMResponsiveColumn<T>[] =
+    containerWidth < BPM_BREAKPOINTS.compact
+      ? base
+      : fits(columns, false)
+        ? columns
+        : chosen;
+
+  return {
+    hidden: columns.filter((column) => !shownColumns.includes(column)),
+    visible: ensureFlexible(shownColumns.map(stripPriority)),
   };
 }
 
@@ -197,25 +220,33 @@ function renderHiddenColumns<T extends TableDataSource>(
 }
 
 /**
- * Picks the table columns for a tier. Mark columns with `priority` (1 default,
- * 2, 3); the tier decides how many are shown, see {@link BPM_MAX_COLUMN_PRIORITY}.
- * Columns hidden at the tier come back in `hiddenColumns` and as an
- * `expandable` that shows them in the row's expanded area (Mezzanine Table
- * `expandable`), so narrowing the page never loses data.
+ * Picks the table columns for the container width (`useContainerWidth`). Mark
+ * columns with `priority` (1 default, 2, 3); the rule is on
+ * {@link selectResponsiveColumns}: priority 1 always, then priority 2 and 3
+ * columns as long as they fit, none of them below 680px. Columns that do not
+ * fit come back in `hiddenColumns` and as an `expandable` that shows them in
+ * the row's expanded area (Mezzanine Table `expandable`), so narrowing the
+ * page never loses data.
  *
- * Keep exactly one column without a `width` (it absorbs the leftover space),
- * and keep the fixed widths of each tier's shown columns within
- * {@link measureColumnBudget}.
+ * Keep one column without a `width` (it absorbs the leftover space).
  *
  * @param columns Columns of one table, in display order, each with an optional `priority`.
- * @param tier Container tier from `useContainerTier`.
+ * @param containerWidth Content width of the page container in CSS px.
+ * @param options `actionsWidth`: the table's actions column width.
  */
 export function useResponsiveColumns<T extends TableDataSource>(
   columns: readonly BPMResponsiveColumn<T>[],
-  tier: BPMTier,
+  containerWidth: number,
+  options: BPMResponsiveColumnsOptions = {},
 ): BPMResponsiveColumnsResult<T> {
+  const actionsWidth = options.actionsWidth ?? 0;
+
   return useMemo((): BPMResponsiveColumnsResult<T> => {
-    const { hidden, visible } = selectResponsiveColumns(columns, tier);
+    const { hidden, visible } = selectResponsiveColumns(
+      columns,
+      containerWidth,
+      { actionsWidth },
+    );
 
     return {
       columns: visible,
@@ -228,5 +259,5 @@ export function useResponsiveColumns<T extends TableDataSource>(
             },
       hiddenColumns: hidden,
     };
-  }, [columns, tier]);
+  }, [actionsWidth, columns, containerWidth]);
 }

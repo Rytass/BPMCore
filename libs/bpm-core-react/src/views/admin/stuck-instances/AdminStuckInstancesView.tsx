@@ -27,7 +27,7 @@ import {
 import { formatDateTime } from '../../../lib/format-date-time';
 import {
   BPMPageContainer,
-  useContainerTier,
+  useContainerWidth,
   useResponsiveColumns,
   type BPMResponsiveColumn,
 } from '../../../lib/responsive';
@@ -136,7 +136,7 @@ export function AdminStuckInstancesView(): ReactElement {
   );
 
   const pageRef = useRef<HTMLDivElement>(null);
-  const tier = useContainerTier(pageRef);
+  const containerWidth = useContainerWidth(pageRef);
   const allColumns = useMemo(
     (): readonly BPMResponsiveColumn<StuckRow>[] => [
       // No width on 案件: it takes whatever the table has left. Priority 1
@@ -202,7 +202,9 @@ export function AdminStuckInstancesView(): ReactElement {
     ],
     [profilesById],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 100,
+  });
 
   const actions = useMemo(
     (): TableActions<StuckRow> => ({

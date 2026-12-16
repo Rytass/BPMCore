@@ -2617,20 +2617,22 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `resolveBPMTier(width)` | function | Pure width (CSS px) → `BPMTier` |
 | `isBPMTierAtMost(tier, limit)` | function | `true` when `tier` is the same as or narrower than `limit` |
 | `useContainerTier(ref, initialTier?)` | hook | `BPMTier` of the element's content width via ResizeObserver; renders `initialTier` (default `'regular'`) on the server and first client render, cleans up on unmount |
+| `useContainerWidth(ref, initialWidth?)` | hook | Whole-pixel content width of the element via ResizeObserver; renders `initialWidth` (default `BPM_DEFAULT_CONTAINER_WIDTH`) on the server and first client render |
+| `BPM_DEFAULT_CONTAINER_WIDTH` | const | `1080`, the regular tier floor, width before the first measurement |
 | `BPMPageContainer` | Component | Page root `div` that is a CSS size container named `bpm-page` (`container-type: inline-size`), so page SCSS can use `bpm-container-below()` / `bpm-container-at-least()`. Mounted by `DashboardPage`, `ApprovalInstanceListPage` and every list view (inbox, delegations, templates, categories, admin orgs / users / delegations / webhook endpoints / stuck instances). Overlays inside must render in a portal (containment makes it the containing block of fixed descendants) |
 | `BPMPageContainerProps` | type | `ComponentPropsWithRef<'div'>`; pass `ref` to read the tier with `useContainerTier` |
-| `BPMColumnPriority` | type | `1 \| 2 \| 3`: 1 always shown, 2 from the regular tier up, 3 only in the wide tier |
+| `BPMColumnPriority` | type | `1 \| 2 \| 3`: 1 always shown; 2 and 3 only while they fit the container (all 2 before any 3) |
 | `BPMResponsiveColumn<T>` | type | Mezzanine `TableColumn<T>` plus optional `priority` (default 1) |
-| `BPM_MAX_COLUMN_PRIORITY` | const | Highest priority shown per tier: `{ compact: 1, medium: 1, regular: 2, wide: 3 }` |
-| `BPM_TABLE_CHROME_PX` | const | `32`, Section padding on both sides; a table can use `tier minimum width - 32` |
+| `BPM_TABLE_CHROME_PX` | const | `32`, Section padding on both sides; a table can use `container width - 32` |
 | `BPM_FLEXIBLE_COLUMN_MIN_PX` | const | `160`, width the one column without `width` must be able to keep |
 | `BPM_EXPAND_COLUMN_PX` | const | `40`, Mezzanine expand column |
-| `BPM_TIER_MIN_WIDTH` | const | Narrowest container width per tier used as the column budget (`compact` 360, `medium` 680, `regular` 1080, `wide` 1440) |
 | `BPMColumnBudget` | interface | `{ available, fixedWidth, flexibleCount, fits }` |
+| `BPMColumnBudgetOptions` | interface | `{ actionsWidth?, expandable? }` |
+| `BPMResponsiveColumnsOptions` | interface | `{ actionsWidth? }`, the table's actions column width |
 | `BPMResponsiveColumnsResult<T>` | interface | `{ columns, hiddenColumns, expandable }` |
-| `selectResponsiveColumns(columns, tier)` | function | Pure split into `visible` (priority stripped; frees the first width if none is flexible) and `hidden` |
-| `measureColumnBudget(columns, tier, { actionsWidth?, expandable? })` | function | Fixed-width sum vs. the tier's available width |
-| `useResponsiveColumns(columns, tier)` | hook | Columns for a tier plus `hiddenColumns` and a Mezzanine `expandable` that lists the hidden columns in the expanded row (undefined when nothing is hidden) |
+| `selectResponsiveColumns(columns, containerWidth, { actionsWidth? })` | function | Pure split into `visible` (priority stripped; frees the first width if none is flexible) and `hidden`. Below 680: priority 1 only. Otherwise priority 1, then each priority 2 and then each priority 3 column in original order while fixed widths + actions + 160 flexible minimum + 32 chrome (+ 40 expand column while something is hidden) fit the width |
+| `measureColumnBudget(columns, containerWidth, { actionsWidth?, expandable? })` | function | Fixed-width sum vs. `containerWidth - 32` |
+| `useResponsiveColumns(columns, containerWidth, { actionsWidth? })` | hook | Columns that fit `containerWidth` (rule on `selectResponsiveColumns`) plus `hiddenColumns` and a Mezzanine `expandable` that lists the hidden columns in the expanded row (undefined when nothing is hidden) |
 | `BPMPageAction` | interface | `{ key, label, onClick, icon?, disabled?, variant? }` for a header action |
 | `BPMPageActionsProps` | interface | `{ title, description?, actions, max?, children? }` |
 | `BPM_PAGE_ACTIONS_MAX` | const | `3`: header actions shown before the rest go into the 更多 dropdown |

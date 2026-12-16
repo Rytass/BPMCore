@@ -26,7 +26,7 @@ import { formatDateTime } from '../../../lib/format-date-time';
 import {
   BPMPageActions,
   BPMPageContainer,
-  useContainerTier,
+  useContainerWidth,
   useResponsiveColumns,
   type BPMResponsiveColumn,
   limitRowActions,
@@ -124,7 +124,7 @@ export function TemplateCategoriesView(): ReactElement {
   );
 
   const pageRef = useRef<HTMLDivElement>(null);
-  const tier = useContainerTier(pageRef);
+  const containerWidth = useContainerWidth(pageRef);
   const allColumns = useMemo(
     (): readonly BPMResponsiveColumn<CategoryRow>[] => [
       { dataIndex: 'name', key: 'name', title: '分類名稱', width: 180 },
@@ -163,7 +163,9 @@ export function TemplateCategoriesView(): ReactElement {
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 128,
+  });
 
   async function handleSaveCategory(input: CategoryFormInput): Promise<void> {
     setSaving(true);

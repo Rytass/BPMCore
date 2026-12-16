@@ -45,7 +45,7 @@ import { formatDateTime } from '../../../lib/format-date-time';
 import {
   BPMPageActions,
   BPMPageContainer,
-  useContainerTier,
+  useContainerWidth,
   useResponsiveColumns,
   type BPMResponsiveColumn,
 } from '../../../lib/responsive';
@@ -238,7 +238,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
   );
 
   const pageRef = useRef<HTMLDivElement>(null);
-  const tier = useContainerTier(pageRef);
+  const containerWidth = useContainerWidth(pageRef);
   const allColumns = useMemo(
     (): readonly BPMResponsiveColumn<EndpointRow>[] => [
       {
@@ -313,7 +313,9 @@ export function AdminWebhookEndpointsView(): ReactElement {
     ],
     [],
   );
-  const { columns, expandable } = useResponsiveColumns(allColumns, tier);
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 128,
+  });
 
   const actions = useMemo(
     (): TableActions<EndpointRow> => ({
