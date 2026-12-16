@@ -1,0 +1,12 @@
+// Layout-only helpers for Mezzanine overlays on a phone. Mezzanine drawers keep
+// a minimum width per size (`narrow` / `medium` / `wide`) that is wider than a
+// phone; in the compact tier a drawer takes the whole viewport instead.
+@use './breakpoints' as bp;
+
+.fitDrawer.fitDrawer {
+  @include bp.bpm-media-below(compact) {
+    max-width: 100vw;
+    min-width: 0;
+    width: 100vw;
+  }
+}
