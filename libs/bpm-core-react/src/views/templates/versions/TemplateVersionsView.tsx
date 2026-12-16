@@ -136,7 +136,6 @@ export function TemplateVersionsView({
     <>
         <PageHeader>
           <ContentHeader
-            description="查看發布、歸檔與 rollback 狀態。"
             onBackClick={(): void => router.push(routes.templates())}
             title={record?.template.name ?? '模板版本'}
           />

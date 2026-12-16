@@ -126,10 +126,7 @@ export function SettingsNotificationsView(): ReactElement {
   return (
     <>
         <PageHeader>
-          <ContentHeader
-            description="調整站內通知、Email 通知與摘要頻率。"
-            title="通知設定"
-          />
+          <ContentHeader title="通知設定" />
         </PageHeader>
 
         <SectionGroup>
@@ -243,11 +240,7 @@ export function SettingsNotificationsView(): ReactElement {
               <Typography color="text-error" variant="body">
                 {error}
               </Typography>
-            ) : (
-              <Typography color="text-neutral" variant="body">
-                偏好設定會立即生效。
-              </Typography>
-            )}
+            ) : null}
           </Section>
         </SectionGroup>
       </>

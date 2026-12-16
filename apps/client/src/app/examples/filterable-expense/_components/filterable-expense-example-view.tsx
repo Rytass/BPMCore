@@ -347,7 +347,6 @@ export function FilterableExpenseExampleView(): ReactElement {
     <div className={styles.page}>
       <PageHeader>
         <ContentHeader
-          description="依請款申請的表單欄位篩選案件（ADR 25）。"
           title="欄位篩選示範"
         />
       </PageHeader>
@@ -684,7 +683,6 @@ export function FilterableExpenseExampleView(): ReactElement {
           columns={columns}
           dataSource={[...rows]}
           emptyProps={{
-            description: '調整篩選條件後重新查詢。',
             title: '沒有符合條件的案件',
           }}
           fullWidth

@@ -412,7 +412,6 @@ export function DelegationsView(): ReactElement {
     <>
       <PageHeader>
         <ContentHeader
-          description="設定自己的簽核代理，讓指定期間內的新待簽任務自動交由代理人處理。"
           title="我的代理"
         >
           <Button
@@ -515,7 +514,6 @@ export function DelegationsView(): ReactElement {
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="代理生效後，後續建立的待簽任務會依範圍自動指派給代理人。"
         title="建立個人代理"
       >
         <div className={styles.delegationModalFields}>
