@@ -15,7 +15,7 @@ export interface InstanceActionBarProps {
 }
 
 /**
- * Bottom action bar of the case page on a phone-width container. The primary
+ * Bottom action bar of the case page on a phone or tablet-width container. The primary
  * action and the first secondary one are buttons; the rest sit in the 更多
  * menu. The bar sticks to the bottom of the scrolling area.
  */
