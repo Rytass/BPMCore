@@ -634,15 +634,11 @@ export function ApprovalInstanceListPage({
               此範本沒有可篩選的欄位。
             </Typography>
           ) : null}
-          {!error && !loading && rows.length === 0 ? (
-            <Typography color="text-neutral" variant="body">
-              {emptyMessage}
-            </Typography>
-          ) : null}
           <Table
             actions={tableActions}
             columns={columns}
             dataSource={[...rows]}
+            emptyProps={{ title: emptyMessage }}
             fullWidth
             loading={loading}
             pagination={{
