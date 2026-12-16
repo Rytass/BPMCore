@@ -1,11 +1,11 @@
 'use client';
 
 import {
+  BPM_BREAKPOINTS,
   BPM_FIT_DRAWER_CLASS_NAME,
-  isBPMTierAtMost,
   useCoarsePointer,
   useCompactViewport,
-  useContainerTier,
+  useContainerWidth,
 } from '../../../lib/responsive';
 import {
   ChangeEvent,
@@ -572,6 +572,19 @@ const FLOW_FIT_VIEW_OPTIONS = {
   maxZoom: 1,
   padding: { bottom: '140px', left: 0.2, right: 0.2, top: 0.2 },
 } as const;
+/**
+ * Width of the flow tab under which the 400px properties panel leaves the page
+ * for a drawer. A 1280px laptop with the open rail has about 1000px here and
+ * keeps the panel.
+ */
+const FLOW_INSPECTOR_DRAWER_BELOW = 900;
+// A phone canvas carries one button row above the flow and one below it.
+const FLOW_COMPACT_FIT_PADDING = {
+  bottom: '64px',
+  left: '16px',
+  right: '16px',
+  top: '64px',
+} as const;
 const FLOW_MINIMAP_STYLE: CSSProperties = { height: 96, width: 144 };
 
 const FLOW_CANVAS_STYLE: CSSProperties = {
@@ -1053,12 +1066,10 @@ export function TemplateDesignerView({
   >(null);
   const flowCanvasRef = useRef<HTMLDivElement | null>(null);
   const flowEditorRef = useRef<HTMLDivElement | null>(null);
-  // Below the regular tier the properties panel leaves the page and opens in
-  // a drawer, so the canvas keeps the whole row.
-  const flowEditorTier = useContainerTier(flowEditorRef);
-  const inspectorInDrawer = isBPMTierAtMost(flowEditorTier, 'medium');
+  const flowEditorWidth = useContainerWidth(flowEditorRef);
+  const inspectorInDrawer = flowEditorWidth < FLOW_INSPECTOR_DRAWER_BELOW;
   const coarsePointer = useCoarsePointer();
-  const flowEditorCompact = flowEditorTier === 'compact';
+  const flowEditorCompact = flowEditorWidth < BPM_BREAKPOINTS.compact;
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [flowViewport, setFlowViewport] = useState<Viewport | undefined>(
     undefined,
@@ -1326,7 +1337,8 @@ export function TemplateDesignerView({
   // (possibly re-laid-out) nodes are in place.
   const [flowFitRequest, setFlowFitRequest] = useState(0);
 
-  // Fit the whole flow whenever the 簽核流程 tab is entered or a load lands.
+  // Fit the whole flow whenever the 簽核流程 tab is entered, a load lands or
+  // the canvas switches between its phone, tablet and desktop layouts.
   useEffect(() => {
     if (workspaceTab !== 'flow') {
       return undefined;
@@ -1344,7 +1356,7 @@ export function TemplateDesignerView({
     }, 60);
 
     return (): void => clearTimeout(timer);
-  }, [workspaceTab, flowFitRequest]);
+  }, [workspaceTab, flowFitRequest, flowEditorCompact, inspectorInDrawer]);
   // 發布 was pressed while something was still not filled in: from then on
   // those items show as errors, not as the neutral to-do they start as.
   const [publishAttempted, setPublishAttempted] = useState(false);
@@ -9285,7 +9297,9 @@ function readWorkflowViewport(
     canvasRect.height,
     0.1,
     1,
-    0.2,
+    canvasRect.width < BPM_BREAKPOINTS.compact
+      ? FLOW_COMPACT_FIT_PADDING
+      : 0.2,
   );
 }
 
