@@ -38,6 +38,10 @@ import {
   readAllowInitiatorRecall,
   withAllowInitiatorRecall,
 } from './initiator-recall-setting';
+import {
+  readScopeManagersToInitiatorPolicyOrgUnits,
+  withScopeManagersToInitiatorPolicyOrgUnits,
+} from './initiator-scope-setting';
 import { useWorkflowDesignerController } from './use-workflow-designer-controller';
 import { WorkflowChatDrawer } from './workflow-chat-drawer';
 import { FieldAccessMatrixDrawer } from './field-access-matrix/FieldAccessMatrixDrawer';
@@ -918,6 +922,13 @@ export interface TemplateDesignerViewProps {
    */
   readonly excludeNodeActorsAllowSkippableStages?: boolean;
   /**
+   * Pass the API host's `BPMRootModule` `initiatorOrgUnitScopeEnabled` value.
+   * Default `false`: the 主管只從這些組織找 checkbox under 誰可以發起 is
+   * shown disabled, with a tooltip saying the host has to turn it on. The
+   * setting only takes effect on a host that has.
+   */
+  readonly initiatorOrgUnitScopeEnabled?: boolean;
+  /**
    * Host pages the AI assistant may send the user to when it declines a
    * request that belongs elsewhere (e.g. 簽核中心 for approving an
    * application, 模板列表 for disabling a template). Each becomes a 前往
@@ -942,6 +953,7 @@ export function TemplateDesignerView({
   assistantLinks = [],
   embedded = false,
   excludeNodeActorsAllowSkippableStages = false,
+  initiatorOrgUnitScopeEnabled = false,
   formSchemaOverride,
   initialInitiatorPolicyCel,
   initialLaunchMode,
@@ -4174,6 +4186,17 @@ export function TemplateDesignerView({
 
   /** A 誰可以發起 card was picked. */
   function chooseInitiatorPolicy(choice: InitiatorChoice): void {
+    // 主管只從這些組織找 reads the organizations of 指定組織 / 指定職位, so it
+    // goes when the policy stops naming any.
+    if (
+      (choice === 'ALL' || choice === 'CUSTOM') &&
+      readScopeManagersToInitiatorPolicyOrgUnits(workflowDefinition)
+    ) {
+      updateWorkflowDefinitionDirectly((definition) =>
+        withScopeManagersToInitiatorPolicyOrgUnits(definition, false),
+      );
+    }
+
     if (choice === 'CUSTOM') {
       setInitiatorPolicyModeDraft(null);
       setInitiatorPolicyDraftOverride(null);
@@ -4858,6 +4881,16 @@ export function TemplateDesignerView({
           onChoose: chooseInitiatorPolicy,
           orgUnits,
           positions,
+          scope: {
+            checked: readScopeManagersToInitiatorPolicyOrgUnits(
+              workflowDefinition,
+            ),
+            hostEnabled: initiatorOrgUnitScopeEnabled,
+            onChange: (enabled): void =>
+              updateWorkflowDefinitionDirectly((definition) =>
+                withScopeManagersToInitiatorPolicyOrgUnits(definition, enabled),
+              ),
+          },
           today: organizationToday,
         }}
         launchMode={launchMode}
