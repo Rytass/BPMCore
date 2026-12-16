@@ -53,6 +53,10 @@ spec:
             # registers the "展示：右上角通知" endpoint and the browser stream.
             - name: API_SHOWCASE_WEBHOOK_ENABLED
               value: 'true'
+            # Submission scope: a template's 誰可以發起 organisations can limit
+            # where its managers are found. The client switch below mirrors it.
+            - name: API_INITIATOR_ORG_UNIT_SCOPE_ENABLED
+              value: 'true'
           ports:
             - name: api-http
               containerPort: 6001
@@ -87,6 +91,8 @@ spec:
             # vault-secret Secret; `optional` keeps the pod healthy if it is unset
             # (the assistant then shows a disabled placeholder).
             - name: BPM_AI_ASSISTANT_ENABLED
+              value: 'true'
+            - name: BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED
               value: 'true'
             # OpenAI model for the assistant; without it the route uses its
             # default (gpt-5.4-mini).
