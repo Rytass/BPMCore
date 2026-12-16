@@ -218,12 +218,11 @@ export function HostLayout({ children }: HostLayoutProps): ReactElement {
           isBottomDisplay={false}
           onClose={(): void => setDrawerOpen(false)}
           open={drawerOpen}
+          size="narrow"
         >
-          <Navigation
-            collapsed={false}
-            exactActivatedMatch
-            onOptionClick={(): void => setDrawerOpen(false)}
-          >
+          {/* No onOptionClick: Navigation also calls it for the preset active
+              option on mount, which would close the drawer as it opens. */}
+          <Navigation collapsed={false} exactActivatedMatch>
             {navigationChildren}
           </Navigation>
         </Drawer>
