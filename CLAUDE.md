@@ -452,3 +452,7 @@ Next.js server env (the client host, not `apps/api`), in `apps/client/.env.local
   designer also offers 不可與前面關卡同一人 stages that can be skipped, as that
   host's publish accepts them (default off). `TemplateDesignerView` takes the
   same-named prop.
+- `BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED` — `'true'` only when the API host sets
+  `BPMRootModule` `initiatorOrgUnitScopeEnabled`, so the designer's 主管只從這些組織找
+  checkbox (under 指定組織 / 指定職位) is usable; otherwise it shows disabled
+  (default off). `TemplateDesignerView` takes `initiatorOrgUnitScopeEnabled`.
