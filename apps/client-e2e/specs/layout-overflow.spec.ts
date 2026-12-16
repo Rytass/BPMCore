@@ -12,8 +12,8 @@ import {
  * 1280, 1080 and 768 (860 high) and must have no sideways overflow (tables
  * included), no overlapping flex/grid siblings, a visible pagination bar on
  * list pages that does not scroll with the columns, and clickable header
- * actions. Designer tabs run the same probes; below 1280 they are `fixme`
- * until the P3 designer pass (see DESIGNER_FIXME_BELOW).
+ * actions. Designer tabs run the same probes at every width, 390 included
+ * (see the phone block below).
  *
  * Runs against any deployment: E2E_BASE_URL (client) and, when the API is on
  * another origin, E2E_API_URL. Logs in with the seeded `member-001` test
@@ -90,16 +90,43 @@ const DESIGNER_TABS = ['basics', 'form', 'flow', 'access', 'publish'] as const;
 
 const VIEWPORTS = [1440, 1280, 1080, 768] as const;
 
-/**
- * The template designer is a canvas plus side panels and is reworked in P3;
- * below this viewport width its tabs are known to break the probes.
- */
-const DESIGNER_FIXME_BELOW = 1280;
-
-// P2/P3 will bring the phone widths in; the placeholder keeps the gap visible.
+// P2 brings the list pages in at phone width; the placeholder keeps the gap
+// visible.
 test.describe('layout overflow at 390px', () => {
-  test.fixme('list pages and the shell at phone width (P2/P3)', () =>
-    undefined);
+  test.fixme('list pages and the shell at phone width (P2)', () => undefined);
+});
+
+// Designer tabs and settings at phone width (RWD P3).
+test.describe('layout overflow of the designer and settings at 390px', () => {
+  test.use({ viewport: { height: 860, width: 390 } });
+
+  test.beforeEach(async ({ page }): Promise<void> => {
+    await loginSeedMember(page);
+  });
+
+  test('notification settings (/settings/notifications)', async ({
+    page,
+  }): Promise<void> => {
+    await openAndSettle(
+      page,
+      '/settings/notifications',
+      page.locator('.mzn-page-header'),
+    );
+
+    expect(await collectLayoutFindings(page)).toEqual([]);
+  });
+
+  for (const tab of DESIGNER_TABS) {
+    test(`template designer tab ${tab}`, async ({ page }): Promise<void> => {
+      const { templateId } = await readSampleIds(page);
+
+      test.skip(templateId === null, 'no template to open');
+
+      await openAndSettle(page, `/templates/${templateId}/designer?tab=${tab}`);
+
+      expect(await collectLayoutFindings(page)).toEqual([]);
+    });
+  }
 });
 
 for (const width of VIEWPORTS) {
@@ -160,11 +187,6 @@ for (const width of VIEWPORTS) {
 
     for (const tab of DESIGNER_TABS) {
       test(`template designer tab ${tab}`, async ({ page }): Promise<void> => {
-        test.fixme(
-          width < DESIGNER_FIXME_BELOW,
-          'designer is reworked in P3 (RWD plan); below 1280 its panels overflow',
-        );
-
         const { templateId } = await readSampleIds(page);
 
         test.skip(templateId === null, 'no template to open');
