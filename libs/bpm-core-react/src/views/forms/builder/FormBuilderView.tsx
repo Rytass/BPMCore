@@ -434,15 +434,17 @@ const BUILDER_LAYOUT_STYLE: CSSProperties = {
   gap: 'var(--mzn-spacing-gap-spacious)',
 };
 
+// 220px beside the canvas (which outgrows it by far), the whole row once the
+// canvas has wrapped below it.
 const LIBRARY_PANE_STYLE: CSSProperties = {
   display: 'grid',
-  flex: '0 0 220px',
+  flex: '1 0 220px',
   gap: 'var(--mzn-spacing-gap-tight)',
 };
 
 const CANVAS_PANE_STYLE: CSSProperties = {
   display: 'grid',
-  flex: '1 1 480px',
+  flex: '9999 1 480px',
   gap: 'var(--mzn-spacing-gap-base)',
   minWidth: 0,
 };
@@ -498,7 +500,7 @@ const STACK_STYLE: CSSProperties = {
 const LIBRARY_GRID_STYLE: CSSProperties = {
   display: 'grid',
   gap: 6,
-  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+  gridTemplateColumns: 'repeat(auto-fill, minmax(104px, 1fr))',
 };
 
 const LIBRARY_BUTTON_STYLE: CSSProperties = {
