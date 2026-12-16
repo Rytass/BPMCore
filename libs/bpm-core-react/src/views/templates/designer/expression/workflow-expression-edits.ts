@@ -1,7 +1,6 @@
 import type {
   WorkflowDefinition,
   WorkflowEdge,
-  WorkflowNode,
 } from '@rytass/bpm-core-shared/workflow';
 
 /**

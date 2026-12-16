@@ -153,8 +153,11 @@ import {
   parseFormViewInput,
   parseInspectorTabInput,
   parseLaunchModeInput,
+  parseInitiatorRecallInput,
   parseLaunchPolicyInput,
+  parseManagerOrgScopeInput,
   parseOpenPanelInput,
+  parseSupplementAttachmentsInput,
   readAssistantContextChip,
   readAssistantContextLine,
   readAssistantPlaceholder,
@@ -163,6 +166,7 @@ import {
   readFieldAccessOverview,
   readFieldAccessPreview,
   readRequiredStringArg,
+  readSupplementAttachmentsSummary,
   readVersionComparison,
   readVersionList,
   readWorkspaceLinks,
@@ -3091,6 +3095,115 @@ export function TemplateDesignerView({
           },
         };
       }
+      case 'set_initiator_recall': {
+        const allowed = parseInitiatorRecallInput(input, {
+          busy: loading || saving,
+        });
+
+        if (!allowed.ok) {
+          return { error: allowed.error, ok: false };
+        }
+
+        const unchanged =
+          readAllowInitiatorRecall(controller.getState().definition) ===
+          allowed.value;
+
+        // The same edit the 申請人收回 checkbox makes.
+        updateWorkflowDefinitionDirectly((definition) =>
+          withAllowInitiatorRecall(definition, allowed.value),
+        );
+
+        return {
+          changed: !unchanged,
+          label: allowed.value ? '允許申請人收回' : '不允許申請人收回',
+          ok: true,
+          output: {
+            allowed: allowed.value,
+            note: allowed.value
+              ? '已寫入草稿。只適用於發布後送出的案件，且系統端也要開放此功能才會生效。'
+              : '已寫入草稿。',
+            unchanged,
+          },
+          tab: 'basics',
+        };
+      }
+      case 'set_supplement_attachments': {
+        const current = readSupplementAttachmentsPolicy(
+          controller.getState().definition,
+        );
+        const policy = parseSupplementAttachmentsInput(
+          input,
+          current,
+          positions,
+          { busy: loading || saving },
+        );
+
+        if (!policy.ok) {
+          return { error: policy.error, ok: false };
+        }
+
+        const unchanged =
+          policy.value.allowApprovers === current.allowApprovers &&
+          policy.value.allowInitiator === current.allowInitiator &&
+          policy.value.positionIds.length === current.positionIds.length &&
+          policy.value.positionIds.every((id) =>
+            current.positionIds.includes(id),
+          );
+        const summary = readSupplementAttachmentsSummary(
+          policy.value,
+          positions,
+        );
+
+        // The same edit the 結案後補件 section makes.
+        updateWorkflowDefinitionDirectly((definition) =>
+          withSupplementAttachmentsPolicy(definition, policy.value),
+        );
+
+        return {
+          changed: !unchanged,
+          label: `結案後補件：${summary}`,
+          ok: true,
+          output: {
+            allowApprovers: policy.value.allowApprovers,
+            allowInitiator: policy.value.allowInitiator,
+            positionIds: policy.value.positionIds,
+            summary,
+            unchanged,
+          },
+          tab: 'basics',
+        };
+      }
+      case 'set_manager_org_scope': {
+        const enabled = parseManagerOrgScopeInput(input, {
+          busy: loading || saving,
+          hostEnabled: initiatorOrgUnitScopeEnabled,
+          policyMode: initiatorPolicyDraft.mode,
+        });
+
+        if (!enabled.ok) {
+          return { error: enabled.error, ok: false };
+        }
+
+        const unchanged =
+          readScopeManagersToInitiatorPolicyOrgUnits(
+            controller.getState().definition,
+          ) === enabled.value;
+
+        // The same edit the 主管只從這些組織找 checkbox makes.
+        updateWorkflowDefinitionDirectly((definition) =>
+          withScopeManagersToInitiatorPolicyOrgUnits(definition, enabled.value),
+        );
+
+        return {
+          changed: !unchanged,
+          label: enabled.value
+            ? '主管只從這些組織找：開'
+            : '主管只從這些組織找：關',
+          ok: true,
+          output: { enabled: enabled.value, unchanged },
+          tab: 'basics',
+        };
+      }
       case 'request_dialect_upgrade': {
         if (expressionDialect === 'cel-v2') {
           return view('條件語法已是新版', { upgraded: false });
@@ -3792,6 +3905,19 @@ export function TemplateDesignerView({
       publishedVersion: publishedVersion?.version ?? null,
       selectedEdgeId: state.selectedEdgeIds[0] ?? null,
       selectedNodeId: state.selectedNodeId,
+      settings: {
+        initiatorRecall: readAllowInitiatorRecall(state.definition),
+        managerOrgScope:
+          initiatorOrgUnitScopeEnabled &&
+          (initiatorPolicyDraft.mode === 'ORG_UNIT' ||
+            initiatorPolicyDraft.mode === 'ORG_UNIT_POSITION')
+            ? readScopeManagersToInitiatorPolicyOrgUnits(state.definition)
+            : null,
+        supplementAttachments: readSupplementAttachmentsSummary(
+          readSupplementAttachmentsPolicy(state.definition),
+          positions,
+        ),
+      },
       status: draft ? 'DRAFT' : 'PUBLISHED',
       tab: workspaceTab,
       templateName: record?.template.name ?? null,
