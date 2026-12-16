@@ -2633,6 +2633,9 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `selectResponsiveColumns(columns, containerWidth, { actionsWidth? })` | function | Pure split into `visible` (priority stripped; frees the first width if none is flexible) and `hidden`. Below 680: priority 1 only. Otherwise priority 1, then each priority 2 and then each priority 3 column in original order while fixed widths + actions + 160 flexible minimum + 32 chrome (+ 40 expand column while something is hidden) fit the width |
 | `measureColumnBudget(columns, containerWidth, { actionsWidth?, expandable? })` | function | Fixed-width sum vs. `containerWidth - 32` |
 | `useResponsiveColumns(columns, containerWidth, { actionsWidth? })` | hook | Columns that fit `containerWidth` (rule on `selectResponsiveColumns`) plus `hiddenColumns` and a Mezzanine `expandable` that lists the hidden columns in the expanded row (undefined when nothing is hidden) |
+| `BPMResponsiveTable<T>` | Component | Drop-in for a Mezzanine `Table` that follows the page container width: from 680px up a `Table` with `useResponsiveColumns` columns; below it a card list (`BaseCard`, first column as title, other columns as `label: value`, row `actions` as buttons at the card foot, Mezzanine `Pagination` without jumper / page-size selector fed by the same `pagination`, `BaseCardSkeleton` while loading, `Empty` when empty) |
+| `BPMResponsiveTableProps<T>` | interface | `{ columns, containerWidth, dataSource, actions?, actionsWidth?, emptyProps?, loading?, pagination?, className? }` |
+| `BPM_CARD_SKELETON_COUNT` | const | `3`, skeleton cards shown while the card list loads |
 | `BPMPageAction` | interface | `{ key, label, onClick, icon?, disabled?, variant? }` for a header action |
 | `BPMPageActionsProps` | interface | `{ title, description?, actions, max?, children? }` |
 | `BPM_PAGE_ACTIONS_MAX` | const | `3`: header actions shown before the rest go into the 更多 dropdown |
