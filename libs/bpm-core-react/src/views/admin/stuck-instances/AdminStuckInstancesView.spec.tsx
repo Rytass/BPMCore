@@ -181,7 +181,9 @@ describe('AdminStuckInstancesView', () => {
           this.callback([{ contentRect: { width: 1500 } }]);
         }
 
-        disconnect(): void {}
+        disconnect(): void {
+          return undefined;
+        }
       };
     container = document.createElement('div');
     document.body.appendChild(container);

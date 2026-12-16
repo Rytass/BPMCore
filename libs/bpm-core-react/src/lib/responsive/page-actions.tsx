@@ -1,5 +1,5 @@
 import { type ReactElement, useMemo } from 'react';
-import { Button, Dropdown } from '@mezzanine-ui/react';
+import { Button, Dropdown, PageHeader } from '@mezzanine-ui/react';
 import ContentHeader, {
   type ContentHeaderProps,
 } from '@mezzanine-ui/react/ContentHeader';
@@ -69,7 +69,9 @@ export interface BPMPageActionsProps {
 }
 
 /**
- * Page header (Mezzanine `ContentHeader`) with action buttons. Up to `max`
+ * Page header (Mezzanine `PageHeader` with its `ContentHeader`) with action
+ * buttons. Render it in place of `<PageHeader>`: Mezzanine's `PageHeader`
+ * accepts only a `ContentHeader` as its child, so a wrapper cannot sit inside. Up to `max`
  * (default 3) actions are shown as buttons. More than that: the primary
  * action(s) stay, the rest go into a "更多" dropdown that takes the last slot.
  */
@@ -96,40 +98,42 @@ export function BPMPageActions({
   );
 
   return (
-    <ContentHeader
-      actions={visible.map((action) => ({
-        children: action.label,
-        disabled: action.disabled,
-        icon: action.icon,
-        iconType: action.icon ? ('leading' as const) : undefined,
-        onClick: action.onClick,
-        variant: action.variant ?? 'base-secondary',
-      }))}
-      description={description}
-      title={title}
-    >
-      {[
-        children,
-        overflow.length > 0 ? (
-          <Dropdown
-            key="more"
-            onSelect={(option): void =>
-              overflow.find((action) => action.key === option.id)?.onClick()
-            }
-            options={options}
-            placement="bottom-end"
-          >
-            <Button
-              aria-label={MORE_LABEL}
-              icon={DotHorizontalIcon}
-              iconType="icon-only"
-              title={MORE_LABEL}
-              type="button"
-            />
-          </Dropdown>
-        ) : null,
-      ].flat()}
-    </ContentHeader>
+    <PageHeader>
+      <ContentHeader
+        actions={visible.map((action) => ({
+          children: action.label,
+          disabled: action.disabled,
+          icon: action.icon,
+          iconType: action.icon ? ('leading' as const) : undefined,
+          onClick: action.onClick,
+          variant: action.variant ?? 'base-secondary',
+        }))}
+        description={description}
+        title={title}
+      >
+        {[
+          children,
+          overflow.length > 0 ? (
+            <Dropdown
+              key="more"
+              onSelect={(option): void =>
+                overflow.find((action) => action.key === option.id)?.onClick()
+              }
+              options={options}
+              placement="bottom-end"
+            >
+              <Button
+                aria-label={MORE_LABEL}
+                icon={DotHorizontalIcon}
+                iconType="icon-only"
+                title={MORE_LABEL}
+                type="button"
+              />
+            </Dropdown>
+          ) : null,
+        ].flat()}
+      </ContentHeader>
+    </PageHeader>
   );
 }
 

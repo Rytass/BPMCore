@@ -2637,7 +2637,7 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `BPM_ROW_ACTIONS_MAX` | const | `2`: row actions shown before the rest go into the 更多 dropdown |
 | `splitActions(items, max, isPrimary)` | function | Pure split into `visible` and `overflow`; the menu takes one of the `max` slots, primary items stay first |
 | `limitRowActions(items, record, max?)` | function | For Table `actions.render`: keeps `max - 1` buttons and folds the rest into one `type: 'dropdown'` 更多 item |
-| `BPMPageActions` | Component | Mezzanine `ContentHeader` with `title`, `description` and the actions above; more than `max` (3) actions leave the primary ones and a 更多 icon dropdown |
+| `BPMPageActions` | Component | Renders in place of `<PageHeader>` (Mezzanine's `PageHeader` accepts only a `ContentHeader` child, so it cannot sit inside one): a `PageHeader` + `ContentHeader` with `title`, `description` and the actions above; more than `max` (3) actions leave the primary ones and a 更多 icon dropdown |
 | `useBPMRoutes()` | hook | Read the active `BPMRoutes` (falls back to default when no provider) |
 | `NotificationDrawerProvider` | Component | Drawer open/close context |
 | `useNotificationDrawer()` | hook | Drawer state + open/close handlers (host wires its own trigger here) |

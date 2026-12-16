@@ -12,7 +12,6 @@ import {
 } from 'react';
 import {
   Badge,
-  PageHeader,
   Section,
   SectionGroup,
   Tab,
@@ -394,8 +393,7 @@ export function InboxView(): ReactElement {
 
   return (
     <BPMPageContainer ref={pageRef}>
-        <PageHeader>
-          <BPMPageActions
+        <BPMPageActions
             actions={[
               {
                 icon: PlusIcon,
@@ -407,7 +405,6 @@ export function InboxView(): ReactElement {
             ]}
             title="我的待簽"
           />
-        </PageHeader>
 
         <SectionGroup>
           <Section>

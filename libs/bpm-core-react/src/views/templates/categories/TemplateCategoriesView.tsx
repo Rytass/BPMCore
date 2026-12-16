@@ -10,7 +10,6 @@ import {
   FormField,
   Input,
   Modal,
-  PageHeader,
   Section,
   SectionGroup,
   Tab,
@@ -261,8 +260,7 @@ export function TemplateCategoriesView(): ReactElement {
   return (
     <BPMPageContainer ref={pageRef}>
       <>
-          <PageHeader>
-            <BPMPageActions
+          <BPMPageActions
               actions={[
                 {
                   icon: PlusIcon,
@@ -275,7 +273,6 @@ export function TemplateCategoriesView(): ReactElement {
               ]}
               title="簽核模板分類"
             />
-          </PageHeader>
 
           <SectionGroup>
             <Section

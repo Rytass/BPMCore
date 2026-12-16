@@ -15,7 +15,6 @@ import {
   Button,
   Input,
   Modal,
-  PageHeader,
   Section,
   SectionGroup,
   Select,
@@ -470,8 +469,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
 
   return (
     <BPMPageContainer ref={pageRef}>
-      <PageHeader>
-        <BPMPageActions
+      <BPMPageActions
           actions={[
             {
               disabled: !enabled,
@@ -485,7 +483,6 @@ export function AdminWebhookEndpointsView(): ReactElement {
           description="Header 值與簽章金鑰加密保存，儲存後不再顯示。"
           title="Webhook 端點"
         />
-      </PageHeader>
 
       <SectionGroup>
         <Section>

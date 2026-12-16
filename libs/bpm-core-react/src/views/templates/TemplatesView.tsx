@@ -10,7 +10,6 @@ import {
   FilterLine,
   FormField,
   Input,
-  PageHeader,
   Section,
   SectionGroup,
   Select,
@@ -382,8 +381,7 @@ export function TemplatesView(): ReactElement {
   return (
     <BPMPageContainer ref={pageRef}>
       <>
-        <PageHeader>
-          <BPMPageActions
+        <BPMPageActions
             actions={[
               {
                 key: 'categories',
@@ -404,7 +402,6 @@ export function TemplatesView(): ReactElement {
             ]}
             title="簽核模板"
           />
-        </PageHeader>
 
         <SectionGroup>
           <Section

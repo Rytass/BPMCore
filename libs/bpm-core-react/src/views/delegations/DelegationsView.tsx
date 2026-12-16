@@ -19,7 +19,6 @@ import {
   FilterLine,
   FormField,
   Modal,
-  PageHeader,
   Section,
   SectionGroup,
   Select,
@@ -421,8 +420,7 @@ export function DelegationsView(): ReactElement {
 
   return (
     <BPMPageContainer ref={pageRef}>
-      <PageHeader>
-        <BPMPageActions
+      <BPMPageActions
           actions={[
             {
               icon: PlusIcon,
@@ -434,7 +432,6 @@ export function DelegationsView(): ReactElement {
           ]}
           title="我的代理"
         />
-      </PageHeader>
 
       <SectionGroup>
         <Section
