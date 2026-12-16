@@ -107,8 +107,11 @@ const VIEWPORTS = [1440, 1280, 1080, 768, 390] as const;
 /** Phone width: card lists. */
 const PHONE_WIDTH = 390;
 
-/** Widest gated viewport whose case actions sit in the bottom bar. */
-const ACTION_BAR_MAX_WIDTH = 768;
+/**
+ * Widest gated viewport whose case actions sit in the bottom bar: beside the
+ * open rail a 1080px screen leaves the page about 800px.
+ */
+const ACTION_BAR_MAX_WIDTH = 1080;
 
 for (const width of VIEWPORTS) {
   test.describe(`layout overflow at ${width}px`, () => {
@@ -229,7 +232,15 @@ for (const width of VIEWPORTS) {
           `/templates/${templateId}/designer?tab=${tab}`,
         );
 
-        expect(await collectLayoutFindings(page)).toEqual([]);
+        const findings = await collectLayoutFindings(page);
+
+        // The access matrix has one column per stage, so it scrolls sideways
+        // by design (its field column stays fixed).
+        expect(
+          tab === 'access'
+            ? findings.filter((finding) => !finding.includes('[table-scroll]'))
+            : findings,
+        ).toEqual([]);
       });
     }
   });

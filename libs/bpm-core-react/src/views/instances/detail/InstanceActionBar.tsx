@@ -1,4 +1,12 @@
-import { type ReactElement, useMemo } from 'react';
+import {
+  type ReactElement,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { Button, Dropdown } from '@mezzanine-ui/react';
 import { DotHorizontalIcon } from '@mezzanine-ui/icons';
 import type { DropdownOption } from '@mezzanine-ui/core/dropdown';
@@ -14,10 +22,21 @@ export interface InstanceActionBarProps {
   readonly actions: readonly BPMPageAction[];
 }
 
+interface BarFrame {
+  readonly height: number;
+  readonly left: number;
+  readonly width: number;
+}
+
 /**
- * Bottom action bar of the case page on a phone or tablet-width container. The primary
- * action and the first secondary one are buttons; the rest sit in the 更多
- * menu. The bar sticks to the bottom of the scrolling area.
+ * Bottom action bar of the case page on a phone or tablet-width container. The
+ * primary action and the first secondary one are buttons; the rest sit in the
+ * 更多 menu.
+ *
+ * The bar is fixed to the viewport from a portal, not `position: sticky`: the
+ * Mezzanine Layout wraps the page in `overflow: hidden` boxes while the
+ * document scrolls, which turns sticky off. A spacer keeps its place at the end
+ * of the page and gives the bar its left edge and width.
  */
 export function InstanceActionBar({
   actions,
@@ -41,14 +60,61 @@ export function InstanceActionBar({
     [overflow],
   );
 
-  if (actions.length === 0) return null;
+  const spacerRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const [frame, setFrame] = useState<BarFrame | null>(null);
+  const empty = actions.length === 0;
 
-  return (
+  const measure = useCallback((): void => {
+    const spacer = spacerRef.current?.getBoundingClientRect();
+
+    if (!spacer) return;
+
+    const next: BarFrame = {
+      height: barRef.current?.offsetHeight ?? 0,
+      left: spacer.left,
+      width: spacer.width,
+    };
+
+    setFrame((current) =>
+      current?.height === next.height &&
+      current.left === next.left &&
+      current.width === next.width
+        ? current
+        : next,
+    );
+  }, []);
+
+  useLayoutEffect((): (() => void) | void => {
+    if (empty) return;
+
+    measure();
+    window.addEventListener('resize', measure);
+
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(measure);
+
+    if (spacerRef.current) observer?.observe(spacerRef.current);
+    if (barRef.current) observer?.observe(barRef.current);
+
+    return (): void => {
+      window.removeEventListener('resize', measure);
+      observer?.disconnect();
+    };
+  }, [empty, measure]);
+
+  if (empty) return null;
+
+  const bar = (
     <div
       aria-label="簽核動作"
       className={styles.bar}
       data-instance-action-bar=""
+      ref={barRef}
       role="toolbar"
+      style={{ left: frame?.left ?? 0, width: frame?.width ?? '100%' }}
     >
       {overflow.length > 0 ? (
         <Dropdown
@@ -83,5 +149,17 @@ export function InstanceActionBar({
         </Button>
       ))}
     </div>
+  );
+
+  return (
+    <>
+      <div
+        aria-hidden="true"
+        className={styles.spacer}
+        ref={spacerRef}
+        style={{ height: frame?.height ?? 0 }}
+      />
+      {createPortal(bar, document.body)}
+    </>
   );
 }
