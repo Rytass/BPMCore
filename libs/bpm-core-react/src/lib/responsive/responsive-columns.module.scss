@@ -1,0 +1,24 @@
+// Expanded row that lists the columns a narrow tier hides. Layout only; colours
+// and spacing come from Mezzanine design tokens.
+.hiddenColumns {
+  display: grid;
+  gap: var(--mzn-spacing-padding-vertical-tight, 8px)
+    var(--mzn-spacing-padding-horizontal-base, 16px);
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  margin: 0;
+  min-width: 0;
+  padding: var(--mzn-spacing-padding-vertical-tight, 8px)
+    var(--mzn-spacing-padding-horizontal-base, 16px);
+}
+
+.hiddenColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hiddenColumnValue {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

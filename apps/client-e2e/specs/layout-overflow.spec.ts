@@ -8,10 +8,12 @@ import {
 } from './_helpers/layout';
 
 /**
- * Layout regression gate (RWD P0). Every page is opened read-only at 1440 and
- * 1280 (860 high) and must have no sideways overflow (tables included), no
- * overlapping flex/grid siblings, a visible pagination bar on list pages and
- * clickable header actions. Designer tabs run the same probes.
+ * Layout regression gate (RWD P0/P1). Every page is opened read-only at 1440,
+ * 1280, 1080 and 768 (860 high) and must have no sideways overflow (tables
+ * included), no overlapping flex/grid siblings, a visible pagination bar on
+ * list pages that does not scroll with the columns, and clickable header
+ * actions. Designer tabs run the same probes; below 1280 they are `fixme`
+ * until the P3 designer pass (see DESIGNER_FIXME_BELOW).
  *
  * Runs against any deployment: E2E_BASE_URL (client) and, when the API is on
  * another origin, E2E_API_URL. Logs in with the seeded `member-001` test
@@ -19,6 +21,9 @@ import {
  */
 
 interface PageCase {
+  /** Primary header actions that must render and accept a click. */
+  readonly headerActions?: readonly string[];
+  readonly listPage?: boolean;
   readonly name: string;
   readonly paginationRequired?: boolean;
   readonly path: string;
@@ -26,25 +31,76 @@ interface PageCase {
 
 const WORKSPACE_PAGES: readonly PageCase[] = [
   { name: 'dashboard', path: '/dashboard' },
-  { name: 'inbox', paginationRequired: true, path: '/inbox' },
-  { name: 'sent', paginationRequired: true, path: '/sent' },
-  { name: 'cc', paginationRequired: true, path: '/cc' },
-  { name: 'search', paginationRequired: true, path: '/search' },
-  { name: 'delegations', path: '/delegations' },
-  { name: 'templates', paginationRequired: true, path: '/templates' },
-  { name: 'template categories', path: '/templates/categories' },
+  {
+    headerActions: ['發起簽核'],
+    listPage: true,
+    name: 'inbox',
+    paginationRequired: true,
+    path: '/inbox',
+  },
+  { listPage: true, name: 'sent', paginationRequired: true, path: '/sent' },
+  { listPage: true, name: 'cc', paginationRequired: true, path: '/cc' },
+  { listPage: true, name: 'search', paginationRequired: true, path: '/search' },
+  {
+    headerActions: ['建立代理'],
+    listPage: true,
+    name: 'delegations',
+    path: '/delegations',
+  },
+  {
+    headerActions: ['建立模板', '管理分類'],
+    listPage: true,
+    name: 'templates',
+    paginationRequired: true,
+    path: '/templates',
+  },
+  {
+    headerActions: ['建立分類'],
+    listPage: true,
+    name: 'template categories',
+    path: '/templates/categories',
+  },
   { name: 'new instance', path: '/instances/new' },
-  { name: 'admin orgs', path: '/admin/orgs' },
-  { name: 'admin users', path: '/admin/users' },
-  { name: 'admin delegations', path: '/admin/delegations' },
-  { name: 'admin webhook endpoints', path: '/admin/webhook-endpoints' },
-  { name: 'admin stuck instances', path: '/admin/stuck-instances' },
-  { name: 'notification settings', path: '/settings/notifications' },
+  { listPage: true, name: 'admin orgs', path: '/admin/orgs' },
+  { listPage: true, name: 'admin users', path: '/admin/users' },
+  {
+    headerActions: ['建立代理'],
+    listPage: true,
+    name: 'admin delegations',
+    path: '/admin/delegations',
+  },
+  {
+    headerActions: ['新增端點'],
+    listPage: true,
+    name: 'admin webhook endpoints',
+    path: '/admin/webhook-endpoints',
+  },
+  {
+    listPage: true,
+    name: 'admin stuck instances',
+    path: '/admin/stuck-instances',
+  },
+  {
+    name: 'notification settings',
+    path: '/settings/notifications',
+  },
 ];
 
 const DESIGNER_TABS = ['basics', 'form', 'flow', 'access', 'publish'] as const;
 
-const VIEWPORTS = [1440, 1280] as const;
+const VIEWPORTS = [1440, 1280, 1080, 768] as const;
+
+/**
+ * The template designer is a canvas plus side panels and is reworked in P3;
+ * below this viewport width its tabs are known to break the probes.
+ */
+const DESIGNER_FIXME_BELOW = 1280;
+
+// P2/P3 will bring the phone widths in; the placeholder keeps the gap visible.
+test.describe('layout overflow at 390px', () => {
+  test.fixme('list pages and the shell at phone width (P2/P3)', () =>
+    undefined);
+});
 
 for (const width of VIEWPORTS) {
   test.describe(`layout overflow at ${width}px`, () => {
@@ -66,6 +122,8 @@ for (const width of VIEWPORTS) {
 
         expect(
           await collectLayoutFindings(page, {
+            headerActions: pageCase.headerActions,
+            listPage: pageCase.listPage,
             paginationRequired: pageCase.paginationRequired,
           }),
         ).toEqual([]);
@@ -102,6 +160,11 @@ for (const width of VIEWPORTS) {
 
     for (const tab of DESIGNER_TABS) {
       test(`template designer tab ${tab}`, async ({ page }): Promise<void> => {
+        test.fixme(
+          width < DESIGNER_FIXME_BELOW,
+          'designer is reworked in P3 (RWD plan); below 1280 its panels overflow',
+        );
+
         const { templateId } = await readSampleIds(page);
 
         test.skip(templateId === null, 'no template to open');

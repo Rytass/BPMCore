@@ -16,6 +16,26 @@ jest.mock('@mezzanine-ui/react/ContentHeader', () => ({
   default: (props: Readonly<Record<string, unknown>>): ReactElement => (
     <header>
       <h1>{props.title as string}</h1>
+      {(
+        props.actions as
+          | readonly {
+              readonly children: ReactNode;
+              readonly disabled?: boolean;
+              readonly onClick: () => void;
+            }[]
+          | undefined
+      )?.map(
+        (action, index): ReactElement => (
+          <button
+            disabled={Boolean(action.disabled)}
+            key={index}
+            onClick={action.onClick}
+            type="button"
+          >
+            {action.children}
+          </button>
+        ),
+      )}
       {props.children as ReactNode}
     </header>
   ),

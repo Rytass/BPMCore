@@ -17,7 +17,7 @@ import {
   Typography,
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { resolveMembers } from '@rytass/bpm-core-client';
 import type { MemberProfileRecord } from '@rytass/bpm-core-client/template';
 import {
@@ -25,6 +25,12 @@ import {
   type StuckApprovalInstanceRecord,
 } from '@rytass/bpm-core-client/workflow';
 import { formatDateTime } from '../../../lib/format-date-time';
+import {
+  BPMPageContainer,
+  useContainerWidth,
+  useResponsiveColumns,
+  type BPMResponsiveColumn,
+} from '../../../lib/responsive';
 import { resolveMemberProfilesPerIdOnFailure } from '../../../lib/member-profile-resolution';
 import { StuckInstanceCancelModal } from './StuckInstanceCancelModal';
 
@@ -129,18 +135,22 @@ export function AdminStuckInstancesView(): ReactElement {
     [instances],
   );
 
-  const columns = useMemo(
-    (): TableColumn<StuckRow>[] => [
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<StuckRow>[] => [
+      // No width on 案件: it takes whatever the table has left. Priority 1
+      // (案件, 卡在哪一關, 時間) fits the medium tier; 3 is wide only.
       {
         key: 'instanceTitle',
         render: ({ instance }: StuckRow): string => instance.instanceTitle,
         title: '案件',
-        width: 220,
       },
       {
         key: 'templateName',
         render: ({ instance }: StuckRow): string =>
           instance.templateName ?? '-',
+        priority: 2,
         title: '範本',
         width: 160,
       },
@@ -159,6 +169,7 @@ export function AdminStuckInstancesView(): ReactElement {
           instance.automatic === 'SLA_AUTO_APPROVE'
             ? '系統逾時自動同意'
             : readMemberText(instance.failedActorMemberId, profilesById),
+        priority: 3,
         title: '上次失敗的人',
         width: 160,
       },
@@ -170,12 +181,14 @@ export function AdminStuckInstancesView(): ReactElement {
                 .map((memberId) => readMemberText(memberId, profilesById))
                 .join('、')
             : '目前沒有人能按',
+        priority: 2,
         title: '現在該重按的人',
         width: 180,
       },
       {
         key: 'message',
         render: ({ instance }: StuckRow): string => instance.message,
+        priority: 3,
         title: '原因',
         width: 260,
       },
@@ -189,6 +202,9 @@ export function AdminStuckInstancesView(): ReactElement {
     ],
     [profilesById],
   );
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 100,
+  });
 
   const actions = useMemo(
     (): TableActions<StuckRow> => ({
@@ -207,7 +223,7 @@ export function AdminStuckInstancesView(): ReactElement {
   );
 
   return (
-    <>
+    <BPMPageContainer ref={pageRef}>
       <PageHeader>
         <ContentHeader
           description="排除原因後，由「現在該重按的人」再按一次；無法處理可撤銷。"
@@ -233,6 +249,7 @@ export function AdminStuckInstancesView(): ReactElement {
                 actions={actions}
                 columns={columns}
                 dataSource={rows}
+                expandable={expandable}
                 fullWidth
                 loading={loading}
                 pagination={{
@@ -266,7 +283,7 @@ export function AdminStuckInstancesView(): ReactElement {
         }}
         onClose={(): void => setCancelTarget(null)}
       />
-    </>
+    </BPMPageContainer>
   );
 }
 

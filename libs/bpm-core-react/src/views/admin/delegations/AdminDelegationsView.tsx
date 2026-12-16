@@ -8,12 +8,12 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
   AutoComplete,
   Badge,
-  Button,
   DateTimePicker,
   Filter,
   FilterArea,
@@ -21,7 +21,6 @@ import {
   FormField,
   Input,
   Modal,
-  PageHeader,
   Section,
   SectionGroup,
   Select,
@@ -31,13 +30,19 @@ import {
   Tooltip,
   Typography,
 } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon } from '@mezzanine-ui/icons';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import { BPMFormField } from '../../../components/bpm-form-field';
 import styles from './delegations.module.scss';
 import { formatDateTime } from '../../../lib/format-date-time';
+import {
+  BPMPageActions,
+  BPMPageContainer,
+  useContainerWidth,
+  useResponsiveColumns,
+  type BPMResponsiveColumn,
+} from '../../../lib/responsive';
 import { useAuth } from '../../../lib/auth-provider';
 import {
   DelegationRuleRecord,
@@ -219,8 +224,10 @@ export function AdminDelegationsView(): ReactElement {
   const selectedScopeType =
     SCOPE_OPTIONS.find((option) => option.id === scopeType.id) ??
     SCOPE_OPTIONS[0];
-  const columns = useMemo(
-    (): TableColumn<DelegationRuleRow>[] => [
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<DelegationRuleRow>[] => [
       {
         key: 'principal',
         render: (record: DelegationRuleRow): ReactElement => (
@@ -250,10 +257,17 @@ export function AdminDelegationsView(): ReactElement {
         render: (record: DelegationRuleRow): ReactElement => (
           <DelegationStatusBadge status={record.status} />
         ),
+        priority: 2,
         title: '狀態',
         width: 120,
       },
-      { dataIndex: 'priority', key: 'priority', title: '優先序', width: 80 },
+      {
+        dataIndex: 'priority',
+        key: 'priority',
+        priority: 2,
+        title: '優先序',
+        width: 80,
+      },
       {
         key: 'startAt',
         render: (record: DelegationRuleRow): ReactElement => (
@@ -261,6 +275,7 @@ export function AdminDelegationsView(): ReactElement {
             {formatDateTime(record.startAt)}
           </Typography>
         ),
+        priority: 2,
         title: '開始時間',
         width: 180,
       },
@@ -271,12 +286,16 @@ export function AdminDelegationsView(): ReactElement {
             {record.endAt ? formatDateTime(record.endAt) : '-'}
           </Typography>
         ),
+        priority: 3,
         title: '結束時間',
         width: 180,
       },
     ],
     [],
   );
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 88,
+  });
   const handleRevoke = useCallback(
     async (id: string): Promise<void> => {
       if (!currentMemberId) {
@@ -429,21 +448,19 @@ export function AdminDelegationsView(): ReactElement {
   }
 
   return (
-    <>
-        <PageHeader>
-          <ContentHeader
+    <BPMPageContainer ref={pageRef}>
+        <BPMPageActions
+            actions={[
+              {
+                icon: PlusIcon,
+                key: 'create',
+                label: '建立代理',
+                onClick: openCreateModal,
+                variant: 'base-primary',
+              },
+            ]}
             title="代理設定"
-          >
-            <Button
-              icon={PlusIcon}
-              iconType="leading"
-              onClick={openCreateModal}
-              variant="base-primary"
-            >
-              建立代理
-            </Button>
-          </ContentHeader>
-        </PageHeader>
+          />
 
         <SectionGroup>
           <Section
@@ -532,6 +549,7 @@ export function AdminDelegationsView(): ReactElement {
               actions={tableActions}
               columns={columns}
               dataSource={rows}
+              expandable={expandable}
               fullWidth
               loading={loading}
               pagination={{
@@ -684,7 +702,7 @@ export function AdminDelegationsView(): ReactElement {
             </BPMFormField>
           </div>
         </Modal>
-      </>
+      </BPMPageContainer>
   );
 }
 

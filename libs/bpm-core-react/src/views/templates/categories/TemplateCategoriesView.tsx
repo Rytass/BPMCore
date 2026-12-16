@@ -1,17 +1,15 @@
 'use client';
 
 import type { ChangeEvent, Key, ReactElement } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
-  Button,
   Filter,
   FilterArea,
   FilterLine,
   FormField,
   Input,
   Modal,
-  PageHeader,
   Section,
   SectionGroup,
   Tab,
@@ -20,12 +18,19 @@ import {
   Textarea,
   Typography,
 } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon } from '@mezzanine-ui/icons';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { BPMFormField } from '../../../components/bpm-form-field';
 import { formatDateTime } from '../../../lib/format-date-time';
+import {
+  BPMPageActions,
+  BPMPageContainer,
+  useContainerWidth,
+  useResponsiveColumns,
+  type BPMResponsiveColumn,
+  limitRowActions,
+} from '../../../lib/responsive';
 import {
   ApprovalTemplateCategoryRecord,
   ApprovalTemplateCategoryStatus,
@@ -118,8 +123,10 @@ export function TemplateCategoriesView(): ReactElement {
     [categories],
   );
 
-  const columns = useMemo(
-    (): TableColumn<CategoryRow>[] => [
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<CategoryRow>[] => [
       { dataIndex: 'name', key: 'name', title: '分類名稱', width: 180 },
       {
         key: 'status',
@@ -132,6 +139,7 @@ export function TemplateCategoriesView(): ReactElement {
       {
         dataIndex: 'sortOrder',
         key: 'sortOrder',
+        priority: 2,
         title: '排序',
         width: 100,
       },
@@ -148,12 +156,16 @@ export function TemplateCategoriesView(): ReactElement {
       {
         dataIndex: 'updatedAtLabel',
         key: 'updatedAtLabel',
+        priority: 2,
         title: '更新時間',
         width: 180,
       },
     ],
     [],
   );
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 128,
+  });
 
   async function handleSaveCategory(input: CategoryFormInput): Promise<void> {
     setSaving(true);
@@ -222,7 +234,8 @@ export function TemplateCategoriesView(): ReactElement {
 
   const tableActions = useMemo(
     (): TableActions<CategoryRow> => ({
-      render: (record): ReturnType<TableActions<CategoryRow>['render']> => [
+      render: (record): ReturnType<TableActions<CategoryRow>['render']> =>
+        limitRowActions([
         {
           name: '編輯',
           onClick: (): void => setModalState({ record, type: 'EDIT' }),
@@ -238,33 +251,30 @@ export function TemplateCategoriesView(): ReactElement {
             setDeleteConfirmation({ id: record.id, name: record.name }),
           variant: 'destructive-secondary',
         },
-      ],
+      ], record),
       variant: 'base-secondary',
-      // Three buttons with their gaps measure 196px; 192 clipped the last.
-      width: 216,
+      // 編輯 and the 更多 menu (停用 / 刪除): row actions cap at two.
+      width: 128,
     }),
     [refreshCategories],
   );
 
   return (
-    <>
+    <BPMPageContainer ref={pageRef}>
       <>
-          <PageHeader>
-            <ContentHeader
+          <BPMPageActions
+              actions={[
+                {
+                  icon: PlusIcon,
+                  key: 'create',
+                  label: '建立分類',
+                  onClick: (): void =>
+                    setModalState({ record: null, type: 'CREATE' }),
+                  variant: 'base-primary',
+                },
+              ]}
               title="簽核模板分類"
-            >
-              <Button
-                icon={PlusIcon}
-                iconType="leading"
-                onClick={(): void =>
-                  setModalState({ record: null, type: 'CREATE' })
-                }
-                variant="base-primary"
-              >
-                建立分類
-              </Button>
-            </ContentHeader>
-          </PageHeader>
+            />
 
           <SectionGroup>
             <Section
@@ -318,6 +328,7 @@ export function TemplateCategoriesView(): ReactElement {
                 actions={tableActions}
                 columns={columns}
                 dataSource={rows}
+                expandable={expandable}
                 fullWidth
                 loading={loading || saving}
                 pagination={{
@@ -369,7 +380,7 @@ export function TemplateCategoriesView(): ReactElement {
           確定要刪除「{deleteConfirmation?.name ?? ''}」嗎？
         </Typography>
       </Modal>
-    </>
+    </BPMPageContainer>
   );
 }
 

@@ -13,14 +13,12 @@ import {
 import {
   AutoComplete,
   Badge,
-  Button,
   DateTimePicker,
   Filter,
   FilterArea,
   FilterLine,
   FormField,
   Modal,
-  PageHeader,
   Section,
   SectionGroup,
   Select,
@@ -30,12 +28,18 @@ import {
   Tooltip,
   Typography,
 } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon } from '@mezzanine-ui/icons';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { BPMFormField } from '../../components/bpm-form-field';
 import { formatDateTime } from '../../lib/format-date-time';
+import {
+  BPMPageActions,
+  BPMPageContainer,
+  useContainerWidth,
+  useResponsiveColumns,
+  type BPMResponsiveColumn,
+} from '../../lib/responsive';
 import { formatMemberLabel } from '../../lib/format-member-label';
 import { useAuth } from '../../lib/auth-provider';
 import {
@@ -208,8 +212,10 @@ export function DelegationsView(): ReactElement {
   const selectedScopeType =
     SCOPE_OPTIONS.find((option) => option.id === scopeType.id) ??
     SCOPE_OPTIONS[0];
-  const columns = useMemo(
-    (): TableColumn<DelegationRuleRow>[] => [
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<DelegationRuleRow>[] => [
       {
         key: 'agent',
         render: (record: DelegationRuleRow): ReactElement => (
@@ -238,6 +244,7 @@ export function DelegationsView(): ReactElement {
             {formatDateTime(record.startAt)}
           </Typography>
         ),
+        priority: 2,
         title: '開始時間',
         width: 190,
       },
@@ -248,12 +255,16 @@ export function DelegationsView(): ReactElement {
             {record.endAt ? formatDateTime(record.endAt) : '-'}
           </Typography>
         ),
+        priority: 2,
         title: '結束時間',
         width: 190,
       },
     ],
     [],
   );
+  const { columns, expandable } = useResponsiveColumns(allColumns, containerWidth, {
+    actionsWidth: 88,
+  });
   const handleRevoke = useCallback(
     async (id: string): Promise<void> => {
       if (!currentMemberId) {
@@ -410,21 +421,19 @@ export function DelegationsView(): ReactElement {
   }
 
   return (
-    <>
-      <PageHeader>
-        <ContentHeader
+    <BPMPageContainer ref={pageRef}>
+      <BPMPageActions
+          actions={[
+            {
+              icon: PlusIcon,
+              key: 'create',
+              label: '建立代理',
+              onClick: openCreateModal,
+              variant: 'base-primary',
+            },
+          ]}
           title="我的代理"
-        >
-          <Button
-            icon={PlusIcon}
-            iconType="leading"
-            onClick={openCreateModal}
-            variant="base-primary"
-          >
-            建立代理
-          </Button>
-        </ContentHeader>
-      </PageHeader>
+        />
 
       <SectionGroup>
         <Section
@@ -477,6 +486,7 @@ export function DelegationsView(): ReactElement {
             actions={tableActions}
             columns={columns}
             dataSource={rows}
+            expandable={expandable}
             fullWidth
             loading={loading}
             pagination={{
@@ -607,7 +617,7 @@ export function DelegationsView(): ReactElement {
           </BPMFormField>
         </div>
       </Modal>
-    </>
+    </BPMPageContainer>
   );
 }
 

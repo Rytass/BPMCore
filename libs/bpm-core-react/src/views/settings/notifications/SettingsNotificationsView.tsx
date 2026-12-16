@@ -21,6 +21,7 @@ import {
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import { useAuth } from '../../../lib/auth-provider';
+import { BPMPageContainer } from '../../../lib/responsive';
 import {
   NotificationDigestMode,
   NotificationPreferenceRecord,
@@ -124,7 +125,7 @@ export function SettingsNotificationsView(): ReactElement {
   const controlsDisabled = loading || saving;
 
   return (
-    <>
+    <BPMPageContainer>
         <PageHeader>
           <ContentHeader title="通知設定" />
         </PageHeader>
@@ -243,7 +244,7 @@ export function SettingsNotificationsView(): ReactElement {
             ) : null}
           </Section>
         </SectionGroup>
-      </>
+      </BPMPageContainer>
   );
 }
 
