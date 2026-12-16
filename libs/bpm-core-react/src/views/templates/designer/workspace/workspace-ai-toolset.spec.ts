@@ -47,6 +47,14 @@ describe('workspace assistant toolset', (): void => {
     expect(WORKSPACE_CHAT_SYSTEM_PROMPT).toContain(name);
   });
 
+  it.each([
+    ['set_user_task_allow_return', '設定允許退回'],
+    ['set_user_task_return_allowed_targets', '設定可退回到'],
+  ])('labels the flow tool %s', (name, label): void => {
+    expect(WORKFLOW_TOOLSET.some((tool) => tool.name === name)).toBe(true);
+    expect(readWorkspaceToolLabel(name)).toBe(label);
+  });
+
   it('requires the ids the id-taking tools need', (): void => {
     const required = (name: string): unknown =>
       (WORKSPACE_UI_TOOLSET.find((tool) => tool.name === name)?.inputSchema as {

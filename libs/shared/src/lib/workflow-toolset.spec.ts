@@ -441,6 +441,75 @@ describe('SLA and return-comment tools', () => {
     );
   });
 
+  it('sets whether a stage may return, and where it returns to', async () => {
+    const state = await stateWithUserTask();
+    const nodeId = String(
+      state.definition.nodes.find((node) => node.type === 'userTask')?.id,
+    );
+    const allowed = await runTool(state, 'set_user_task_allow_return', {
+      allowReturn: true,
+      nodeId,
+    });
+    const targeted = await runTool(
+      allowed,
+      'set_user_task_return_allowed_targets',
+      { allowedTargets: 'ANY', nodeId },
+    );
+    const closed = await runTool(targeted, 'set_user_task_allow_return', {
+      allowReturn: false,
+      nodeId,
+    });
+
+    expect(readUserTaskData(allowed)['returnBehavior']).toEqual(
+      expect.objectContaining({ allowReturn: true }),
+    );
+    expect(readUserTaskData(targeted)['returnBehavior']).toEqual(
+      expect.objectContaining({ allowReturn: true, allowedTargets: 'ANY' }),
+    );
+    expect(readUserTaskData(closed)['returnBehavior']).toEqual(
+      expect.objectContaining({ allowReturn: false, allowedTargets: 'ANY' }),
+    );
+  });
+
+  it('refuses a return target while the stage does not allow returning', async () => {
+    const state = await stateWithUserTask();
+    const nodeId = String(
+      state.definition.nodes.find((node) => node.type === 'userTask')?.id,
+    );
+    const closed = await runTool(state, 'set_user_task_allow_return', {
+      allowReturn: false,
+      nodeId,
+    });
+    const refused = await executeWorkflowTool(
+      closed,
+      'set_user_task_return_allowed_targets',
+      { allowedTargets: 'PREVIOUS', nodeId },
+    );
+
+    expect(refused).toEqual({
+      error: expect.stringContaining('set_user_task_allow_return') as unknown as string,
+      ok: false,
+    });
+  });
+
+  it('rejects a return target outside the three the screen offers', async () => {
+    const state = await stateWithUserTask();
+    const nodeId = String(
+      state.definition.nodes.find((node) => node.type === 'userTask')?.id,
+    );
+    const opened = await runTool(state, 'set_user_task_allow_return', {
+      allowReturn: true,
+      nodeId,
+    });
+    const refused = await executeWorkflowTool(
+      opened,
+      'set_user_task_return_allowed_targets',
+      { allowedTargets: 'NOWHERE', nodeId },
+    );
+
+    expect(refused).toEqual(expect.objectContaining({ ok: false }));
+  });
+
   it('exposes the approval comment tool as a mutation', () => {
     expect(
       WORKFLOW_TOOLSET.find(

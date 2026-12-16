@@ -436,6 +436,8 @@ const WORKSPACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   set_user_task_exclude_initiator: '設定排除申請人',
   set_user_task_exclude_node_actors: '設定排除前關簽核人',
   set_user_task_options: '設定關卡選項',
+  set_user_task_allow_return: '設定允許退回',
+  set_user_task_return_allowed_targets: '設定可退回到',
   set_user_task_require_approval_comment: '設定核准需填意見',
   set_user_task_return_require_comment: '設定退回需填意見',
   set_user_task_return_resubmit_strategy: '設定退回重送方式',

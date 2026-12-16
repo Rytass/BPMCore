@@ -1,4 +1,9 @@
-import { FormDefinitionSchema, FormFieldDefinition } from './form';
+import {
+  FormDefinitionSchema,
+  FormFieldDefinition,
+  isFormOptionFieldDefinition,
+  readFormFieldSelectionMode,
+} from './form';
 import { describeFormCondition } from './form-command';
 import {
   EXPRESSION_USAGE_POINTS,
@@ -12,6 +17,7 @@ import {
   ExcludeInitiatorConfig,
   ExcludeNodeActorsConfig,
   OrgManagerChainStart,
+  ReturnBehavior,
   ReturnResubmitStrategy,
   FieldAccessColumnEntry,
   ServiceAction,
@@ -91,6 +97,11 @@ const TRIGGER_MODE_ENUM: readonly WorkflowNodeTriggerMode[] = ['AND', 'OR'];
 const RESUBMIT_STRATEGY_ENUM: readonly ReturnResubmitStrategy[] = [
   'FROM_RETURN_POINT',
   'RESTART',
+];
+const RETURN_TARGET_ENUM: readonly ReturnBehavior['allowedTargets'][] = [
+  'INITIATOR',
+  'PREVIOUS',
+  'ANY',
 ];
 const CONDITION_OPERATOR_ENUM: readonly WorkflowEdgeConditionOperator[] =
   CONDITION_OPERATOR_OPTIONS.map((option) => option.id);
@@ -273,6 +284,32 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
         description: { type: 'string' },
       },
       ['nodeId'],
+    ),
+    kind: 'mutation',
+  },
+  {
+    name: 'set_user_task_allow_return',
+    description:
+      '設定簽核關卡是否允許退回（畫面上簽核關卡「退回與權限」的「允許退回」）。false=簽核人在這一關不能退回；true=可以退回，退回到哪裡用 set_user_task_return_allowed_targets 設定。',
+    inputSchema: objectSchema(
+      {
+        allowReturn: { type: 'boolean' },
+        nodeId: { type: 'string' },
+      },
+      ['nodeId', 'allowReturn'],
+    ),
+    kind: 'mutation',
+  },
+  {
+    name: 'set_user_task_return_allowed_targets',
+    description:
+      '設定簽核關卡退回時可以退到哪裡（畫面上的「可退回到」）：INITIATOR=退回申請人；PREVIOUS=退回上一個節點；ANY=由簽核者選擇（申請人或這一關之前的簽核節點）。只有該關已允許退回（set_user_task_allow_return）才能設定，和畫面一致；退回後重送的方式、退回是否必填意見另用 set_user_task_return_resubmit_strategy、set_user_task_return_require_comment。',
+    inputSchema: objectSchema(
+      {
+        allowedTargets: { enum: [...RETURN_TARGET_ENUM], type: 'string' },
+        nodeId: { type: 'string' },
+      },
+      ['nodeId', 'allowedTargets'],
     ),
     kind: 'mutation',
   },
@@ -955,6 +992,12 @@ export async function executeWorkflowTool(
       state,
       input,
     );
+    const unmet = readCommandPrecondition(state, command);
+
+    if (unmet !== null) {
+      return { error: unmet, ok: false };
+    }
+
     const refusal = await lintWrittenExpressions(
       state,
       readCommandExpressions(command),
@@ -971,6 +1014,28 @@ export async function executeWorkflowTool(
   } catch (error: unknown) {
     return { error: readToolError(error), ok: false };
   }
+}
+
+/**
+ * What the designer's own screen requires before a setting can be reached,
+ * so the assistant cannot do what the user could not: 「可退回到」 only shows
+ * once the stage allows returning.
+ */
+function readCommandPrecondition(
+  state: WorkflowDesignerState,
+  command: WorkflowCommand,
+): string | null {
+  if (command.type !== 'setUserTaskReturnAllowedTargets') {
+    return null;
+  }
+
+  const node = state.definition.nodes.find(
+    (candidate) => candidate.id === command.nodeId,
+  );
+
+  return node?.type === 'userTask' && !node.data.returnBehavior.allowReturn
+    ? '這一關目前不允許退回，先用 set_user_task_allow_return 開啟，再設定可退回到哪裡。'
+    : null;
 }
 
 type FallbackCapableApproverResolver = Extract<
@@ -1242,6 +1307,18 @@ function buildPrimitiveCommand(
         ...readOptionalBoolean(input, 'allowAddSigner', 'allowAddSigner'),
         ...readOptionalString(input, 'description', 'description'),
       };
+    case 'set_user_task_allow_return':
+      return {
+        allowReturn: readBoolean(input, 'allowReturn'),
+        nodeId: readString(input, 'nodeId'),
+        type: 'setUserTaskAllowReturn',
+      };
+    case 'set_user_task_return_allowed_targets':
+      return {
+        allowedTargets: readEnum(input, 'allowedTargets', RETURN_TARGET_ENUM),
+        nodeId: readString(input, 'nodeId'),
+        type: 'setUserTaskReturnAllowedTargets',
+      };
     case 'set_user_task_return_resubmit_strategy':
       return {
         nodeId: readString(input, 'nodeId'),
@@ -1425,32 +1502,14 @@ function readFormFieldFlowUse(field: FormFieldDefinition): string | null {
   return null;
 }
 
-/**
- * How many values the field takes: radio is always one and checkbox always
- * many; select and autocomplete follow `mode` (one unless set).
- */
-function readFormFieldSelection(
-  field: FormFieldDefinition,
-): 'multiple' | 'single' | null {
-  switch (field.type) {
-    case 'radio':
-      return 'single';
-    case 'checkbox':
-      return 'multiple';
-    case 'select':
-    case 'autocomplete':
-      return field.mode === 'multiple' ? 'multiple' : 'single';
-    default:
-      return null;
-  }
-}
-
 function readFormFieldCatalog(schema: FormDefinitionSchema | null): unknown {
   const fields = schema?.fields ?? [];
 
   return {
     fields: fields.map((field) => {
-      const selection = readFormFieldSelection(field);
+      const selection = isFormOptionFieldDefinition(field)
+        ? readFormFieldSelectionMode(field)
+        : null;
       const flowUse = readFormFieldFlowUse(field);
 
       return {
