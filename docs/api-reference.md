@@ -2619,6 +2619,18 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `useContainerTier(ref, initialTier?)` | hook | `BPMTier` of the element's content width via ResizeObserver; renders `initialTier` (default `'regular'`) on the server and first client render, cleans up on unmount |
 | `BPMPageContainer` | Component | Page root `div` that is a CSS size container named `bpm-page` (`container-type: inline-size`), so page SCSS can use `bpm-container-below()` / `bpm-container-at-least()`. Mounted by `DashboardPage` and `ApprovalInstanceListPage`. Overlays inside must render in a portal (containment makes it the containing block of fixed descendants) |
 | `BPMPageContainerProps` | type | `HTMLAttributes<HTMLDivElement>` |
+| `BPMColumnPriority` | type | `1 \| 2 \| 3`: 1 always shown, 2 from the regular tier up, 3 only in the wide tier |
+| `BPMResponsiveColumn<T>` | type | Mezzanine `TableColumn<T>` plus optional `priority` (default 1) |
+| `BPM_MAX_COLUMN_PRIORITY` | const | Highest priority shown per tier: `{ compact: 1, medium: 1, regular: 2, wide: 3 }` |
+| `BPM_TABLE_CHROME_PX` | const | `32`, Section padding on both sides; a table can use `tier minimum width - 32` |
+| `BPM_FLEXIBLE_COLUMN_MIN_PX` | const | `160`, width the one column without `width` must be able to keep |
+| `BPM_EXPAND_COLUMN_PX` | const | `40`, Mezzanine expand column |
+| `BPM_TIER_MIN_WIDTH` | const | Narrowest container width per tier used as the column budget (`compact` 360, `medium` 680, `regular` 1080, `wide` 1440) |
+| `BPMColumnBudget` | interface | `{ available, fixedWidth, flexibleCount, fits }` |
+| `BPMResponsiveColumnsResult<T>` | interface | `{ columns, hiddenColumns, expandable }` |
+| `selectResponsiveColumns(columns, tier)` | function | Pure split into `visible` (priority stripped; frees the first width if none is flexible) and `hidden` |
+| `measureColumnBudget(columns, tier, { actionsWidth?, expandable? })` | function | Fixed-width sum vs. the tier's available width |
+| `useResponsiveColumns(columns, tier)` | hook | Columns for a tier plus `hiddenColumns` and a Mezzanine `expandable` that lists the hidden columns in the expanded row (undefined when nothing is hidden) |
 | `useBPMRoutes()` | hook | Read the active `BPMRoutes` (falls back to default when no provider) |
 | `NotificationDrawerProvider` | Component | Drawer open/close context |
 | `useNotificationDrawer()` | hook | Drawer state + open/close handlers (host wires its own trigger here) |
