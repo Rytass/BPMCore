@@ -1,5 +1,8 @@
 import type { WorkflowTool } from '@rytass/bpm-core-shared';
-import { WORKFLOW_CHAT_EXPRESSION_GUIDANCE } from '../workflow-chat-prompt';
+import {
+  WORKFLOW_CHAT_EXPRESSION_GUIDANCE,
+  WORKFLOW_CHAT_UI_REFERENCE_RULE,
+} from '../workflow-chat-prompt';
 
 /**
  * Tools that act on the template workspace itself rather than on the flow or
@@ -17,7 +20,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '切換工作區分頁。basics=基本設定（名稱、分類、說明、誰可以發起、發起方式）、form=申請表單、flow=簽核流程、access=欄位權限、publish=檢查與發布。要讓使用者看到你改的地方時使用。',
+      '切換工作區分頁。basics=基本設定（模板資訊：名稱、分類、說明；誰可以發起；發起方式；申請人收回；結案後補件）、form=申請表單、flow=簽核流程、access=欄位權限、publish=檢查與發布。要讓使用者看到你改的地方時使用。',
     inputSchema: {
       properties: {
         tab: {
@@ -87,7 +90,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '打開工作區的面板：versions=版本紀錄抽屜、dry_run=試跑流程視窗、none=關閉目前開著的面板。只動畫面。',
+      '打開工作區的面板：versions=版本紀錄抽屜、dry_run=切到檢查與發布分頁並移到「試跑」區塊（不是跳出視窗）、none=關閉版本紀錄抽屜。只動畫面。',
     inputSchema: {
       properties: { panel: { enum: ['versions', 'dry_run', 'none'], type: 'string' } },
       required: ['panel'],
@@ -98,7 +101,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '設定「誰可以發起」。mode：ALL=全公司員工、NONE=不開放發起、ORG_UNIT=指定組織（orgUnitIds 可多個，includeDescendants 預設 true 含下層）、ORG_UNIT_POSITION=指定組織的指定職位（orgUnitIds 只能一個，另帶 positionId）。組織與職位 id 先用 list_org_units、list_positions 查。',
+      '設定「誰可以發起」。只會在畫面出確認卡，使用者按「套用」後才生效，不要重複呼叫。mode：ALL=所有人（公司內任何人）、NONE=尚未選擇（發起權限會被視為未完成，儲存與發布都會被擋下；不代表不開放發起，要擋掉一般發起請改用 set_launch_mode 的 HOST_ONLY）、ORG_UNIT=指定組織（orgUnitIds 可多個，includeDescendants 未帶時沿用目前設定、沒有設定就是 true，含下層）、ORG_UNIT_POSITION=指定職位，即指定組織內的職位（orgUnitIds 只能一個，另帶 positionId）。組織與職位 id 先用 list_org_units、list_positions 查。',
     inputSchema: {
       properties: {
         includeDescendants: { type: 'boolean' },
@@ -117,7 +120,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '設定發起方式：OPEN=一般發起（使用者可從畫面送出）、HOST_ONLY=僅限系統送件（不出現在發起清單）。',
+      '設定發起方式。只會在畫面出確認卡，使用者按「套用」後才生效，不要重複呼叫；和目前相同時直接回報沒有變更。OPEN=一般發起（使用者可從畫面送出）、HOST_ONLY=僅限系統送件（不出現在發起清單）。',
     inputSchema: {
       properties: { mode: { enum: ['OPEN', 'HOST_ONLY'], type: 'string' } },
       required: ['mode'],
@@ -146,7 +149,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '切換申請表單的檢視：design=設計、desktop=桌機預覽、mobile=手機預覽。',
+      '切換申請表單的檢視：design=設計、desktop=預覽（桌機）、mobile=預覽（手機）。',
     inputSchema: {
       properties: { view: { enum: ['design', 'desktop', 'mobile'], type: 'string' } },
       required: ['view'],
@@ -168,7 +171,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '切換節點屬性面板的子分頁：who=簽核人、pass=通過方式、ret=退回與權限、sla=時效、adv=進階。需要已選取節點。',
+      '切換節點屬性面板的子分頁：who=簽核人、pass=通過方式、ret=退回與權限、sla=時效、adv=進階。需要已選取簽核關卡，否則會失敗。',
     inputSchema: {
       properties: { tab: { enum: ['who', 'pass', 'ret', 'sla', 'adv'], type: 'string' } },
       required: ['tab'],
@@ -218,7 +221,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '列出可以參考的其他已發布模板（id、名稱、分類、說明）。只讀，不含目前這個模板。使用者說「參考其他模板」「像○○那樣」時使用。',
+      '列出可以參考的其他已發布模板（id、名稱、分類、說明）。只讀；只含啟用中、在設計器建立的模板（不含系統代管的），不含目前這個模板，最多 30 個。使用者說「參考其他模板」「像○○那樣」時使用。',
     inputSchema: { properties: {}, required: [], type: 'object' },
     kind: 'query',
     name: 'list_published_templates',
@@ -253,7 +256,7 @@ export const WORKSPACE_UI_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '要用某個舊版本取代目前草稿時使用：只會在畫面出確認卡，不會直接取代；使用者在確認卡按下確認才會執行。',
+      '要用某個舊版本取代目前草稿時使用：只會在畫面出確認卡，不會直接取代；使用者在確認卡按下「取代草稿」才會執行。',
     inputSchema: {
       properties: { versionId: { type: 'string' } },
       required: ['versionId'],
@@ -307,9 +310,11 @@ export const WORKSPACE_CHAT_SYSTEM_PROMPT = `你是「簽核模板工作區」�
 15. 需要使用者到別的分頁自己處理時，另起一行寫「前往：<分頁名>」，分頁名只能是：基本設定、申請表單、簽核流程、欄位權限、檢查與發布。婉拒的請求若該去別的頁面做（例如簽核申請單、停用模板），可另起一行寫「前往：<頁面名>」，頁面名只能是「目前畫面」links 裡列出的名稱；links 沒有就不要寫，也不要編造。
 16. 有推薦做法的選項（規則 5），把推薦的放在 a.，並在該行說明理由。
 17. 流程有問題（缺預設路徑、簽核人未設、逾時未設）時，用 select_node 或 zoom_to_node 把使用者帶到問題節點，再說明；不要只用文字描述在哪裡。
-18. 欄位權限（set_field_access_matrix）要改很多格時，工具會先在矩陣上顯示預覽並請使用者確認，確認前不會生效；呼叫後告訴使用者「預覽已顯示，請按確認套用」，不要再重複呼叫。
-19. 發起權限用 set_launch_policy、發起方式用 set_launch_mode；語法升級只能 request_dialect_upgrade 開確認，不能自己升級；用舊版本取代草稿只能 request_draft_from_version 出確認卡。
+18. 欄位權限（set_field_access_matrix）不會直接寫入：只要有格子要變動，工具都會先在矩陣上顯示預覽並出確認卡，使用者按「套用」後才生效；呼叫後告訴使用者預覽已顯示、請他按「套用」，不要再重複呼叫。
+19. 發起權限用 set_launch_policy、發起方式用 set_launch_mode，兩者都只出確認卡，使用者按「套用」才生效；語法升級只能 request_dialect_upgrade 開確認，不能自己升級；用舊版本取代草稿只能 request_draft_from_version 出確認卡。
 20. 使用者要參考其他模板時，先用 list_published_templates 找、read_published_template 讀（只能讀已發布版本的欄位與關卡，不能讀草稿，也不能改別的模板）。依它得出的建議一律照規則 14 先列計畫，等使用者按「開始建立」才動手；只參考結構，不要照抄名稱、說明或人員。
+21. ${WORKFLOW_CHAT_UI_REFERENCE_RULE}
+22. 基本設定分頁的「申請人收回」「結案後補件」，以及指定組織／指定職位下的「主管只從這些組織找」，你沒有工具可以改。使用者要設定這些時，說明它們在基本設定分頁的哪個區塊，另起一行寫「前往：基本設定」請他自己設定，不要說你已經設好。
 
 ${WORKFLOW_CHAT_EXPRESSION_GUIDANCE}
 
