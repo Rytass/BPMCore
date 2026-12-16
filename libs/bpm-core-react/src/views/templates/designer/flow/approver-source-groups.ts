@@ -2,11 +2,18 @@
 export type ApproverSourceOption = Readonly<{ id: string; name: string }>;
 
 export type ApproverSourceGroup = Readonly<{
+  id: string;
   label: string;
   options: readonly ApproverSourceOption[];
 }>;
 
-const GROUP_LABELS = ['依組織關係', '指定對象', '依申請內容'] as const;
+const GROUP_LABELS = ['組織關係', '指定對象', '申請內容'] as const;
+const GROUP_IDS = ['ORG_RELATION', 'DESIGNATED', 'REQUEST'] as const;
+
+/** The extra explanation of a source, shown in a tooltip beside its label. */
+export const APPROVER_SOURCE_TOOLTIPS: Readonly<Record<string, string>> = {
+  ORG_MANAGER_CHAIN: '簽到指定職等為止',
+};
 
 // Every source the resolver model offers, placed in one of the three groups of
 // the design. The label of an option stays the model's, so the wording on the
@@ -33,6 +40,7 @@ export function readApproverSourceGroups(
 ): readonly ApproverSourceGroup[] {
   return GROUP_LABELS.map(
     (label, index): ApproverSourceGroup => ({
+      id: GROUP_IDS[index],
       label,
       options: options.filter(
         (option) => (GROUP_OF_SOURCE[option.id] ?? 1) === index,

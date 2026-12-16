@@ -52,6 +52,7 @@ import {
 import {
   AlignLeftIcon,
   CalendarIcon,
+  InfoFilledIcon,
   CheckedIcon,
   CheckedOutlineIcon,
   CopyIcon,
@@ -530,7 +531,7 @@ const CANVAS_GAP = 8;
 
 // Tall enough, with a card's 12px padding, for the part of a selected card's
 // toolbar that rises above it.
-const CANVAS_ROW_GAP = 20;
+const CANVAS_ROW_GAP = 26;
 
 const CANVAS_FIELDS_STYLE: CSSProperties = {
   alignContent: 'flex-start',
@@ -604,10 +605,12 @@ const FIELD_TOOLBAR_STYLE: CSSProperties = {
   display: 'flex',
   gap: 4,
   padding: 3,
-  // Straddles the card's top edge, right-aligned: it covers only the card's
-  // top padding (the label starts below it) and the row gap above, never the
-  // field of the row before (see `CANVAS_ROW_GAP`).
-  bottom: 'calc(100% - 8px)',
+  // Straddles the card's top edge, right-aligned: it dips 4px into the card's
+  // 12px top padding, so it never reaches the label (a ⅓-wide card is narrower
+  // than the toolbar, which then also spans its neighbours' tops), and rises
+  // into the row gap above, never onto the field of the row before (see
+  // `CANVAS_ROW_GAP`).
+  bottom: 'calc(100% - 4px)',
   position: 'absolute',
   right: 0,
   whiteSpace: 'nowrap',
@@ -926,6 +929,7 @@ const MEMBER_SELECTABLE_SOURCE_LABELS: Readonly<
 
 const MEMBER_SELECTABLE_HINT: SettingsFormRowHint = {
   severity: 'info',
+  tooltip: true,
   text: '依組織圖的任職與主管設定；送出時伺服器會再檢查一次',
 };
 
@@ -5636,7 +5640,15 @@ export function FormBuilderView({
                 : FormFieldLayout.STRETCH
             }
             name={name}
-            {...(hint ? { hintText: hint.text, severity: hint.severity } : {})}
+            {...(hint && !hint.tooltip
+              ? { hintText: hint.text, severity: hint.severity }
+              : {})}
+            {...(hint?.tooltip
+              ? {
+                  labelInformationIcon: InfoFilledIcon,
+                  labelInformationText: hint.text,
+                }
+              : {})}
           >
             {control}
           </BPMFormField>
@@ -5970,6 +5982,12 @@ function isDefaultColumnOptions(options: readonly FormFieldOption[]): boolean {
 interface SettingsFormRowHint {
   readonly severity: 'error' | 'info';
   readonly text: string;
+  /**
+   * Plain explanation of the field: shown in a tooltip beside the label.
+   * Without it a hint is a state message (why a control is disabled, what is
+   * wrong) and stays visible under the control.
+   */
+  readonly tooltip?: boolean;
 }
 
 /**
@@ -6248,6 +6266,7 @@ function readTextFieldPatternHint(
   return {
     severity: 'info',
     text: '填寫的內容要整段符合格式才能送出；留空表示不檢查格式。',
+    tooltip: true,
   };
 }
 

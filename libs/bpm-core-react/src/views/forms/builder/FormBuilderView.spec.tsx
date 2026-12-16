@@ -78,6 +78,11 @@ jest.mock('@mezzanine-ui/react', () => {
         <span>{String(props.label ?? '')}</span>
         {props.children as ReactNode}
         {/* The hint slot carries the explanation of what a binding will do. */}
+        {props.labelInformationText ? (
+          <span data-mock-form-field-info="">
+            {String(props.labelInformationText)}
+          </span>
+        ) : null}
         {props.hintText ? (
           <span data-mock-form-field-hint="">{String(props.hintText)}</span>
         ) : null}
@@ -762,7 +767,7 @@ describe('FormBuilderView field settings', () => {
         ).toBe('anyone');
         expect(boxLabels(harness.container)).toEqual([]);
         expect(
-          row?.querySelector('[data-mock-form-field-hint]')?.textContent,
+          row?.querySelector('[data-mock-form-field-info]')?.textContent,
         ).toBe('依組織圖的任職與主管設定；送出時伺服器會再檢查一次');
         expect(readField(harness.readSchema(), 'reviewer')).not.toHaveProperty(
           'selectableMembers',

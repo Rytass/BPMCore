@@ -40,6 +40,12 @@ const FIELDS_STYLE: CSSProperties = {
   gap: 'var(--mzn-spacing-gap-base)',
 };
 
+// FormField caps its data entry at the `wide` container size; this field spans
+// the same two columns as the row above it, so lift the cap for it alone.
+const FULL_ROW_FIELD_STYLE = {
+  '--mzn-spacing-size-container-wide': '100%',
+} as CSSProperties;
+
 const TWO_COLUMN_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-comfort)',
@@ -145,6 +151,7 @@ export function TemplateInfoSection({
           label="說明"
           layout={FormFieldLayout.VERTICAL}
           name="templateDescription"
+          style={FULL_ROW_FIELD_STYLE}
         >
           <Textarea
             fullWidth

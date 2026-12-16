@@ -37,7 +37,11 @@ import {
   shouldConditionOperatorUseValue,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import type { ApproverSourceOption } from './approver-source-groups';
-import { readApproverSourceGroups } from './approver-source-groups';
+import { InfoTip } from '../InfoTip';
+import {
+  APPROVER_SOURCE_TOOLTIPS,
+  readApproverSourceGroups,
+} from './approver-source-groups';
 import {
   composeSimpleEntryCondition,
   parseSimpleEntryCondition,
@@ -63,6 +67,13 @@ const STACK_STYLE: CSSProperties = {
 const TIGHT_STACK_STYLE: CSSProperties = {
   ...STACK_STYLE,
   gap: 'var(--mzn-spacing-gap-tight)',
+};
+
+const LABEL_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'inline-flex',
+  gap: 'var(--mzn-spacing-gap-tight)',
+  whiteSpace: 'nowrap',
 };
 
 const ROW_STYLE: CSSProperties = {
@@ -176,7 +187,25 @@ export function NodeInspectorHeader({
   );
 }
 
-/** The 簽核人／知會對象 source list: one radio list in three groups. */
+function RadioLabel({
+  name,
+  tip,
+}: {
+  readonly name: string;
+  readonly tip?: string;
+}): ReactElement {
+  return (
+    <span style={LABEL_STYLE}>
+      {name}
+      {tip ? <InfoTip text={tip} /> : null}
+    </span>
+  );
+}
+
+/**
+ * The 簽核人／知會對象 source list: a segment control picks one of the three
+ * groups, the radios under it list that group's sources one per line.
+ */
 export function ApproverSourcePicker({
   disabledHint,
   onPick,
@@ -188,26 +217,51 @@ export function ApproverSourcePicker({
   readonly options: readonly ApproverSourceOption[];
   readonly selectedId: string;
 }): ReactElement {
+  const groups = readApproverSourceGroups(options);
+  const [browsed, setBrowsed] = useState<{
+    readonly forSelectedId: string;
+    readonly groupId: string;
+  } | null>(null);
+  const selectedGroupId = groups.find((group) =>
+    group.options.some((option) => option.id === selectedId),
+  )?.id;
+  // A group the author browsed to holds only until the selection changes.
+  const activeGroupId =
+    browsed && browsed.forSelectedId === selectedId
+      ? browsed.groupId
+      : (selectedGroupId ?? groups[0]?.id);
+  const activeGroup = groups.find((group) => group.id === activeGroupId);
+
   return (
     <div style={TIGHT_STACK_STYLE}>
+      <RadioGroup
+        aria-label="簽核人來源分類"
+        onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+          setBrowsed({
+            forSelectedId: selectedId,
+            groupId: event.target.value,
+          })
+        }
+        options={groups.map((group) => ({ id: group.id, name: group.label }))}
+        size="sub"
+        type="segment"
+        value={activeGroupId}
+      />
       <RadioGroup
         aria-label="簽核人來源"
         onChange={(event: ChangeEvent<HTMLInputElement>): void =>
           onPick(event.target.value)
         }
+        orientation="vertical"
         value={selectedId}
       >
-        {readApproverSourceGroups(options).map((group) => (
-          <div key={group.label} style={TIGHT_STACK_STYLE}>
-            <Typography color="text-neutral" variant="caption">
-              {group.label}
-            </Typography>
-            {group.options.map((option) => (
-              <Radio key={option.id} value={option.id}>
-                {option.name}
-              </Radio>
-            ))}
-          </div>
+        {(activeGroup?.options ?? []).map((option) => (
+          <Radio key={option.id} value={option.id}>
+            <RadioLabel
+              name={option.name}
+              tip={APPROVER_SOURCE_TOOLTIPS[option.id]}
+            />
+          </Radio>
         ))}
       </RadioGroup>
       {disabledHint ? (
@@ -220,20 +274,20 @@ export function ApproverSourcePicker({
 }
 
 const DECISION_RADIOS: readonly {
-  readonly hint?: string;
   readonly id: string;
   readonly name: string;
   readonly policy: DecisionPolicy['type'];
+  readonly tip?: string;
 }[] = [
+  { id: 'ANY', name: '任一人同意', policy: 'SINGLE' },
+  { id: 'PARALLEL_ALL', name: '全部同意', policy: 'PARALLEL_ALL' },
+  { id: 'SEQUENTIAL', name: '依序簽核', policy: 'SEQUENTIAL' },
   {
-    hint: '只有一位簽核人時也用這個',
-    id: 'ANY',
-    name: '一人同意即通過',
-    policy: 'SINGLE',
+    id: 'QUORUM',
+    name: '達到門檻',
+    policy: 'QUORUM',
+    tip: '同意的人數或比例達到門檻即通過',
   },
-  { id: 'PARALLEL_ALL', name: '全部同意才通過', policy: 'PARALLEL_ALL' },
-  { id: 'SEQUENTIAL', name: '依序逐一簽核', policy: 'SEQUENTIAL' },
-  { id: 'QUORUM', name: '達到門檻（人數或比例）', policy: 'QUORUM' },
 ];
 
 export function readDecisionRadioId(type: DecisionPolicy['type']): string {
@@ -254,6 +308,7 @@ export function DecisionPolicyRadios({
   return (
     <RadioGroup
       aria-label="通過方式"
+      orientation="vertical"
       onChange={(event: ChangeEvent<HTMLInputElement>): void => {
         const picked = DECISION_RADIOS.find(
           (radio) => radio.id === event.target.value,
@@ -270,11 +325,10 @@ export function DecisionPolicyRadios({
           disabled={
             allowedTypes !== null && !allowedTypes.includes(radio.policy)
           }
-          hint={radio.hint}
           key={radio.id}
           value={radio.id}
         >
-          {radio.name}
+          <RadioLabel name={radio.name} tip={radio.tip} />
         </Radio>
       ))}
     </RadioGroup>
@@ -619,13 +673,16 @@ export function CapabilityCheckbox({
   label,
   name,
   onChange,
+  tip,
 }: {
   readonly checked: boolean;
   readonly label: string;
   readonly name: string;
   readonly onChange: (checked: boolean) => void;
+  /** Explanation shown in a tooltip beside the label. */
+  readonly tip?: string;
 }): ReactElement {
-  return (
+  const checkbox = (
     <Checkbox
       checked={checked}
       inputProps={{ id: name, name }}
@@ -634,6 +691,15 @@ export function CapabilityCheckbox({
         onChange(event.target.checked)
       }
     />
+  );
+
+  return tip ? (
+    <span style={LABEL_STYLE}>
+      {checkbox}
+      <InfoTip text={tip} />
+    </span>
+  ) : (
+    checkbox
   );
 }
 

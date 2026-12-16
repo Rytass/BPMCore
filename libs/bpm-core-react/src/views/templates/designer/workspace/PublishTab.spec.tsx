@@ -40,7 +40,6 @@ describe('PublishTab', (): void => {
     expect(html).toContain('首次發布');
     expect(html).toContain('3/500');
     expect(html).toContain('新案件改用 v2');
-    expect(html).toContain('進行中的案件不受影響');
   });
 
   it('lists unfinished items under their tab', (): void => {

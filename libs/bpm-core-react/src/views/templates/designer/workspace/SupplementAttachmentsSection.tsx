@@ -4,6 +4,7 @@ import { type CSSProperties, type ReactElement, useMemo } from 'react';
 import { Checkbox, Section, Select } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
+import { InfoFilledIcon } from '@mezzanine-ui/icons';
 import type { WorkflowSupplementAttachmentsPolicy } from '@rytass/bpm-core-shared/workflow';
 import type { PositionRecord } from '@rytass/bpm-core-client/organization';
 import {
@@ -63,7 +64,6 @@ export function SupplementAttachmentsSection({
         <Checkbox
           checked={policy.allowInitiator}
           disabled={disabled}
-          description="含代為送件的人"
           label="申請人可補件"
           onChange={(event): void =>
             onChange({ ...policy, allowInitiator: event.target.checked })
@@ -72,14 +72,14 @@ export function SupplementAttachmentsSection({
         <Checkbox
           checked={policy.allowApprovers}
           disabled={disabled}
-          description="在這張單做過決策的簽核人"
           label="簽核過的人可補件"
           onChange={(event): void =>
             onChange({ ...policy, allowApprovers: event.target.checked })
           }
         />
         <BPMFormField
-          hintText="補件當下擔任這些職位的成員，即使沒參與簽核也能讀取並補件。案件核准或退件後才能補件，補件不能刪除或修改。"
+          labelInformationIcon={InfoFilledIcon}
+          labelInformationText="補件當下擔任這些職位的成員，即使沒參與簽核也能讀取並補件。案件核准或退件後才能補件，補件不能刪除或修改。"
           label="指定職位可補件"
           layout={FormFieldLayout.VERTICAL}
           name="supplementPositionIds"

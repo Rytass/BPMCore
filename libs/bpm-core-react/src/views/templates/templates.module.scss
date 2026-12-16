@@ -12,7 +12,14 @@
 .createSourceCards {
   display: grid;
   gap: var(--mzn-spacing-gap-base);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 100%;
+
+  // The card sizes to its text; fill the grid cell so both cards match.
+  > :global(.mzn-selection-card) {
+    max-width: none;
+    width: 100%;
+  }
 }
 
 // The category list filters as you type, so the area has nothing to submit.

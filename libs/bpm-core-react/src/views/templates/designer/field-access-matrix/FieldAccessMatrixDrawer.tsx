@@ -15,6 +15,7 @@ import {
   Typography,
 } from '@mezzanine-ui/react';
 import Drawer from '@mezzanine-ui/react/Drawer';
+import { InfoTip } from '../InfoTip';
 import type { TableColumn } from '@mezzanine-ui/core/table';
 import {
   FIELD_ACCESS_CHOICES,
@@ -100,6 +101,12 @@ export interface FieldAccessPreviewCell {
 }
 
 /** The choices a whole stage column can be set to in one go. */
+const INFO_ROW_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  gap: 4,
+};
+
 const COLUMN_BULK_CHOICES: readonly FieldAccessChoice[] = [
   'DEFAULT',
   'HIDE',
@@ -1103,21 +1110,26 @@ export function FieldAccessMatrixDrawer({
         <>
           <div style={STACK_STYLE}>
             {matrix.issues.length > 0 ? (
-              <InlineMessage
-                content={`有 ${matrix.issues.length} 個欄位設定問題，處理完才能發布。`}
-                severity="warning"
-              />
+              <>
+                <InlineMessage
+                  content={`有 ${matrix.issues.length} 個欄位設定問題，處理完才能發布。`}
+                  severity="warning"
+                />
+                <Typography color="text-neutral" variant="caption">
+                  問題標示在各欄位的「檢查」欄。
+                </Typography>
+              </>
             ) : (
-              <InlineMessage
-                content="補填由該關的簽核人在核准時填寫。"
-                severity="info"
-              />
+              <div style={INFO_ROW_STYLE}>
+                <InlineMessage
+                  content="補填由該關的簽核人在核准時填寫。"
+                  severity="info"
+                />
+                <InfoTip
+                  text={`申請人送出時看不到補填欄位。${FIELD_ACCESS_HIDE_NOTE}發布時還會檢查條件是否在補填前就讀取這些欄位。`}
+                />
+              </div>
             )}
-            <Typography color="text-neutral" variant="caption">
-              {matrix.issues.length > 0
-                ? '問題標示在各欄位的「檢查」欄。'
-                : `申請人送出時看不到補填欄位。${FIELD_ACCESS_HIDE_NOTE}發布時還會檢查條件是否在補填前就讀取這些欄位。`}
-            </Typography>
             {unplacedIssues.map((issue) => (
               <Badge
                 key={issue.message}
