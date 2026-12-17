@@ -80,6 +80,9 @@ jest.mock('@mezzanine-ui/react', () => {
       <div
         data-mock-control={controlName}
         data-mock-disabled={String(props.disabled === true)}
+        data-mock-placeholder={
+          typeof props.placeholder === 'string' ? props.placeholder : undefined
+        }
       >
         <input
           data-mock-search={controlName}
@@ -171,6 +174,9 @@ jest.mock('@mezzanine-ui/react', () => {
       <input
         data-mock-input=""
         onChange={props.onChange as never}
+        placeholder={
+          typeof props.placeholder === 'string' ? props.placeholder : undefined
+        }
         readOnly={props.readonly === true}
         value={String(props.value ?? '')}
       />
@@ -1315,6 +1321,83 @@ describe('FormRenderer always read-only fields', () => {
       }
     },
   );
+});
+
+describe('FormRenderer placeholders', () => {
+  const placeholderSchema: FormDefinitionSchema = {
+    fields: [
+      { fieldKey: 'remark', label: '備註', required: false, type: 'text' },
+      {
+        fieldKey: 'reason',
+        label: '原因',
+        placeholder: '請說明原因',
+        required: false,
+        type: 'text',
+      },
+      {
+        fieldKey: 'kind',
+        label: '類別',
+        options: [{ label: '甲', value: 'A' }],
+        required: false,
+        type: 'select',
+      },
+    ],
+    schemaVersion: 1,
+  };
+
+  function readPlaceholders(container: HTMLElement): {
+    readonly kind: string | null | undefined;
+    readonly reason: string | null | undefined;
+    readonly remark: string | null | undefined;
+  } {
+    const readInput = (fieldKey: string): string | null | undefined =>
+      container
+        .querySelector<HTMLInputElement>(
+          `[data-form-field-key="${fieldKey}"] [data-mock-input]`,
+        )
+        ?.getAttribute('placeholder');
+
+    return {
+      kind: container
+        .querySelector<HTMLElement>(
+          '[data-form-field-key="kind"] [data-mock-control="Select"]',
+        )
+        ?.getAttribute('data-mock-placeholder'),
+      reason: readInput('reason'),
+      remark: readInput('remark'),
+    };
+  }
+
+  it('shows the default and the field placeholders while the form is editable', async (): Promise<void> => {
+    const harness = await mountRenderer({ schema: placeholderSchema });
+
+    try {
+      expect(readPlaceholders(harness.container)).toEqual({
+        kind: '請選擇',
+        reason: '請說明原因',
+        remark: '請輸入文字',
+      });
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('leaves empty read-only fields blank instead of showing a placeholder', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      readonly: true,
+      schema: placeholderSchema,
+    });
+
+    try {
+      expect(readPlaceholders(harness.container)).toEqual({
+        kind: '',
+        reason: '',
+        remark: '',
+      });
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
 });
 
 describe('FormRenderer link display', () => {
