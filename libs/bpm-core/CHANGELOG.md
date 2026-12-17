@@ -1,3 +1,35 @@
+## 0.29.0 (2026-12-17)
+
+### 🚀 Features
+
+- **responsive:** add compact viewport and coarse pointer hooks and a fit-drawer class ([c0e014a9](https://github.com/Rytass/BPMCore/commit/c0e014a9))
+- **responsive:** let BPMResponsiveTable measure its own wrapper ([d9131764](https://github.com/Rytass/BPMCore/commit/d9131764))
+- **responsive:** add BPMResponsiveTable with a card list below 680px ([5d37ccdb](https://github.com/Rytass/BPMCore/commit/5d37ccdb))
+- **responsive:** fit table columns to the measured container width ([e776845b](https://github.com/Rytass/BPMCore/commit/e776845b))
+- **inbox:** responsive columns and page actions for approval lists ([e3d32f52](https://github.com/Rytass/BPMCore/commit/e3d32f52))
+- **responsive:** add BPMPageActions and row action overflow ([c1c54e9c](https://github.com/Rytass/BPMCore/commit/c1c54e9c))
+- **responsive:** add useResponsiveColumns with column priorities ([331039cd](https://github.com/Rytass/BPMCore/commit/331039cd))
+- **react:** responsive breakpoints, useContainerTier and page container ([93cb3421](https://github.com/Rytass/BPMCore/commit/93cb3421))
+- **designer:** let the assistant set recall, supplement attachments and manager org scope ([5aa7a699](https://github.com/Rytass/BPMCore/commit/5aa7a699))
+- **designer:** let the assistant set a node's entry condition ([62ea557b](https://github.com/Rytass/BPMCore/commit/62ea557b))
+- **designer:** let the assistant set a stage's return rules ([b404b1fb](https://github.com/Rytass/BPMCore/commit/b404b1fb))
+- **workflow-engine:** scope a submission to the organisations its template's initiator policy lists ([4bb9a353](https://github.com/Rytass/BPMCore/commit/4bb9a353))
+- **react:** add info tooltip to BPMFormField labels ([858cdc3c](https://github.com/Rytass/BPMCore/commit/858cdc3c))
+
+### 🩹 Fixes
+
+- **settings:** wrap the notification filters in narrow containers ([4675a2c2](https://github.com/Rytass/BPMCore/commit/4675a2c2))
+- **responsive:** render BPMPageActions as the PageHeader ([83955ea2](https://github.com/Rytass/BPMCore/commit/83955ea2))
+- **template:** clear description on null and skip no-op template updates ([c16e0847](https://github.com/Rytass/BPMCore/commit/c16e0847))
+- **designer:** give the embedded drawer the flow-only prompt and tools ([5270b09a](https://github.com/Rytass/BPMCore/commit/5270b09a))
+- **designer:** align the assistant's rules and tool descriptions with the workspace ([917f2fd4](https://github.com/Rytass/BPMCore/commit/917f2fd4))
+- **react:** trim case detail modal explanations ([08f7160c](https://github.com/Rytass/BPMCore/commit/08f7160c))
+- **react:** move webhook endpoint row actions into a menu ([5b43ae17](https://github.com/Rytass/BPMCore/commit/5b43ae17))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+
 ## 0.28.6 (2026-12-15)
 
 ### 🚀 Features
