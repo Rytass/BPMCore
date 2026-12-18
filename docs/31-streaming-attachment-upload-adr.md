@@ -1,6 +1,6 @@
 # 31 — ADR：附件串流上傳
 
-- **狀態**：Proposed（2026-12-18）
+- **狀態**：Accepted（2026-12-18）
 - **基準版本**：四套件 0.29.0（`e2aa2f34`）
 - **需求來源**：有 host 要讓使用者上傳 40MB 的 PDF。現在附件是把檔案 base64 後塞進 GraphQL mutation（`uploadAttachment`、`supplementInstanceAttachment`），host 要放大整條 `/graphql` 的 JSON 上限才收得下。實測一支 40MB 上傳讓 API 行程的 RSS 多出約 480MiB（base64 字串＋JSON 解析＋`Buffer.from`），同時三支約 720MiB；而且放大的是整條 `/graphql`，其他 mutation 也一起變成能吃那麼大。
 - **交付方式**：一個 PR，發版 `0.30.0`（minor：無 migration、無 breaking change）
@@ -13,7 +13,7 @@
 | --- | --------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | 1   | 串流上傳端點    | 檔案原始位元組直接送到 REST 端點，邊收邊寫進 storage，不整包進記憶體         | `POST <attachmentRoutePrefix>/upload`、`POST <attachmentRoutePrefix>/supplement` |
 | 2   | 上傳上限設定    | host 可以設定串流上傳的大小上限，預設 10MiB                                  | `BPMRootAttachmentOptions.attachmentUploadMaxBytes`                              |
-| 3   | client 改走串流 | host 設定上傳網址後，`uploadAttachment`／`supplementInstanceAttachment` 改走串流 | `BPMClientConfig.attachmentUploadBaseUrl`、`attachmentUploadMaxBytes`、`BPMAttachmentUploadError`、`readAttachmentUploadMaxBytes()` |
+| 3   | client 改走串流 | host 設定上傳網址後，`uploadAttachment`／`supplementInstanceAttachment` 改走串流 | `BPMClientConfig.attachmentUploadBaseUrl`、`attachmentUploadMaxBytes`、`BPMAttachmentUploadError`、`readAttachmentUploadMaxBytes()`、`formatAttachmentSizeLimit()`、`formatAttachmentTooLargeMessage()` |
 | 4   | REST 的登入資訊 | `@BPMAuthenticated()`／`@BPMCurrentMemberId()` 在 REST handler 上走正規的 HTTP 路徑；`resolverMetadataFactory` 也涵蓋 REST handler | 無新 API，行為修正                                                               |
 
 GraphQL 的兩支 base64 mutation 保留不動（相容舊 host 與 Node 端腳本），上限照舊由 DTO 的 `@Max(10MiB)` 與 host 的 JSON body 上限決定。
@@ -57,7 +57,7 @@ Content-Length: <檔案位元組數>      （有就先比，沒有也收）
 
 驗證規則（純函式，不靠 `ValidationPipe`：host 不一定掛全域 pipe，GraphQL 那兩支 DTO 的 `@Max` 在沒掛 pipe 的 host 上就不生效）：
 
-1. header 只能出現一次（Node 把重複的自訂 header 以 `, ` 接起來，所以含 `,` 或空白就拒）；長度 ≤ 12KiB；字元只能是 `[A-Za-z0-9_-]`。先驗這三項才解碼——`Buffer.from(x, 'base64url')` 會默默跳過不合法字元。
+1. header 只能出現一次（Node 把重複的自訂 header 以 `, ` 接起來，所以含 `,` 或空白就拒）；長度 ≤ 12KiB；字元只能是 `[A-Za-z0-9_-]` 且長度除以 4 的餘數不是 1（那不可能是 base64url 的結尾）。先驗這幾項才解碼——`Buffer.from(x, 'base64url')` 會默默跳過不合法字元。
 2. UTF-8 以嚴格模式解碼（`new TextDecoder('utf-8', { fatal: true })`），JSON 根節點必須是 object。
 3. **只接受上表列的欄位**，多一個（包括 `uploaderMemberId`、`__proto__`）就 400；欄位型別不對 400。讀值只從解析結果逐欄取，不 `Object.assign`／展開。
 4. 全部失敗回 400，message 說明哪一欄。
@@ -80,7 +80,7 @@ Content-Length: <檔案位元組數>      （有就先比，沒有也收）
 
 1. **登入**：controller 方法掛 `@BPMAuthenticated()`。Nest 的 guard 在 handler 之前跑，沒登入在 handler 執行前就被拒（BPM 的 guard 或 host 的全域 guard）。
 2. **Content-Type 與中繼資料**：§1.3、§1.2，失敗 415／400。
-3. **body 沒被 host 先讀走**：偵測到 `req.readableEnded` 或 `req.body` 是 Buffer／非空物件 → 500，message 說明「這條路徑不可掛 body parser」。（排在 Content-Type 之後：宣稱 JSON 又被 host parser 讀走的請求回 415，不是 500。）
+3. **body 沒被 host 先讀走**：偵測到 `req.readableEnded` 或 `req.body` 是 Buffer／非空字串／非空物件 → 500，message 說明「這條路徑不可掛 body parser」。（排在 Content-Type 之後：宣稱 JSON 又被 host parser 讀走的請求回 415，不是 500。）
 4. **大小預判**（依序）：`sizeBytes` > 上限 → 413；有 `Content-Length` 且 ≠ `sizeBytes` → 400。
 5. **權限**（只讀 DB，不開交易；**這是本端點唯一的案件權限檢查點**，host 的 guard 只管有沒有登入）：
    - `/upload`：`assertUploadBindingAllowed`。兩個 id 都沒給 → 放行（未綁定上傳，同 GraphQL）；`taskId` 查無 → 403；`instanceId` 與 task 所屬案件不符 → 403；上傳者不是案件（或 task 所屬案件）已關聯的人 → 403；`instanceId` 查無 → 403。
@@ -150,7 +150,8 @@ readonly attachmentUploadMaxBytes?: number;
 ```
 
 - **不預設開啟**：串流端點不在 `/graphql` 底下，host 前面的反向代理不一定會轉發它，也不一定能串流轉發（例如會先把 body 讀成字串的代理）。由 host 確認自己的路徑通了再設。
-- 新增 `readAttachmentUploadMaxBytes(): number | null`（`@rytass/bpm-core-client/workflow` 匯出），給畫面做選檔當下的提示：
+- 網址尾端的 `/` 會去掉，空白字串視同沒設；`attachmentUploadMaxBytes` 不是正安全整數視同沒設（與伺服器端一致）。
+- 新增 `readAttachmentUploadMaxBytes(): number | null`（`@rytass/bpm-core-client/workflow` 匯出，`@rytass/bpm-core-client` 根也有，因為它跟 `readAttachmentUploadBaseUrl()` 一起定義在 `client-config.ts`），給畫面做選檔當下的提示：
 
 | `attachmentUploadBaseUrl` | `attachmentUploadMaxBytes` | 回傳                     | 上傳走哪條 | 送出前預檢       |
 | ------------------------- | -------------------------- | ------------------------ | ---------- | ---------------- |
@@ -182,11 +183,12 @@ readonly attachmentUploadMaxBytes?: number;
 | `fetch` 丟錯（連線中斷等）    | `NETWORK_ERROR`        | 「連線中斷，檔案未上傳」                                       |
 
   - `{N}` = 位元組 ÷ 1048576；整除寫整數，否則四捨五入到一位小數。
-  - `BPMAttachmentUploadError` 繼承 `Error`，帶 `code`、`status`（fetch 丟錯時為 null）、`maxBytes`（可為 null）；`code` 也讀得到既有的 `readRequestErrorCode`。
+  - `BPMAttachmentUploadError` 繼承 `Error`，帶 `code`、`status`（沒送出（送出前預檢）或 fetch 丟錯時為 null）、`maxBytes`（可為 null）；`code` 也讀得到既有的 `readRequestErrorCode`。`code` 的型別是 `BPMAttachmentUploadErrorCode`。
+  - 「{N} MB」的格式化抽成兩個 helper，從 `@rytass/bpm-core-client/workflow` 匯出，畫面直接用：`formatAttachmentSizeLimit(maxBytes)`（`10 MB`、`1.5 MB`）與 `formatAttachmentTooLargeMessage(maxBytes | null)`（上表 413 那列的 message）。
 
 ### 3.3 react
 
-- `SupplementAttachmentModal.tsx` 現在寫死 `SUPPLEMENT_MAX_BYTES = 10MiB`，選檔當下就把超過的檔標成錯誤，host 設了更大的上限也送不出去。改成讀 `readAttachmentUploadMaxBytes()`：`null` 不檢查；有值時訊息用同一個格式（「檔案超過 {N} MB 上限」）。
+- `SupplementAttachmentModal.tsx` 現在寫死 `SUPPLEMENT_MAX_BYTES = 10MiB`，選檔當下就把超過的檔標成錯誤，host 設了更大的上限也送不出去。改成讀 `readAttachmentUploadMaxBytes()`：`null` 不檢查；有值時訊息用同一個格式（「檔案超過 {N} MB 上限」）。選檔按鈕的文字跟著改：有值「選擇檔案（上限 {N} MB）」，`null` 時「選擇檔案」。
 - 附件欄（`file-upload-field.tsx`）不改：它把 `error.message` 顯示成「{檔名}：上傳失敗：{message}，未附加。請重試或刪除。」，上限訊息由 client 的 error message 帶出。
 - `FormRendererView.tsx` 不改。
 
