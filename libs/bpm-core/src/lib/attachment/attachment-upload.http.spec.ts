@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import * as http from 'node:http';
+import * as net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable, type Readable } from 'node:stream';
@@ -1236,6 +1237,69 @@ describe('streaming attachment upload — refusals of a very large body', (): vo
   });
 });
 
+/**
+ * A chunked POST from a raw socket that keeps writing until the server closes
+ * the connection. Node's HTTP client stops sending the body once the response
+ * has arrived, so with it how much reached the server depended on how early
+ * the client saw the 401, not on where the server cut.
+ */
+function sendEndless(
+  baseUrl: string,
+  path: string,
+  headers: Readonly<Record<string, string | readonly string[]>>,
+): Promise<{ readonly status: number | null }> {
+  const url = new URL(baseUrl);
+  const chunk = Buffer.alloc(64 * 1024, 4);
+  const frame = Buffer.concat([
+    Buffer.from(`${chunk.length.toString(16)}\r\n`),
+    chunk,
+    Buffer.from('\r\n'),
+  ]);
+  const head = [
+    `POST ${path} HTTP/1.1`,
+    `Host: ${url.host}`,
+    'Transfer-Encoding: chunked',
+    ...Object.entries(headers)
+      .filter(([name]): boolean => name.toLowerCase() !== 'transfer-encoding')
+      .map(([name, value]): string => `${name}: ${String(value)}`),
+    '',
+    '',
+  ].join('\r\n');
+
+  return new Promise((resolve): void => {
+    let response = '';
+    let closed = false;
+    const socket = net.connect(Number(url.port), url.hostname);
+
+    socket.setEncoding('latin1');
+    socket.on('data', (data: string): void => {
+      response += data;
+    });
+    socket.on('error', (): void => undefined);
+    socket.on('close', (): void => {
+      closed = true;
+      const match = /^HTTP\/1\.1 (\d{3})/.exec(response);
+
+      resolve({ status: match ? Number(match[1]) : null });
+    });
+    socket.on('connect', (): void => {
+      socket.write(head);
+
+      const pump = (): void => {
+        while (!closed && !socket.destroyed) {
+          if (!socket.write(frame)) {
+            socket.once('drain', pump);
+
+            return;
+          }
+        }
+      };
+
+      pump();
+    });
+  });
+}
+
 describe('streaming attachment upload — the discard limit', (): void => {
   const UPLOAD_MAX = 256 * 1024;
   // Request line, headers and the like, on top of the body bytes the server
@@ -1248,14 +1312,14 @@ describe('streaming attachment upload — the discard limit', (): void => {
     const harness = await startUploadApp({ uploadMaxBytes: UPLOAD_MAX });
 
     try {
-      const result = await send(harness.baseUrl, '/attachments/upload', {
-        chunks: repeat(Buffer.alloc(64 * 1024, 4), 64 * MIB),
-        headers: uploadHeaders({
-          extra: { 'Transfer-Encoding': 'chunked' },
+      const result = await sendEndless(
+        harness.baseUrl,
+        '/attachments/upload',
+        uploadHeaders({
           member: null,
           metadata: uploadMetadata({ sizeBytes: 1 * MIB }),
         }),
-      });
+      );
 
       await waitFor((): boolean => harness.connections.at(-1)?.closed === true);
 
@@ -1263,9 +1327,6 @@ describe('streaming attachment upload — the discard limit', (): void => {
         (harness.connections.at(-1)?.bytesRead ?? 0) - HEADER_ALLOWANCE;
       const limit = UPLOAD_MAX + ATTACHMENT_UPLOAD_DISCARD_EXTRA_BYTES;
       expect(result.status).toBe(401);
-      // The cut shows on the server side. The client only sees an EPIPE when
-      // it happens to be writing as the socket closes; one parked on 'drain'
-      // just sees the connection close, so `result.error` is timing, not proof.
       expect(bodyBytes).toBeGreaterThan(limit - HEADER_ALLOWANCE);
       expect(bodyBytes).toBeLessThan(limit + OVERSHOOT_ALLOWANCE);
       expect(harness.memory.write).not.toHaveBeenCalled();
