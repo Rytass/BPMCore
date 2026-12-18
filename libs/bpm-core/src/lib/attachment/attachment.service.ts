@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID } from 'crypto';
-import type { Readable } from 'node:stream';
+import { finished, type Readable } from 'node:stream';
 import {
   BadRequestException,
   ConflictException,
@@ -68,6 +68,9 @@ type StoredFileColumns = Pick<
   | 'storageKey'
   | 'storageProvider'
 >;
+
+const UPLOAD_INTERRUPTED_MESSAGE =
+  'Upload was interrupted before the whole file arrived';
 
 /** Why a streaming upload stopped before its source was read to the end. */
 type UploadInterruption =
@@ -500,6 +503,15 @@ export class AttachmentService {
     >,
     source: Readable,
   ): Promise<StoredFileColumns> {
+    // The client may be gone already: it can hang up while the checks before
+    // this point wait on the DB or on the host's guards. A destroyed request
+    // has emitted `close` and `aborted` for good, and piping it into the
+    // counting stream would leave that stream, and with it `storage.write()`,
+    // pending forever. Nothing is written to storage for such a request.
+    if (isUploadSourceUnusable(source)) {
+      throw new BadRequestException(UPLOAD_INTERRUPTED_MESSAGE);
+    }
+
     const id = randomUUID();
     const requestedKey = buildStorageKey(id, metadata.filename);
     const meter = new AttachmentUploadMeter(
@@ -603,9 +615,7 @@ export class AttachmentService {
           );
     }
 
-    return new BadRequestException(
-      'Upload was interrupted before the whole file arrived',
-    );
+    return new BadRequestException(UPLOAD_INTERRUPTED_MESSAGE);
   }
 
   async listAttachments({
@@ -1085,9 +1095,25 @@ function isTaskDirectlyReadableByMember(
 }
 
 /**
+ * Whether the source can no longer deliver a body: destroyed (the client hung
+ * up), aborted, failed, or already read to its end by somebody else.
+ */
+function isUploadSourceUnusable(source: Readable): boolean {
+  return (
+    source.destroyed ||
+    source.readableAborted ||
+    source.readableEnded ||
+    (source.errored ?? null) !== null
+  );
+}
+
+/**
  * Watches the source of a streaming upload for the ways it stops short: the
  * meter going over a limit (the source is unpiped on the spot, before the next
- * chunk), an error, an `aborted` request, or a `close` before the end.
+ * chunk), an `aborted` request, and, through `stream.finished`, an error or a
+ * close before the end. `finished` answers at once for a source that closed
+ * after the last check, where a `close` listener added now would wait for an
+ * event that has already gone by.
  */
 function watchUploadSource(
   source: Readable,
@@ -1102,28 +1128,28 @@ function watchUploadSource(
     source.unpipe(meter);
     interrupt({ kind: 'overflow', overflow });
   };
-  const onError = (error: Error): void =>
-    interrupt({ error, kind: 'source-error' });
   const onAborted = (): void => interrupt({ kind: 'closed' });
-  const onClose = (): void => {
-    if (!source.readableEnded) {
-      interrupt({ kind: 'closed' });
-    }
-  };
+  const stopWatching = finished(
+    source,
+    { readable: true, writable: false },
+    (error): void => {
+      // No error: the source ended, which the write finishing reports.
+      if (error) {
+        interrupt({ error, kind: 'source-error' });
+      }
+    },
+  );
 
   meter.on('overflow', onOverflow);
-  source.on('error', onError);
   source.on('aborted', onAborted);
-  source.on('close', onClose);
 
   return {
     dispose: (): void => {
       meter.off('overflow', onOverflow);
       source.off('aborted', onAborted);
-      source.off('close', onClose);
+      stopWatching();
       // Stays attached on purpose: an error the source raises after the upload
       // is settled would otherwise be an uncaught exception.
-      source.off('error', onError);
       source.on('error', ignoreStreamError);
     },
     promise,

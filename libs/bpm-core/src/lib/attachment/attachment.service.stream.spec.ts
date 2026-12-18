@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import {
   BadRequestException,
@@ -201,6 +202,8 @@ interface HarnessOptions {
   readonly instanceState?: ApprovalInstanceStateEnum;
   readonly missingInstance?: boolean;
   readonly noEligibilityService?: boolean;
+  /** Runs when the case is looked up, i.e. while the permission check waits. */
+  readonly onInstanceLookup?: () => void;
   readonly saveError?: Error;
   readonly storageBehaviour?: PipeStorageBehaviour;
   readonly task?: Partial<TaskEntity> | null;
@@ -262,8 +265,15 @@ function createHarness(options: HarnessOptions = {}): Harness {
   const service = new AttachmentService(
     repository as unknown as Repository<AttachmentEntity>,
     createRepository<ApprovalInstanceEntity>({
-      findOne: (): Promise<ApprovalInstanceEntity | null> =>
-        Promise.resolve(options.missingInstance ? null : instance),
+      findOne: async (): Promise<ApprovalInstanceEntity | null> => {
+        options.onInstanceLookup?.();
+        // A real query yields to the event loop; the client can hang up here.
+        await new Promise((resolve): void => {
+          setImmediate(resolve);
+        });
+
+        return options.missingInstance ? null : instance;
+      },
     }),
     createRepository<TaskEntity>({
       find: (): Promise<unknown[]> =>
@@ -1100,6 +1110,159 @@ describe('the GraphQL supplement keeps its behaviour on the shared path', (): vo
     ).rejects.toBe(saveError);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]?.[0])).toContain('proof.pdf');
+  });
+});
+
+/**
+ * A client that hangs up before the service has read a byte (while the
+ * permission check waits on the DB, or before the host's guards finished)
+ * leaves a request that is already destroyed: its `close` and `aborted` have
+ * been emitted, and no listener added later hears them. Piping it into the
+ * counting stream would leave `storage.write()` pending for good.
+ */
+describe('a source that is gone before the service reads it', (): void => {
+  beforeEach((): void => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach((): void => {
+    jest.restoreAllMocks();
+  });
+
+  function destroyedSource(error?: Error): PassThrough {
+    const source = new PassThrough();
+
+    // A destroy with an error emits 'error' later; Node's request has a
+    // listener of its own, a bare stream does not.
+    source.on('error', (): void => undefined);
+    source.destroy(error);
+
+    return source;
+  }
+
+  it.each([
+    ['destroyed', (): PassThrough => destroyedSource()],
+    [
+      'destroyed with an error',
+      (): PassThrough => destroyedSource(new Error('ECONNRESET')),
+    ],
+  ])(
+    'an upload from a source that is %s answers 400 at once and never calls storage',
+    async (_label, make): Promise<void> => {
+      const { rows, service, storage } = createHarness();
+      const outcome = await outcomeWithin(
+        service.uploadAttachmentFromStream(
+          uploadMetadata,
+          make(),
+          'member-001',
+        ),
+        2000,
+      );
+
+      expect(outcome).not.toBe('timeout');
+      expect(outcome).toMatchObject({ error: expect.any(BadRequestException) });
+      expect(storage.write).not.toHaveBeenCalled();
+      expect(storage.remove).not.toHaveBeenCalled();
+      expect(rows).toHaveLength(0);
+    },
+  );
+
+  it('a supplement from a destroyed source answers 400 at once and never calls storage', async (): Promise<void> => {
+    const { record, rows, service, storage } = createHarness();
+    const outcome = await outcomeWithin(
+      service.supplementInstanceAttachmentFromStream(
+        supplementMetadata,
+        destroyedSource(),
+        'member-finance',
+      ),
+      2000,
+    );
+
+    expect(outcome).not.toBe('timeout');
+    expect(outcome).toMatchObject({ error: expect.any(BadRequestException) });
+    expect(storage.write).not.toHaveBeenCalled();
+    expect(rows).toHaveLength(0);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('an upload whose source was already read to its end answers 400 and never calls storage', async (): Promise<void> => {
+    const { service, storage } = createHarness();
+    const source = sourceOf('hello');
+
+    source.resume();
+    await once(source, 'end');
+
+    const outcome = await outcomeWithin(
+      service.uploadAttachmentFromStream(uploadMetadata, source, 'member-001'),
+      2000,
+    );
+
+    expect(outcome).not.toBe('timeout');
+    expect(outcome).toMatchObject({ error: expect.any(BadRequestException) });
+    expect(storage.write).not.toHaveBeenCalled();
+  });
+
+  it('an upload whose client hangs up while the binding check is waiting answers 400 and never calls storage', async (): Promise<void> => {
+    const source = new PassThrough();
+    const { rows, service, storage } = createHarness({
+      onInstanceLookup: (): void => {
+        source.destroy();
+      },
+    });
+    const outcome = await outcomeWithin(
+      service.uploadAttachmentFromStream(
+        { ...uploadMetadata, instanceId: INSTANCE_ID },
+        source,
+        'member-001',
+      ),
+      2000,
+    );
+
+    expect(outcome).not.toBe('timeout');
+    expect(outcome).toMatchObject({ error: expect.any(BadRequestException) });
+    expect(storage.write).not.toHaveBeenCalled();
+    expect(rows).toHaveLength(0);
+  });
+
+  it('a supplement whose client hangs up while the eligibility check is waiting answers 400 and never calls storage', async (): Promise<void> => {
+    const source = new PassThrough();
+    const { record, rows, service, storage } = createHarness({
+      onInstanceLookup: (): void => {
+        source.destroy();
+      },
+    });
+    const outcome = await outcomeWithin(
+      service.supplementInstanceAttachmentFromStream(
+        supplementMetadata,
+        source,
+        'member-finance',
+      ),
+      2000,
+    );
+
+    expect(outcome).not.toBe('timeout');
+    expect(outcome).toMatchObject({ error: expect.any(BadRequestException) });
+    expect(storage.write).not.toHaveBeenCalled();
+    expect(rows).toHaveLength(0);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('still refuses with the permission error, not 400, when the client is gone and the member may not upload', async (): Promise<void> => {
+    const source = new PassThrough();
+    const { service, storage } = createHarness({
+      onInstanceLookup: (): void => {
+        source.destroy();
+      },
+    });
+
+    await expect(
+      service.uploadAttachmentFromStream(
+        { ...uploadMetadata, instanceId: INSTANCE_ID },
+        source,
+        'member-stranger',
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(storage.write).not.toHaveBeenCalled();
   });
 });
 
