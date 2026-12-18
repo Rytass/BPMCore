@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import * as http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Writable, type Readable } from 'node:stream';
-import type { INestApplication } from '@nestjs/common';
+import { BadRequestException, type INestApplication } from '@nestjs/common';
 import { PATH_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -28,6 +31,7 @@ import {
   ATTACHMENT_STORAGE,
   type AttachmentStorage,
 } from './attachment-storage.token';
+import { createLocalAttachmentStorage } from './attachment-storage.provider';
 import { AttachmentSupplementEligibilityService } from './attachment-supplement-eligibility.service';
 import {
   ATTACHMENT_UPLOAD_DISCARD_LIMITS,
@@ -124,9 +128,13 @@ interface ServerConnection {
 
 interface UploadAppOptions {
   readonly discardLimits?: AttachmentUploadDiscardLimits;
+  /** How long a lookup of the case takes, as a real query would. */
+  readonly lookupDelayMs?: number;
   /** Mounts a body parser on the upload routes, as a careless host would. */
   readonly mountRawBodyParser?: boolean;
   readonly routePrefix?: string;
+  /** Replaces the in-memory storage (`memory` then only counts nothing). */
+  readonly storage?: AttachmentStorage;
   readonly uploadMaxBytes?: number;
 }
 
@@ -244,7 +252,7 @@ async function startUploadApp(
         attachmentUploadMaxBytes: options.uploadMaxBytes,
         storageProvider: {
           provide: ATTACHMENT_STORAGE,
-          useValue: memory.storage,
+          useValue: options.storage ?? memory.storage,
         },
       }),
     ],
@@ -253,12 +261,19 @@ async function startUploadApp(
     .useValue(attachmentRepository)
     .overrideProvider(getRepositoryToken(ApprovalInstanceEntity))
     .useValue({
-      findOne: ({
+      findOne: async ({
         where,
       }: {
         readonly where: { readonly id: string };
-      }): Promise<ApprovalInstanceEntity | null> =>
-        Promise.resolve(instances.get(where.id) ?? null),
+      }): Promise<ApprovalInstanceEntity | null> => {
+        if (options.lookupDelayMs) {
+          await new Promise((resolve): void => {
+            setTimeout(resolve, options.lookupDelayMs);
+          });
+        }
+
+        return instances.get(where.id) ?? null;
+      },
     })
     .overrideProvider(getRepositoryToken(TaskEntity))
     .useValue({
@@ -355,6 +370,8 @@ interface SendOptions {
   /** Written one by one, so the request goes out chunked unless a length is set. */
   readonly chunks?: AsyncIterable<Buffer>;
   readonly headers?: Readonly<Record<string, string | readonly string[]>>;
+  /** With `keepOpen`: destroys the request this long after the headers went out. */
+  readonly hangUpAfterMs?: number;
   /** Sends the headers and then nothing. */
   readonly keepOpen?: boolean;
 }
@@ -425,6 +442,12 @@ function send(
 
       if (options.keepOpen) {
         request.flushHeaders();
+
+        if (options.hangUpAfterMs !== undefined) {
+          setTimeout((): void => {
+            request.destroy();
+          }, options.hangUpAfterMs);
+        }
 
         return;
       }
@@ -539,6 +562,84 @@ async function waitFor(
 
 function parseJson(body: string): Record<string, unknown> {
   return JSON.parse(body) as Record<string, unknown>;
+}
+
+interface SendOnResult {
+  readonly error: NodeJS.ErrnoException | null;
+  readonly reusedSocket: boolean;
+  readonly status: number | null;
+}
+
+/** One POST on a shared agent: resolves when the response has been read. */
+function sendOn(
+  agent: http.Agent,
+  baseUrl: string,
+  body: Buffer,
+  headers: Readonly<Record<string, string | readonly string[]>>,
+): Promise<SendOnResult> {
+  const url = new URL(baseUrl);
+
+  return new Promise((resolve): void => {
+    const request = http.request({
+      agent,
+      headers: headers as http.OutgoingHttpHeaders,
+      host: url.hostname,
+      method: 'POST',
+      path: '/attachments/upload',
+      port: url.port,
+    });
+
+    request.on('response', (response): void => {
+      response.resume();
+      response.on('end', (): void => {
+        resolve({
+          error: null,
+          reusedSocket: request.reusedSocket,
+          status: response.statusCode ?? null,
+        });
+      });
+    });
+    request.on('error', (error: NodeJS.ErrnoException): void => {
+      resolve({ error, reusedSocket: request.reusedSocket, status: null });
+    });
+    request.end(body);
+  });
+}
+
+/** What `promise` came to, or `'timeout'` if it had not settled by `ms`. */
+async function outcomeWithin<T>(
+  promise: Promise<T>,
+  ms: number,
+): Promise<'timeout' | { readonly error: unknown } | { readonly value: T }> {
+  let timer: NodeJS.Timeout | undefined;
+
+  try {
+    return await Promise.race([
+      promise.then(
+        (value): { readonly value: T } => ({ value }),
+        (error: unknown): { readonly error: unknown } => ({ error }),
+      ),
+      new Promise<'timeout'>((resolve): void => {
+        timer = setTimeout((): void => resolve('timeout'), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Every file under `directory`, recursively. */
+async function listFiles(directory: string): Promise<readonly string[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const nested = await Promise.all(
+    entries.map(async (entry): Promise<readonly string[]> =>
+      entry.isDirectory()
+        ? listFiles(join(directory, entry.name))
+        : [join(directory, entry.name)],
+    ),
+  );
+
+  return nested.flat();
 }
 
 // ---------------------------------------------------------------- the tests
@@ -1196,28 +1297,38 @@ describe('streaming attachment upload — the discard limit', (): void => {
     }
   });
 
-  it('leaves a request alone when its body was read through, however late it ends', async (): Promise<void> => {
+  it('leaves the connection of an accepted upload alone after the discard timeout', async (): Promise<void> => {
     const harness = await startUploadApp({
       discardLimits: {
         extraBytes: ATTACHMENT_UPLOAD_DISCARD_EXTRA_BYTES,
         timeoutMs: 100,
       },
     });
+    // One keep-alive connection for both requests, as a browser would use.
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
 
     try {
-      const result = await send(harness.baseUrl, '/attachments/upload', {
-        body: HELLO,
-        headers: uploadHeaders({ metadata: uploadMetadata() }),
+      const headers = uploadHeaders({ metadata: uploadMetadata() });
+      const first = await sendOn(agent, harness.baseUrl, HELLO, headers);
+
+      expect(first.status).toBe(201);
+      expect(first.reusedSocket).toBe(false);
+
+      // Well past the injected timeout. A timer left running on the read-through
+      // request would have destroyed the connection by now.
+      await new Promise((resolve): void => {
+        setTimeout(resolve, 400);
       });
 
-      // The response is out and the body long read: a timer left running
-      // would have cut nothing, but the connection must close cleanly.
-      await new Promise((resolve): void => {
-        setTimeout(resolve, 250);
-      });
-      expect(result.status).toBe(201);
-      expect(result.error).toBeNull();
+      const second = await sendOn(agent, harness.baseUrl, HELLO, headers);
+
+      expect(second.error).toBeNull();
+      expect(second.status).toBe(201);
+      expect(second.reusedSocket).toBe(true);
+      expect(harness.connections).toHaveLength(1);
+      expect(harness.connections[0]?.closed).toBe(false);
     } finally {
+      agent.destroy();
       await harness.stop();
     }
   });
@@ -1269,5 +1380,160 @@ describe('streaming attachment upload — the discard limit', (): void => {
   it('has the documented, fixed limits', (): void => {
     expect(ATTACHMENT_UPLOAD_DISCARD_EXTRA_BYTES).toBe(MIB);
     expect(ATTACHMENT_UPLOAD_DISCARD_TIMEOUT_MS).toBe(60_000);
+  });
+});
+
+describe('streaming attachment upload — a client that hangs up before the body is read', (): void => {
+  let harness: UploadApp;
+  let uploadFromStream: jest.SpyInstance;
+  let supplementFromStream: jest.SpyInstance;
+
+  beforeAll(async (): Promise<void> => {
+    // The case lookup behind the permission check takes a moment, as a real
+    // query does; the client is gone before it returns.
+    harness = await startUploadApp({ lookupDelayMs: 300 });
+    uploadFromStream = jest.spyOn(
+      harness.service,
+      'uploadAttachmentFromStream',
+    );
+    supplementFromStream = jest.spyOn(
+      harness.service,
+      'supplementInstanceAttachmentFromStream',
+    );
+  });
+
+  afterAll(async (): Promise<void> => {
+    await harness.stop();
+  });
+
+  beforeEach((): void => {
+    harness.memory.files.clear();
+    harness.memory.write.mockClear();
+    harness.memory.remove.mockClear();
+    uploadFromStream.mockClear();
+    supplementFromStream.mockClear();
+  });
+
+  const hangUpAfterHeaders = (
+    path: string,
+    metadata: Readonly<Record<string, unknown>>,
+  ): Promise<SendResult> =>
+    send(harness.baseUrl, path, {
+      hangUpAfterMs: 100,
+      headers: uploadHeaders({
+        extra: { 'Content-Length': String(1 * MIB) },
+        metadata: { ...metadata, sizeBytes: 1 * MIB },
+      }),
+      keepOpen: true,
+    });
+
+  it('ends the upload handler with a 400 and stores nothing', async (): Promise<void> => {
+    const result = await hangUpAfterHeaders(
+      '/attachments/upload',
+      uploadMetadata({ instanceId: INSTANCE_ID }),
+    );
+
+    expect(result.status).toBeNull();
+    await waitFor((): boolean => uploadFromStream.mock.calls.length > 0);
+
+    const outcome = await outcomeWithin(
+      uploadFromStream.mock.results[0]?.value as Promise<unknown>,
+      4_000,
+    );
+
+    expect(outcome).not.toBe('timeout');
+    expect(outcome).toMatchObject({ error: expect.any(BadRequestException) });
+    expect(harness.memory.write).not.toHaveBeenCalled();
+    expect(harness.memory.files.size).toBe(0);
+    expect(harness.rows.size).toBe(0);
+  });
+
+  it('ends the supplement handler with a 400 and stores nothing', async (): Promise<void> => {
+    const result = await hangUpAfterHeaders(
+      '/attachments/supplement',
+      supplementMetadata(),
+    );
+
+    expect(result.status).toBeNull();
+    await waitFor((): boolean => supplementFromStream.mock.calls.length > 0);
+
+    const outcome = await outcomeWithin(
+      supplementFromStream.mock.results[0]?.value as Promise<unknown>,
+      4_000,
+    );
+
+    expect(outcome).not.toBe('timeout');
+    expect(outcome).toMatchObject({ error: expect.any(BadRequestException) });
+    expect(harness.memory.write).not.toHaveBeenCalled();
+    expect(harness.memory.files.size).toBe(0);
+    expect(harness.rows.size).toBe(0);
+  });
+});
+
+describe('streaming attachment upload — with the product local storage', (): void => {
+  let directory: string;
+  let harness: UploadApp;
+
+  beforeEach(async (): Promise<void> => {
+    directory = await mkdtemp(join(tmpdir(), 'bpm-attachment-upload-'));
+    harness = await startUploadApp({
+      storage: createLocalAttachmentStorage(directory),
+    });
+  });
+
+  afterEach(async (): Promise<void> => {
+    await harness.stop();
+    await rm(directory, { force: true, recursive: true });
+  });
+
+  it('writes the bytes to a file that matches what was sent', async (): Promise<void> => {
+    const body = Buffer.alloc(300 * 1024, 7);
+    const result = await send(harness.baseUrl, '/attachments/upload', {
+      body,
+      headers: uploadHeaders({
+        metadata: uploadMetadata({
+          checksumSha256: createHash('sha256').update(body).digest('hex'),
+          filename: '驗收單.pdf',
+          sizeBytes: body.length,
+        }),
+      }),
+    });
+    const json = parseJson(result.body);
+
+    expect(result.status).toBe(201);
+
+    const stored = await readFile(join(directory, String(json['storageKey'])));
+
+    expect(stored.equals(body)).toBe(true);
+    expect(json['filename']).toBe('驗收單.pdf');
+    expect(await listFiles(directory)).toHaveLength(1);
+  });
+
+  it('leaves no file behind when the client drops the connection halfway', async (): Promise<void> => {
+    const uploadFromStream = jest.spyOn(
+      harness.service,
+      'uploadAttachmentFromStream',
+    );
+    const result = await send(harness.baseUrl, '/attachments/upload', {
+      abortAfterBytes: 100 * 1024,
+      chunks: repeat(Buffer.alloc(16 * 1024, 2), 1 * MIB),
+      headers: uploadHeaders({
+        extra: { 'Content-Length': String(1 * MIB) },
+        metadata: uploadMetadata({ sizeBytes: 1 * MIB }),
+      }),
+    });
+
+    expect(result.status).toBeNull();
+    await waitFor((): boolean => uploadFromStream.mock.calls.length > 0);
+
+    const outcome = await outcomeWithin(
+      uploadFromStream.mock.results[0]?.value as Promise<unknown>,
+      10_000,
+    );
+
+    expect(outcome).not.toBe('timeout');
+    expect(outcome).toMatchObject({ error: expect.any(BadRequestException) });
+    expect(await listFiles(directory)).toEqual([]);
+    expect(harness.rows.size).toBe(0);
   });
 });
