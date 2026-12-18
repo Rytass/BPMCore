@@ -1806,7 +1806,7 @@ function renderStaticControl(
         onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
           onChange(field.fieldKey, event.target.value)
         }
-        placeholder={field.placeholder ?? '請輸入多行文字'}
+        placeholder={readControlPlaceholder(field, readonly, '請輸入多行文字')}
         readOnly={readonly}
         ref={applyFullWidthTextareaHost}
         rows={3}
@@ -1844,7 +1844,11 @@ function renderStaticControl(
           )
         }
         options={options}
-        placeholder={field.placeholder ?? '請選擇一或多個選項'}
+        placeholder={readControlPlaceholder(
+          field,
+          readonly,
+          '請選擇一或多個選項',
+        )}
         readOnly={readonly}
         size={size}
         value={options.filter((option) =>
@@ -1864,7 +1868,7 @@ function renderStaticControl(
           onChange(field.fieldKey, option?.id ?? undefined)
         }
         options={options}
-        placeholder={field.placeholder ?? '請選擇'}
+        placeholder={readControlPlaceholder(field, readonly, '請選擇')}
         readOnly={readonly}
         size={size}
         value={readSelectOption(options, readStringValue(value))}
@@ -1878,7 +1882,7 @@ function renderStaticControl(
         multiple={field.multiple === true}
         name={field.fieldKey}
         onChange={(nextValue): void => onChange(field.fieldKey, nextValue)}
-        placeholder={field.placeholder}
+        placeholder={readControlPlaceholder(field, readonly, undefined)}
         readonly={readonly}
         selectableMembers={field.selectableMembers}
         size={size}
@@ -1892,7 +1896,11 @@ function renderStaticControl(
       <OrgUnitFieldControl
         name={field.fieldKey}
         onChange={(nextValue): void => onChange(field.fieldKey, nextValue)}
-        placeholder={field.placeholder ?? readInputPlaceholder(field.type)}
+        placeholder={readControlPlaceholder(
+          field,
+          readonly,
+          readInputPlaceholder(field.type),
+        )}
         readonly={readonly}
         size={size}
         value={value}
@@ -1925,7 +1933,11 @@ function renderStaticControl(
         onChange={(nextValue): void =>
           onChange(field.fieldKey, formatDatePickerValue(nextValue))
         }
-        placeholder={field.placeholder ?? readInputPlaceholder(field.type)}
+        placeholder={readControlPlaceholder(
+          field,
+          readonly,
+          readInputPlaceholder(field.type),
+        )}
         readOnly={readonly}
         value={readDatePickerValue(value)}
       />
@@ -1942,8 +1954,8 @@ function renderStaticControl(
         onChange={(nextValue): void =>
           onChange(field.fieldKey, formatDateTimePickerValue(nextValue))
         }
-        placeholderLeft="選擇日期"
-        placeholderRight="選擇時間"
+        placeholderLeft={readonly ? '' : '選擇日期'}
+        placeholderRight={readonly ? '' : '選擇時間'}
         readOnly={readonly}
         value={readDatePickerValue(value)}
       />
@@ -1966,7 +1978,11 @@ function renderStaticControl(
             }),
           )
         }
-        placeholder={field.placeholder ?? readInputPlaceholder(field.type)}
+        placeholder={readControlPlaceholder(
+          field,
+          readonly,
+          readInputPlaceholder(field.type),
+        )}
         {...(readonly ? { readonly: true as const } : {})}
         showSpinner
         value={readNumberInputValue(value)}
@@ -1981,7 +1997,11 @@ function renderStaticControl(
       onChange={(event: ChangeEvent<HTMLInputElement>): void =>
         onChange(field.fieldKey, event.target.value)
       }
-      placeholder={field.placeholder ?? readInputPlaceholder(field.type)}
+      placeholder={readControlPlaceholder(
+        field,
+        readonly,
+        readInputPlaceholder(field.type),
+      )}
       {...(readonly ? { readonly: true as const } : {})}
       size={size}
       value={readStringValue(value)}
@@ -2046,7 +2066,7 @@ function renderDynamicOptionControl(
             }
           }}
           options={options}
-          placeholder={field.placeholder ?? '請輸入或選擇'}
+          placeholder={readControlPlaceholder(field, readonly, '請輸入或選擇')}
           readOnly={readonly}
           searchDebounceTime={300}
           size={size}
@@ -2076,7 +2096,7 @@ function renderDynamicOptionControl(
           }
         }}
         options={options}
-        placeholder={field.placeholder ?? '請輸入或選擇'}
+        placeholder={readControlPlaceholder(field, readonly, '請輸入或選擇')}
         readOnly={readonly}
         searchDebounceTime={300}
         size={size}
@@ -2136,7 +2156,11 @@ function renderDynamicOptionControl(
         }
         onReachBottom={dataSourceState.onReachBottom}
         options={options}
-        placeholder={field.placeholder ?? '請選擇一或多個選項'}
+        placeholder={readControlPlaceholder(
+          field,
+          readonly,
+          '請選擇一或多個選項',
+        )}
         readOnly={readonly}
         size={size}
         value={selectedOptions}
@@ -2154,7 +2178,7 @@ function renderDynamicOptionControl(
       }
       onReachBottom={dataSourceState.onReachBottom}
       options={options}
-      placeholder={field.placeholder ?? '請選擇'}
+      placeholder={readControlPlaceholder(field, readonly, '請選擇')}
       readOnly={readonly}
       size={size}
       value={selectedOptions[0] ?? null}
@@ -2184,6 +2208,25 @@ function readStringValue(value: FormFieldValue | undefined): string {
 
 function readNumberInputValue(value: FormFieldValue | undefined): string {
   return typeof value === 'number' ? String(value) : '';
+}
+
+/**
+ * The placeholder a field's control shows: the field's own, else `fallback`.
+ * A read-only control shows none at all (an empty string, so a control with a
+ * placeholder of its own does not fall back to it either): the hint asks for
+ * input the reader cannot give, and on a printed case an empty field would
+ * read 請輸入文字 instead of staying blank.
+ */
+function readControlPlaceholder(
+  field: { readonly placeholder?: string },
+  readonly: boolean,
+  fallback: string | undefined,
+): string | undefined {
+  if (readonly) {
+    return '';
+  }
+
+  return field.placeholder ?? fallback;
 }
 
 function readInputPlaceholder(type: FormFieldDefinition['type']): string {
