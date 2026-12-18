@@ -200,6 +200,156 @@ describe('streaming attachment upload (ADR 31 §3)', () => {
     });
   });
 
+  describe('without attachmentUploadBaseUrl, byte for byte as before (ADR 31 §6 C)', () => {
+    // The mutation text and variables the client sent before the streaming
+    // path existed, written out so a change to either shows up here.
+    const RECORD_FIELDS = [
+      '        checksumSha256',
+      '        createdAt',
+      '        filename',
+      '        formFieldPath',
+      '        id',
+      '        instanceId',
+      '        mimeType',
+      '        note',
+      '        sizeBytes',
+      '        source',
+      '        storageKey',
+      '        storageProvider',
+      '        taskId',
+      '        uploaderMemberId',
+    ];
+    const UPLOAD_QUERY = [
+      'mutation UploadAttachment($input: UploadAttachmentInput!) {',
+      '      uploadAttachment(input: $input) {',
+      ...RECORD_FIELDS,
+      '      }',
+      '    }',
+    ].join('\n');
+    const SUPPLEMENT_QUERY = [
+      'mutation SupplementInstanceAttachment($input: SupplementInstanceAttachmentInput!) {',
+      '      supplementInstanceAttachment(input: $input) {',
+      ...RECORD_FIELDS,
+      '      }',
+      '    }',
+    ].join('\n');
+    const HELLO_SHA256 =
+      '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824';
+
+    it('sends the uploadAttachment mutation with exactly these variables', async (): Promise<void> => {
+      const fetchMock = configure({ baseUrl: 'https://h.example' }, async () =>
+        jsonResponse(200, { data: { uploadAttachment: RECORD } }),
+      );
+
+      await uploadAttachment({
+        file: new File(['hello'], 'a.txt', { type: 'text/plain' }),
+        formFieldPath: 'contract',
+        instanceId: INSTANCE_ID,
+        taskId: TASK_ID,
+      });
+
+      const { init, url } = lastRequest(fetchMock);
+
+      expect(url).toBe('https://h.example/graphql');
+      expect(init.method).toBe('POST');
+      expect(init.credentials).toBe('include');
+      expect(JSON.parse(String(init.body))).toEqual({
+        query: UPLOAD_QUERY,
+        variables: {
+          input: {
+            checksumSha256: HELLO_SHA256,
+            contentBase64: 'aGVsbG8=',
+            filename: 'a.txt',
+            formFieldPath: 'contract',
+            instanceId: INSTANCE_ID,
+            mimeType: 'text/plain',
+            sizeBytes: 5,
+            taskId: TASK_ID,
+          },
+        },
+      });
+    });
+
+    it('sends null ids and the fallback media type when none are given', async (): Promise<void> => {
+      const fetchMock = configure({ baseUrl: 'https://h.example' }, async () =>
+        jsonResponse(200, { data: { uploadAttachment: RECORD } }),
+      );
+
+      await uploadAttachment({
+        file: new File(['hello'], 'a.bin'),
+        formFieldPath: 'contract',
+      });
+
+      expect(JSON.parse(String(lastRequest(fetchMock).init.body))).toEqual({
+        query: UPLOAD_QUERY,
+        variables: {
+          input: {
+            checksumSha256: HELLO_SHA256,
+            contentBase64: 'aGVsbG8=',
+            filename: 'a.bin',
+            formFieldPath: 'contract',
+            instanceId: null,
+            mimeType: 'application/octet-stream',
+            sizeBytes: 5,
+            taskId: null,
+          },
+        },
+      });
+    });
+
+    it('sends the supplementInstanceAttachment mutation with exactly these variables', async (): Promise<void> => {
+      const fetchMock = configure({ baseUrl: 'https://h.example' }, async () =>
+        jsonResponse(200, { data: { supplementInstanceAttachment: RECORD } }),
+      );
+
+      await supplementInstanceAttachment({
+        file: new File(['hello'], 'a.txt', { type: 'text/plain' }),
+        instanceId: INSTANCE_ID,
+        note: ' memo ',
+      });
+
+      const { init, url } = lastRequest(fetchMock);
+
+      expect(url).toBe('https://h.example/graphql');
+      expect(init.method).toBe('POST');
+      expect(init.credentials).toBe('include');
+      expect(JSON.parse(String(init.body))).toEqual({
+        query: SUPPLEMENT_QUERY,
+        variables: {
+          input: {
+            checksumSha256: HELLO_SHA256,
+            contentBase64: 'aGVsbG8=',
+            filename: 'a.txt',
+            instanceId: INSTANCE_ID,
+            mimeType: 'text/plain',
+            note: 'memo',
+            sizeBytes: 5,
+          },
+        },
+      });
+    });
+
+    it('sends a null note for a blank one', async (): Promise<void> => {
+      const fetchMock = configure({ baseUrl: 'https://h.example' }, async () =>
+        jsonResponse(200, { data: { supplementInstanceAttachment: RECORD } }),
+      );
+
+      await supplementInstanceAttachment({
+        file: new File(['hello'], 'a.txt', { type: 'text/plain' }),
+        instanceId: INSTANCE_ID,
+        note: '   ',
+      });
+
+      expect(
+        (
+          JSON.parse(String(lastRequest(fetchMock).init.body)) as {
+            variables: { input: { note: unknown } };
+          }
+        ).variables.input.note,
+      ).toBeNull();
+    });
+  });
+
   describe('with attachmentUploadBaseUrl', () => {
     const STREAM = { attachmentUploadBaseUrl: 'https://h.example/attachments' };
 
