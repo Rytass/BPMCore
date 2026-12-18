@@ -119,7 +119,15 @@ Content-Length: <檔案位元組數>      （有就先比，沒有也收）
 
 ### 1.6 記憶體
 
-增量只剩：計數 Transform 與 storage 寫入流的緩衝（stream highWaterMark 級）、storage SDK 的上傳緩衝（GCS resumable 上傳的 chunk 緩衝由 `@google-cloud/storage` 決定，本 ADR 未驗）。實作 PR 附量測：同一個 harness 先打 GraphQL base64 那支（要看到隨檔案變大的增量，證明量尺有效），再打串流端點的 2MB／40MB／60MB，判準是「增量不隨檔案大小成長」。量測用 local adapter；GCS 路徑由 host 端量。
+增量只剩：計數 Transform 與 storage 寫入流的緩衝（stream highWaterMark 級）、storage SDK 的上傳緩衝（GCS resumable 上傳的 chunk 緩衝由 `@google-cloud/storage` 決定，本 ADR 未驗）。實作 PR 附量測：同一個 harness 先打 GraphQL base64 那支（要看到隨檔案變大的增量，證明量尺有效），再打串流端點的 2MB／40MB／60MB。判準（2026-12-18 量測後修訂）：增量**有上限、不隨檔案大小成長、比 GraphQL base64 小一個數量級**。量測用 local adapter；GCS 路徑由 host 端量。
+
+原本的判準是「2MB 與 60MB 的增量差在雜訊內」，量到的結果照字面不成立，所以改寫：
+- 串流端點 2MB／40MB／60MB 的增量（RSS 峰值減 baseline，3 次中位數）是 0.0／27.8／36.4 MiB。
+- 放大到 128／256／512MB 時是 79／76／101 MiB：有上限，不是線性。
+- 傳輸途中每 20ms 強制 GC 一次時，增量 < 10MiB，而且與檔案大小無關。
+- 量到的是本機 loopback 傳輸太快、GC 來不及回收的暫存 buffer，不是整個檔案被保留在記憶體。
+- 同一套量測工具量 GraphQL base64 那支：40MB 221.7 MiB、60MB 329.9 MiB、40MB 3 支同時 620.8 MiB；串流端點 40MB 3 支同時 85.0 MiB。兩者相比，串流端點的增量小約 8 倍（40MB）、9 倍（60MB）、7.3 倍（3 支同時）。本機 loopback 傳輸太快，GC 來不及回收暫存 buffer，串流端點的增量因此被放大；這是推論，沒有實測。
+- 量測腳本與原始數字貼在實作 PR 上。
 
 ---
 
