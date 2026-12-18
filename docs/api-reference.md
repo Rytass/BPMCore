@@ -2675,7 +2675,7 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `ApprovalInstanceListPageProps` | interface | `{ defaultState, description?, emptyMessage, searchPlaceholder, title, view }` |
 | `DashboardPage` | Component | Five-metric workflow dashboard (content fragment); takes no props, so it has no props type |
 | `BPMFormField` | Component | Mezzanine FormField wrapper (TIGHT / HORIZONTAL defaults); optional `info` prop shows a tooltip on an info icon beside the label |
-| `MemberPicker` / `OrgUnitPicker` / `PositionPicker` | Component | Picker components for admin pages |
+| `MemberPicker` / `OrgUnitPicker` / `PositionPicker` | Component | Picker components for admin pages. Their option menus are capped at 320px and scroll; the two Selects open upwards when there is no room below |
 | `readMemberOption()` / `readOrgUnitOption()` / `readPositionOption()` | function | record → picker option |
 | `MemberOption` / `OrgUnitOption` / `PositionOption` | type | Picker value types |
 

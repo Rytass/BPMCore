@@ -1396,7 +1396,7 @@ describe('FormRenderer placeholders', () => {
     }
   });
 
-  it('leaves empty read-only fields blank instead of showing a placeholder', async (): Promise<void> => {
+  it('shows a dash in empty read-only fields instead of an input hint', async (): Promise<void> => {
     const harness = await mountRenderer({
       readonly: true,
       schema: placeholderSchema,
@@ -1404,9 +1404,9 @@ describe('FormRenderer placeholders', () => {
 
     try {
       expect(readPlaceholders(harness.container)).toEqual({
-        kind: '',
-        reason: '',
-        remark: '',
+        kind: '—',
+        reason: '—',
+        remark: '—',
       });
     } finally {
       await unmountRenderer(harness);
@@ -1602,6 +1602,27 @@ describe('FormRenderer read-only text with line breaks', () => {
       }
     },
   );
+
+  it('caps a long read-only value at 8 rows so it scrolls', async (): Promise<void> => {
+    const summary = Array.from(
+      { length: 300 },
+      (_unused, index): string => `line ${index + 1}`,
+    ).join('\n');
+    const harness = await mountRenderer({
+      readonly: true,
+      schema: textSchema,
+      value: { summary },
+    });
+
+    try {
+      const { textarea } = readField(harness.container, 'summary');
+
+      expect(textarea?.getAttribute('rows')).toBe('8');
+      expect(textarea?.value).toBe(summary);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
 
   it('keeps a single-line read-only value in the ordinary input', async (): Promise<void> => {
     const harness = await mountRenderer({
