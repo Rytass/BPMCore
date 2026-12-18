@@ -1263,7 +1263,9 @@ describe('streaming attachment upload — the discard limit', (): void => {
         (harness.connections.at(-1)?.bytesRead ?? 0) - HEADER_ALLOWANCE;
       const limit = UPLOAD_MAX + ATTACHMENT_UPLOAD_DISCARD_EXTRA_BYTES;
       expect(result.status).toBe(401);
-      expect(result.error).not.toBeNull();
+      // The cut shows on the server side. The client only sees an EPIPE when
+      // it happens to be writing as the socket closes; one parked on 'drain'
+      // just sees the connection close, so `result.error` is timing, not proof.
       expect(bodyBytes).toBeGreaterThan(limit - HEADER_ALLOWANCE);
       expect(bodyBytes).toBeLessThan(limit + OVERSHOOT_ALLOWANCE);
       expect(harness.memory.write).not.toHaveBeenCalled();
