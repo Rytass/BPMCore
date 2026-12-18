@@ -45,7 +45,28 @@ export interface BPMClientConfig {
    * cannot be overridden through this option.
    */
   readonly headers?: Readonly<Record<string, string>>;
+
+  /**
+   * Base URL of the streaming attachment upload (without `/upload` or
+   * `/supplement`), for example `https://host.example.com/attachments`. When
+   * set, `uploadAttachment` and `supplementInstanceAttachment` post the file's
+   * raw bytes to `${attachmentUploadBaseUrl}/upload` and `/supplement`
+   * instead of sending base64 through GraphQL (ADR 31). Not set by default:
+   * the host confirms that its proxy forwards that path, and streams it.
+   */
+  readonly attachmentUploadBaseUrl?: string;
+
+  /**
+   * Largest file, in bytes, the streaming upload sends. Keep it equal to the
+   * server's `attachmentUploadMaxBytes`. A larger file is refused before
+   * anything is sent. Only read when `attachmentUploadBaseUrl` is set; without
+   * it the server's answer is the only check.
+   */
+  readonly attachmentUploadMaxBytes?: number;
 }
+
+/** Largest file the GraphQL base64 upload accepts: the server DTO's cap. */
+const GRAPHQL_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 
 let currentConfig: BPMClientConfig = {};
 
@@ -96,4 +117,41 @@ export function resolveBPMFetch(): typeof fetch {
  */
 export function readBPMConfiguredHeaders(): Readonly<Record<string, string>> {
   return currentConfig.headers ?? {};
+}
+
+/**
+ * The streaming upload base URL, without a trailing slash, or `null` when the
+ * client is not configured for streaming uploads (ADR 31 §3.1).
+ */
+export function readAttachmentUploadBaseUrl(): string | null {
+  const baseUrl = currentConfig.attachmentUploadBaseUrl?.trim();
+
+  return baseUrl ? baseUrl.replace(/\/+$/, '') : null;
+}
+
+/**
+ * The largest attachment, in bytes, a screen may let the user pick (ADR 31
+ * §3.1), or `null` when the client does not know it.
+ *
+ * - No `attachmentUploadBaseUrl`: uploads go through GraphQL, whose cap is
+ *   10 MiB, so that is the answer.
+ * - `attachmentUploadBaseUrl` and `attachmentUploadMaxBytes`: the configured
+ *   value; a larger file is refused before it is sent.
+ * - Only `attachmentUploadBaseUrl`: `null`, the server decides.
+ *
+ * A `attachmentUploadMaxBytes` that is not a positive safe integer counts as
+ * not set, as it does on the server.
+ */
+export function readAttachmentUploadMaxBytes(): number | null {
+  if (readAttachmentUploadBaseUrl() === null) {
+    return GRAPHQL_ATTACHMENT_MAX_BYTES;
+  }
+
+  const maxBytes = currentConfig.attachmentUploadMaxBytes;
+
+  return typeof maxBytes === 'number' &&
+    Number.isSafeInteger(maxBytes) &&
+    maxBytes > 0
+    ? maxBytes
+    : null;
 }

@@ -537,6 +537,7 @@ describe('AttachmentService', () => {
         signedUrlSecret: 'attachment-secret',
         signedUrlTtlSeconds: 60,
         storageProviderId: 'local',
+        uploadMaxBytes: 10 * 1024 * 1024,
       },
     );
 
@@ -597,6 +598,7 @@ describe('AttachmentService', () => {
           signedUrlSecret: 'attachment-secret',
           signedUrlTtlSeconds: 60,
           storageProviderId: 'local',
+          uploadMaxBytes: 10 * 1024 * 1024,
         },
       );
 
@@ -625,6 +627,7 @@ describe('AttachmentService', () => {
         signedUrlSecret: 'attachment-secret',
         signedUrlTtlSeconds: 60,
         storageProviderId: 's3',
+        uploadMaxBytes: 10 * 1024 * 1024,
       },
     );
 

@@ -3,13 +3,18 @@
 import { ChangeEvent, CSSProperties, ReactElement, useState } from 'react';
 import { Modal, Textarea, Typography, Upload } from '@mezzanine-ui/react';
 import type { UploadFile } from '@mezzanine-ui/react/Upload';
-import { supplementInstanceAttachment } from '@rytass/bpm-core-client/workflow';
+import {
+  formatAttachmentSizeLimit,
+  formatAttachmentTooLargeMessage,
+  readAttachmentUploadMaxBytes,
+  supplementInstanceAttachment,
+} from '@rytass/bpm-core-client/workflow';
 import { BPMFormField } from '../../../../components/bpm-form-field';
 import { readErrorMessage } from './shared';
 
-// Mirrors the server: `sizeBytes` is capped at 10 MB and `note` at 2000
-// characters; past either the server answers a generic validation error.
-const SUPPLEMENT_MAX_BYTES = 10 * 1024 * 1024;
+// Mirrors the server: `note` is capped at 2000 characters; past it the server
+// answers a generic validation error. The size limit comes from the client
+// configuration (`readAttachmentUploadMaxBytes`), not from here (ADR 31 §3.3).
 const SUPPLEMENT_NOTE_MAX_LENGTH = 2000;
 
 const BODY_STYLE: CSSProperties = {
@@ -48,6 +53,10 @@ export function SupplementAttachmentModal({
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // `null` when the host streams uploads and did not say how large: nothing is
+  // checked here, the server decides.
+  const maxBytes = readAttachmentUploadMaxBytes();
 
   const files: UploadFile[] = file
     ? [{ file, id: 'supplement-file', status: 'done' }]
@@ -126,24 +135,28 @@ export function SupplementAttachmentModal({
               setError(null);
             }}
             onUpload={(selectedFiles): UploadFile[] =>
-              selectedFiles.map(
-                (selected, index): UploadFile =>
-                  selected.size > SUPPLEMENT_MAX_BYTES
-                    ? {
-                        errorMessage: '檔案超過 10 MB 上限',
-                        file: selected,
-                        id: `supplement-too-large-${index}`,
-                        status: 'error',
-                      }
-                    : {
-                        file: selected,
-                        id: 'supplement-file',
-                        status: 'done',
-                      },
+              selectedFiles.map((selected, index): UploadFile =>
+                maxBytes !== null && selected.size > maxBytes
+                  ? {
+                      errorMessage: formatAttachmentTooLargeMessage(maxBytes),
+                      file: selected,
+                      id: `supplement-too-large-${index}`,
+                      status: 'error',
+                    }
+                  : {
+                      file: selected,
+                      id: 'supplement-file',
+                      status: 'done',
+                    },
               )
             }
             size="sub"
-            uploaderLabel={{ uploadLabel: '選擇檔案（上限 10 MB）' }}
+            uploaderLabel={{
+              uploadLabel:
+                maxBytes === null
+                  ? '選擇檔案'
+                  : `選擇檔案（上限 ${formatAttachmentSizeLimit(maxBytes)}）`,
+            }}
           />
         </BPMFormField>
         <BPMFormField label="說明（選填）" name="supplementNote">

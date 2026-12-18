@@ -18,6 +18,21 @@ export function attachBPMAuthContext(
     return;
   }
 
+  // REST handlers: write onto the request itself. `GqlExecutionContext` would
+  // hand back whichever of `[req, res, next]` sits at index 2, which works only
+  // by accident of `@nestjs/graphql`'s argument normalisation.
+  if (context.getType() === 'http') {
+    const request = context
+      .switchToHttp()
+      .getRequest<BPMContextCarrier | undefined>();
+
+    if (request) {
+      request.bpmAuthContext = authContext;
+    }
+
+    return;
+  }
+
   const graphqlContext = GqlExecutionContext.create(context).getContext<
     BPMRequestCarrier | undefined
   >();
@@ -46,6 +61,13 @@ export function extractBPMAuthContext(
 ): BPMAuthContext | null {
   if (!context) {
     return null;
+  }
+
+  if (context.getType() === 'http') {
+    return readBPMAuthContext(
+      context.switchToHttp().getRequest<BPMContextCarrier | undefined>()
+        ?.bpmAuthContext,
+    );
   }
 
   const graphqlContext = GqlExecutionContext.create(context).getContext<

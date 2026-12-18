@@ -36,6 +36,7 @@
 | 28  | [宿主深度整合開發 Phase](./28-host-integration-round-phases.md)          | 單一 PR 的 P0–P6 順序、gate 與瀏覽器驗收情境                     |
 | 29  | [簽核人附件與補件 ADR](./29-stage-and-supplement-attachments-adr.md)     | 補填欄位可上傳附件、結案後補件                                 |
 | 30  | [簽核人附件與補件 Phase](./30-stage-and-supplement-attachments-phases.md) | P1–P3 順序                                                       |
+| 31  | [附件串流上傳 ADR](./31-streaming-attachment-upload-adr.md)              | 檔案原始位元組直送 REST 端點、邊收邊寫進 storage（Accepted）     |
 | ★   | [Public API Reference](./api-reference.md)                               | 4 個 lib 套件所有 export 的完整清冊（必維護）                    |
 
 ## Stack
