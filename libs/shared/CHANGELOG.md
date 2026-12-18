@@ -1,3 +1,15 @@
+## 0.30.0 (2026-12-18)
+
+### 🩹 Fixes
+
+- **react:** show a dash in empty read-only fields ([e96bfaa9](https://github.com/Rytass/BPMCore/commit/e96bfaa9))
+- **react:** leave empty read-only fields blank instead of showing a placeholder ([0a3a9621](https://github.com/Rytass/BPMCore/commit/0a3a9621))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.29.0 (2026-12-17)
 
 ### 🚀 Features

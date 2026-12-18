@@ -1,3 +1,26 @@
+## 0.30.0 (2026-12-18)
+
+### 🚀 Features
+
+- **attachment:** cap how much of a refused upload body is drained ([10835b89](https://github.com/Rytass/BPMCore/commit/10835b89))
+- **attachment:** add streaming upload and supplement REST handlers ([1645e22c](https://github.com/Rytass/BPMCore/commit/1645e22c))
+- **bpm-core:** offer guarded REST handlers to resolverMetadataFactory ([744b0624](https://github.com/Rytass/BPMCore/commit/744b0624))
+- **attachment:** stream uploads into storage from the attachment service ([45f9708f](https://github.com/Rytass/BPMCore/commit/45f9708f))
+- **attachment:** parse streaming upload metadata header ([fad91ace](https://github.com/Rytass/BPMCore/commit/fad91ace))
+- **attachment:** add attachmentUploadMaxBytes option for streaming uploads ([f0518f81](https://github.com/Rytass/BPMCore/commit/f0518f81))
+
+### 🩹 Fixes
+
+- **react:** show a dash in empty read-only fields ([e96bfaa9](https://github.com/Rytass/BPMCore/commit/e96bfaa9))
+- **attachment:** refuse a stream upload whose client is already gone ([3b1f6e4a](https://github.com/Rytass/BPMCore/commit/3b1f6e4a))
+- **bpm-core:** read and write the auth context on the request itself for http handlers ([fcae2092](https://github.com/Rytass/BPMCore/commit/fcae2092))
+- **react:** leave empty read-only fields blank instead of showing a placeholder ([0a3a9621](https://github.com/Rytass/BPMCore/commit/0a3a9621))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.29.0 (2026-12-17)
 
 ### 🚀 Features

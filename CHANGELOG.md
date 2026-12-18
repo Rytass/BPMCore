@@ -1,3 +1,32 @@
+## 0.30.0 (2026-12-18)
+
+### 🚀 Features
+
+- **attachment:** add attachmentUploadMaxBytes option for streaming uploads ([f0518f81](https://github.com/Rytass/BPMCore/commit/f0518f81))
+- **attachment:** parse streaming upload metadata header ([fad91ace](https://github.com/Rytass/BPMCore/commit/fad91ace))
+- **attachment:** stream uploads into storage from the attachment service ([45f9708f](https://github.com/Rytass/BPMCore/commit/45f9708f))
+- **attachment:** add streaming upload and supplement REST handlers ([1645e22c](https://github.com/Rytass/BPMCore/commit/1645e22c))
+- **attachment:** cap how much of a refused upload body is drained ([10835b89](https://github.com/Rytass/BPMCore/commit/10835b89))
+- **bpm-core:** offer guarded REST handlers to resolverMetadataFactory ([744b0624](https://github.com/Rytass/BPMCore/commit/744b0624))
+- **bpm-core-client:** upload attachments as a raw byte stream when the host sets a URL ([64bf6e76](https://github.com/Rytass/BPMCore/commit/64bf6e76))
+- **bpm-core-client:** export formatAttachmentSizeLimit for size limit labels ([ca071d98](https://github.com/Rytass/BPMCore/commit/ca071d98))
+- **bpm-core-react:** read the supplement upload size limit from the client configuration ([8e22ccfd](https://github.com/Rytass/BPMCore/commit/8e22ccfd))
+
+### 🩹 Fixes
+
+- **attachment:** refuse a stream upload whose client is already gone ([3b1f6e4a](https://github.com/Rytass/BPMCore/commit/3b1f6e4a))
+- **bpm-core:** read and write the auth context on the request itself for http handlers ([fcae2092](https://github.com/Rytass/BPMCore/commit/fcae2092))
+- **react:** keep line breaks in a read-only text field ([2acb0d82](https://github.com/Rytass/BPMCore/commit/2acb0d82))
+- **react:** leave empty read-only fields blank instead of showing a placeholder ([0a3a9621](https://github.com/Rytass/BPMCore/commit/0a3a9621))
+- **react:** let the membership filters search and scroll their options ([449d1937](https://github.com/Rytass/BPMCore/commit/449d1937))
+- **react:** cap a read-only multi-line text value at 8 rows ([80002c44](https://github.com/Rytass/BPMCore/commit/80002c44))
+- **react:** show a dash in empty read-only fields ([e96bfaa9](https://github.com/Rytass/BPMCore/commit/e96bfaa9))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.29.0 (2026-12-17)
 
 ### 🚀 Features

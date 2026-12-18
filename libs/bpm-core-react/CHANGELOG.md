@@ -1,3 +1,22 @@
+## 0.30.0 (2026-12-18)
+
+### 🚀 Features
+
+- **bpm-core-react:** read the supplement upload size limit from the client configuration ([8e22ccfd](https://github.com/Rytass/BPMCore/commit/8e22ccfd))
+
+### 🩹 Fixes
+
+- **react:** show a dash in empty read-only fields ([e96bfaa9](https://github.com/Rytass/BPMCore/commit/e96bfaa9))
+- **react:** cap a read-only multi-line text value at 8 rows ([80002c44](https://github.com/Rytass/BPMCore/commit/80002c44))
+- **react:** let the membership filters search and scroll their options ([449d1937](https://github.com/Rytass/BPMCore/commit/449d1937))
+- **react:** leave empty read-only fields blank instead of showing a placeholder ([0a3a9621](https://github.com/Rytass/BPMCore/commit/0a3a9621))
+- **react:** keep line breaks in a read-only text field ([2acb0d82](https://github.com/Rytass/BPMCore/commit/2acb0d82))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.29.0 (2026-12-17)
 
 ### 🚀 Features
