@@ -19,6 +19,12 @@ import {
   WorkflowDefinition,
   WorkflowExpressionDialect,
 } from '@rytass/bpm-core-shared/workflow';
+import {
+  readAttachmentUploadBaseUrl,
+  readAttachmentUploadMaxBytes,
+  readBPMConfiguredHeaders,
+  resolveBPMFetch,
+} from '../client-config';
 import { requestGraphQl } from '../graphql-client';
 
 export type {
@@ -1702,6 +1708,16 @@ export async function uploadAttachment({
   readonly instanceId?: string | null;
   readonly taskId?: string | null;
 }): Promise<AttachmentRecord> {
+  const streamBaseUrl = readAttachmentUploadBaseUrl();
+
+  if (streamBaseUrl !== null) {
+    return postAttachmentStream(streamBaseUrl, 'upload', file, {
+      formFieldPath,
+      instanceId,
+      taskId,
+    });
+  }
+
   const contentBase64 = await readFileBase64(file);
   const checksumSha256 = await hashFileSha256(file);
   const data = await requestGraphQl<UploadAttachmentMutationData>(
@@ -1749,9 +1765,19 @@ export async function supplementInstanceAttachment({
   readonly instanceId: string;
   readonly note?: string | null;
 }): Promise<AttachmentRecord> {
+  const trimmedNote = note?.trim();
+
+  const streamBaseUrl = readAttachmentUploadBaseUrl();
+
+  if (streamBaseUrl !== null) {
+    return postAttachmentStream(streamBaseUrl, 'supplement', file, {
+      instanceId,
+      note: trimmedNote ? trimmedNote : null,
+    });
+  }
+
   const contentBase64 = await readFileBase64(file);
   const checksumSha256 = await hashFileSha256(file);
-  const trimmedNote = note?.trim();
   const data = await requestGraphQl<SupplementInstanceAttachmentMutationData>(
     `mutation SupplementInstanceAttachment($input: SupplementInstanceAttachmentInput!) {
       supplementInstanceAttachment(input: $input) {
@@ -1785,6 +1811,203 @@ export async function supplementInstanceAttachment({
   );
 
   return data.supplementInstanceAttachment;
+}
+
+export type BPMAttachmentUploadErrorCode =
+  | 'ATTACHMENT_TOO_LARGE'
+  | 'CONFLICT'
+  | 'FORBIDDEN'
+  | 'NETWORK_ERROR'
+  | 'NOT_FOUND'
+  | 'UNAUTHENTICATED'
+  | 'UPLOAD_FAILED';
+
+/**
+ * A streaming attachment upload that did not store the file (ADR 31 §3.2).
+ * `code` is the stable part to branch on (`readRequestErrorCode` reads it too);
+ * `message` is shown to people. `status` is the HTTP status, or `null` when
+ * the request never got an answer. `maxBytes` is the size limit when the
+ * refusal was about size and the limit is known, otherwise `null`.
+ */
+export class BPMAttachmentUploadError extends Error {
+  readonly code: BPMAttachmentUploadErrorCode;
+  readonly maxBytes: number | null;
+  readonly status: number | null;
+
+  constructor(
+    code: BPMAttachmentUploadErrorCode,
+    message: string,
+    status: number | null,
+    maxBytes: number | null = null,
+  ) {
+    super(message);
+    this.name = 'BPMAttachmentUploadError';
+    this.code = code;
+    this.maxBytes = maxBytes;
+    this.status = status;
+  }
+}
+
+/** The text a size refusal shows: 「檔案超過 {N} MB 上限」 (ADR 31 §3.2). */
+export function formatAttachmentTooLargeMessage(
+  maxBytes: number | null,
+): string {
+  if (maxBytes === null) {
+    return '檔案超過系統上限';
+  }
+
+  const megabytes = maxBytes / (1024 * 1024);
+  const label = Number.isInteger(megabytes)
+    ? String(megabytes)
+    : String(Math.round(megabytes * 10) / 10);
+
+  return `檔案超過 ${label} MB 上限`;
+}
+
+type AttachmentStreamKind = 'supplement' | 'upload';
+
+// The `media type` shape the server accepts (ADR 31 §1.2); anything else,
+// such as `text/plain;charset=utf-8`, is sent as a plain byte stream.
+const ATTACHMENT_MIME_TYPE_PATTERN =
+  /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/;
+
+async function postAttachmentStream(
+  baseUrl: string,
+  kind: AttachmentStreamKind,
+  file: File,
+  fields: Readonly<Record<string, string | null>>,
+): Promise<AttachmentRecord> {
+  const maxBytes = readAttachmentUploadMaxBytes();
+
+  // `maxBytes` is null when the host did not say; the server then decides.
+  if (maxBytes !== null && file.size > maxBytes) {
+    throw new BPMAttachmentUploadError(
+      'ATTACHMENT_TOO_LARGE',
+      formatAttachmentTooLargeMessage(maxBytes),
+      null,
+      maxBytes,
+    );
+  }
+
+  const metadata = {
+    ...fields,
+    filename: file.name,
+    mimeType:
+      file.type.length <= 255 && ATTACHMENT_MIME_TYPE_PATTERN.test(file.type)
+        ? file.type
+        : 'application/octet-stream',
+    sizeBytes: file.size,
+  };
+  let response: Response;
+
+  try {
+    response = await resolveBPMFetch()(`${baseUrl}/${kind}`, {
+      body: file,
+      credentials: 'include',
+      headers: {
+        ...readBPMConfiguredHeaders(),
+        'Content-Type': 'application/octet-stream',
+        'X-BPM-Attachment': encodeBase64UrlJson(metadata),
+      },
+      method: 'POST',
+    });
+  } catch {
+    throw new BPMAttachmentUploadError(
+      'NETWORK_ERROR',
+      '連線中斷，檔案未上傳',
+      null,
+    );
+  }
+
+  if (response.ok) {
+    try {
+      return (await response.json()) as AttachmentRecord;
+    } catch {
+      throw new BPMAttachmentUploadError(
+        'UPLOAD_FAILED',
+        '上傳失敗',
+        response.status,
+      );
+    }
+  }
+
+  throw await readAttachmentStreamError(response, maxBytes);
+}
+
+async function readAttachmentStreamError(
+  response: Response,
+  maxBytes: number | null,
+): Promise<BPMAttachmentUploadError> {
+  const status = response.status;
+
+  switch (status) {
+    case 413:
+      return new BPMAttachmentUploadError(
+        'ATTACHMENT_TOO_LARGE',
+        formatAttachmentTooLargeMessage(maxBytes),
+        status,
+        maxBytes,
+      );
+    case 401:
+      return new BPMAttachmentUploadError(
+        'UNAUTHENTICATED',
+        '登入已逾時，請重新登入',
+        status,
+      );
+    case 403:
+      return new BPMAttachmentUploadError(
+        'FORBIDDEN',
+        (await readResponseMessage(response)) ?? '沒有權限上傳到這張單',
+        status,
+      );
+    case 404:
+      return new BPMAttachmentUploadError(
+        'NOT_FOUND',
+        (await readResponseMessage(response)) ?? '找不到這張單',
+        status,
+      );
+    case 409:
+      return new BPMAttachmentUploadError(
+        'CONFLICT',
+        (await readResponseMessage(response)) ?? '這張單目前不能補附件',
+        status,
+      );
+    default:
+      return new BPMAttachmentUploadError(
+        'UPLOAD_FAILED',
+        (await readResponseMessage(response)) ?? '上傳失敗',
+        status,
+      );
+  }
+}
+
+// The host's exception filter decides the body's shape, so `message` is only
+// used when it is a non-empty string; the status code decides the error code.
+async function readResponseMessage(response: Response): Promise<string | null> {
+  try {
+    const body = (await response.json()) as unknown;
+    const message =
+      typeof body === 'object' && body !== null
+        ? (body as Readonly<{ message?: unknown }>).message
+        : undefined;
+
+    return typeof message === 'string' && message.length > 0 ? message : null;
+  } catch {
+    return null;
+  }
+}
+
+// base64url of the UTF-8 JSON, without padding: an HTTP header holds ASCII only.
+function encodeBase64UrlJson(value: unknown): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const binary = Array.from(bytes, (byte): string =>
+    String.fromCharCode(byte),
+  ).join('');
+
+  return btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
 }
 
 export async function readAttachmentDownloadUrl({
