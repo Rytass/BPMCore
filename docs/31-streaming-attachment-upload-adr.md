@@ -216,6 +216,8 @@ readonly attachmentUploadMaxBytes?: number;
   - `/upload` 不看案件狀態：讀得到已結案案件的人可以放 `FORM` 附件進去，不經補件政策。
   - 兩個 id 都不帶的未綁定上傳沒有配額、沒有回收機制。
   - `/supplement` 先回 404 再判資格，可用來試探案件 id。
+- **超過「上限＋1MiB」的被拒請求，client 看到連線中斷而不是狀態碼**：丟棄上限的必然結果。要讓使用者看到「檔案超過 N MB 上限」，client 必須在送出前預檢大小（§3.1 兩項都設時會預檢）；只設網址不設上限的 host，超大檔只會得到 `NETWORK_ERROR`。另外 client 要用 keep-alive 連線（瀏覽器與 `fetch` 預設如此），送 `Connection: close` 的 client 在提早回應時也可能只看到斷線。
+- 丟棄上限 middleware 在 `res` 的 `finish` 用 `prependListener` 搶在 Node 內建處理之前 `resume()`；排在後面時 Node 會先 `_dump()`，之後 `req` 不再發 `data`，計數永遠是 0、上限失效。這依賴 Node http 內部順序，已有測試鎖住（升 Node 時這支測試是警報）。
 - **權限檢查到寫入之間的時間差**：權限在讀 body 前檢查，寫 DB 在讀完後；慢速上傳期間權限被撤，不會再檢查一次。
 - **host 代理層的丟棄**：丟棄上限只管到本套件的行程。host 前面若有代理在轉發前就自己拒絕（例如 Shuttle 的 Next route handler 先擋沒登入），那一層的丟棄由 host 負責。
 - **只在 HTTP/1.1 驗過「拿得到狀態碼」**：瀏覽器經 HTTP/2 代理時，被擋的大檔可能只看到連線中斷（`NETWORK_ERROR`），影響錯誤訊息，不影響安全。
