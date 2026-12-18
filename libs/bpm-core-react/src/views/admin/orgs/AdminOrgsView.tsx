@@ -46,6 +46,7 @@ import {
   readOrgUnitOption,
   readPositionOption,
 } from '../../../components/admin-pickers';
+import { PICKER_MENU_MAX_HEIGHT } from '../../../components/admin-picker-options';
 import {
   commitOrgUnitTreeDraft,
   createManagerResolution,
@@ -1468,8 +1469,9 @@ function MembershipPanel({
               layout={FormFieldLayout.VERTICAL}
               name="membershipOrgUnitFilter"
             >
+              {/* The org units and positions are all loaded already, so the
+                  two filters search them as the user types (name and code). */}
               <AutoComplete
-                disabledOptionsFilter
                 emptyText="沒有符合的組織"
                 inputProps={{
                   autoCapitalize: 'none',
@@ -1477,6 +1479,7 @@ function MembershipPanel({
                   name: 'membershipOrgUnitFilter',
                   spellCheck: false,
                 }}
+                menuMaxHeight={PICKER_MENU_MAX_HEIGHT}
                 mode="single"
                 name="membershipOrgUnitFilter"
                 onChange={(option): void =>
@@ -1496,7 +1499,6 @@ function MembershipPanel({
               name="membershipPositionFilter"
             >
               <AutoComplete
-                disabledOptionsFilter
                 emptyText="沒有符合的職位"
                 inputProps={{
                   autoCapitalize: 'none',
@@ -1504,6 +1506,7 @@ function MembershipPanel({
                   name: 'membershipPositionFilter',
                   spellCheck: false,
                 }}
+                menuMaxHeight={PICKER_MENU_MAX_HEIGHT}
                 mode="single"
                 name="membershipPositionFilter"
                 onChange={(option): void =>

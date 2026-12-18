@@ -13,6 +13,11 @@ export type PositionOption = Readonly<{
   name: string;
 }>;
 
+// Without a cap the Mezzanine dropdown grows with its options and never
+// mounts its scrollbar, so a long org-unit, position or member list runs off
+// the viewport with no way to reach the items below the fold.
+export const PICKER_MENU_MAX_HEIGHT = 320;
+
 export function readOrgUnitOption(orgUnit: OrgUnitRecord): OrgUnitOption {
   return { id: orgUnit.id, name: `${orgUnit.name} · ${orgUnit.code}` };
 }
