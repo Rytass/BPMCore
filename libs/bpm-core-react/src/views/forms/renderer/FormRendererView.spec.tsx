@@ -177,6 +177,20 @@ jest.mock('@mezzanine-ui/react', () => {
     );
   }
 
+  function MockTextarea(
+    props: Readonly<Record<string, unknown>>,
+  ): ReactElement {
+    return (
+      <textarea
+        data-mock-textarea=""
+        onChange={props.onChange as never}
+        readOnly={props.readOnly === true}
+        rows={typeof props.rows === 'number' ? props.rows : undefined}
+        value={String(props.value ?? '')}
+      />
+    );
+  }
+
   function MockTable(props: Readonly<Record<string, unknown>>): ReactElement {
     const columns = Array.isArray(props.columns) ? props.columns : [];
     const rows = Array.isArray(props.dataSource) ? props.dataSource : [];
@@ -286,7 +300,7 @@ jest.mock('@mezzanine-ui/react', () => {
     Select: (props: Readonly<Record<string, unknown>>): ReactElement =>
       MockOptionControl(props, 'Select'),
     Table: MockTable,
-    Textarea: MockBasicControl,
+    Textarea: MockTextarea,
     Toggle: MockBasicControl,
     Typography: MockTypography,
     Upload: MockBasicControl,
@@ -1442,6 +1456,121 @@ describe('FormRenderer link display', () => {
 
     try {
       expect(harness.container.querySelector('a')).toBeNull();
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+});
+
+describe('FormRenderer read-only text with line breaks', () => {
+  const textSchema: FormDefinitionSchema = {
+    fields: [
+      { fieldKey: 'summary', label: '摘要', required: false, type: 'text' },
+    ],
+    schemaVersion: 1,
+  };
+
+  function readField(
+    container: HTMLElement,
+    fieldKey: string,
+  ): {
+    readonly input: HTMLInputElement | null;
+    readonly textarea: HTMLTextAreaElement | null;
+  } {
+    const scope = `[data-form-field-key="${fieldKey}"]`;
+
+    return {
+      input: container.querySelector<HTMLInputElement>(
+        `${scope} [data-mock-input]`,
+      ),
+      textarea: container.querySelector<HTMLTextAreaElement>(
+        `${scope} [data-mock-textarea]`,
+      ),
+    };
+  }
+
+  it.each([
+    ['\\n', 'Need a new drill\nCharged to: Workshop B'],
+    ['\\r\\n', 'Need a new drill\r\nCharged to: Workshop B'],
+    ['\\r', 'Need a new drill\rCharged to: Workshop B'],
+  ])(
+    'shows a read-only value split by %s on separate lines',
+    async (_separator, summary): Promise<void> => {
+      const harness = await mountRenderer({
+        readonly: true,
+        schema: textSchema,
+        value: { summary },
+      });
+
+      try {
+        const { input, textarea } = readField(harness.container, 'summary');
+
+        // A native input would drop the line break, so none may be rendered.
+        expect(input).toBeNull();
+        expect(textarea?.readOnly).toBe(true);
+        // The attribute, not `.rows`: jsdom reports 2 when none is set.
+        expect(textarea?.getAttribute('rows')).toBe('2');
+        expect(textarea?.value.split(/\r\n|\r|\n/)).toEqual([
+          'Need a new drill',
+          'Charged to: Workshop B',
+        ]);
+      } finally {
+        await unmountRenderer(harness);
+      }
+    },
+  );
+
+  it('keeps a single-line read-only value in the ordinary input', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      readonly: true,
+      schema: textSchema,
+      value: { summary: 'Need a new drill' },
+    });
+
+    try {
+      const { input, textarea } = readField(harness.container, 'summary');
+
+      expect(textarea).toBeNull();
+      expect(input?.readOnly).toBe(true);
+      expect(input?.value).toBe('Need a new drill');
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('keeps an editable value with a line break in the ordinary input', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      readonly: false,
+      schema: textSchema,
+      value: { summary: 'Need a new drill\nCharged to: Workshop B' },
+    });
+
+    try {
+      const { input, textarea } = readField(harness.container, 'summary');
+
+      expect(textarea).toBeNull();
+      expect(input?.readOnly).toBe(false);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('splits a read-only table cell the same way', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      readonly: true,
+      schema: createTableSchema({ minRows: 1 }),
+      value: { items: [{ inStock: false, name: 'Drill\nSpare bits' }] },
+    });
+
+    try {
+      const textarea = harness.container.querySelector<HTMLTextAreaElement>(
+        '[data-mock-textarea]',
+      );
+
+      expect(harness.container.querySelector('[data-mock-input]')).toBeNull();
+      expect(textarea?.readOnly).toBe(true);
+      expect(textarea?.getAttribute('rows')).toBe('2');
+      expect(textarea?.value).toBe('Drill\nSpare bits');
     } finally {
       await unmountRenderer(harness);
     }

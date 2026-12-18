@@ -761,6 +761,17 @@ apps/client/src/app/templates/[id]/designer
 判斷邏輯在 `libs/bpm-core-react/src/views/forms/renderer/form-field-link.ts`。
 設計器欄位設定的「以連結顯示」。
 
+### 唯讀的 `text` 欄位值含換行
+
+填寫畫面的 `text` 欄位是單行輸入框，打不出換行；但宿主由 service 層寫進 `form_data`
+的值可以有換行（例如摘要分兩行）。原生 `<input>` 會把值裡的換行刪掉，所以唯讀畫面若照樣
+用輸入框顯示，兩行會黏成一行。
+
+因此唯讀畫面（案件詳情等）遇到含換行（`\n`、`\r\n`、`\r`）的 `text` 值，改用與
+`textarea` 欄位相同的唯讀多行框顯示，行數等於值的行數；table 的 `text` column 在唯讀時
+也一樣。沒有換行的值、可編輯的欄位、以及 `displayAs: 'link'` 成功變成連結的值，都維持原本的
+顯示。欄位型別、`form_data` 的內容與驗證都不變。
+
 ---
 
 ## 8. 節點層級欄位存取（`fieldAccess`）
