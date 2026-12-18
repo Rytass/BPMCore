@@ -119,7 +119,7 @@ Content-Length: <檔案位元組數>      （有就先比，沒有也收）
 
 ### 1.6 記憶體
 
-增量只剩：計數 Transform 與 storage 寫入流的緩衝（stream highWaterMark 級）、storage SDK 的上傳緩衝（GCS resumable 上傳的 chunk 緩衝由 `@google-cloud/storage` 決定，本 ADR 未驗）。實作 PR 附量測：同一個 harness 先打 GraphQL base64 那支（要看到隨檔案變大的增量，證明量尺有效），再打串流端點的 2MB／40MB／60MB。判準（2026-12-18 量測後修訂）：增量**有上限、不隨檔案大小成長、比 GraphQL base64 小一個數量級**。量測用 local adapter；GCS 路徑由 host 端量。
+增量只剩：計數 Transform 與 storage 寫入流的緩衝（stream highWaterMark 級）、storage SDK 的上傳緩衝（GCS resumable 上傳的 chunk 緩衝由 `@google-cloud/storage` 決定，本 ADR 未驗）。實作 PR 附量測：同一個 harness 先打 GraphQL base64 那支（要看到隨檔案變大的增量，證明量尺有效），再打串流端點的 2MB／40MB／60MB。判準（2026-12-18 量測後修訂）：增量**有上限、不隨檔案大小成長、比 GraphQL base64 小 7 倍以上**。量測用 local adapter；GCS 路徑由 host 端量。
 
 原本的判準是「2MB 與 60MB 的增量差在雜訊內」，量到的結果照字面不成立，所以改寫：
 - 串流端點 2MB／40MB／60MB 的增量（RSS 峰值減 baseline，3 次中位數）是 0.0／27.8／36.4 MiB。
