@@ -377,6 +377,7 @@ BPMRootModule.forRoot({
 - 大小上限由 `attachmentUploadMaxBytes`（`BPMRootModule` 的 attachment 選項）決定，預設 10MiB。升版後兩個端點就開著，不需要設定；client 要設 `attachmentUploadBaseUrl` 才會改走這兩條。
 - 兩個 handler 都掛 `@BPMAuthenticated()`（只掛在這兩個方法上，不掛 class：簽章網址的 `GET :id/download` 不需登入）。這個 guard 只管有沒有登入，案件權限由 service 在讀第一個 body 位元組之前判斷，規則與 GraphQL 那兩支一致。
 - **host 的 body parser 不可吃掉這兩條路徑的 body**：請求的內容類型是 `application/octet-stream`，一般的 `json`、`urlencoded` parser 不會碰它；但 `raw()`、`text()` 或把 `type` 設成 `*/*` 的 parser 若涵蓋這兩條路徑，檔案在 handler 之前就被讀走，端點會回 500。要在這類 parser 上排除這兩個路徑（`<attachmentRoutePrefix>/upload`、`/supplement`，記得連 host 的全域 prefix 一起算）。前面若有反向代理，也要確認它轉發這兩條路徑且不先把 body 整包讀成字串。
+- **跨網域的 host 要在 CORS 放行 `X-BPM-Attachment`**：請求帶自訂 header 與 `application/octet-stream`，瀏覽器一定先送 preflight。host 若在 CORS 設定裡明列 `allowedHeaders`，要把 `X-BPM-Attachment` 加進去（一併放行 `Content-Type`）；沒加的話 preflight 會被擋，client 只會看到 `NETWORK_ERROR`（連線中斷），看不到任何狀態碼。同源或沒限制 `allowedHeaders` 的 host 不受影響。
 - http handler 的登入資訊放在 `request.bpmAuthContext`（GraphQL 仍放在 GraphQL context 上）。`@BPMCurrentAuthContext()`、`@BPMCurrentMemberId()` 兩邊都能用；host 自己的 REST controller 掛 `@BPMAuthenticated()` 也走同一條路。
 - `resolverMetadataFactory` 現在也會收到這兩個 REST handler，`methodName` 分別是 `uploadAttachmentFile`、`supplementAttachmentFile`（`downloadAttachment` 沒有 BPM 裝飾器，不在其中）。host 若用它把全域 guard 的權限 metadata 蓋到 BPM handler 上，升版後要確認這兩個名字也有對應的權限設定，否則會被 host 的 guard 預設拒絕。
 
