@@ -96,4 +96,55 @@ describe('resolveBPMAttachmentOptions', () => {
       }).publicBaseUrl,
     ).toBe('https://bpm.example.com');
   });
+
+  describe('uploadMaxBytes', (): void => {
+    beforeEach((): void => {
+      process.env.NODE_ENV = 'test';
+    });
+
+    it('defaults to 10 MiB', (): void => {
+      expect(resolveBPMAttachmentOptions().uploadMaxBytes).toBe(
+        10 * 1024 * 1024,
+      );
+    });
+
+    it('takes a positive safe integer as configured', (): void => {
+      expect(
+        resolveBPMAttachmentOptions({ attachmentUploadMaxBytes: 1 })
+          .uploadMaxBytes,
+      ).toBe(1);
+      expect(
+        resolveBPMAttachmentOptions({
+          attachmentUploadMaxBytes: 60 * 1024 * 1024,
+        }).uploadMaxBytes,
+      ).toBe(60 * 1024 * 1024);
+      expect(
+        resolveBPMAttachmentOptions({
+          attachmentUploadMaxBytes: Number.MAX_SAFE_INTEGER,
+        }).uploadMaxBytes,
+      ).toBe(Number.MAX_SAFE_INTEGER);
+    });
+
+    it.each([
+      ['zero', 0],
+      ['negative', -5],
+      ['fractional', 1.5],
+      ['NaN', Number.NaN],
+      ['Infinity', Number.POSITIVE_INFINITY],
+      ['beyond the safe integer range', Number.MAX_SAFE_INTEGER + 1],
+    ])('falls back to the default for %s', (_label, value): void => {
+      expect(
+        resolveBPMAttachmentOptions({ attachmentUploadMaxBytes: value })
+          .uploadMaxBytes,
+      ).toBe(10 * 1024 * 1024);
+    });
+
+    it('falls back to the default for a non-number', (): void => {
+      expect(
+        resolveBPMAttachmentOptions({
+          attachmentUploadMaxBytes: '5' as unknown as number,
+        }).uploadMaxBytes,
+      ).toBe(10 * 1024 * 1024);
+    });
+  });
 });
