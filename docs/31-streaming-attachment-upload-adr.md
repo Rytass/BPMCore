@@ -87,16 +87,20 @@ Content-Length: <檔案位元組數>      （有就先比，沒有也收）
    - `/supplement`：案件不存在 404、`supplementEligibility.evaluate` 為 `FORBIDDEN` 403、`STATE_NOT_SUPPLEMENTABLE` 409（同 GraphQL 那支）。
 
 **這一階段的保證是「不寫 storage、檔案內容不進記憶體」，不是「不讀 body」**：回應時**不設** `Connection: close`，剩下的 body 讀掉丟棄，client 才拿得到狀態碼。實測（Node 26.15、本機 HTTP/1.1、40MiB body）：伺服器提早回應並關線時，Node `fetch` 送整包 Buffer 5/5、送串流 2/3 拿到 `EPIPE` 而不是狀態碼；不關線、完全不碰 `req`（Node 回應後預設丟棄剩餘 body）整包 5/5、串流 3/3 拿到狀態碼。代價是頻寬，不是記憶體或 storage。
-- 步驟 2–5 由 handler 自己拒絕時：先 `req.resume()` 丟棄剩餘 body，丟棄量超過上限就 `req.destroy()`（同步驟 7），再拋錯。
-- 步驟 1 的拒絕在 guard（BPM 的或 host 的），handler 沒跑，交給 Node 預設丟棄，沒有丟棄上限（只受 `requestTimeout` 限制）。
+- **丟棄上限（進度區 12-18 要求）**：`AttachmentModule` 實作 `NestModule.configure`，對這兩條路徑（`POST <prefix>/upload`、`/supplement`，prefix 照 `attachmentRoutePrefix`）掛一支 middleware。middleware 在 guard 之前跑，所以涵蓋所有拒絕（host 或 BPM 的 guard 401、handler 的 400／403／404／409／413／415／500）：
+  - 在 `res` 的 `finish` 時，若 `req` 還沒讀完，開始丟棄並計數；丟棄量超過 `uploadMaxBytes + 1MiB`，或回應送出後超過 60 秒仍未讀完，就 `req.socket.destroy()`。
+  - 上限取「上傳上限＋緩衝」：正常大小的檔被拒時，client 讀得到狀態碼；送永不結束串流的人最多只能佔住一條連線 60 秒、白送上限大小的流量。
+  - 被切線的 client 看到的是連線中斷（§3.2 `NETWORK_ERROR`），只發生在超過上限或極慢的請求。
+  - 兩個數字是常數（`ATTACHMENT_UPLOAD_DISCARD_EXTRA_BYTES`、`ATTACHMENT_UPLOAD_DISCARD_TIMEOUT_MS`），不開放設定。
+- handler 自己拒絕時不另外處理剩餘 body，交給上面的 middleware。
 
 **讀 body**：
 
 6. `req` 經過一個計數＋sha256 的 Transform（`highWaterMark` 預設）再交給 `storage.write(stream, { filename: buildStorageKey(id, filename), contentType: mimeType })`。**這段期間不持有 DB 連線或交易。**
-7. 累計位元組一超過 `sizeBytes`（實收比宣告多），**停止轉送**：`req.unpipe()`，計數流正常 `end()`，等 `storage.write` 結束後 `storage.remove(key)`，回 400，並 `req.resume()` 丟棄剩餘 body，丟棄量超過上限就 `req.destroy()`（client 會拿到連線中斷，§3.2 的 `NETWORK_ERROR`；只有謊報 `sizeBytes` 的請求會走到）。步驟 4 已保證 `sizeBytes` ≤ 上限，所以讀 body 時一定先超過 `sizeBytes`；計數流另外以上限做防禦性檢查（正常走不到，走到回 413）。
+7. 累計位元組一超過 `sizeBytes`（實收比宣告多），**停止轉送**：`req.unpipe()`，計數流正常 `end()`，等 `storage.write` 結束後 `storage.remove(key)`，回 400；剩餘 body 由丟棄上限 middleware 處理（只有謊報 `sizeBytes` 的請求會走到）。步驟 4 已保證 `sizeBytes` ≤ 上限，所以讀 body 時一定先超過 `sizeBytes`；計數流另外以上限做防禦性檢查（正常走不到，走到回 413）。
    - 用「正常結束再刪」而不是 `destroy` 計數流：`@rytass/storages-adapter-local` 0.3.0 用 `stream.pipe(fs.createWriteStream())`，來源被 destroy 時寫入流不會結束、`write()` 不 resolve；0.3.1 起改成 `pipeline`＋暫存檔（CHANGELOG：reject stream writes on write or source errors）。本套件依賴範圍是 `^0.3.0`，兩版都可能裝到。正常結束對兩版與 GCS adapter 都成立；代價是 storage 會短暫留下一個截斷的檔，馬上刪掉。
 8. client 中途斷線（`req` 的 `aborted`／`error`，或 `close` 時未讀完）：同 7，計數流正常結束、等寫完、刪檔，不回應。
-9. `storage.write` 自己 reject（網路、權限、路徑錯誤）：停止讀取、盡力 `remove(key)`、回 500，`req.resume()` 丟棄剩餘 body（同 7 的丟棄上限）。
+9. `storage.write` 自己 reject（網路、權限、路徑錯誤）：停止讀取、盡力 `remove(key)`、回 500；剩餘 body 由丟棄上限 middleware 處理。
 10. 讀完後實收位元組 < `sizeBytes` → 刪檔、400；有 `checksumSha256` 且不符 → 刪檔、400。
 
 **讀完之後**：
@@ -213,7 +217,7 @@ readonly attachmentUploadMaxBytes?: number;
   - 兩個 id 都不帶的未綁定上傳沒有配額、沒有回收機制。
   - `/supplement` 先回 404 再判資格，可用來試探案件 id。
 - **權限檢查到寫入之間的時間差**：權限在讀 body 前檢查，寫 DB 在讀完後；慢速上傳期間權限被撤，不會再檢查一次。
-- **guard 拒絕沒有丟棄上限**：沒登入的請求，剩餘 body 由 Node 讀到 `requestTimeout` 為止（只花頻寬）。
+- **host 代理層的丟棄**：丟棄上限只管到本套件的行程。host 前面若有代理在轉發前就自己拒絕（例如 Shuttle 的 Next route handler 先擋沒登入），那一層的丟棄由 host 負責。
 - **只在 HTTP/1.1 驗過「拿得到狀態碼」**：瀏覽器經 HTTP/2 代理時，被擋的大檔可能只看到連線中斷（`NETWORK_ERROR`），影響錯誤訊息，不影響安全。
 - **慢速上傳**：`requestTimeout`（Node 預設 300 秒）內傳不完會被切斷；上行很慢的使用者傳 60MB 可能超時。登入者也可以開多條慢速上傳佔住 storage 連線。由 host 的代理與逾時設定處理。
 
@@ -226,6 +230,6 @@ readonly attachmentUploadMaxBytes?: number;
 | 段 | 內容 | 驗收 |
 | -- | ---- | ---- |
 | A | `attachment-options` 加 `uploadMaxBytes`；中繼資料解析純函式；`AttachmentService` 兩個 `FromStream` 方法 | 單元測試：§1.2 每欄的邊界與型別、未知欄位與 `uploaderMemberId` 400、header 重複／過長／非法字元／非嚴格 UTF-8／根節點不是 object；超量（超過上限 413、只超過 `sizeBytes` 400）時正常結束並刪檔；實收少於 `sizeBytes` 刪檔；checksum 不符刪檔；`storage.write` reject 時刪檔並 500；DB 寫入失敗刪檔；刪檔失敗不蓋錯誤且 warn；**反向控制**：用模擬 0.3.0 `.pipe()` 行為的假 storage 證明「正常結束」不 hang，而改成 destroy 會 hang（測試以逾時判定） |
-| B | controller 兩個 `POST` 方法；§4.1 extractor 的 HTTP 路徑；§4.2 metadata | 真 Nest app＋`listen(0)`＋Node `fetch`，真 local storage（暫存目錄）：沒登入 → 401、handler 沒被呼叫、storage 沒有檔；`/upload` 四種 id 組合（只帶別人的 `taskId`、`instanceId` 查無、`instanceId` 與 task 不符、**登入了但不是這個案件的人**）→ 403 且 storage 沒有檔；補件三種結果 404／403／409 且 storage 沒有檔；**40MiB body 打 401、403、413（`Content-Length` 超量）都拿到狀態碼而不是網路錯誤**；謊報 `sizeBytes`（宣告小、chunked 實送多）→ 400 且刪檔；`Content-Length` ≠ `sizeBytes` → 400；`application/json` 與 `text/plain` 各打一次 → 415；`application/octet-stream; charset=binary` 照收；缺 header → 400；body 已被 parser 讀走 → 500；送一半中斷 → storage 沒有檔；中文檔名原樣存回；回應 201 與 JSON 形狀；`uploaderMemberId` 等於登入者；`resolverMetadataFactory` 有套到兩個 REST 方法、沒套到 `downloadAttachment`；帶有效簽章、不登入的下載仍然 200 |
+| B | controller 兩個 `POST` 方法；§4.1 extractor 的 HTTP 路徑；§4.2 metadata | 真 Nest app＋`listen(0)`＋Node `fetch`，真 local storage（暫存目錄）：沒登入 → 401、handler 沒被呼叫、storage 沒有檔；`/upload` 四種 id 組合（只帶別人的 `taskId`、`instanceId` 查無、`instanceId` 與 task 不符、**登入了但不是這個案件的人**）→ 403 且 storage 沒有檔；補件三種結果 404／403／409 且 storage 沒有檔；**40MiB body 打 401、403、413（`Content-Length` 超量）都拿到狀態碼而不是網路錯誤**；**丟棄上限**：沒登入送永不結束的串流 → 連線在丟棄量超過上限＋1MiB 時被切斷（測試以小上限設定、斷言切線時的丟棄量），只送 header 不送 body 也在 60 秒後切斷（測試注入較短逾時）；謊報 `sizeBytes`（宣告小、chunked 實送多）→ 400 且刪檔；`Content-Length` ≠ `sizeBytes` → 400；`application/json` 與 `text/plain` 各打一次 → 415；`application/octet-stream; charset=binary` 照收；缺 header → 400；body 已被 parser 讀走 → 500；送一半中斷 → storage 沒有檔；中文檔名原樣存回；回應 201 與 JSON 形狀；`uploaderMemberId` 等於登入者；`resolverMetadataFactory` 有套到兩個 REST 方法、沒套到 `downloadAttachment`；帶有效簽章、不登入的下載仍然 200 |
 | C | client 設定、`readAttachmentUploadMaxBytes`、分流、`BPMAttachmentUploadError`；react 補件視窗 | 單元測試：沒設網址走 GraphQL 且請求內容與現行逐字相同；設了走 REST（網址、header、body、`credentials`、`resolveBPMFetch` 覆寫有效、非法 `file.type` 改送 octet-stream）；§3.1 表三種組合；§3.2 表每一列；補件視窗用設定上限（有值、`null`、沒設網址三種） |
-| D | 記憶體量測（腳本與結果貼 PR，不進 repo）；`docs/README.md` 索引加 31、`docs/10-bpm-embedding-auth.md` 端點清單、`docs/api-reference.md` root options 與 client config；本 ADR 改 Accepted | 見 §1.6 |
+| D | 記憶體量測與丟棄上限實測（沒登入送永不結束串流，記錄切線前伺服器收到的位元組數與秒數；腳本與結果貼 PR，不進 repo）；`docs/README.md` 索引加 31、`docs/10-bpm-embedding-auth.md` 端點清單、`docs/api-reference.md` root options 與 client config；本 ADR 改 Accepted | 見 §1.6 |
