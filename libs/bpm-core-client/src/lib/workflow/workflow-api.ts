@@ -1848,20 +1848,20 @@ export class BPMAttachmentUploadError extends Error {
   }
 }
 
+/** A size limit as people read it: `10 MB`, `1.5 MB` (ADR 31 §3.2). */
+export function formatAttachmentSizeLimit(maxBytes: number): string {
+  const megabytes = maxBytes / (1024 * 1024);
+
+  return `${Number.isInteger(megabytes) ? megabytes : Math.round(megabytes * 10) / 10} MB`;
+}
+
 /** The text a size refusal shows: 「檔案超過 {N} MB 上限」 (ADR 31 §3.2). */
 export function formatAttachmentTooLargeMessage(
   maxBytes: number | null,
 ): string {
-  if (maxBytes === null) {
-    return '檔案超過系統上限';
-  }
-
-  const megabytes = maxBytes / (1024 * 1024);
-  const label = Number.isInteger(megabytes)
-    ? String(megabytes)
-    : String(Math.round(megabytes * 10) / 10);
-
-  return `檔案超過 ${label} MB 上限`;
+  return maxBytes === null
+    ? '檔案超過系統上限'
+    : `檔案超過 ${formatAttachmentSizeLimit(maxBytes)} 上限`;
 }
 
 type AttachmentStreamKind = 'supplement' | 'upload';

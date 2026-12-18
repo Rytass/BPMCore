@@ -6,6 +6,7 @@ import {
 import { readRequestErrorCode } from '../graphql-client';
 import {
   BPMAttachmentUploadError,
+  formatAttachmentSizeLimit,
   formatAttachmentTooLargeMessage,
   supplementInstanceAttachment,
   uploadAttachment,
@@ -607,6 +608,16 @@ describe('streaming attachment upload (ADR 31 §3)', () => {
       [null, '檔案超過系統上限'],
     ])('%p', (maxBytes, expected) => {
       expect(formatAttachmentTooLargeMessage(maxBytes)).toBe(expected);
+    });
+  });
+
+  describe('formatAttachmentSizeLimit', () => {
+    it.each([
+      [10 * MIB, '10 MB'],
+      [1.5 * MIB, '1.5 MB'],
+      [Math.round(2.04 * MIB), '2 MB'],
+    ])('%p', (maxBytes, expected) => {
+      expect(formatAttachmentSizeLimit(maxBytes)).toBe(expected);
     });
   });
 });
