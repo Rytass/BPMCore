@@ -1,12 +1,16 @@
 import { createHash, createHmac, randomUUID } from 'crypto';
+import type { Readable } from 'node:stream';
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
+  InternalServerErrorException,
+  Logger,
   NotFoundException,
   Optional,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -35,6 +39,14 @@ import {
 } from '@rytass/bpm-core-shared/form';
 import { AttachmentEntity } from './attachment.entity';
 import { AttachmentSupplementEligibilityService } from './attachment-supplement-eligibility.service';
+import {
+  AttachmentUploadMeter,
+  type AttachmentUploadOverflow,
+} from './attachment-upload-meter';
+import type {
+  AttachmentSupplementStreamMetadata,
+  AttachmentUploadStreamMetadata,
+} from './attachment-upload-metadata';
 import { AttachmentSourceEnum } from './attachment.enums';
 import { SupplementInstanceAttachmentInput } from './dto/supplement-instance-attachment.input';
 import { UploadAttachmentInput } from './dto/upload-attachment.input';
@@ -45,6 +57,33 @@ const UUID_PATTERN =
 
 type AttachmentDisposition = 'attachment' | 'inline';
 
+/** The columns every attachment row shares, whatever way the file arrived. */
+type StoredFileColumns = Pick<
+  AttachmentEntity,
+  | 'checksumSha256'
+  | 'filename'
+  | 'id'
+  | 'mimeType'
+  | 'sizeBytes'
+  | 'storageKey'
+  | 'storageProvider'
+>;
+
+/** Why a streaming upload stopped before its source was read to the end. */
+type UploadInterruption =
+  | { readonly kind: 'closed' }
+  | { readonly kind: 'overflow'; readonly overflow: AttachmentUploadOverflow }
+  | { readonly error: Error; readonly kind: 'source-error' };
+
+type UploadWriteOutcome =
+  | { readonly error: unknown; readonly ok: false }
+  | { readonly key: string; readonly ok: true };
+
+interface UploadSourceWatch {
+  readonly dispose: () => void;
+  readonly promise: Promise<UploadInterruption>;
+}
+
 interface AttachmentTokenPayload {
   readonly disposition: AttachmentDisposition;
   readonly expiresAt: number;
@@ -53,6 +92,8 @@ interface AttachmentTokenPayload {
 
 @Injectable()
 export class AttachmentService {
+  private readonly logger = new Logger(AttachmentService.name);
+
   constructor(
     @InjectRepository(AttachmentEntity)
     private readonly attachmentRepository: Repository<AttachmentEntity>,
@@ -118,13 +159,108 @@ export class AttachmentService {
     input: SupplementInstanceAttachmentInput,
     memberId: string,
   ): Promise<AttachmentEntity> {
+    const instance = await this.assertSupplementAllowed(
+      input.instanceId,
+      memberId,
+    );
+    const stored = await this.storeUploadedFile(input);
+
+    return this.withStoredFileCleanup(
+      stored.storageKey,
+      (): Promise<AttachmentEntity> =>
+        this.saveSupplement(instance, stored, input.note, memberId),
+    );
+  }
+
+  /**
+   * Streaming twin of {@link uploadAttachment} (ADR 31 §1.4). The file is read
+   * from `stream` while it is written to storage, so it never sits in memory
+   * whole. The same checks run in the same order, before the first byte is
+   * read: the size against `uploadMaxBytes` (413), then who may put a file
+   * into this case (403). No DB transaction is held while the file arrives.
+   *
+   * Refusals that follow the read — more bytes than `sizeBytes` (400), fewer
+   * (400), a checksum that does not match (400), a source that broke off (400),
+   * storage that failed (500), a row that could not be written — all remove
+   * the stored file again. The stream is left unread beyond what the failure
+   * needed; the caller owns discarding the rest.
+   */
+  async uploadAttachmentFromStream(
+    metadata: AttachmentUploadStreamMetadata,
+    stream: Readable,
+    uploaderMemberId: string,
+  ): Promise<AttachmentEntity> {
+    const memberId = uploaderMemberId?.trim();
+
+    if (!memberId) {
+      throw new BadRequestException(
+        'Attachment uploader member id is required',
+      );
+    }
+
+    this.assertWithinUploadLimit(metadata.sizeBytes);
+    await this.assertUploadBindingAllowed(metadata, memberId);
+
+    const stored = await this.storeUploadedStream(metadata, stream);
+
+    return this.withStoredFileCleanup(
+      stored.storageKey,
+      (): Promise<AttachmentEntity> =>
+        this.attachmentRepository.save(
+          this.attachmentRepository.create({
+            ...stored,
+            formFieldPath: normalizeOptionalText(metadata.formFieldPath),
+            instanceId: metadata.instanceId,
+            note: null,
+            source: AttachmentSourceEnum.FORM,
+            taskId: metadata.taskId,
+            uploaderMemberId: memberId,
+          }),
+        ),
+    );
+  }
+
+  /**
+   * Streaming twin of {@link supplementInstanceAttachment} (ADR 31 §1.4): the
+   * same 404 / 403 / 409 judgement before any byte is read, the same row and
+   * `ATTACHMENT_SUPPLEMENTED` event in one transaction after the file is
+   * stored, and the failure handling of {@link uploadAttachmentFromStream}.
+   */
+  async supplementInstanceAttachmentFromStream(
+    metadata: AttachmentSupplementStreamMetadata,
+    stream: Readable,
+    memberId: string,
+  ): Promise<AttachmentEntity> {
+    this.assertWithinUploadLimit(metadata.sizeBytes);
+
+    const instance = await this.assertSupplementAllowed(
+      metadata.instanceId,
+      memberId,
+    );
+    const stored = await this.storeUploadedStream(metadata, stream);
+
+    return this.withStoredFileCleanup(
+      stored.storageKey,
+      (): Promise<AttachmentEntity> =>
+        this.saveSupplement(instance, stored, metadata.note, memberId),
+    );
+  }
+
+  /**
+   * 404 for a case that does not exist, 403 for a member the policy does not
+   * name, 409 for a case that is not closed. Returns the case.
+   */
+  private async assertSupplementAllowed(
+    instanceId: string,
+    memberId: string,
+  ): Promise<ApprovalInstanceEntity> {
     const instance = await this.approvalInstanceRepository.findOne({
-      where: { id: input.instanceId },
+      where: { id: instanceId },
     });
 
     if (!instance) {
       throw new NotFoundException(
-        `Approval instance ${input.instanceId} was not found`,
+        `Approval instance ${instanceId} was not found`,
       );
     }
 
@@ -144,44 +280,83 @@ export class AttachmentService {
       );
     }
 
-    const stored = await this.storeUploadedFile(input);
+    return instance;
+  }
 
+  /** The supplement row and its event, written in one transaction. */
+  private saveSupplement(
+    instance: ApprovalInstanceEntity,
+    stored: StoredFileColumns,
+    note: string | null | undefined,
+    memberId: string,
+  ): Promise<AttachmentEntity> {
+    return this.attachmentRepository.manager.transaction(
+      async (manager): Promise<AttachmentEntity> => {
+        const attachmentRepository = manager.getRepository(AttachmentEntity);
+        const attachment = await attachmentRepository.save(
+          attachmentRepository.create({
+            ...stored,
+            formFieldPath: null,
+            instanceId: instance.id,
+            note: normalizeOptionalText(note),
+            source: AttachmentSourceEnum.SUPPLEMENT,
+            taskId: null,
+            uploaderMemberId: memberId,
+          }),
+        );
+
+        await this.recordSupplementEvent(
+          manager,
+          instance,
+          attachment,
+          memberId,
+        );
+
+        return attachment;
+      },
+    );
+  }
+
+  /**
+   * Runs the write that makes a stored file referenced. When it fails no row
+   * refers to the file, so it is removed; a failed clean-up must not hide the
+   * error that caused it.
+   */
+  private async withStoredFileCleanup<TResult>(
+    storageKey: string,
+    work: () => Promise<TResult>,
+  ): Promise<TResult> {
     try {
-      return await this.attachmentRepository.manager.transaction(
-        async (manager): Promise<AttachmentEntity> => {
-          const attachmentRepository = manager.getRepository(AttachmentEntity);
-          const attachment = await attachmentRepository.save(
-            attachmentRepository.create({
-              ...stored,
-              formFieldPath: null,
-              instanceId: instance.id,
-              note: normalizeOptionalText(input.note),
-              source: AttachmentSourceEnum.SUPPLEMENT,
-              taskId: null,
-              uploaderMemberId: memberId,
-            }),
-          );
-
-          await this.recordSupplementEvent(
-            manager,
-            instance,
-            attachment,
-            memberId,
-          );
-
-          return attachment;
-        },
-      );
+      return await work();
     } catch (error: unknown) {
-      // No row refers to the stored file once the transaction is rolled back.
-      // A failed clean-up must not hide the error that caused it.
-      try {
-        await this.storage.remove(stored.storageKey);
-      } catch {
-        // Left for the storage's own housekeeping.
-      }
+      await this.removeStoredFile(storageKey);
 
       throw error;
+    }
+  }
+
+  /**
+   * Removes a stored file, never throwing. A file that could not be removed is
+   * an orphan nothing in this package will clean up, so its key is logged for
+   * whoever has to.
+   */
+  private async removeStoredFile(storageKey: string): Promise<void> {
+    try {
+      await this.storage.remove(storageKey);
+    } catch (error: unknown) {
+      this.logger.warn(
+        `Could not remove attachment file "${storageKey}" from storage; it is an orphan to delete by hand: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  private assertWithinUploadLimit(sizeBytes: number): void {
+    if (sizeBytes > this.attachmentOptions.uploadMaxBytes) {
+      throw new PayloadTooLargeException(
+        `Attachment is larger than the upload limit of ${this.attachmentOptions.uploadMaxBytes} bytes`,
+      );
     }
   }
 
@@ -192,7 +367,7 @@ export class AttachmentService {
    * The task must belong to the case it is uploaded for.
    */
   private async assertUploadBindingAllowed(
-    input: UploadAttachmentInput,
+    input: Pick<UploadAttachmentInput, 'instanceId' | 'taskId'>,
     uploaderMemberId: string,
   ): Promise<void> {
     const instanceId = input.instanceId ?? null;
@@ -277,18 +452,7 @@ export class AttachmentService {
       UploadAttachmentInput,
       'checksumSha256' | 'contentBase64' | 'filename' | 'mimeType' | 'sizeBytes'
     >,
-  ): Promise<
-    Pick<
-      AttachmentEntity,
-      | 'checksumSha256'
-      | 'filename'
-      | 'id'
-      | 'mimeType'
-      | 'sizeBytes'
-      | 'storageKey'
-      | 'storageProvider'
-    >
-  > {
+  ): Promise<StoredFileColumns> {
     const fileBuffer = Buffer.from(input.contentBase64, 'base64');
 
     if (fileBuffer.length !== input.sizeBytes) {
@@ -316,6 +480,132 @@ export class AttachmentService {
       storageKey: storedFile.key,
       storageProvider: this.attachmentOptions.storageProviderId,
     };
+  }
+
+  /**
+   * Writes a streamed upload to storage while counting and hashing it
+   * (ADR 31 §1.4 steps 6–10). Resolves with the columns every attachment row
+   * shares; every other outcome removes whatever reached storage and throws.
+   *
+   * A source that goes over its limit or breaks off is not destroyed: it is
+   * unpiped and the counting stream is ended normally, then the storage write
+   * is awaited. `@rytass/storages-adapter-local` 0.3.0 pipes the stream into a
+   * file and only settles when that file is finished, so a destroyed stream
+   * would leave `write()` pending for good.
+   */
+  private async storeUploadedStream(
+    metadata: Pick<
+      AttachmentSupplementStreamMetadata,
+      'checksumSha256' | 'filename' | 'mimeType' | 'sizeBytes'
+    >,
+    source: Readable,
+  ): Promise<StoredFileColumns> {
+    const id = randomUUID();
+    const requestedKey = buildStorageKey(id, metadata.filename);
+    const meter = new AttachmentUploadMeter(
+      metadata.sizeBytes,
+      this.attachmentOptions.uploadMaxBytes,
+    );
+    const watch = watchUploadSource(source, meter);
+    const write = new Promise<{ readonly key: string }>((resolve): void => {
+      // Inside the executor so a synchronous throw is a rejection too.
+      resolve(
+        this.storage.write(meter, {
+          contentType: metadata.mimeType,
+          filename: requestedKey,
+        }),
+      );
+    }).then(
+      ({ key }): UploadWriteOutcome => ({ key, ok: true }),
+      (error: unknown): UploadWriteOutcome => ({ error, ok: false }),
+    );
+
+    source.pipe(meter);
+
+    try {
+      const first = await Promise.race([write, watch.promise]);
+
+      if ('ok' in first) {
+        if (!first.ok) {
+          source.unpipe(meter);
+          meter.destroy();
+          await this.removeStoredFile(requestedKey);
+
+          throw new InternalServerErrorException(
+            'Attachment could not be written to storage',
+            { cause: first.error },
+          );
+        }
+
+        return await this.verifyStreamedFile(metadata, meter, id, first.key);
+      }
+
+      source.unpipe(meter);
+      meter.end();
+
+      const settled = await write;
+
+      await this.removeStoredFile(settled.ok ? settled.key : requestedKey);
+
+      throw this.interruptionException(first);
+    } finally {
+      watch.dispose();
+    }
+  }
+
+  private async verifyStreamedFile(
+    metadata: Pick<
+      AttachmentSupplementStreamMetadata,
+      'checksumSha256' | 'filename' | 'mimeType' | 'sizeBytes'
+    >,
+    meter: AttachmentUploadMeter,
+    id: string,
+    storageKey: string,
+  ): Promise<StoredFileColumns> {
+    const checksumSha256 = meter.digestHex();
+
+    if (meter.receivedBytes !== metadata.sizeBytes) {
+      await this.removeStoredFile(storageKey);
+
+      throw new BadRequestException('Attachment size does not match payload');
+    }
+
+    if (
+      metadata.checksumSha256 !== null &&
+      metadata.checksumSha256 !== checksumSha256
+    ) {
+      await this.removeStoredFile(storageKey);
+
+      throw new BadRequestException('Attachment checksum mismatch');
+    }
+
+    return {
+      checksumSha256,
+      filename: metadata.filename,
+      id,
+      mimeType: metadata.mimeType,
+      sizeBytes: String(metadata.sizeBytes),
+      storageKey,
+      storageProvider: this.attachmentOptions.storageProviderId,
+    };
+  }
+
+  private interruptionException(
+    interruption: UploadInterruption,
+  ): BadRequestException | PayloadTooLargeException {
+    if (interruption.kind === 'overflow') {
+      return interruption.overflow === 'max'
+        ? new PayloadTooLargeException(
+            `Attachment is larger than the upload limit of ${this.attachmentOptions.uploadMaxBytes} bytes`,
+          )
+        : new BadRequestException(
+            'Attachment is larger than the declared sizeBytes',
+          );
+    }
+
+    return new BadRequestException(
+      'Upload was interrupted before the whole file arrived',
+    );
   }
 
   async listAttachments({
@@ -792,6 +1082,56 @@ function isTaskDirectlyReadableByMember(
     task.assigneeMemberId === memberId ||
     task.originalAssigneeMemberId === memberId
   );
+}
+
+/**
+ * Watches the source of a streaming upload for the ways it stops short: the
+ * meter going over a limit (the source is unpiped on the spot, before the next
+ * chunk), an error, an `aborted` request, or a `close` before the end.
+ */
+function watchUploadSource(
+  source: Readable,
+  meter: AttachmentUploadMeter,
+): UploadSourceWatch {
+  let interrupt: (interruption: UploadInterruption) => void = (): void =>
+    undefined;
+  const promise = new Promise<UploadInterruption>((resolve): void => {
+    interrupt = resolve;
+  });
+  const onOverflow = (overflow: AttachmentUploadOverflow): void => {
+    source.unpipe(meter);
+    interrupt({ kind: 'overflow', overflow });
+  };
+  const onError = (error: Error): void =>
+    interrupt({ error, kind: 'source-error' });
+  const onAborted = (): void => interrupt({ kind: 'closed' });
+  const onClose = (): void => {
+    if (!source.readableEnded) {
+      interrupt({ kind: 'closed' });
+    }
+  };
+
+  meter.on('overflow', onOverflow);
+  source.on('error', onError);
+  source.on('aborted', onAborted);
+  source.on('close', onClose);
+
+  return {
+    dispose: (): void => {
+      meter.off('overflow', onOverflow);
+      source.off('aborted', onAborted);
+      source.off('close', onClose);
+      // Stays attached on purpose: an error the source raises after the upload
+      // is settled would otherwise be an uncaught exception.
+      source.off('error', onError);
+      source.on('error', ignoreStreamError);
+    },
+    promise,
+  };
+}
+
+function ignoreStreamError(): void {
+  // Nothing is waiting on this source any more.
 }
 
 function hashBuffer(buffer: Buffer): string {
