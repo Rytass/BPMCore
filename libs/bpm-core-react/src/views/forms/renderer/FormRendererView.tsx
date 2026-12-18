@@ -214,6 +214,10 @@ const TEXTAREA_STYLE: CSSProperties = {
 };
 
 const LINE_BREAK_PATTERN = /\r\n|\r|\n/;
+// A read-only multi-line text value grows to its line count up to this many
+// rows, then scrolls, so a value with hundreds of lines cannot stretch the
+// case page.
+const READONLY_TEXT_MAX_ROWS = 8;
 
 function applyFullWidthTextareaHost(element: HTMLDivElement | null): void {
   if (!element) {
@@ -1792,7 +1796,10 @@ function renderStaticControl(
         <Textarea
           readOnly
           ref={applyFullWidthTextareaHost}
-          rows={text.split(LINE_BREAK_PATTERN).length}
+          rows={Math.min(
+            text.split(LINE_BREAK_PATTERN).length,
+            READONLY_TEXT_MAX_ROWS,
+          )}
           style={TEXTAREA_STYLE}
           value={text}
         />
