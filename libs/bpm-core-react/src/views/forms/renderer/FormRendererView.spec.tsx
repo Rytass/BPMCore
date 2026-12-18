@@ -1396,7 +1396,7 @@ describe('FormRenderer placeholders', () => {
     }
   });
 
-  it('leaves empty read-only fields blank instead of showing a placeholder', async (): Promise<void> => {
+  it('shows a dash in empty read-only fields instead of an input hint', async (): Promise<void> => {
     const harness = await mountRenderer({
       readonly: true,
       schema: placeholderSchema,
@@ -1404,9 +1404,9 @@ describe('FormRenderer placeholders', () => {
 
     try {
       expect(readPlaceholders(harness.container)).toEqual({
-        kind: '',
-        reason: '',
-        remark: '',
+        kind: '—',
+        reason: '—',
+        remark: '—',
       });
     } finally {
       await unmountRenderer(harness);

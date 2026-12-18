@@ -218,6 +218,9 @@ const LINE_BREAK_PATTERN = /\r\n|\r|\n/;
 // rows, then scrolls, so a value with hundreds of lines cannot stretch the
 // case page.
 const READONLY_TEXT_MAX_ROWS = 8;
+// What an empty read-only control shows instead of an input hint: the hint
+// asks for input nobody can give there, and a blank box reads as missing.
+const READONLY_EMPTY_PLACEHOLDER = '—';
 
 function applyFullWidthTextareaHost(element: HTMLDivElement | null): void {
   if (!element) {
@@ -1961,8 +1964,8 @@ function renderStaticControl(
         onChange={(nextValue): void =>
           onChange(field.fieldKey, formatDateTimePickerValue(nextValue))
         }
-        placeholderLeft={readonly ? '' : '選擇日期'}
-        placeholderRight={readonly ? '' : '選擇時間'}
+        placeholderLeft={readonly ? READONLY_EMPTY_PLACEHOLDER : '選擇日期'}
+        placeholderRight={readonly ? READONLY_EMPTY_PLACEHOLDER : '選擇時間'}
         readOnly={readonly}
         value={readDatePickerValue(value)}
       />
@@ -2219,10 +2222,9 @@ function readNumberInputValue(value: FormFieldValue | undefined): string {
 
 /**
  * The placeholder a field's control shows: the field's own, else `fallback`.
- * A read-only control shows none at all (an empty string, so a control with a
- * placeholder of its own does not fall back to it either): the hint asks for
- * input the reader cannot give, and on a printed case an empty field would
- * read 請輸入文字 instead of staying blank.
+ * A read-only control shows `READONLY_EMPTY_PLACEHOLDER` instead, even when
+ * the field has a placeholder of its own: the hint asks for input the reader
+ * cannot give, and on a printed case an empty field would read 請輸入文字.
  */
 function readControlPlaceholder(
   field: { readonly placeholder?: string },
@@ -2230,7 +2232,7 @@ function readControlPlaceholder(
   fallback: string | undefined,
 ): string | undefined {
   if (readonly) {
-    return '';
+    return READONLY_EMPTY_PLACEHOLDER;
   }
 
   return field.placeholder ?? fallback;
