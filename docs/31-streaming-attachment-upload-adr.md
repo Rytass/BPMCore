@@ -196,7 +196,7 @@ readonly attachmentUploadMaxBytes?: number;
 
 ### 4.1 `@BPMAuthenticated()`／`@BPMCurrentMemberId()`
 
-現行 `attachBPMAuthContext`／`extractBPMAuthContext` 先走 `GqlExecutionContext.create(context).getContext()`。在 HTTP context 下這會回傳 `[req, res, next]` 裡的某個物件（依 `@nestjs/graphql` 的參數正規化），登入資訊掛在它身上、讀也從它讀，所以剛好能動，但靠的是 `@nestjs/graphql` 的內部行為（peer 範圍 `>=12.0.0`）。改成：`context.getType() === 'http'` 時直接用 `switchToHttp().getRequest()` 寫與讀，其餘照舊。GraphQL 路徑不變。
+現行 `attachBPMAuthContext`／`extractBPMAuthContext` 先走 `GqlExecutionContext.create(context).getContext()`。在 HTTP context 下這會回傳 `res`（`@nestjs/graphql` 的參數正規化把三個參數當成 federation reference resolver，在 index 1 插入 `undefined`，`getContext()` 取 index 2），登入資訊掛在它身上、讀也從它讀，所以剛好能動，但靠的是 `@nestjs/graphql` 的內部行為（peer 範圍 `>=12.0.0`）。改成：`context.getType() === 'http'` 時直接用 `switchToHttp().getRequest()` 寫與讀，其餘照舊。GraphQL 路徑不變。
 
 - `@BPMAuthenticated()` **只掛在兩個 POST 方法上，不掛在 class 上**：掛 class 會讓只靠簽章網址、不用登入的 `downloadAttachment` 也要求登入。
 
