@@ -4,6 +4,9 @@ on:
   push:
     branches: [staging]
 
+env:
+  DOCKER_BUILD_RECORD_UPLOAD: false
+
 jobs:
   # The image tag is the release tag `nx release` already put on this commit
   # (v0.17.7), else `sha-<short sha>`. No tag is created here: a bumped tag
