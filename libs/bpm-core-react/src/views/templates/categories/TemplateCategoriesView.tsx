@@ -1,31 +1,36 @@
 'use client';
 
+import { useCompactViewport } from '../../../lib/responsive';
 import type { ChangeEvent, Key, ReactElement } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
-  Button,
   Filter,
   FilterArea,
   FilterLine,
   FormField,
   Input,
   Modal,
-  PageHeader,
   Section,
   SectionGroup,
   Tab,
   TabItem,
-  Table,
   Textarea,
   Typography,
 } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon } from '@mezzanine-ui/icons';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { BPMFormField } from '../../../components/bpm-form-field';
 import { formatDateTime } from '../../../lib/format-date-time';
+import {
+  BPMPageActions,
+  BPMPageContainer,
+  useContainerWidth,
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+  limitRowActions,
+} from '../../../lib/responsive';
 import {
   ApprovalTemplateCategoryRecord,
   ApprovalTemplateCategoryStatus,
@@ -67,6 +72,8 @@ type DeleteConfirmationState = Readonly<{
 
 
 export function TemplateCategoriesView(): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [categories, setCategories] = useState<
     readonly ApprovalTemplateCategoryRecord[]
   >([]);
@@ -118,8 +125,10 @@ export function TemplateCategoriesView(): ReactElement {
     [categories],
   );
 
-  const columns = useMemo(
-    (): TableColumn<CategoryRow>[] => [
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<CategoryRow>[] => [
       { dataIndex: 'name', key: 'name', title: '分類名稱', width: 180 },
       {
         key: 'status',
@@ -132,6 +141,7 @@ export function TemplateCategoriesView(): ReactElement {
       {
         dataIndex: 'sortOrder',
         key: 'sortOrder',
+        priority: 2,
         title: '排序',
         width: 100,
       },
@@ -142,19 +152,19 @@ export function TemplateCategoriesView(): ReactElement {
             {record.description || '無'}
           </Typography>
         ),
+        // No width: the description takes whatever the table has left.
         title: '說明',
-        width: 260,
       },
       {
         dataIndex: 'updatedAtLabel',
         key: 'updatedAtLabel',
+        priority: 2,
         title: '更新時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],
   );
-
   async function handleSaveCategory(input: CategoryFormInput): Promise<void> {
     setSaving(true);
     setError(null);
@@ -222,7 +232,8 @@ export function TemplateCategoriesView(): ReactElement {
 
   const tableActions = useMemo(
     (): TableActions<CategoryRow> => ({
-      render: (record): ReturnType<TableActions<CategoryRow>['render']> => [
+      render: (record): ReturnType<TableActions<CategoryRow>['render']> =>
+        limitRowActions([
         {
           name: '編輯',
           onClick: (): void => setModalState({ record, type: 'EDIT' }),
@@ -238,33 +249,30 @@ export function TemplateCategoriesView(): ReactElement {
             setDeleteConfirmation({ id: record.id, name: record.name }),
           variant: 'destructive-secondary',
         },
-      ],
+      ], record),
       variant: 'base-secondary',
-      width: 192,
+      // 編輯 and the 更多 menu (停用 / 刪除): row actions cap at two.
+      width: 128,
     }),
     [refreshCategories],
   );
 
   return (
-    <>
+    <BPMPageContainer ref={pageRef}>
       <>
-          <PageHeader>
-            <ContentHeader
-              description="維護簽核模板分類，供模板建立、篩選與列表標示使用。"
+          <BPMPageActions
+              actions={[
+                {
+                  icon: PlusIcon,
+                  key: 'create',
+                  label: '建立分類',
+                  onClick: (): void =>
+                    setModalState({ record: null, type: 'CREATE' }),
+                  variant: 'base-primary',
+                },
+              ]}
               title="簽核模板分類"
-            >
-              <Button
-                icon={PlusIcon}
-                iconType="leading"
-                onClick={(): void =>
-                  setModalState({ record: null, type: 'CREATE' })
-                }
-                variant="base-primary"
-              >
-                建立分類
-              </Button>
-            </ContentHeader>
-          </PageHeader>
+            />
 
           <SectionGroup>
             <Section
@@ -314,11 +322,12 @@ export function TemplateCategoriesView(): ReactElement {
                   {error}
                 </Typography>
               ) : null}
-              <Table
+              <BPMResponsiveTable
                 actions={tableActions}
-                columns={columns}
+                actionsWidth={128}
+                columns={allColumns}
+                containerWidth={containerWidth}
                 dataSource={rows}
-                fullWidth
                 loading={loading || saving}
                 pagination={{
                   current: categoryPage,
@@ -349,6 +358,7 @@ export function TemplateCategoriesView(): ReactElement {
         onSubmit={handleSaveCategory}
       />
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmButtonProps={{ variant: 'destructive-primary' }}
         confirmText="刪除"
@@ -362,14 +372,14 @@ export function TemplateCategoriesView(): ReactElement {
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="已被模板使用的分類無法刪除，請改用「停用」。"
+        supportingText="已被模板使用的分類無法刪除，請改為停用。"
         title="刪除分類"
       >
         <Typography color="text-neutral" variant="body">
           確定要刪除「{deleteConfirmation?.name ?? ''}」嗎？
         </Typography>
       </Modal>
-    </>
+    </BPMPageContainer>
   );
 }
 
@@ -391,6 +401,8 @@ function CategoryModal({
   readonly onClose: () => void;
   readonly onSubmit: (input: CategoryFormInput) => Promise<void>;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -435,6 +447,7 @@ function CategoryModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{ disabled: !name.trim() }}
       confirmText={modal?.type === 'EDIT' ? '儲存' : '建立'}

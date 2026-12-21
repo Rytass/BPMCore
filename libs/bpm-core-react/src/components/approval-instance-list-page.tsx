@@ -13,7 +13,6 @@ import {
   Section,
   SectionGroup,
   Select,
-  Table,
   Typography,
   type FilterLineProps,
 } from '@mezzanine-ui/react';
@@ -22,7 +21,7 @@ import {
   ControlFieldSlotLayout,
   FormFieldLayout,
 } from '@mezzanine-ui/core/form';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import {
   resolveMembers,
   type MemberProfileRecord,
@@ -47,6 +46,12 @@ import {
   type FilterableFieldPath,
   type FormDefinitionSchema,
 } from '@rytass/bpm-core-shared';
+import {
+  BPMPageContainer,
+  useContainerWidth,
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+} from '../lib/responsive';
 import { useRouterAdapter } from '../lib/router-adapter';
 import { useBPMRoutes } from '../lib/routes-config';
 import { formatDateTime } from '../lib/format-date-time';
@@ -67,7 +72,7 @@ import styles from './approval-instance-list-page.module.scss';
 
 export interface ApprovalInstanceListPageProps {
   readonly defaultState: ApprovalInstanceState | null;
-  readonly description: string;
+  readonly description?: string;
   readonly emptyMessage: string;
   readonly searchPlaceholder: string;
   readonly title: string;
@@ -154,6 +159,8 @@ export function ApprovalInstanceListPage({
   const [fieldDrafts, setFieldDrafts] = useState<FieldFilterDrafts>({});
   const [sortDraft, setSortDraft] = useState<SortDraft>(DEFAULT_SORT_DRAFT);
   const refreshRequestIdRef = useRef(0);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
 
   const fieldPaths = useMemo(
     (): readonly FilterableFieldPath[] =>
@@ -366,9 +373,12 @@ export function ApprovalInstanceListPage({
     [],
   );
 
-  const columns = useMemo(
-    (): TableColumn<ApprovalInstanceRow>[] => [
-      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件', width: 300 },
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<ApprovalInstanceRow>[] => [
+      // No width on 案件: it takes whatever the table has left. Priority 1
+      // columns (案件, 狀態, 發起時間) fit the medium tier; 發起人 and 完成時間
+      // come back from the regular tier up, and sit in the expanded row below.
+      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
       {
         key: 'state',
         render: (record: ApprovalInstanceRow): ReactElement => (
@@ -393,6 +403,7 @@ export function ApprovalInstanceListPage({
             )}
           </Typography>
         ),
+        priority: 2,
         title: '發起人',
         width: 180,
       },
@@ -404,7 +415,7 @@ export function ApprovalInstanceListPage({
           </Typography>
         ),
         title: '發起時間',
-        width: 220,
+        width: 190,
       },
       {
         key: 'completedAt',
@@ -413,8 +424,9 @@ export function ApprovalInstanceListPage({
             {formatDateTime(record.completedAt)}
           </Typography>
         ),
+        priority: 2,
         title: '完成時間',
-        width: 220,
+        width: 190,
       },
     ],
     [initiatorProfilesById],
@@ -591,7 +603,7 @@ export function ApprovalInstanceListPage({
   );
 
   return (
-    <>
+    <BPMPageContainer ref={pageRef}>
       <PageHeader>
         <ContentHeader description={description} title={title} />
       </PageHeader>
@@ -631,16 +643,12 @@ export function ApprovalInstanceListPage({
               此範本沒有可篩選的欄位。
             </Typography>
           ) : null}
-          {!error && !loading && rows.length === 0 ? (
-            <Typography color="text-neutral" variant="body">
-              {emptyMessage}
-            </Typography>
-          ) : null}
-          <Table
+          <BPMResponsiveTable
             actions={tableActions}
-            columns={columns}
-            dataSource={[...rows]}
-            fullWidth
+            columns={allColumns}
+            containerWidth={containerWidth}
+            dataSource={rows}
+            emptyProps={{ title: emptyMessage }}
             loading={loading}
             pagination={{
               current: instancePage,
@@ -662,7 +670,7 @@ export function ApprovalInstanceListPage({
           />
         </Section>
       </SectionGroup>
-    </>
+    </BPMPageContainer>
   );
 }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../../lib/responsive';
 import { type CSSProperties, type ReactElement, useMemo } from 'react';
 import {
   Accordion,
@@ -48,6 +49,7 @@ import {
   InitiatorRecallSection,
   type InitiatorRecallSectionProps,
 } from './InitiatorRecallSection';
+import { InitiatorScopeCheckbox } from './InitiatorScopeCheckbox';
 import { TemplateInfoSection } from './TemplateInfoSection';
 import type { TemplateInfoDraft } from './use-template-info-draft';
 import type { WorkflowExpressionDialect } from '@rytass/bpm-core-shared/workflow';
@@ -87,6 +89,16 @@ export interface BasicsTabProps {
     readonly onChoose: (choice: InitiatorChoice) => void;
     readonly orgUnits: readonly OrgUnitRecord[];
     readonly positions: readonly PositionRecord[];
+    /**
+     * 主管只從這些組織找, under 指定組織 and 指定職位. Left out, the
+     * checkbox is not shown.
+     */
+    readonly scope?: {
+      readonly checked: boolean;
+      /** The host's `initiatorOrgUnitScopeEnabled`. */
+      readonly hostEnabled: boolean;
+      readonly onChange: (checked: boolean) => void;
+    };
     readonly today: string;
   };
   readonly launchMode: ApprovalTemplateLaunchMode;
@@ -112,6 +124,11 @@ const CARD_GRID_STYLE: CSSProperties = {
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
 };
 
+const CARD_GRID_COMPACT_STYLE: CSSProperties = {
+  ...CARD_GRID_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr)',
+};
+
 // SelectionCard is content-box: at width 100% its padding and border would
 // push it past its grid cell and over the card beside it.
 const CARD_STYLE: CSSProperties = { boxSizing: 'border-box', width: '100%' };
@@ -132,6 +149,11 @@ const TWO_COLUMN_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-comfort)',
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+};
+
+const ONE_COLUMN_STYLE: CSSProperties = {
+  ...TWO_COLUMN_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr)',
 };
 
 const UPGRADE_ROW_STYLE: CSSProperties = {
@@ -177,42 +199,53 @@ function InitiatorDetail({
     .filter((option): option is NonNullable<typeof option> => option !== null);
   const firstOrgUnitId = draft.orgUnitIds[0] ?? '';
 
+  const scopeCheckbox = initiator.scope ? (
+    <InitiatorScopeCheckbox
+      checked={initiator.scope.checked}
+      hostEnabled={initiator.scope.hostEnabled}
+      onChange={initiator.scope.onChange}
+    />
+  ) : null;
+
   if (draft.mode === 'ORG_UNIT') {
     return (
-      <div style={ORG_ROW_STYLE}>
-        <BPMFormField
-          label="組織"
-          layout={FormFieldLayout.VERTICAL}
-          name="initiatorOrgUnitIds"
-          required
-        >
-          <Select
-            clearable
-            flip
-            fullWidth
-            menuMaxHeight={320}
-            mode="multiple"
-            onChange={(options): void =>
+      <div style={STACK_STYLE}>
+        <div style={ORG_ROW_STYLE}>
+          <BPMFormField
+            label="組織"
+            layout={FormFieldLayout.VERTICAL}
+            name="initiatorOrgUnitIds"
+            required
+          >
+            <Select
+              clearable
+              flip
+              fullWidth
+              menuMaxHeight={320}
+              mode="multiple"
+              onChange={(options): void =>
+                initiator.onChange({
+                  ...draft,
+                  orgUnitIds: options.map((option) => option.id),
+                })
+              }
+              options={[...orgOptions]}
+              placeholder="選擇組織"
+              value={selectedOrgOptions}
+            />
+          </BPMFormField>
+          <Checkbox
+            checked={Boolean(draft.includeDescendants)}
+            label="包含下層組織"
+            onChange={(event): void =>
               initiator.onChange({
                 ...draft,
-                orgUnitIds: options.map((option) => option.id),
+                includeDescendants: event.target.checked,
               })
             }
-            options={[...orgOptions]}
-            placeholder="選擇組織"
-            value={selectedOrgOptions}
           />
-        </BPMFormField>
-        <Checkbox
-          checked={Boolean(draft.includeDescendants)}
-          label="包含下層組織"
-          onChange={(event): void =>
-            initiator.onChange({
-              ...draft,
-              includeDescendants: event.target.checked,
-            })
-          }
-        />
+        </div>
+        {scopeCheckbox}
       </div>
     );
   }
@@ -291,6 +324,7 @@ function InitiatorDetail({
             )}
           />
         </BPMFormField>
+        {scopeCheckbox}
       </div>
     );
   }
@@ -326,6 +360,7 @@ export function BasicsTab({
   initiatorRecall,
   template,
 }: BasicsTabProps): ReactElement {
+  const compactViewport = useCompactViewport();
   const activeChoice = readInitiatorChoice(initiator.draft);
   const legacyDialect = advanced.dialect === 'cel-legacy';
 
@@ -336,7 +371,11 @@ export function BasicsTab({
       ) : null}
       <Section contentHeader={<ContentHeader title="誰可以發起" />}>
         <div style={STACK_STYLE}>
-          <div aria-label="發起對象" role="radiogroup" style={CARD_GRID_STYLE}>
+          <div
+            aria-label="發起對象"
+            role="radiogroup"
+            style={compactViewport ? CARD_GRID_COMPACT_STYLE : CARD_GRID_STYLE}
+          >
             {INITIATOR_CARDS.map((card) => (
               <SelectionCard
                 checked={activeChoice === card.choice}
@@ -355,7 +394,11 @@ export function BasicsTab({
         </div>
       </Section>
       <Section contentHeader={<ContentHeader title="發起方式" />}>
-        <div aria-label="發起方式" role="radiogroup" style={CARD_GRID_STYLE}>
+        <div
+          aria-label="發起方式"
+          role="radiogroup"
+          style={compactViewport ? CARD_GRID_COMPACT_STYLE : CARD_GRID_STYLE}
+        >
           {LAUNCH_MODE_OPTIONS.map((option) => (
             <SelectionCard
               checked={launchMode === option.id}
@@ -403,7 +446,9 @@ export function BasicsTab({
               />
             </BPMFormField>
             {advanced.formBinding === 'OTHER' ? (
-              <div style={TWO_COLUMN_STYLE}>
+              <div
+                style={compactViewport ? ONE_COLUMN_STYLE : TWO_COLUMN_STYLE}
+              >
                 <BPMFormField
                   label="已發布的表單版本"
                   layout={FormFieldLayout.VERTICAL}

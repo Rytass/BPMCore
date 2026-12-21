@@ -39023,9 +39023,9 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
   const ORG_B_SALES = '00000000-0000-4000-8000-00000000b001';
   const ORG_UNKNOWN = '00000000-0000-4000-8000-00000000ffff';
   const orgUnits = [
-    createOrgUnit({ code: 'A', id: ORG_A, path: 'a' }),
+    createOrgUnit({ code: 'A', id: ORG_A, name: 'Company A', path: 'a' }),
     createOrgUnit({ code: 'A-S', id: ORG_A_SALES, path: 'a.sales' }),
-    createOrgUnit({ code: 'B', id: ORG_B, path: 'b' }),
+    createOrgUnit({ code: 'B', id: ORG_B, name: 'Company B', path: 'b' }),
     createOrgUnit({ code: 'B-S', id: ORG_B_SALES, path: 'b.sales' }),
   ];
   const unitRule = (
@@ -39789,6 +39789,213 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
         BadRequestException,
       );
       expect(fixture.savedInstance).toBeNull();
+    });
+
+    describe('the trees to choose between', (): void => {
+      const optionsFor = (
+        processMemberships: readonly MembershipEntity[],
+        rootOptions: BPMRootRuntimeOptions = {
+          initiatorOrgUnitScopeEnabled: true,
+        },
+        templateInitiatorPolicyCel: string | null = null,
+      ): Promise<unknown> =>
+        createServiceFixture({
+          currentVersionId: 'template-version-1',
+          formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+          processMemberships,
+          processOrgUnits: orgUnits,
+          rootOptions,
+          templateInitiatorPolicyCel,
+          templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        }).service.listInitiatorOrgUnitScopeOptions('member-001', 'template-1');
+
+      it('names the top unit of each tree the member sits in', async (): Promise<void> => {
+        await expect(
+          optionsFor([
+            membership('member-001', ORG_A_SALES),
+            membership('member-001', ORG_B_SALES),
+          ]),
+        ).resolves.toEqual([
+          { name: 'Company A', orgUnitId: ORG_A },
+          { name: 'Company B', orgUnitId: ORG_B },
+        ]);
+      });
+
+      it('is empty for a member in one tree, with several seats in it', async (): Promise<void> => {
+        await expect(
+          optionsFor([
+            membership('member-001', ORG_A_SALES),
+            membership('member-001', ORG_A),
+          ]),
+        ).resolves.toEqual([]);
+      });
+
+      it('leaves out a tree whose membership has ended', async (): Promise<void> => {
+        await expect(
+          optionsFor([
+            membership('member-001', ORG_A_SALES),
+            membership('member-001', ORG_B_SALES, {
+              effectiveTo: '2026-01-31',
+            }),
+          ]),
+        ).resolves.toEqual([]);
+      });
+
+      it('is empty for a template whose policy names organisations', async (): Promise<void> => {
+        await expect(
+          optionsFor(
+            [
+              membership('member-001', ORG_A_SALES),
+              membership('member-001', ORG_B_SALES),
+            ],
+            { initiatorOrgUnitScopeEnabled: true },
+            `("${ORG_A}" in subject.orgUnitIds)`,
+          ),
+        ).resolves.toEqual([]);
+      });
+
+      it('is empty while the host has not turned initiatorOrgUnitScopeEnabled on', async (): Promise<void> => {
+        await expect(
+          optionsFor(
+            [
+              membership('member-001', ORG_A_SALES),
+              membership('member-001', ORG_B_SALES),
+            ],
+            {},
+          ),
+        ).resolves.toEqual([]);
+      });
+    });
+
+    describe('a scope asked for by the template', (): void => {
+      const POLICY = (...ids: readonly string[]): string =>
+        `(${ids.map((id) => `"${id}" in subject.orgUnitIds`).join(' || ')})`;
+      const createPolicyFixture = ({
+        cel = POLICY(ORG_A, ORG_A_SALES),
+        extraOrgUnits = [],
+        flag = true,
+        rootOptions = { initiatorOrgUnitScopeEnabled: true },
+        processMemberships = [
+          membership('member-001', ORG_A_SALES),
+          membership('member-001', ORG_B_SALES),
+        ],
+      }: {
+        readonly cel?: string | null;
+        readonly extraOrgUnits?: readonly OrgUnitEntity[];
+        readonly flag?: boolean;
+        readonly processMemberships?: readonly MembershipEntity[];
+        readonly rootOptions?: BPMRootRuntimeOptions;
+      } = {}): ReturnType<typeof createServiceFixture> =>
+        createServiceFixture({
+          // This suite runs cel-js as a JavaScript shim, which cannot read
+          // `"id" in list`; the policy is admitted here, and the real engines
+          // judge it elsewhere.
+          conditionService: {
+            evaluateBoolean: (): boolean => true,
+          } as unknown as ConditionService,
+          currentVersionId: 'template-version-1',
+          formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+          processManagerResolutions: rules,
+          processMemberships,
+          processOrgUnits: [...orgUnits, ...extraOrgUnits],
+          rootOptions,
+          templateInitiatorPolicyCel: cel,
+          templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+          templateWorkflowDefinition: {
+            ...createStartEndWorkflow(),
+            ...(flag ? { scopeManagersToInitiatorPolicyOrgUnits: true } : {}),
+          },
+        });
+      const file = (
+        fixture: ReturnType<typeof createServiceFixture>,
+        initiatorOrgUnitScopeIds?: string[],
+      ): Promise<ApprovalInstanceEntity> =>
+        fixture.service.submitApprovalInstance({
+          formDataJson: '{"amount":1000}',
+          initiatorMemberId: 'member-001',
+          initiatorMetadataSnapshotJson: null,
+          ...(initiatorOrgUnitScopeIds ? { initiatorOrgUnitScopeIds } : {}),
+          templateId: 'template-1',
+          title: null,
+        });
+
+      it('files the case with the organisations the policy lists', async (): Promise<void> => {
+        const fixture = createPolicyFixture();
+        const instance = await file(fixture);
+
+        expect(instance.initiatorOrgUnitScopeIds).toEqual([ORG_A]);
+        expect(fixture.savedInstance?.initiatorOrgUnitScopeIds).toEqual([
+          ORG_A,
+        ]);
+      });
+
+      it('keeps only the listed organisations the initiator belongs to', async (): Promise<void> => {
+        const instance = await file(
+          createPolicyFixture({
+            cel: POLICY(ORG_A, ORG_A_SALES, ORG_B, ORG_B_SALES),
+            processMemberships: [membership('member-001', ORG_B_SALES)],
+          }),
+        );
+
+        expect(instance.initiatorOrgUnitScopeIds).toEqual([ORG_B]);
+      });
+
+      it('collapses units listed with their descendants to the topmost one', async (): Promise<void> => {
+        const instance = await file(
+          createPolicyFixture({
+            cel: POLICY(ORG_A, ORG_A_SALES, ORG_B, ORG_B_SALES),
+          }),
+        );
+
+        expect([...(instance.initiatorOrgUnitScopeIds ?? [])].sort()).toEqual([
+          ORG_A,
+          ORG_B,
+        ]);
+      });
+
+      it('lets a scope the submission brings win', async (): Promise<void> => {
+        const instance = await file(createPolicyFixture(), [ORG_B]);
+
+        expect(instance.initiatorOrgUnitScopeIds).toEqual([ORG_B]);
+      });
+
+      it('files the case unscoped, without an error, when the initiator is in none of the listed organisations', async (): Promise<void> => {
+        const instance = await file(
+          createPolicyFixture({
+            // The only listed unit has been retired since: the policy still
+            // admits him, but no live listed unit remains to scope to.
+            cel: POLICY(ORG_UNKNOWN),
+            extraOrgUnits: [
+              createOrgUnit({
+                code: 'OLD',
+                deletedAt: new Date('2026-02-01T00:00:00.000Z'),
+                id: ORG_UNKNOWN,
+                path: 'old',
+              }),
+            ],
+            processMemberships: [membership('member-001', ORG_UNKNOWN)],
+          }),
+        );
+
+        expect(instance.initiatorOrgUnitScopeIds).toBeNull();
+      });
+
+      it.each([
+        ['the template does not switch it on', { flag: false }],
+        [
+          'the host has not turned initiatorOrgUnitScopeEnabled on',
+          { rootOptions: {} },
+        ],
+        ['the policy names no organisation', { cel: null }],
+        ['the policy is hand-written', { cel: 'subject.memberId == "member-001"' }],
+      ])(
+        'files the case unscoped, without an error, when %s',
+        async (_name, options): Promise<void> => {
+          const instance = await file(createPolicyFixture(options));
+
+          expect(instance.initiatorOrgUnitScopeIds).toBeNull();
+        },
+      );
     });
 
     it('answers 400 for more units than a scope may name', async (): Promise<void> => {

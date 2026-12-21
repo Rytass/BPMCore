@@ -1,7 +1,8 @@
 'use client';
 
+import { BPMResponsiveTable } from '../../../../lib/responsive';
 import { CSSProperties, ReactElement, useMemo, useState } from 'react';
-import { Badge, Modal, Table, Typography } from '@mezzanine-ui/react';
+import { Badge, Modal, Typography } from '@mezzanine-ui/react';
 import { ResetIcon } from '@mezzanine-ui/icons';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import {
@@ -204,15 +205,14 @@ export function InstanceWebhookDeliveriesSection({
         </Typography>
       ) : null}
       {rows.length > 0 ? (
-        <Table
+        <BPMResponsiveTable
           actions={actions}
           columns={columns}
           dataSource={rows}
-          fullWidth
         />
       ) : (
         <Typography color="text-neutral" variant="body">
-          此案件沒有外部系統通知。
+          沒有外部系統通知
         </Typography>
       )}
       <Modal
@@ -227,7 +227,7 @@ export function InstanceWebhookDeliveriesSection({
         open={Boolean(confirming)}
         showModalFooter
         showModalHeader
-        supportingText="會以相同的投遞編號重新送出，接收端可據此避免重複處理。"
+        supportingText="以相同投遞編號重送，接收端可據此去重。"
         title="重新傳送通知"
       >
         <Typography variant="body">

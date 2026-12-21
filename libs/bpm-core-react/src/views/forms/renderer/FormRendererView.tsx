@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { resolveBPMTier } from '../../../lib/responsive/breakpoints';
 import {
   AutoComplete,
   Button,
@@ -190,11 +191,11 @@ const FORM_RENDERER_GRID_STYLE: CSSProperties = {
 };
 
 /**
- * Below this width a form stacks: one field per row, label above the input.
- * Two columns of horizontally labelled fields no longer fit a phone, whether
- * the form is on one or in the builder's mobile preview.
+ * Below the compact tier (BPM_BREAKPOINTS.compact, 680px) a form stacks: one
+ * field per row, label above the input. Two columns of horizontally labelled
+ * fields no longer fit a phone, whether the form is on one or in the
+ * builder's mobile preview.
  */
-const NARROW_FORM_WIDTH = 600;
 
 const FORM_RENDERER_EMPTY_STYLE: CSSProperties = {
   gridColumn: '1 / -1',
@@ -211,6 +212,15 @@ const TEXTAREA_STYLE: CSSProperties = {
   minWidth: '100%',
   width: '100%',
 };
+
+const LINE_BREAK_PATTERN = /\r\n|\r|\n/;
+// A read-only multi-line text value grows to its line count up to this many
+// rows, then scrolls, so a value with hundreds of lines cannot stretch the
+// case page.
+const READONLY_TEXT_MAX_ROWS = 8;
+// What an empty read-only control shows instead of an input hint: the hint
+// asks for input nobody can give there, and a blank box reads as missing.
+const READONLY_EMPTY_PLACEHOLDER = '—';
 
 function applyFullWidthTextareaHost(element: HTMLDivElement | null): void {
   if (!element) {
@@ -331,7 +341,7 @@ export function FormRenderer({
     const observer = new ResizeObserver((entries): void => {
       const width = entries[0]?.contentRect.width ?? 0;
 
-      setNarrow(width > 0 && width < NARROW_FORM_WIDTH);
+      setNarrow(width > 0 && resolveBPMTier(width) === 'compact');
     });
 
     observer.observe(grid);
@@ -340,6 +350,16 @@ export function FormRenderer({
   }, [hasVisibleFields]);
 
   const stacked = singleColumn || narrow;
+  // A form that mixes ⅓ / ½ fields with full rows puts every label above its
+  // input, so labels line up whatever the row holds, and lifts Mezzanine's
+  // 640px input cap so a full row ends at the same edge as its neighbours.
+  const mixedWidths =
+    !stacked &&
+    visibleFields.some(
+      (field) =>
+        !isTableFieldDefinition(field) &&
+        readFieldColumnSpan(field, uiSchema) < 12,
+    );
 
   if (!visibleFields.length) {
     return (
@@ -398,9 +418,9 @@ export function FormRenderer({
           schema={schema}
           stackLabel={
             // A ⅓ or ½ field has no room for a label column beside its
-            // input, so its label goes above it; a full-width row keeps the
-            // column. Below 600px every field is stacked.
-            narrow || (!stacked && readFieldColumnSpan(field, uiSchema) < 12)
+            // input, so once one is present every label goes above its
+            // input. Below 600px every field is stacked.
+            narrow || mixedWidths
           }
           tableAccess={readOwnTableAccess(tableAccess, field.fieldKey)}
           style={{
@@ -409,6 +429,7 @@ export function FormRenderer({
               stacked ? 12 : readFieldColumnSpan(field, uiSchema)
             }`,
             ...(stacked && !isTableFieldDefinition(field) ? { maxWidth } : {}),
+            ...(mixedWidths ? UNCAPPED_INPUT_STYLE : {}),
           }}
           value={values[field.fieldKey]}
           values={values}
@@ -688,6 +709,11 @@ const TABLE_FIELD_ACTIONS_STYLE: CSSProperties = {
 // the defence for tables wide enough that even the full width would squeeze
 // them, and it is what makes the Table's own scroller scroll when that happens.
 const TABLE_COLUMN_MIN_WIDTH = 160;
+
+// Mezzanine caps a field's input area at this container size (640px).
+const UNCAPPED_INPUT_STYLE = {
+  '--mzn-spacing-size-container-wide': 'none',
+} as CSSProperties;
 
 // Every other layout caps the input area at the wide container (640px), so a
 // FULL-width table would scroll inside 640px of a much wider row. A stretch
@@ -1760,13 +1786,37 @@ function renderStaticControl(
     );
   }
 
+  // A native `<input>` drops line breaks from its value, so a read-only text
+  // value that carries one (a host may write several lines into a text field)
+  // would show its lines run together. Only that case swaps to the read-only
+  // multi-line box the `textarea` branch uses; single-line values and every
+  // editable text field keep the ordinary `<Input>`.
+  if (readonly && field.type === 'text') {
+    const text = readStringValue(value);
+
+    if (LINE_BREAK_PATTERN.test(text)) {
+      return (
+        <Textarea
+          readOnly
+          ref={applyFullWidthTextareaHost}
+          rows={Math.min(
+            text.split(LINE_BREAK_PATTERN).length,
+            READONLY_TEXT_MAX_ROWS,
+          )}
+          style={TEXTAREA_STYLE}
+          value={text}
+        />
+      );
+    }
+  }
+
   if (field.type === 'textarea') {
     return (
       <Textarea
         onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
           onChange(field.fieldKey, event.target.value)
         }
-        placeholder={field.placeholder ?? '請輸入多行文字'}
+        placeholder={readControlPlaceholder(field, readonly, '請輸入多行文字')}
         readOnly={readonly}
         ref={applyFullWidthTextareaHost}
         rows={3}
@@ -1804,7 +1854,11 @@ function renderStaticControl(
           )
         }
         options={options}
-        placeholder={field.placeholder ?? '請選擇一或多個選項'}
+        placeholder={readControlPlaceholder(
+          field,
+          readonly,
+          '請選擇一或多個選項',
+        )}
         readOnly={readonly}
         size={size}
         value={options.filter((option) =>
@@ -1824,7 +1878,7 @@ function renderStaticControl(
           onChange(field.fieldKey, option?.id ?? undefined)
         }
         options={options}
-        placeholder={field.placeholder ?? '請選擇'}
+        placeholder={readControlPlaceholder(field, readonly, '請選擇')}
         readOnly={readonly}
         size={size}
         value={readSelectOption(options, readStringValue(value))}
@@ -1838,7 +1892,7 @@ function renderStaticControl(
         multiple={field.multiple === true}
         name={field.fieldKey}
         onChange={(nextValue): void => onChange(field.fieldKey, nextValue)}
-        placeholder={field.placeholder}
+        placeholder={readControlPlaceholder(field, readonly, undefined)}
         readonly={readonly}
         selectableMembers={field.selectableMembers}
         size={size}
@@ -1852,7 +1906,11 @@ function renderStaticControl(
       <OrgUnitFieldControl
         name={field.fieldKey}
         onChange={(nextValue): void => onChange(field.fieldKey, nextValue)}
-        placeholder={field.placeholder ?? readInputPlaceholder(field.type)}
+        placeholder={readControlPlaceholder(
+          field,
+          readonly,
+          readInputPlaceholder(field.type),
+        )}
         readonly={readonly}
         size={size}
         value={value}
@@ -1885,7 +1943,11 @@ function renderStaticControl(
         onChange={(nextValue): void =>
           onChange(field.fieldKey, formatDatePickerValue(nextValue))
         }
-        placeholder={field.placeholder ?? readInputPlaceholder(field.type)}
+        placeholder={readControlPlaceholder(
+          field,
+          readonly,
+          readInputPlaceholder(field.type),
+        )}
         readOnly={readonly}
         value={readDatePickerValue(value)}
       />
@@ -1902,8 +1964,8 @@ function renderStaticControl(
         onChange={(nextValue): void =>
           onChange(field.fieldKey, formatDateTimePickerValue(nextValue))
         }
-        placeholderLeft="選擇日期"
-        placeholderRight="選擇時間"
+        placeholderLeft={readonly ? READONLY_EMPTY_PLACEHOLDER : '選擇日期'}
+        placeholderRight={readonly ? READONLY_EMPTY_PLACEHOLDER : '選擇時間'}
         readOnly={readonly}
         value={readDatePickerValue(value)}
       />
@@ -1926,7 +1988,11 @@ function renderStaticControl(
             }),
           )
         }
-        placeholder={field.placeholder ?? readInputPlaceholder(field.type)}
+        placeholder={readControlPlaceholder(
+          field,
+          readonly,
+          readInputPlaceholder(field.type),
+        )}
         {...(readonly ? { readonly: true as const } : {})}
         showSpinner
         value={readNumberInputValue(value)}
@@ -1941,7 +2007,11 @@ function renderStaticControl(
       onChange={(event: ChangeEvent<HTMLInputElement>): void =>
         onChange(field.fieldKey, event.target.value)
       }
-      placeholder={field.placeholder ?? readInputPlaceholder(field.type)}
+      placeholder={readControlPlaceholder(
+        field,
+        readonly,
+        readInputPlaceholder(field.type),
+      )}
       {...(readonly ? { readonly: true as const } : {})}
       size={size}
       value={readStringValue(value)}
@@ -2006,7 +2076,7 @@ function renderDynamicOptionControl(
             }
           }}
           options={options}
-          placeholder={field.placeholder ?? '請輸入或選擇'}
+          placeholder={readControlPlaceholder(field, readonly, '請輸入或選擇')}
           readOnly={readonly}
           searchDebounceTime={300}
           size={size}
@@ -2036,7 +2106,7 @@ function renderDynamicOptionControl(
           }
         }}
         options={options}
-        placeholder={field.placeholder ?? '請輸入或選擇'}
+        placeholder={readControlPlaceholder(field, readonly, '請輸入或選擇')}
         readOnly={readonly}
         searchDebounceTime={300}
         size={size}
@@ -2096,7 +2166,11 @@ function renderDynamicOptionControl(
         }
         onReachBottom={dataSourceState.onReachBottom}
         options={options}
-        placeholder={field.placeholder ?? '請選擇一或多個選項'}
+        placeholder={readControlPlaceholder(
+          field,
+          readonly,
+          '請選擇一或多個選項',
+        )}
         readOnly={readonly}
         size={size}
         value={selectedOptions}
@@ -2114,7 +2188,7 @@ function renderDynamicOptionControl(
       }
       onReachBottom={dataSourceState.onReachBottom}
       options={options}
-      placeholder={field.placeholder ?? '請選擇'}
+      placeholder={readControlPlaceholder(field, readonly, '請選擇')}
       readOnly={readonly}
       size={size}
       value={selectedOptions[0] ?? null}
@@ -2144,6 +2218,24 @@ function readStringValue(value: FormFieldValue | undefined): string {
 
 function readNumberInputValue(value: FormFieldValue | undefined): string {
   return typeof value === 'number' ? String(value) : '';
+}
+
+/**
+ * The placeholder a field's control shows: the field's own, else `fallback`.
+ * A read-only control shows `READONLY_EMPTY_PLACEHOLDER` instead, even when
+ * the field has a placeholder of its own: the hint asks for input the reader
+ * cannot give, and on a printed case an empty field would read 請輸入文字.
+ */
+function readControlPlaceholder(
+  field: { readonly placeholder?: string },
+  readonly: boolean,
+  fallback: string | undefined,
+): string | undefined {
+  if (readonly) {
+    return READONLY_EMPTY_PLACEHOLDER;
+  }
+
+  return field.placeholder ?? fallback;
 }
 
 function readInputPlaceholder(type: FormFieldDefinition['type']): string {

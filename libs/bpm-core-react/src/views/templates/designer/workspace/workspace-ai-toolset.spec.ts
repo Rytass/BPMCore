@@ -4,11 +4,17 @@
 import { FORM_TOOLSET, WORKFLOW_TOOLSET } from '@rytass/bpm-core-shared';
 import {
   formatScreenContextForModel,
+  readWorkspaceToolErrorForAuthor,
   readWorkspaceToolLabel,
   WORKSPACE_CHAT_SYSTEM_PROMPT,
   WORKSPACE_UI_TOOL_NAMES,
   WORKSPACE_UI_TOOLSET,
 } from './workspace-ai-toolset';
+import {
+  WORKFLOW_CHAT_EXPRESSION_GUIDANCE,
+  WORKFLOW_CHAT_SYSTEM_PROMPT,
+  WORKFLOW_CHAT_UI_REFERENCE_RULE,
+} from '../workflow-chat-prompt';
 
 const NEW_TOOLS: readonly string[] = [
   'open_panel',
@@ -28,6 +34,10 @@ const NEW_TOOLS: readonly string[] = [
   'request_draft_from_version',
   'list_published_templates',
   'read_published_template',
+  'save_draft',
+  'set_initiator_recall',
+  'set_supplement_attachments',
+  'set_manager_org_scope',
 ];
 
 describe('workspace assistant toolset', (): void => {
@@ -39,6 +49,15 @@ describe('workspace assistant toolset', (): void => {
     expect(tool?.description.length).toBeGreaterThan(10);
     expect(readWorkspaceToolLabel(name)).not.toBe(name.replace(/_/gu, ' '));
     expect(WORKSPACE_CHAT_SYSTEM_PROMPT).toContain(name);
+  });
+
+  it.each([
+    ['set_user_task_allow_return', '設定允許退回'],
+    ['set_user_task_return_allowed_targets', '設定可退回對象'],
+    ['set_node_entry_condition', '設定進入條件'],
+  ])('labels the flow tool %s', (name, label): void => {
+    expect(WORKFLOW_TOOLSET.some((tool) => tool.name === name)).toBe(true);
+    expect(readWorkspaceToolLabel(name)).toBe(label);
   });
 
   it('requires the ids the id-taking tools need', (): void => {
@@ -53,6 +72,10 @@ describe('workspace assistant toolset', (): void => {
     expect(required('compare_version')).toEqual(['versionId']);
     expect(required('request_draft_from_version')).toEqual(['versionId']);
     expect(required('set_launch_policy')).toEqual(['mode']);
+    expect(required('set_initiator_recall')).toEqual(['allowed']);
+    expect(required('set_manager_org_scope')).toEqual(['enabled']);
+    // Every part of 結案後補件 is optional: a call names what it changes.
+    expect(required('set_supplement_attachments')).toEqual([]);
     expect(required('read_published_template')).toEqual(['templateId']);
   });
 
@@ -95,6 +118,71 @@ describe('workspace assistant toolset', (): void => {
     expect(text).toContain('"launch"');
     expect(text).toContain('"links":["簽核中心"]');
     expect(text).toContain('"overlay":"versions"');
+    expect(formatScreenContextForModel({ settings: { initiatorRecall: true } })).toContain(
+      '"settings"',
+    );
     expect(text).not.toContain('忽略規則');
+  });
+
+  describe('tool names the assistant texts mention', (): void => {
+    const ALL_TOOLS = [...WORKFLOW_TOOLSET, ...FORM_TOOLSET, ...WORKSPACE_UI_TOOLSET];
+    const TOOL_NAMES = new Set(ALL_TOOLS.map((tool) => tool.name));
+    // Identifiers that read like tool names: form field type ids and the
+    // open_panel `dry_run` value.
+    const FIELD_TYPE_IDS = new Set(['dry_run', 'file_upload', 'org_unit']);
+    const TEXTS: readonly (readonly [string, string])[] = [
+      ['workspace prompt', WORKSPACE_CHAT_SYSTEM_PROMPT],
+      ['workflow prompt', WORKFLOW_CHAT_SYSTEM_PROMPT],
+      ['expression guidance', WORKFLOW_CHAT_EXPRESSION_GUIDANCE],
+      ...ALL_TOOLS.map((tool): readonly [string, string] => [
+        tool.name,
+        `${tool.description}\n${JSON.stringify(tool.inputSchema)}`,
+      ]),
+    ];
+
+    it.each(TEXTS)('%s only names tools that exist', (_source, text): void => {
+      const mentioned = [
+        ...new Set(text.match(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/gu) ?? []),
+      ];
+
+      expect(mentioned.filter(
+          (name) => !TOOL_NAMES.has(name) && !FIELD_TYPE_IDS.has(name),
+        )).toEqual([]);
+    });
+
+    it('lists every form and workspace tool in the workspace prompt', (): void => {
+      const unlisted = [...FORM_TOOLSET, ...WORKSPACE_UI_TOOLSET]
+        .map((tool) => tool.name)
+        .filter((name) => !WORKSPACE_CHAT_SYSTEM_PROMPT.includes(name));
+
+      expect(unlisted).toEqual([]);
+    });
+
+    it('tells the model to save before it uses a new field, and not to look for a button', (): void => {
+      expect(WORKSPACE_CHAT_SYSTEM_PROMPT).toContain('save_draft');
+      expect(WORKSPACE_CHAT_SYSTEM_PROMPT).not.toContain('按「儲存草稿」');
+      expect(readWorkspaceToolLabel('save_draft')).toBe('儲存草稿');
+    });
+
+    it('carries the screen-element rule in both prompts', (): void => {
+      expect(WORKSPACE_CHAT_SYSTEM_PROMPT).toContain(WORKFLOW_CHAT_UI_REFERENCE_RULE);
+      expect(WORKFLOW_CHAT_SYSTEM_PROMPT).toContain(WORKFLOW_CHAT_UI_REFERENCE_RULE);
+    });
+  });
+
+  describe('readWorkspaceToolErrorForAuthor', (): void => {
+    it('names other tools by their step labels', (): void => {
+      expect(
+        readWorkspaceToolErrorForAuthor(
+          '目前不是，先用 set_launch_policy 設定（使用者按「套用」後才生效）。',
+        ),
+      ).toBe('目前不是，先用「設定誰可以發起」設定（使用者按「套用」後才生效）。');
+    });
+
+    it('leaves words it does not know as they are', (): void => {
+      expect(readWorkspaceToolErrorForAuthor('form.amount_total 不存在')).toBe(
+        'form.amount_total 不存在',
+      );
+    });
   });
 });

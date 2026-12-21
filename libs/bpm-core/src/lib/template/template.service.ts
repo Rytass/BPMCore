@@ -72,6 +72,7 @@ import {
   BPM_ROOT_OPTIONS,
   BPMRootRuntimeOptions,
 } from '../bpm/bpm-root-options';
+import { readInitiatorPolicyOrgUnitIds } from '../workflow-engine/initiator-policy-org-units';
 import {
   BPM_EXPRESSION_FUNCTION_REGISTRY,
   BPMExpressionFunctionRegistry,
@@ -260,7 +261,7 @@ export class TemplateService {
         categoryDetail: category ?? null,
         createdByMemberId: input.createdByMemberId,
         currentVersionId: null,
-        description: input.description,
+        description: normalizeTemplateDescription(input.description),
         hostManaged: input.hostManaged ?? false,
         // Stated rather than left to the column default, because publishing
         // reads `isActive` back and a template that never carried the value
@@ -603,6 +604,14 @@ export class TemplateService {
             input.id,
           );
           const templates = manager.getRepository(ApprovalTemplateEntity);
+          const previous = {
+            category: existing.category,
+            categoryId: existing.categoryDetail?.id ?? null,
+            description: existing.description,
+            hostManaged: existing.hostManaged,
+            key: existing.key,
+            name: existing.name,
+          };
           const next = templates.merge(existing, {
             category:
               input.category !== undefined
@@ -610,7 +619,10 @@ export class TemplateService {
                 : category !== undefined
                   ? (category?.name ?? null)
                   : existing.category,
-            description: input.description ?? existing.description,
+            description:
+              input.description === undefined
+                ? existing.description
+                : normalizeTemplateDescription(input.description),
             hostManaged: input.hostManaged ?? existing.hostManaged,
             key: key !== undefined ? key : existing.key,
             name: input.name ?? existing.name,
@@ -625,7 +637,22 @@ export class TemplateService {
             next.categoryDetail = category;
           }
 
-          await templates.save(next);
+          // Saving an entity whose columns all equal the stored row makes
+          // TypeORM build an UPDATE with no values and throw
+          // `UpdateValuesMissingError`, which GraphQL reports as a 500. A
+          // designer autosave resends every field, so it is routine, not an
+          // error: there is nothing to write.
+          const changed =
+            previous.category !== next.category ||
+            previous.categoryId !== (next.categoryDetail?.id ?? null) ||
+            previous.description !== next.description ||
+            previous.hostManaged !== next.hostManaged ||
+            previous.key !== next.key ||
+            previous.name !== next.name;
+
+          if (changed) {
+            await templates.save(next);
+          }
         },
       ),
     );
@@ -1452,8 +1479,19 @@ export class TemplateService {
           manager,
         )
       : [];
+    // The switch reads organisations out of 誰可以發起; without any it would
+    // quietly do nothing, so publish says so.
+    const policyScopeErrors =
+      version.workflowDefinition.scopeManagersToInitiatorPolicyOrgUnits ===
+        true &&
+      readInitiatorPolicyOrgUnitIds(version.initiatorPolicyCel).length === 0
+        ? [
+            'workflow.scopeManagersToInitiatorPolicyOrgUnits needs initiatorPolicyCel to name organisations (指定組織 or 指定職位)',
+          ]
+        : [];
     const errors = [
       ...workflowResult.errors,
+      ...policyScopeErrors,
       ...conditionErrors,
       ...setFormFieldPathErrors,
       ...tableReferenceErrors,
@@ -2960,4 +2998,14 @@ function lintSetFormFieldDeclaredFields(
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Template description as stored: `null` and an empty string both mean "no
+ * description", so a cleared field is stored as `null`, never as `''`.
+ */
+function normalizeTemplateDescription(
+  value: string | null | undefined,
+): string | null {
+  return value === null || value === undefined || value === '' ? null : value;
 }

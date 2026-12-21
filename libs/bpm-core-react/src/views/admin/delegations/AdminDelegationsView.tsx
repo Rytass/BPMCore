@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../lib/responsive';
 import {
   ChangeEvent,
   Key,
@@ -8,12 +9,12 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
   AutoComplete,
   Badge,
-  Button,
   DateTimePicker,
   Filter,
   FilterArea,
@@ -21,23 +22,27 @@ import {
   FormField,
   Input,
   Modal,
-  PageHeader,
   Section,
   SectionGroup,
   Select,
   Tab,
   TabItem,
-  Table,
   Tooltip,
   Typography,
 } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon } from '@mezzanine-ui/icons';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import { BPMFormField } from '../../../components/bpm-form-field';
 import styles from './delegations.module.scss';
 import { formatDateTime } from '../../../lib/format-date-time';
+import {
+  BPMPageActions,
+  BPMPageContainer,
+  useContainerWidth,
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+} from '../../../lib/responsive';
 import { useAuth } from '../../../lib/auth-provider';
 import {
   DelegationRuleRecord,
@@ -117,6 +122,8 @@ const SCOPE_FILTER_OPTIONS: readonly ScopeFilterOption[] = [
 
 
 export function AdminDelegationsView(): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const { member } = useAuth();
   const currentMemberId = member?.memberId ?? null;
   const [agentMember, setAgentMember] = useState<MemberOption | null>(null);
@@ -219,8 +226,10 @@ export function AdminDelegationsView(): ReactElement {
   const selectedScopeType =
     SCOPE_OPTIONS.find((option) => option.id === scopeType.id) ??
     SCOPE_OPTIONS[0];
-  const columns = useMemo(
-    (): TableColumn<DelegationRuleRow>[] => [
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<DelegationRuleRow>[] => [
       {
         key: 'principal',
         render: (record: DelegationRuleRow): ReactElement => (
@@ -230,7 +239,7 @@ export function AdminDelegationsView(): ReactElement {
           />
         ),
         title: '原簽核人',
-        width: 220,
+        width: 160,
       },
       {
         key: 'agent',
@@ -241,18 +250,26 @@ export function AdminDelegationsView(): ReactElement {
           />
         ),
         title: '代理人',
-        width: 220,
+        width: 160,
       },
-      { dataIndex: 'scopeLabel', key: 'scope', title: '代理範圍', width: 220 },
+      // No width: the scope takes whatever the table has left.
+      { dataIndex: 'scopeLabel', key: 'scope', title: '代理範圍' },
       {
         key: 'status',
         render: (record: DelegationRuleRow): ReactElement => (
           <DelegationStatusBadge status={record.status} />
         ),
+        priority: 2,
         title: '狀態',
         width: 120,
       },
-      { dataIndex: 'priority', key: 'priority', title: '優先序', width: 100 },
+      {
+        dataIndex: 'priority',
+        key: 'priority',
+        priority: 2,
+        title: '優先序',
+        width: 80,
+      },
       {
         key: 'startAt',
         render: (record: DelegationRuleRow): ReactElement => (
@@ -260,8 +277,9 @@ export function AdminDelegationsView(): ReactElement {
             {formatDateTime(record.startAt)}
           </Typography>
         ),
+        priority: 2,
         title: '開始時間',
-        width: 220,
+        width: 180,
       },
       {
         key: 'endAt',
@@ -270,8 +288,9 @@ export function AdminDelegationsView(): ReactElement {
             {record.endAt ? formatDateTime(record.endAt) : '-'}
           </Typography>
         ),
+        priority: 3,
         title: '結束時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],
@@ -428,22 +447,19 @@ export function AdminDelegationsView(): ReactElement {
   }
 
   return (
-    <>
-        <PageHeader>
-          <ContentHeader
-            description="設定簽核代理規則，讓符合範圍的待簽任務自動改派給代理人。"
+    <BPMPageContainer ref={pageRef}>
+        <BPMPageActions
+            actions={[
+              {
+                icon: PlusIcon,
+                key: 'create',
+                label: '建立代理',
+                onClick: openCreateModal,
+                variant: 'base-primary',
+              },
+            ]}
             title="代理設定"
-          >
-            <Button
-              icon={PlusIcon}
-              iconType="leading"
-              onClick={openCreateModal}
-              variant="base-primary"
-            >
-              建立代理
-            </Button>
-          </ContentHeader>
-        </PageHeader>
+          />
 
         <SectionGroup>
           <Section
@@ -528,11 +544,12 @@ export function AdminDelegationsView(): ReactElement {
                 {error}
               </Typography>
             ) : null}
-            <Table
+            <BPMResponsiveTable
               actions={tableActions}
-              columns={columns}
+              actionsWidth={88}
+              columns={allColumns}
+              containerWidth={containerWidth}
               dataSource={rows}
-              fullWidth
               loading={loading}
               pagination={{
                 current: rulePage,
@@ -556,6 +573,7 @@ export function AdminDelegationsView(): ReactElement {
         </SectionGroup>
 
         <Modal
+          fullScreen={compactViewport}
           cancelText="取消"
           confirmButtonProps={{
             disabled: !principalMember || !agentMember,
@@ -570,7 +588,6 @@ export function AdminDelegationsView(): ReactElement {
           showModalFooter
           showModalHeader
           size="regular"
-          supportingText="代理生效後，後續建立的待簽任務會依範圍自動指派。"
           title="建立代理"
         >
           <div className={styles.delegationModalFields}>
@@ -642,7 +659,7 @@ export function AdminDelegationsView(): ReactElement {
               </BPMFormField>
             ) : null}
             <BPMFormField
-              hintText="數字越大越優先。同一位被代理人同時命中多條規則時，採用優先序最高的那條；優先序相同時採用較早建立的。"
+              info="數字越大越優先；同優先序採用較早建立者"
               label="優先序"
               name="priority"
             >
@@ -685,7 +702,7 @@ export function AdminDelegationsView(): ReactElement {
             </BPMFormField>
           </div>
         </Modal>
-      </>
+      </BPMPageContainer>
   );
 }
 

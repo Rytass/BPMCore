@@ -13,8 +13,7 @@ export function CcView(): ReactElement {
   return (
     <ApprovalInstanceListPage
       defaultState={null}
-      description="查看抄送給你的簽核案件。"
-      emptyMessage="目前沒有抄送給你的簽核案件。"
+      emptyMessage="沒有案件"
       searchPlaceholder="關鍵字：搜尋案件、發起人、模板或狀態"
       title="抄送給我"
       view="CC"

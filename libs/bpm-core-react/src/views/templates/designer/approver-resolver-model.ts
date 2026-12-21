@@ -74,14 +74,14 @@ export type MemberSelectOption = Readonly<{
 export const APPROVER_RESOLVER_MODE_OPTIONS: readonly ApproverResolverModeOption[] =
   [
     { id: 'DIRECT', name: '指定會員' },
-    { id: 'DYNAMIC_FORM', name: '依表單欄位指定' },
-    { id: 'NODE_ACTOR', name: '依前面關卡的簽核者' },
+    { id: 'DYNAMIC_FORM', name: '表單欄位指定' },
+    { id: 'NODE_ACTOR', name: '前關簽核者' },
     { id: 'ORG_MANAGER', name: '發起人主管' },
-    { id: 'ORG_MANAGER_CHAIN', name: '主管鏈（簽到指定職等）' },
+    { id: 'ORG_MANAGER_CHAIN', name: '主管鏈' },
     { id: 'ORG_UNIT_MANAGER', name: '指定組織主管' },
     { id: 'ORG_UNIT_MEMBER', name: '組織任一人' },
-    { id: 'ORG_UNIT_POSITION', name: '組織特定職位' },
-    { id: 'POSITION', name: '指定職位' },
+    { id: 'ORG_UNIT_POSITION', name: '組織內職位' },
+    { id: 'POSITION', name: '全公司職位' },
   ];
 
 export const MANAGER_LEVEL_OPTIONS: readonly ManagerLevelOption[] = [
@@ -539,7 +539,7 @@ export function readApproverResolverDetail(resolver: ApproverResolver): string {
     case 'ORG_UNIT_MANAGER':
       return '單位主管';
     case 'DYNAMIC_FORM':
-      return '依表單欄位指定';
+      return '表單欄位指定';
     case 'EXPRESSION':
       return '運算式';
     case 'FORM_MEMBER_MANAGER':

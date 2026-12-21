@@ -48,6 +48,10 @@ import { readFormDataIssues, readRequestErrorCode } from '@rytass/bpm-core-clien
 import { searchOrgUnitOptions } from '@rytass/bpm-core-client/organization';
 import type { FormDataIssue } from '@rytass/bpm-core-shared/form';
 import { formatDateTime } from '../../../../lib/format-date-time';
+import {
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+} from '../../../../lib/responsive';
 import { readTaskNodeText } from '../../../../lib/task-node-label';
 import { BPMFormField } from '../../../../components/bpm-form-field';
 import {
@@ -221,10 +225,10 @@ const ADHOC_MODE_LABELS: Readonly<Record<AdhocActionMode, string>> = {
 };
 
 const ADHOC_MODE_SUPPORTING_TEXT: Readonly<Record<AdhocActionMode, string>> = {
-  COMPLETION_NOTIFY: '本張單到達結案狀態（核准 / 拒絕 / 取消）後，通知指定對象。',
-  COUNTERSIGN: '指定對象會併入下一層簽核，下一層需所有人都完成才會繼續。',
-  PRE_APPROVAL: '指定對象需先完成加簽，本階段才會往下一層繼續。',
-  STAGE_NOTIFY: '本階段完成後（不論通過與否）通知指定對象。',
+  COMPLETION_NOTIFY: '案件結案（核准、拒絕、取消）後通知。',
+  COUNTERSIGN: '併入下一層簽核，需全部完成才繼續。',
+  PRE_APPROVAL: '須先完成加簽，本階段才會往下一層。',
+  STAGE_NOTIFY: '本階段完成後（不論通過與否）通知。',
 };
 
 const ADHOC_ON_REJECT_OPTIONS: readonly {
@@ -492,7 +496,7 @@ export const InstanceTasksSection = forwardRef<
   );
 
   const taskColumns = useMemo(
-    (): TableColumn<TaskRow>[] => [
+    (): BPMResponsiveColumn<TaskRow>[] => [
       { dataIndex: 'nodeLabel', key: 'nodeLabel', title: '節點', width: 180 },
       {
         key: 'assigneeMemberId',
@@ -502,7 +506,8 @@ export const InstanceTasksSection = forwardRef<
             {record.assigneeLabel}
           </Typography>
         ),
-        width: 180,
+        // No width: "name (email)" broke mid-address in 180px; the assignee
+        // takes whatever the table has left.
       },
       {
         dataIndex: 'statusLabel',
@@ -522,6 +527,7 @@ export const InstanceTasksSection = forwardRef<
               }
             />
           ) : null,
+        priority: 2,
         title: '補填',
         width: 140,
       },
@@ -532,8 +538,9 @@ export const InstanceTasksSection = forwardRef<
             {formatDateTime(record.createdAt)}
           </Typography>
         ),
+        priority: 3,
         title: '建立時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],
@@ -1236,7 +1243,10 @@ export const InstanceTasksSection = forwardRef<
         </Typography>
       ) : null}
       <div style={SECTION_TABLE_STYLE}>
-        <Table columns={taskColumns} dataSource={taskRows} fullWidth />
+        <BPMResponsiveTable
+          columns={taskColumns}
+          dataSource={taskRows}
+        />
       </div>
 
       {pendingAdhocDirectives.length > 0 ? (
@@ -1270,11 +1280,6 @@ export const InstanceTasksSection = forwardRef<
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText={
-          approveCommentRequired
-            ? '此關卡設定核准時必須填寫意見，內容會記錄在簽核歷程。'
-            : '可以留下同意的說明，內容會記錄在簽核歷程；不填也可以直接送出。'
-        }
         title="簽核意見"
       >
         {error ? (
@@ -1284,7 +1289,7 @@ export const InstanceTasksSection = forwardRef<
         ) : null}
         {fill !== null && fill.summary.length > 0 ? (
           <div style={REJECT_REASON_FORM_STYLE}>
-            <Typography variant="body">將一併送出的補填欄位：</Typography>
+            <Typography variant="body">補填欄位</Typography>
             {fill.summary.map((item) => (
               <Description key={item.fieldKey} title={item.label}>
                 <DescriptionContent>{item.text}</DescriptionContent>
@@ -1294,11 +1299,6 @@ export const InstanceTasksSection = forwardRef<
         ) : null}
         <div style={REJECT_REASON_FORM_STYLE}>
           <BPMFormField
-            hintText={
-              approveCommentRequired
-                ? '此關卡設定核准時必須填寫意見。'
-                : undefined
-            }
             label="簽核意見"
             name="approveComment"
             required={approveCommentRequired}
@@ -1341,7 +1341,6 @@ export const InstanceTasksSection = forwardRef<
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="拒絕案件時必須留下原因，供發起人與後續追蹤查看。"
         title="拒絕原因"
       >
         <div style={REJECT_REASON_FORM_STYLE}>
@@ -1385,7 +1384,6 @@ export const InstanceTasksSection = forwardRef<
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="轉派後，原任務會保留轉派紀錄，新的待簽任務會指派給指定成員。"
         title="轉派簽核"
       >
         <div style={MODAL_FORM_STYLE}>
@@ -1457,7 +1455,6 @@ export const InstanceTasksSection = forwardRef<
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="退回後，流程會回到指定節點並等待重新處理。"
         title="退回簽核"
       >
         <div style={MODAL_FORM_STYLE}>
@@ -1474,9 +1471,6 @@ export const InstanceTasksSection = forwardRef<
             />
           </BPMFormField>
           <BPMFormField
-            hintText={
-              returnCommentRequired ? '此關卡設定退回時必須填寫意見。' : undefined
-            }
             label="退回說明"
             name="returnComment"
             required={returnCommentRequired}

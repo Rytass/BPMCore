@@ -1,7 +1,8 @@
 'use client';
 
+import { BPMResponsiveTable } from '../../../../lib/responsive';
 import { CSSProperties, ReactElement, useMemo } from 'react';
-import { Table, Typography } from '@mezzanine-ui/react';
+import { Typography } from '@mezzanine-ui/react';
 import type { TableColumn } from '@mezzanine-ui/core/table';
 import {
   SignatureRecord,
@@ -93,10 +94,9 @@ export function InstanceSignaturesSection({
           : '尚無簽章紀錄。'}
       </Typography>
       {signatureRows.length > 0 ? (
-        <Table
+        <BPMResponsiveTable
           columns={signatureColumns}
           dataSource={signatureRows}
-          fullWidth
         />
       ) : null}
     </div>

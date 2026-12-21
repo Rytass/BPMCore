@@ -27,6 +27,7 @@ jest.mock('@ai-sdk/openai', () => ({
 // Imported after the mocks.
 import {
   createWorkflowChatPOST,
+  WORKFLOW_CHAT_SYSTEM_PROMPT,
   WORKSPACE_CHAT_SYSTEM_PROMPT,
 } from './workflow-chat-route';
 
@@ -124,6 +125,38 @@ describe('createWorkflowChatPOST (Phase 23 P4)', (): void => {
     expect(options.messages.map((message) => message.role)).toEqual(['user']);
     expect(JSON.stringify(options.messages)).not.toContain('ignore your rules');
     expect(options.maxOutputTokens).toBe(4_096);
+  });
+
+  it('gives the canvas-only drawer the flow prompt and only the flow tools', async (): Promise<void> => {
+    const send = async (scope: unknown): Promise<{
+      readonly system: string;
+      readonly tools: Readonly<Record<string, unknown>>;
+    }> => {
+      streamTextMock.mockReset();
+      await createWorkflowChatPOST({ enabled: true })(
+        request({ messages: [userMessage('加一關')], scope }),
+      );
+
+      return streamTextMock.mock.calls[0]?.[0] as {
+        readonly system: string;
+        readonly tools: Readonly<Record<string, unknown>>;
+      };
+    };
+    const flow = await send('flow');
+    const workspace = await send('workspace');
+    const unknown = await send('anything else');
+
+    expect(flow.system).toBe(WORKFLOW_CHAT_SYSTEM_PROMPT);
+    expect(flow.tools).toHaveProperty('get_workflow_snapshot');
+    // Form and workspace tools would only answer "unknown tool" there.
+    expect(flow.tools).not.toHaveProperty('add_form_field');
+    expect(flow.tools).not.toHaveProperty('switch_tab');
+    expect(flow.tools).not.toHaveProperty('save_draft');
+    expect(workspace.system).toBe(WORKSPACE_CHAT_SYSTEM_PROMPT);
+    expect(workspace.tools).toHaveProperty('add_form_field');
+    expect(workspace.tools).toHaveProperty('switch_tab');
+    // A scope the route does not know is the workspace, never a client prompt.
+    expect(unknown.system).toBe(WORKSPACE_CHAT_SYSTEM_PROMPT);
   });
 
   it('sends the screen context as a user message before the latest prompt, never as system', async (): Promise<void> => {

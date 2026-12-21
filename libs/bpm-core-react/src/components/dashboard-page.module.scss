@@ -1,3 +1,26 @@
+@use '../lib/responsive/breakpoints' as bp;
+
+// Five metrics: Mezzanine's default column minimum fits only four across the
+// 1168px content of a 1440px screen, leaving the fifth alone on a second row.
+// A lower minimum keeps one row there and still wraps on narrower screens.
+.metricGroup {
+  // Five metrics share one row at 1440px. A BaseCard keeps its own floor
+  // (the slim container token) and would overlap its neighbour inside a
+  // narrower column, so the card floor moves with the column floor.
+  --mzn-spacing-size-container-slim: 200px;
+  --card-group-column-min-width: 200px;
+
+  // Narrow containers wrap to 2 columns, then 1. Explicit counts, so the
+  // 200px floor above cannot leave an orphan card on its own row.
+  @include bp.bpm-container-below(regular) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @include bp.bpm-container-below(compact) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .metricCard {
   color: inherit;
   cursor: pointer;

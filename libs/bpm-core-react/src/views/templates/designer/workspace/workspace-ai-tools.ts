@@ -13,12 +13,17 @@ import {
   type FieldAccessChoice,
 } from '@rytass/bpm-core-shared';
 import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
-import type { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
+import type {
+  WorkflowDefinition,
+  WorkflowSupplementAttachmentsPolicy,
+} from '@rytass/bpm-core-shared/workflow';
 import type { FieldAccessPreviewCell } from '../field-access-matrix/FieldAccessMatrixDrawer';
 import {
   readDefaultInitiatorPolicyDraft,
   type InitiatorPolicyDraft,
+  type InitiatorPolicyMode,
 } from '../initiator-policy';
+import { isSupplementAttachmentsPolicyActive } from '../supplement-attachments-policy';
 import {
   readTemplateChangeSummary,
   type TemplateChangeItem,
@@ -177,6 +182,183 @@ export function parseLaunchPolicyInput(
   }
 
   return succeed({ ...base, includeDescendants, orgUnitIds, positionId });
+}
+
+/** What the screen requires before a setting can be reached; see the parsers. */
+export type SettingsGate = Readonly<{
+  /** The workspace is still loading or saving, so its controls are disabled. */
+  busy: boolean;
+}>;
+
+const BUSY_MESSAGE =
+  '模板還在載入或儲存中，畫面上的這個設定現在不能改，請稍後再試。';
+
+function readOptionalBooleanArg(
+  input: unknown,
+  key: string,
+): ToolInputResult<boolean | undefined> {
+  const value = readArgs(input)[key];
+
+  if (value === undefined) {
+    return succeed(undefined);
+  }
+
+  return typeof value === 'boolean'
+    ? succeed(value)
+    : fail(`${key} 只能是 true 或 false。`);
+}
+
+/** `set_initiator_recall`: the 申請人收回 checkbox, on or off. */
+export function parseInitiatorRecallInput(
+  input: unknown,
+  gate: SettingsGate,
+): ToolInputResult<boolean> {
+  if (gate.busy) {
+    return fail(BUSY_MESSAGE);
+  }
+
+  const allowed = readOptionalBooleanArg(input, 'allowed');
+
+  if (!allowed.ok) {
+    return allowed;
+  }
+
+  return allowed.value === undefined
+    ? fail('缺少 allowed（true＝允許申請人收回，false＝不允許）。')
+    : succeed(allowed.value);
+}
+
+/**
+ * `set_manager_org_scope`: the 主管只從這些組織找 checkbox. The screen shows it
+ * only under 指定組織 and 指定職位, and keeps it disabled until the host turns
+ * `initiatorOrgUnitScopeEnabled` on; the tool refuses in the same cases, with
+ * the reason, instead of writing something the screen would not let the user.
+ */
+export function parseManagerOrgScopeInput(
+  input: unknown,
+  gate: SettingsGate &
+    Readonly<{ hostEnabled: boolean; policyMode: InitiatorPolicyMode }>,
+): ToolInputResult<boolean> {
+  if (
+    gate.policyMode !== 'ORG_UNIT' &&
+    gate.policyMode !== 'ORG_UNIT_POSITION'
+  ) {
+    return fail(
+      '「主管只從這些組織找」只在「誰可以發起」是指定組織或指定職位時才有；目前不是，先用 set_launch_policy 設定（使用者按「套用」後才生效）。',
+    );
+  }
+
+  if (!gate.hostEnabled) {
+    return fail(
+      '系統端沒有開啟 initiatorOrgUnitScopeEnabled，畫面上的「主管只從這些組織找」是停用的，無法設定；需要請使用者請系統管理員開啟。',
+    );
+  }
+
+  if (gate.busy) {
+    return fail(BUSY_MESSAGE);
+  }
+
+  const enabled = readOptionalBooleanArg(input, 'enabled');
+
+  if (!enabled.ok) {
+    return enabled;
+  }
+
+  return enabled.value === undefined
+    ? fail('缺少 enabled（true＝勾選，false＝取消勾選）。')
+    : succeed(enabled.value);
+}
+
+/**
+ * `set_supplement_attachments`: the 結案後補件 section. Only the keys the call
+ * names change; `positionIds` replaces the whole list and must name positions
+ * that exist (the screen would keep a vanished one visible and removable, but
+ * the assistant has no business adding one).
+ */
+export function parseSupplementAttachmentsInput(
+  input: unknown,
+  current: WorkflowSupplementAttachmentsPolicy,
+  positions: readonly PositionRecord[],
+  gate: SettingsGate,
+): ToolInputResult<WorkflowSupplementAttachmentsPolicy> {
+  if (gate.busy) {
+    return fail(BUSY_MESSAGE);
+  }
+
+  const args = readArgs(input);
+  const allowInitiator = readOptionalBooleanArg(input, 'allowInitiator');
+  const allowApprovers = readOptionalBooleanArg(input, 'allowApprovers');
+
+  if (!allowInitiator.ok) {
+    return allowInitiator;
+  }
+
+  if (!allowApprovers.ok) {
+    return allowApprovers;
+  }
+
+  const rawIds = args.positionIds;
+
+  if (rawIds !== undefined && !Array.isArray(rawIds)) {
+    return fail('positionIds 要是職位 id 的陣列（先用 list_positions 查）。');
+  }
+
+  const positionIds =
+    rawIds === undefined
+      ? undefined
+      : [
+          ...new Set(
+            (rawIds as readonly unknown[]).map((id) =>
+              typeof id === 'string' ? id.trim() : '',
+            ),
+          ),
+        ];
+
+  if (
+    allowInitiator.value === undefined &&
+    allowApprovers.value === undefined &&
+    positionIds === undefined
+  ) {
+    return fail(
+      '至少要傳 allowInitiator、allowApprovers、positionIds 其中一個。',
+    );
+  }
+
+  const unknownId = positionIds?.find(
+    (id) => id === '' || !positions.some((position) => position.id === id),
+  );
+
+  if (unknownId !== undefined) {
+    return fail(
+      `找不到職位：${unknownId || '(空白)'}，先用 list_positions 查。`,
+    );
+  }
+
+  return succeed({
+    allowApprovers: allowApprovers.value ?? current.allowApprovers,
+    allowInitiator: allowInitiator.value ?? current.allowInitiator,
+    positionIds: positionIds ?? current.positionIds,
+  });
+}
+
+/** One line of what 結案後補件 allows, for the tool result and the step list. */
+export function readSupplementAttachmentsSummary(
+  policy: WorkflowSupplementAttachmentsPolicy,
+  positions: readonly PositionRecord[],
+): string {
+  if (!isSupplementAttachmentsPolicyActive(policy)) {
+    return '不開放補件';
+  }
+
+  const names = policy.positionIds.map(
+    (id) => positions.find((position) => position.id === id)?.name ?? id,
+  );
+
+  return [
+    ...(policy.allowInitiator ? ['申請人'] : []),
+    ...(policy.allowApprovers ? ['簽核過的人'] : []),
+    ...(names.length > 0 ? [`職位：${names.join('、')}`] : []),
+  ].join('、');
 }
 
 /** What `set_field_access_matrix` would change, as the matrix's preview. */
@@ -853,6 +1035,13 @@ export interface ScreenContextInput {
   readonly publishedVersion: number | null;
   readonly selectedEdgeId: string | null;
   readonly selectedNodeId: string | null;
+  /** The basics-tab settings the assistant can change, as they stand now. */
+  readonly settings: {
+    readonly initiatorRecall: boolean;
+    /** 主管只從這些組織找: `null` when the screen would not offer it. */
+    readonly managerOrgScope: boolean | null;
+    readonly supplementAttachments: string;
+  };
   readonly status: 'DRAFT' | 'PUBLISHED';
   readonly tab: WorkspaceTabKey;
   readonly templateName: string | null;
@@ -971,6 +1160,7 @@ export function buildWorkspaceScreenContext(
     links: input.hostLinkLabels ?? [],
     overlay: input.overlay === 'none' ? null : input.overlay,
     selection,
+    settings: input.settings,
     tab: input.tab,
     template: {
       hasUnsavedChanges: input.hasUnsavedChanges,

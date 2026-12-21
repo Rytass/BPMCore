@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../lib/responsive';
 import {
   ChangeEvent,
   ReactElement,
@@ -25,14 +26,14 @@ import {
   Select,
   Tab,
   TabItem,
-  Table,
   Typography,
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { CloseIcon, EditIcon, PlusIcon, SaveIcon } from '@mezzanine-ui/icons';
 import type { IconDefinition } from '@mezzanine-ui/icons';
+import { BPMInfoTip } from '../../../components/bpm-info-tip';
 import { BPMFormField } from '../../../components/bpm-form-field';
 import {
   MemberOption,
@@ -45,6 +46,7 @@ import {
   readOrgUnitOption,
   readPositionOption,
 } from '../../../components/admin-pickers';
+import { PICKER_MENU_MAX_HEIGHT } from '../../../components/admin-picker-options';
 import {
   commitOrgUnitTreeDraft,
   createManagerResolution,
@@ -71,11 +73,18 @@ import {
 } from '@rytass/bpm-core-client/organization';
 import { MemberProfileRecord, resolveMembers } from '@rytass/bpm-core-client';
 import {
+  BPMPageContainer,
+  useContainerWidth,
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+} from '../../../lib/responsive';
+import {
   OrgUnitTreeDraftEditor,
   OrgUnitTreeDraftEditorHandle,
   OrgUnitTreeDraftEditorState,
 } from '../../../components/org-unit-tree-draft-editor';
 import type { OrgUnitHierarchyDraftChange } from '../../../lib/org-tree-draft';
+import { formatDateTime } from '../../../lib/format-date-time';
 import { formatMemberLabel } from '../../../lib/format-member-label';
 import styles from './orgs.module.scss';
 
@@ -236,12 +245,12 @@ const PRIMARY_OPTIONS: readonly PrimaryOption[] = [
   { id: 'false', name: '一般歸屬', value: false },
 ];
 const ORGANIZATION_TABLE_PAGE_SIZE_OPTIONS = [10, 20, 50];
-const ORG_UNIT_TABLE_MIN_WIDTH = 1368;
-const POSITION_TABLE_MIN_WIDTH = 948;
-const MEMBERSHIP_TABLE_MIN_WIDTH = 1292;
-const MANAGER_TABLE_MIN_WIDTH = 1124;
 
 export function AdminOrgsView(): ReactElement {
+  const compactViewport = useCompactViewport();
+
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
   const [activeTab, setActiveTab] = useState<AdminOrgTab>('ORG_UNITS');
   const [deleteConfirmation, setDeleteConfirmation] =
     useState<DeleteConfirmationState | null>(null);
@@ -508,7 +517,7 @@ export function AdminOrgsView(): ReactElement {
           onClick: (): void =>
             setDeleteConfirmation({
               confirmText: '停用組織',
-              description: `停用「${record.name}」後，這個組織節點將不再出現在可用組織清單中。`,
+              description: `停用「${record.name}」後，將不再出現在可用組織清單。`,
               id: record.id,
               title: '停用組織節點',
               type: 'ORG_UNIT',
@@ -517,7 +526,7 @@ export function AdminOrgsView(): ReactElement {
         },
       ],
       variant: 'base-secondary',
-      width: 128,
+      width: 144,
     }),
     [],
   );
@@ -537,7 +546,7 @@ export function AdminOrgsView(): ReactElement {
             // rejection surfaces through the page's error banner.
             setDeleteConfirmation({
               confirmText: '刪除職位',
-              description: `刪除職位「${record.name}」。若仍有會員歸屬、主管解析規則、簽核範本或進行中單據的加簽對象引用它，系統會拒絕刪除並說明原因。`,
+              description: `刪除職位「${record.name}」。仍被引用時系統會拒絕並說明原因。`,
               id: record.id,
               title: '刪除職位',
               type: 'POSITION',
@@ -546,7 +555,7 @@ export function AdminOrgsView(): ReactElement {
         },
       ],
       variant: 'base-secondary',
-      width: 128,
+      width: 144,
     }),
     [],
   );
@@ -571,7 +580,7 @@ export function AdminOrgsView(): ReactElement {
         },
       ],
       variant: 'base-secondary',
-      width: 128,
+      width: 144,
     }),
     [],
   );
@@ -598,7 +607,7 @@ export function AdminOrgsView(): ReactElement {
         },
       ],
       variant: 'base-secondary',
-      width: 128,
+      width: 144,
     }),
     [],
   );
@@ -725,10 +734,9 @@ export function AdminOrgsView(): ReactElement {
   }
 
   return (
-    <>
+    <BPMPageContainer ref={pageRef}>
       <PageHeader>
         <ContentHeader
-          description="維護組織樹、職位、會員歸屬與簽核主管解析規則。"
           title="組織管理"
         />
       </PageHeader>
@@ -755,6 +763,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'ORG_UNITS' ? (
             <OrgUnitPanel
               actions={orgActions}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setOrgModal({ parentId: null, record: null, type: 'CREATE' })
@@ -788,6 +797,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'POSITIONS' ? (
             <PositionPanel
               actions={positionActions}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setPositionModal({ record: null, type: 'CREATE' })
@@ -808,6 +818,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'MEMBERSHIPS' ? (
             <MembershipPanel
               actions={membershipActions}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setMembershipModal({ record: null, type: 'CREATE' })
@@ -834,6 +845,7 @@ export function AdminOrgsView(): ReactElement {
           {activeTab === 'MANAGERS' ? (
             <ManagerPanel
               actions={managerActions}
+              containerWidth={containerWidth}
               loading={loading}
               onCreate={(): void =>
                 setManagerModal({ record: null, type: 'CREATE' })
@@ -969,6 +981,7 @@ export function AdminOrgsView(): ReactElement {
         saving={saving}
       />
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmButtonProps={{
           disabled: retirementBlocked,
@@ -989,7 +1002,6 @@ export function AdminOrgsView(): ReactElement {
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="此操作會立即套用，請確認後再繼續。"
         title={visibleDeleteConfirmation?.title ?? ''}
       >
         <Typography color="text-neutral" variant="body">
@@ -1038,12 +1050,13 @@ export function AdminOrgsView(): ReactElement {
           </Typography>
         ) : null}
       </Modal>
-    </>
+    </BPMPageContainer>
   );
 }
 
 function OrgUnitPanel({
   actions,
+  containerWidth,
   loading,
   onCreate,
   onCreateChild,
@@ -1065,6 +1078,7 @@ function OrgUnitPanel({
   viewMode,
 }: {
   readonly actions: TableActions<OrgUnitRow>;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onCreateChild: (parentId: string) => void;
@@ -1108,17 +1122,30 @@ function OrgUnitPanel({
     loading,
     saving,
   });
-  const columns = useMemo(
-    (): TableColumn<OrgUnitRow>[] => [
-      { dataIndex: 'code', key: 'code', title: '代碼', width: 180 },
-      { dataIndex: 'name', key: 'name', title: '名稱', width: 240 },
-      { dataIndex: 'typeLabel', key: 'typeLabel', title: '類型', width: 120 },
-      { dataIndex: 'parentName', key: 'parentName', title: '上層', width: 280 },
-      { dataIndex: 'path', key: 'path', title: 'Path', width: 420 },
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<OrgUnitRow>[] => [
+      // Priority 1 (名稱, 類型, 上層) fits the medium tier.
+      {
+        dataIndex: 'code',
+        key: 'code',
+        priority: 2,
+        title: '代碼',
+        width: 150,
+      },
+      { dataIndex: 'name', key: 'name', title: '名稱', width: 180 },
+      { dataIndex: 'typeLabel', key: 'typeLabel', title: '類型', width: 80 },
+      // No width: the parent ("name・CODE") takes whatever the table has left.
+      { dataIndex: 'parentName', key: 'parentName', title: '上層' },
+      {
+        dataIndex: 'path',
+        key: 'path',
+        priority: 2,
+        title: 'Path',
+        width: 200,
+      },
     ],
     [],
   );
-
   useEffect((): void => {
     if (viewMode === 'TABLE') {
       setTreeEditorState(INITIAL_ORG_TREE_EDITOR_STATE);
@@ -1152,7 +1179,6 @@ function OrgUnitPanel({
             ) : null}
           </>
         }
-        description="組織節點使用 ltree path 維護階層，搬移節點會同步更新子節點 path。"
         onCreate={(): void => {
           if (!isTreeMode) {
             onCreate();
@@ -1212,11 +1238,12 @@ function OrgUnitPanel({
             </FilterLine>
           </FilterArea>
           <div className={styles.tableFrame}>
-            <Table
+            <BPMResponsiveTable
               actions={actions}
-              columns={columns}
-              dataSource={[...rows]}
-              fullWidth
+              actionsWidth={144}
+              columns={allColumns}
+              containerWidth={containerWidth}
+              dataSource={rows}
               loading={loading}
               pagination={createTablePagination({
                 onPageChange,
@@ -1225,8 +1252,7 @@ function OrgUnitPanel({
                 pageSize,
                 total,
               })}
-              style={{ minWidth: ORG_UNIT_TABLE_MIN_WIDTH }}
-            />
+                />
           </div>
         </>
       ) : (
@@ -1247,6 +1273,7 @@ function OrgUnitPanel({
 
 function PositionPanel({
   actions,
+  containerWidth,
   loading,
   onCreate,
   onPageChange,
@@ -1259,6 +1286,7 @@ function PositionPanel({
   total,
 }: {
   readonly actions: TableActions<PositionRow>;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onPageChange: (page: number) => void;
@@ -1270,26 +1298,27 @@ function PositionPanel({
   readonly searchText: string;
   readonly total: number;
 }): ReactElement {
-  const columns = useMemo(
-    (): TableColumn<PositionRow>[] => [
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<PositionRow>[] => [
       { dataIndex: 'code', key: 'code', title: '代碼', width: 180 },
-      { dataIndex: 'name', key: 'name', title: '名稱', width: 280 },
+      // No width on 名稱: it takes whatever the table has left.
+      { dataIndex: 'name', key: 'name', title: '名稱' },
       { dataIndex: 'level', key: 'level', title: '職等', width: 96 },
       {
-        dataIndex: 'updatedAt',
         key: 'updatedAt',
+        render: (record: PositionRow): string =>
+          formatDateTime(record.updatedAt),
+        priority: 2,
         title: '更新時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],
   );
-
   return (
     <>
       <PanelIntro
         actionLabel="新增職位"
-        description="職位提供會員歸屬與主管解析規則使用。"
         onCreate={onCreate}
         title="職位"
       />
@@ -1316,11 +1345,12 @@ function PositionPanel({
         </FilterLine>
       </FilterArea>
       <div className={styles.tableFrame}>
-        <Table
+        <BPMResponsiveTable
           actions={actions}
-          columns={columns}
-          dataSource={[...rows]}
-          fullWidth
+          actionsWidth={144}
+          columns={allColumns}
+          containerWidth={containerWidth}
+          dataSource={rows}
           loading={loading}
           pagination={createTablePagination({
             onPageChange,
@@ -1329,7 +1359,6 @@ function PositionPanel({
             pageSize,
             total,
           })}
-          style={{ minWidth: POSITION_TABLE_MIN_WIDTH }}
         />
       </div>
     </>
@@ -1338,6 +1367,7 @@ function PositionPanel({
 
 function MembershipPanel({
   actions,
+  containerWidth,
   loading,
   onCreate,
   onActiveFilterChange,
@@ -1356,6 +1386,7 @@ function MembershipPanel({
   total,
 }: {
   readonly actions: TableActions<MembershipRow>;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onActiveFilterChange: (value: ActiveFilterOption | null) => void;
@@ -1373,39 +1404,38 @@ function MembershipPanel({
   readonly statusFilter: ActiveFilterOption | null;
   readonly total: number;
 }): ReactElement {
-  const columns = useMemo(
-    (): TableColumn<MembershipRow>[] => [
-      { dataIndex: 'memberName', key: 'memberName', title: '會員', width: 280 },
-      {
-        dataIndex: 'orgUnitName',
-        key: 'orgUnitName',
-        title: '組織',
-        width: 280,
-      },
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<MembershipRow>[] => [
+      { dataIndex: 'memberName', key: 'memberName', title: '會員', width: 180 },
+      // No width: the org column takes whatever the table has left.
+      { dataIndex: 'orgUnitName', key: 'orgUnitName', title: '組織' },
       {
         dataIndex: 'positionName',
         key: 'positionName',
+        priority: 2,
         title: '職位',
-        width: 220,
+        width: 140,
       },
       {
         key: 'isPrimary',
         render: (record: MembershipRow): string =>
           record.isPrimary ? '主要' : '一般',
         title: '類型',
-        width: 104,
+        width: 80,
       },
       {
         dataIndex: 'effectiveFrom',
         key: 'effectiveFrom',
+        priority: 2,
         title: '生效日',
-        width: 140,
+        width: 110,
       },
       {
         dataIndex: 'effectiveTo',
         key: 'effectiveTo',
+        priority: 2,
         title: '結束日',
-        width: 140,
+        width: 110,
       },
     ],
     [],
@@ -1423,7 +1453,6 @@ function MembershipPanel({
     <>
       <PanelIntro
         actionLabel="新增歸屬"
-        description="會員歸屬是 BPM 內部組織權限、主管解析與條件判斷的來源。"
         onCreate={onCreate}
         title="會員歸屬"
       />
@@ -1440,8 +1469,9 @@ function MembershipPanel({
               layout={FormFieldLayout.VERTICAL}
               name="membershipOrgUnitFilter"
             >
+              {/* The org units and positions are all loaded already, so the
+                  two filters search them as the user types (name and code). */}
               <AutoComplete
-                disabledOptionsFilter
                 emptyText="沒有符合的組織"
                 inputProps={{
                   autoCapitalize: 'none',
@@ -1449,6 +1479,7 @@ function MembershipPanel({
                   name: 'membershipOrgUnitFilter',
                   spellCheck: false,
                 }}
+                menuMaxHeight={PICKER_MENU_MAX_HEIGHT}
                 mode="single"
                 name="membershipOrgUnitFilter"
                 onChange={(option): void =>
@@ -1468,7 +1499,6 @@ function MembershipPanel({
               name="membershipPositionFilter"
             >
               <AutoComplete
-                disabledOptionsFilter
                 emptyText="沒有符合的職位"
                 inputProps={{
                   autoCapitalize: 'none',
@@ -1476,6 +1506,7 @@ function MembershipPanel({
                   name: 'membershipPositionFilter',
                   spellCheck: false,
                 }}
+                menuMaxHeight={PICKER_MENU_MAX_HEIGHT}
                 mode="single"
                 name="membershipPositionFilter"
                 onChange={(option): void =>
@@ -1518,11 +1549,12 @@ function MembershipPanel({
         </FilterLine>
       </FilterArea>
       <div className={styles.tableFrame}>
-        <Table
+        <BPMResponsiveTable
           actions={actions}
-          columns={columns}
-          dataSource={[...rows]}
-          fullWidth
+          actionsWidth={144}
+          columns={allColumns}
+          containerWidth={containerWidth}
+          dataSource={rows}
           loading={loading}
           pagination={createTablePagination({
             onPageChange,
@@ -1531,7 +1563,6 @@ function MembershipPanel({
             pageSize,
             total,
           })}
-          style={{ minWidth: MEMBERSHIP_TABLE_MIN_WIDTH }}
         />
       </div>
     </>
@@ -1540,6 +1571,7 @@ function MembershipPanel({
 
 function ManagerPanel({
   actions,
+  containerWidth,
   loading,
   onCreate,
   onActiveFilterChange,
@@ -1554,6 +1586,7 @@ function ManagerPanel({
   total,
 }: {
   readonly actions: TableActions<ManagerResolutionRow>;
+  readonly containerWidth: number;
   readonly loading: boolean;
   readonly onCreate: () => void;
   readonly onActiveFilterChange: (value: ActiveFilterOption) => void;
@@ -1567,42 +1600,45 @@ function ManagerPanel({
   readonly statusFilter: ActiveFilterOption;
   readonly total: number;
 }): ReactElement {
-  const columns = useMemo(
-    (): TableColumn<ManagerResolutionRow>[] => [
-      {
-        dataIndex: 'scopeLabel',
-        key: 'scopeLabel',
-        title: '套用範圍',
-        width: 320,
-      },
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<ManagerResolutionRow>[] => [
+      // No width: the scope column takes whatever the table has left.
+      { dataIndex: 'scopeLabel', key: 'scopeLabel', title: '套用範圍' },
       {
         dataIndex: 'managerName',
         key: 'managerName',
         title: '簽核主管',
-        width: 300,
+        width: 240,
       },
-      { dataIndex: 'priority', key: 'priority', title: '優先序', width: 96 },
+      {
+        dataIndex: 'priority',
+        key: 'priority',
+        priority: 2,
+        title: '優先序',
+        width: 80,
+      },
       {
         dataIndex: 'effectiveFrom',
         key: 'effectiveFrom',
+        priority: 2,
         title: '生效日',
-        width: 140,
+        width: 110,
       },
       {
         dataIndex: 'effectiveTo',
         key: 'effectiveTo',
+        priority: 2,
         title: '結束日',
-        width: 140,
+        width: 110,
       },
     ],
     [],
   );
-
   return (
     <>
       <PanelIntro
         actionLabel="新增主管規則"
-        description="簽核主管規則獨立於組織樹 parent，解析優先序為會員、組織、職位。"
+        info="解析優先序：會員、組織、職位"
         onCreate={onCreate}
         title="簽核主管"
       />
@@ -1649,11 +1685,12 @@ function ManagerPanel({
         </FilterLine>
       </FilterArea>
       <div className={styles.tableFrame}>
-        <Table
+        <BPMResponsiveTable
           actions={actions}
-          columns={columns}
-          dataSource={[...rows]}
-          fullWidth
+          actionsWidth={144}
+          columns={allColumns}
+          containerWidth={containerWidth}
+          dataSource={rows}
           loading={loading}
           pagination={createTablePagination({
             onPageChange,
@@ -1662,7 +1699,6 @@ function ManagerPanel({
             pageSize,
             total,
           })}
-          style={{ minWidth: MANAGER_TABLE_MIN_WIDTH }}
         />
       </div>
     </>
@@ -1757,7 +1793,7 @@ function PanelIntro({
   actionIcon = PlusIcon,
   actionLabel,
   actions,
-  description,
+  info,
   onCreate,
   title,
 }: {
@@ -1765,18 +1801,20 @@ function PanelIntro({
   readonly actionIcon?: IconDefinition;
   readonly actionLabel: string;
   readonly actions?: ReactElement;
-  readonly description: string;
+  readonly info?: string;
   readonly onCreate: () => void;
   readonly title: string;
 }): ReactElement {
   return (
     <div className={styles.tableIntro}>
       <div>
-        <Typography component="h2" variant="h3">
+        <Typography
+          className={styles.tableIntroTitle}
+          component="h2"
+          variant="h3"
+        >
           {title}
-        </Typography>
-        <Typography color="text-neutral" variant="body">
-          {description}
+          {info ? <BPMInfoTip text={info} /> : null}
         </Typography>
       </div>
       <div className={styles.tableIntroActions}>
@@ -1812,6 +1850,8 @@ function OrgUnitModal({
   readonly orgUnits: readonly OrgUnitRecord[];
   readonly saving: boolean;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [parent, setParent] = useState<OrgUnitOption | null>(null);
@@ -1839,6 +1879,7 @@ function OrgUnitModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{ disabled: !code || !name }}
       confirmText={modal?.type === 'EDIT' ? '儲存' : '建立'}
@@ -1916,6 +1957,8 @@ function PositionModal({
   }) => Promise<void>;
   readonly saving: boolean;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [code, setCode] = useState('');
   const [level, setLevel] = useState('0');
   const [name, setName] = useState('');
@@ -1932,6 +1975,7 @@ function PositionModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{ disabled: !code || !name }}
       confirmText={modal?.type === 'EDIT' ? '儲存' : '建立'}
@@ -2003,6 +2047,8 @@ function MembershipModal({
   readonly positions: readonly PositionRecord[];
   readonly saving: boolean;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [effectiveFrom, setEffectiveFrom] = useState(today());
   const [effectiveTo, setEffectiveTo] = useState('');
   const [isPrimary, setIsPrimary] = useState<PrimaryOption>(PRIMARY_OPTIONS[1]);
@@ -2041,6 +2087,7 @@ function MembershipModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       // An edit never sends the member, and the picker is locked; requiring it
       // would leave a membership whose member the host no longer resolves
@@ -2150,6 +2197,8 @@ function ManagerResolutionModal({
   readonly positions: readonly PositionRecord[];
   readonly saving: boolean;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [effectiveFrom, setEffectiveFrom] = useState(today());
   const [effectiveTo, setEffectiveTo] = useState('');
   const [manager, setManager] = useState<MemberOption | null>(null);
@@ -2222,6 +2271,7 @@ function ManagerResolutionModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{
         disabled: !manager || !scopeId || isSelfManagerResolution,
@@ -2306,7 +2356,7 @@ function ManagerResolutionModal({
           </Typography>
         ) : null}
         <OrgModalTextField
-          hintText="數字越大越優先，同一位成員命中多條規則時只會採用最高的那一層。建議：指定到人 200、部門主管 100、全公司通用的墊底規則 10。"
+          info="數字越大越優先；同一人命中多條規則時採用最高者。建議：個人 200、部門主管 100、全公司 10"
           label="優先序"
           name="managerPriority"
           onChange={setPriority}
@@ -2333,14 +2383,14 @@ function ManagerResolutionModal({
 }
 
 function OrgModalTextField({
-  hintText,
+  info,
   label,
   name,
   onChange,
   placeholder,
   value,
 }: {
-  readonly hintText?: string;
+  readonly info?: string;
   readonly label: string;
   readonly name: string;
   readonly onChange: (value: string) => void;
@@ -2348,7 +2398,7 @@ function OrgModalTextField({
   readonly value: string;
 }): ReactElement {
   return (
-    <BPMFormField hintText={hintText} label={label} name={name}>
+    <BPMFormField info={info} label={label} name={name}>
       <Input
         fullWidth
         name={name}

@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../lib/responsive';
 import type { ChangeEvent, ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import {
@@ -13,6 +14,7 @@ import {
   ApprovalTemplateRecord,
   listApprovalTemplates,
 } from '@rytass/bpm-core-client/template';
+import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import { BPMFormField } from '../../components/bpm-form-field';
 import { createTemplateDraft } from './create-template-draft';
 import styles from './templates.module.scss';
@@ -50,6 +52,8 @@ export function CreateTemplateModal({
   onCreated,
   open,
 }: CreateTemplateModalProps): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [name, setName] = useState('');
   // `undefined` = untouched: defaults to the first category, or 未分類 when
   // there is none. `null` = the user cleared it.
@@ -119,6 +123,7 @@ export function CreateTemplateModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{ disabled: !canSubmit }}
       confirmText="建立並進入工作區"
@@ -137,7 +142,12 @@ export function CreateTemplateModal({
     >
       <div className={styles.templateModalFields}>
         <div className={styles.createNameCategoryRow}>
-          <BPMFormField label="模板名稱" name="createTemplateName" required>
+          <BPMFormField
+            label="模板名稱"
+            layout={FormFieldLayout.VERTICAL}
+            name="createTemplateName"
+            required
+          >
             <Input
               fullWidth
               onChange={(event: ChangeEvent<HTMLInputElement>): void =>
@@ -148,7 +158,11 @@ export function CreateTemplateModal({
               variant="base"
             />
           </BPMFormField>
-          <BPMFormField label="分類" name="createTemplateCategory">
+          <BPMFormField
+            label="分類"
+            layout={FormFieldLayout.VERTICAL}
+            name="createTemplateCategory"
+          >
             <Select
               clearable
               fullWidth
@@ -162,14 +176,17 @@ export function CreateTemplateModal({
             />
           </BPMFormField>
         </div>
-        <BPMFormField label="內容" name="createTemplateSource">
+        <BPMFormField
+          label="內容"
+          layout={FormFieldLayout.VERTICAL}
+          name="createTemplateSource"
+        >
           <div className={styles.createSourceCards}>
             <SelectionCard
               checked={source === 'blank'}
               name="createTemplateSource"
               onChange={(): void => setSource('blank')}
               selector="radio"
-              supportingText="從空白表單與「開始 → 結束」流程開始"
               text="空白模板"
               value="blank"
             />
@@ -178,14 +195,18 @@ export function CreateTemplateModal({
               name="createTemplateSource"
               onChange={(): void => setSource('copy')}
               selector="radio"
-              supportingText="沿用表單與流程後修改"
               text="複製既有模板"
               value="copy"
             />
           </div>
         </BPMFormField>
         {source === 'copy' ? (
-          <BPMFormField label="來源模板" name="createTemplateSourceId" required>
+          <BPMFormField
+            label="來源模板"
+            layout={FormFieldLayout.VERTICAL}
+            name="createTemplateSourceId"
+            required
+          >
             <Select
               clearable={false}
               fullWidth

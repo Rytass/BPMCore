@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../lib/responsive';
 import {
   ChangeEvent,
   CSSProperties,
@@ -7,6 +8,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -14,7 +16,6 @@ import {
   Button,
   Input,
   Modal,
-  PageHeader,
   Section,
   SectionGroup,
   Select,
@@ -23,7 +24,6 @@ import {
   Toggle,
   Typography,
 } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon, TrashIcon } from '@mezzanine-ui/icons';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import { NotifyWebhookParameterType } from '@rytass/bpm-core-shared/workflow';
@@ -43,6 +43,13 @@ import {
 } from '@rytass/bpm-core-client/template';
 import { BPMFormField } from '../../../components/bpm-form-field';
 import { formatDateTime } from '../../../lib/format-date-time';
+import {
+  BPMPageActions,
+  BPMPageContainer,
+  useContainerWidth,
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+} from '../../../lib/responsive';
 
 type SelectOption = Readonly<{ id: string; name: string }>;
 
@@ -97,6 +104,8 @@ type EndpointDraft = Readonly<{
 const STACK_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-base)',
+  // One shrinkable track, so a wide field cannot stretch the dialog.
+  gridTemplateColumns: 'minmax(0, 1fr)',
 };
 
 const ROW_STYLE: CSSProperties = {
@@ -111,6 +120,17 @@ const HEADER_ROW_STYLE: CSSProperties = {
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-base)',
   gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr) auto',
+};
+
+// On a phone the five- and three-column rows fold into two columns.
+const ROW_COMPACT_STYLE: CSSProperties = {
+  ...ROW_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+};
+
+const HEADER_ROW_COMPACT_STYLE: CSSProperties = {
+  ...HEADER_ROW_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
 };
 
 const METHOD_OPTIONS: readonly SelectOption[] = [
@@ -163,6 +183,8 @@ const EMPTY_DRAFT: EndpointDraft = {
  * again. Administrator-only on the server.
  */
 export function AdminWebhookEndpointsView(): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [management, setManagement] =
     useState<WorkflowWebhookEndpointManagementRecord | null>(null);
   const [endpoints, setEndpoints] = useState<
@@ -231,8 +253,10 @@ export function AdminWebhookEndpointsView(): ReactElement {
     [endpoints],
   );
 
-  const columns = useMemo(
-    (): TableColumn<EndpointRow>[] => [
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<EndpointRow>[] => [
       {
         key: 'label',
         render: ({ endpoint }: EndpointRow): ReactElement => (
@@ -247,7 +271,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
           </div>
         ),
         title: '端點',
-        width: 240,
+        width: 220,
       },
       {
         key: 'url',
@@ -256,8 +280,8 @@ export function AdminWebhookEndpointsView(): ReactElement {
             {endpoint.method} {endpoint.url}
           </Typography>
         ),
+        // No width: the URL takes whatever the table has left.
         title: 'URL',
-        width: 320,
       },
       {
         key: 'status',
@@ -269,6 +293,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
           ) : (
             <Badge size="sub" text="啟用中" variant="dot-success" />
           ),
+        priority: 2,
         title: '狀態',
         width: 120,
       },
@@ -286,6 +311,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
             </Typography>
           </div>
         ),
+        priority: 2,
         title: '憑證',
         width: 200,
       },
@@ -296,15 +322,17 @@ export function AdminWebhookEndpointsView(): ReactElement {
             {formatDateTime(endpoint.updatedAt)}
           </Typography>
         ),
+        priority: 2,
         title: '更新時間',
         width: 180,
       },
     ],
     [],
   );
-
   const actions = useMemo(
     (): TableActions<EndpointRow> => ({
+      // Six buttons overflowed a 180px column by more than its own width;
+      // the edit stays a button and the rest share one menu.
       render: ({
         endpoint,
       }): ReturnType<TableActions<EndpointRow>['render']> => [
@@ -313,54 +341,56 @@ export function AdminWebhookEndpointsView(): ReactElement {
           onClick: (): void => setDraft(readEditDraft(endpoint, 'edit')),
         },
         {
-          name: '建立新版本',
-          onClick: (): void => setDraft(readEditDraft(endpoint, 'version')),
-        },
-        {
-          name: '測試送出',
-          onClick: (): void => {
-            void run(async () =>
-              readTestNotice(
-                endpoint,
-                await testWorkflowWebhookEndpoint(endpoint.id),
-              ),
-            );
-          },
-        },
-        {
-          name: '輪替金鑰',
-          onClick: (): void => {
-            setNextSecret('');
-            setRemoveSecret(false);
-            setRotating(endpoint);
-          },
-        },
-        {
-          name: endpoint.active ? '停用' : '啟用',
-          onClick: (): void => {
-            void run(async () => {
-              await setWorkflowWebhookEndpointActive(
-                endpoint.id,
-                !endpoint.active,
-              );
+          name: '更多操作',
+          onSelect: (option): void => {
+            switch (option.id) {
+              case 'version':
+                setDraft(readEditDraft(endpoint, 'version'));
+                break;
+              case 'test':
+                void run(async () =>
+                  readTestNotice(
+                    endpoint,
+                    await testWorkflowWebhookEndpoint(endpoint.id),
+                  ),
+                );
+                break;
+              case 'rotate':
+                setNextSecret('');
+                setRemoveSecret(false);
+                setRotating(endpoint);
+                break;
+              case 'toggle':
+                void run(async () => {
+                  await setWorkflowWebhookEndpointActive(
+                    endpoint.id,
+                    !endpoint.active,
+                  );
 
-              return `已${endpoint.active ? '停用' : '啟用'}「${endpoint.label}」。`;
-            });
+                  return `已${endpoint.active ? '停用' : '啟用'}「${endpoint.label}」。`;
+                });
+                break;
+              case 'audits':
+                void listWorkflowWebhookEndpointAudits(endpoint.id)
+                  .then((records): void => setAudits({ endpoint, records }))
+                  .catch((requestError: unknown): void =>
+                    setError(readErrorMessage(requestError)),
+                  );
+                break;
+            }
           },
-        },
-        {
-          name: '異動紀錄',
-          onClick: (): void => {
-            void listWorkflowWebhookEndpointAudits(endpoint.id)
-              .then((records): void => setAudits({ endpoint, records }))
-              .catch((requestError: unknown): void =>
-                setError(readErrorMessage(requestError)),
-              );
-          },
+          options: [
+            { id: 'version', name: '建立新版本' },
+            { id: 'test', name: '測試送出' },
+            { id: 'rotate', name: '輪替金鑰' },
+            { id: 'toggle', name: endpoint.active ? '停用' : '啟用' },
+            { id: 'audits', name: '異動紀錄' },
+          ],
+          type: 'dropdown',
         },
       ],
       variant: 'base-secondary',
-      width: 180,
+      width: 128,
     }),
     [run],
   );
@@ -452,23 +482,21 @@ export function AdminWebhookEndpointsView(): ReactElement {
   const enabled = Boolean(management?.enabled);
 
   return (
-    <>
-      <PageHeader>
-        <ContentHeader
-          description="維護知會節點可呼叫的外部系統端點。Header 值與簽章金鑰加密保存，儲存後不會再顯示。"
+    <BPMPageContainer ref={pageRef}>
+      <BPMPageActions
+          actions={[
+            {
+              disabled: !enabled,
+              icon: PlusIcon,
+              key: 'create',
+              label: '新增端點',
+              onClick: (): void => setDraft(EMPTY_DRAFT),
+              variant: 'base-primary',
+            },
+          ]}
+          description="Header 值與簽章金鑰加密保存，儲存後不再顯示。"
           title="Webhook 端點"
-        >
-          <Button
-            disabled={!enabled}
-            icon={PlusIcon}
-            iconType="leading"
-            onClick={(): void => setDraft(EMPTY_DRAFT)}
-            variant="base-primary"
-          >
-            新增端點
-          </Button>
-        </ContentHeader>
-      </PageHeader>
+        />
 
       <SectionGroup>
         <Section>
@@ -495,11 +523,12 @@ export function AdminWebhookEndpointsView(): ReactElement {
                 允許的 URL：{management?.allowedUrlPatterns.join('、')}
               </Typography>
             ) : null}
-            <Table
+            <BPMResponsiveTable
               actions={actions}
-              columns={columns}
+              actionsWidth={128}
+              columns={allColumns}
+              containerWidth={containerWidth}
               dataSource={rows}
-              fullWidth
               loading={loading}
             />
           </div>
@@ -517,6 +546,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
       ) : null}
 
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmButtonProps={{ disabled: !removeSecret && !nextSecret }}
         confirmText={removeSecret ? '移除金鑰' : '輪替金鑰'}
@@ -527,7 +557,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
         open={Boolean(rotating)}
         showModalFooter
         showModalHeader
-        supportingText="新金鑰會加密保存，不會再顯示；請同時更新接收端的驗簽金鑰。"
+        supportingText="新金鑰儲存後不再顯示，請同步更新接收端。"
         title={`輪替簽章金鑰：${rotating?.label ?? ''}`}
       >
         <div style={STACK_STYLE}>
@@ -555,6 +585,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
       </Modal>
 
       <Modal
+        fullScreen={compactViewport}
         confirmText="關閉"
         modalType="standard"
         onClose={(): void => setAudits(null)}
@@ -562,8 +593,8 @@ export function AdminWebhookEndpointsView(): ReactElement {
         open={Boolean(audits)}
         showModalFooter
         showModalHeader
-        size="wide"
-        supportingText="只記錄誰在何時變更了哪些欄位，不記錄任何值。"
+        size={compactViewport ? 'regular' : 'wide'}
+        supportingText="僅記錄變更人、時間與欄位，不含值。"
         title={`異動紀錄：${audits?.endpoint.label ?? ''}`}
       >
         <Table
@@ -575,7 +606,7 @@ export function AdminWebhookEndpointsView(): ReactElement {
           fullWidth
         />
       </Modal>
-    </>
+    </BPMPageContainer>
   );
 }
 
@@ -635,6 +666,8 @@ function EndpointDraftModal({
   readonly onConfirm: () => void;
   readonly saving: boolean;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const editing = draft.mode === 'edit';
   // Stored header values must not follow the URL to another host, so a new
   // host always means entering the headers again.
@@ -664,6 +697,7 @@ function EndpointDraftModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmText={editing ? '儲存' : '建立'}
       loading={saving}
@@ -674,13 +708,13 @@ function EndpointDraftModal({
       open
       showModalFooter
       showModalHeader
-      size="wide"
+      size={compactViewport ? 'regular' : 'wide'}
       supportingText={
         editing
-          ? '參數的鍵、型別與必填是這個版本的契約，無法修改；需要變更請建立新版本。'
+          ? '參數鍵、型別與必填無法修改，需變更請建立新版本。'
           : draft.mode === 'version'
-            ? '新版本可調整參數；既有模板仍使用舊版本，直到設計者改選。'
-            : 'URL 需符合伺服器設定的白名單。'
+            ? '既有模板仍使用舊版本，直到設計者改選。'
+            : 'URL 須在伺服器白名單內。'
       }
       title={
         editing
@@ -749,7 +783,7 @@ function EndpointDraftModal({
           />
         </BPMFormField>
         <BPMFormField
-          hintText="留空使用預設 10 秒，上限 30000 毫秒。"
+          info="留空為 10 秒，上限 30000 毫秒"
           label="逾時（毫秒）"
           name="endpointTimeout"
         >
@@ -770,13 +804,13 @@ function EndpointDraftModal({
         </BPMFormField>
         {editing ? null : (
           <BPMFormField
-            hintText="選填；設定後 BPM 以 HMAC-SHA256 簽章，儲存後不會再顯示。"
+            info="以 HMAC-SHA256 簽章，儲存後不再顯示"
             label="簽章金鑰"
             name="endpointSigningSecret"
           >
             <Input
               onChange={text('signingSecret')}
-              placeholder="選填，儲存後不再顯示"
+              placeholder="選填"
               value={draft.signingSecret}
               inputProps={{ autoComplete: 'new-password' }}
               variant="password"
@@ -787,10 +821,10 @@ function EndpointDraftModal({
         <Typography variant="label-primary-highlight">Headers</Typography>
         {editing ? (
           <BPMFormField
-            hintText={
+            info={
               originChanged
-                ? 'URL 已改到其他主機，必須重新輸入 header（留空代表不帶任何 header）。'
-                : '現有 header 的值不會顯示；開啟後以下列內容取代全部 header。'
+                ? 'URL 已改到其他主機，須重新輸入 header'
+                : '現有 header 值不顯示；開啟後以下列內容取代全部'
             }
             label="取代 headers"
             name="endpointReplaceHeaders"
@@ -806,7 +840,12 @@ function EndpointDraftModal({
         ) : null}
         {replaceHeaders
           ? draft.headers.map((header, index): ReactElement => (
-              <div key={index} style={HEADER_ROW_STYLE}>
+              <div
+                key={index}
+                style={
+                  compactViewport ? HEADER_ROW_COMPACT_STYLE : HEADER_ROW_STYLE
+                }
+              >
                 <Input
                   onChange={(event: ChangeEvent<HTMLInputElement>): void =>
                     updateHeader(index, { name: event.target.value })
@@ -859,7 +898,10 @@ function EndpointDraftModal({
 
         <Typography variant="label-primary-highlight">參數</Typography>
         {draft.parameters.map((parameter, index): ReactElement => (
-          <div key={index} style={ROW_STYLE}>
+          <div
+            key={index}
+            style={compactViewport ? ROW_COMPACT_STYLE : ROW_STYLE}
+          >
             <Input
               {...(editing ? { readonly: true as const } : {})}
               onChange={(event: ChangeEvent<HTMLInputElement>): void =>

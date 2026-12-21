@@ -1,4 +1,10 @@
-import { FormDefinitionSchema } from './form';
+import {
+  FormDefinitionSchema,
+  FormFieldDefinition,
+  isFormOptionFieldDefinition,
+  readFormFieldSelectionMode,
+} from './form';
+import { describeFormCondition } from './form-command';
 import {
   EXPRESSION_USAGE_POINTS,
   ExpressionUsagePoint,
@@ -11,6 +17,7 @@ import {
   ExcludeInitiatorConfig,
   ExcludeNodeActorsConfig,
   OrgManagerChainStart,
+  ReturnBehavior,
   ReturnResubmitStrategy,
   FieldAccessColumnEntry,
   ServiceAction,
@@ -91,6 +98,11 @@ const RESUBMIT_STRATEGY_ENUM: readonly ReturnResubmitStrategy[] = [
   'FROM_RETURN_POINT',
   'RESTART',
 ];
+const RETURN_TARGET_ENUM: readonly ReturnBehavior['allowedTargets'][] = [
+  'INITIATOR',
+  'PREVIOUS',
+  'ANY',
+];
 const CONDITION_OPERATOR_ENUM: readonly WorkflowEdgeConditionOperator[] =
   CONDITION_OPERATOR_OPTIONS.map((option) => option.id);
 const SLA_CALENDAR_MODE_ENUM: readonly SlaCalendarMode[] = [
@@ -161,7 +173,7 @@ const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
 const SERVICE_ACTION_SCHEMA: JsonSchema = {
   description:
     '系統節點動作，以 type 區分。NOTIFY: { type, channels[], recipients(ApproverResolver), template? }；' +
-    'WEBHOOK: { type, url, headers?, payload? }；SET_FORM_FIELD: { type, fieldPath, value }。',
+    'WEBHOOK: { type, url, payload? }（headers 不支援）；SET_FORM_FIELD: { type, fieldPath, value }（value 是運算式，寫入前會檢查；字串要加引號）。channels 只有 IN_APP、EMAIL。WEBHOOK 缺 url、SET_FORM_FIELD 缺 fieldPath 或 value、資料不全時，會被改成預設站內通知，不會報錯。',
   properties: {
     type: { enum: ['NOTIFY', 'WEBHOOK', 'SET_FORM_FIELD'], type: 'string' },
   },
@@ -182,7 +194,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'add_node',
     description:
-      '在流程中新增一個節點（簽核/系統/條件分流）。可選擇插入錨點：anchorEdgeId 會把節點插入該連線中間；anchorAfterNodeId 會接在該節點之後；皆未指定時沿用目前選取或追加到末端。',
+      '在流程中新增一個節點（簽核/系統/條件分流）。可選擇插入錨點：anchorEdgeId 會把節點插入該連線中間；anchorAfterNodeId 會接在該節點之後；皆未指定時沿用目前選取的節點；沒有選取時節點只會加進流程、不會連線，要再用 connect_edge 接上。',
     inputSchema: objectSchema(
       {
         nodeType: { enum: [...NODE_TYPE_ENUM], type: 'string' },
@@ -224,11 +236,12 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_user_task_approver',
     description:
-      '設定簽核節點的簽核人員。approverResolver 可省略或不完整 —— 此時預設為「直屬主管」（ORG_MANAGER，往上 1 層）；例外：FORM_MEMBER_MANAGER／FORM_ORG_UNIT_MANAGER／NODE_ACTOR／NODE_ACTOR_MANAGER 缺 formPath／nodeIds 時會保留該類型、不會改成直屬主管，validate_workflow 會回報缺漏欄位（自行編造的類型名稱仍會變成直屬主管）。' +
+      '設定簽核節點的簽核人員。approverResolver 可省略或不完整 —— 此時預設為「直屬主管」（ORG_MANAGER，往上 1 層）；例外：FORM_MEMBER_MANAGER／FORM_ORG_UNIT_MANAGER／NODE_ACTOR／NODE_ACTOR_MANAGER 缺 formPath／nodeIds、ORG_MANAGER_CHAIN 缺 minPositionLevel 時會保留該類型、不會改成直屬主管，validate_workflow 會回報缺漏欄位（自行編造的類型名稱仍會變成直屬主管）。' +
       '原有的決策政策會保留；若新的 approverResolver 沒有 fallback 欄位，原有的無主管時備援也會保留（要清除請明確傳入 fallback.type 為 NONE）。' +
       '只有當新的簽核人員人數已撐不住原本的 QUORUM 門檻（那樣這一關將永遠無法通過）時，' +
       '才會自動重設為 SINGLE（單人簽核）。若發生重設，請主動告知使用者，並視需要用 ' +
-      'set_user_task_decision_policy 協助重新設定一個合理的門檻。',
+      'set_user_task_decision_policy 協助重新設定一個合理的門檻；這項檢查只對 DIRECT 搭配 COUNT 門檻算得出來。' +
+      '另外，換成 ORG_MANAGER_CHAIN 時，若原決策方式不是 SEQUENTIAL 或 PARALLEL_ALL，會自動改成 SEQUENTIAL，同樣要告知使用者。',
     inputSchema: objectSchema(
       { nodeId: { type: 'string' }, approverResolver: APPROVER_RESOLVER_SCHEMA },
       ['nodeId'],
@@ -241,7 +254,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
       '設定簽核節點的決策政策，也就是這一關解析出來的簽核者要有幾個人同意才算通過。' +
       'SINGLE=單人簽核；PARALLEL_ANY=任一人同意即通過；PARALLEL_ALL=全部同意才通過（所有人同時收到待辦）；' +
       'SEQUENTIAL=依序簽核，依候選簽核人的順序一次只開放一位，前一位核准後才輪到下一位，全部核准才通過；' +
-      'QUORUM=達到指定門檻，此時需一併提供 threshold 與 thresholdType。' +
+      'QUORUM=達到指定門檻，此時需一併提供 threshold 與 thresholdType（省略時用 COUNT、2）。' +
       'thresholdType=COUNT 時 threshold 是同意人數；=PERCENTAGE 時是佔簽核者總數的百分比（換算人數無條件進位，上限 100）。' +
       '門檻若超過該節點實際簽核者人數，這一關將永遠無法通過 —— 設定 COUNT 門檻前請先確認簽核人員數量。',
     inputSchema: objectSchema(
@@ -261,7 +274,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_user_task_options',
     description:
-      '設定簽核節點的選項開關與描述：是否允許駁回/轉簽/加簽，以及節點描述。只更新有提供的欄位。',
+      '設定簽核節點的選項開關與描述：是否允許拒絕（結束案件，allowReject）／轉派給其他人（allowTransfer）／加簽（allowAddSigner），以及節點描述。只更新有提供的欄位。退回的開關與可退回的對象沒有工具可設，請使用者在畫面的「退回與權限」分頁設定。',
     inputSchema: objectSchema(
       {
         nodeId: { type: 'string' },
@@ -271,6 +284,45 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
         description: { type: 'string' },
       },
       ['nodeId'],
+    ),
+    kind: 'mutation',
+  },
+  {
+    name: 'set_user_task_allow_return',
+    description:
+      '設定簽核關卡是否允許退回（畫面上簽核關卡「退回與權限」的「允許退回」）。false=簽核人在這一關不能退回；true=可以退回，退回到哪裡用 set_user_task_return_allowed_targets 設定。',
+    inputSchema: objectSchema(
+      {
+        allowReturn: { type: 'boolean' },
+        nodeId: { type: 'string' },
+      },
+      ['nodeId', 'allowReturn'],
+    ),
+    kind: 'mutation',
+  },
+  {
+    name: 'set_user_task_return_allowed_targets',
+    description:
+      '設定簽核關卡退回時可以退到哪裡（畫面上的「可退回到」）：INITIATOR=退回申請人；PREVIOUS=退回上一個節點；ANY=由簽核者選擇（申請人或這一關之前的簽核節點）。只有該關已允許退回（set_user_task_allow_return）才能設定，和畫面一致；退回後重送的方式、退回是否必填意見另用 set_user_task_return_resubmit_strategy、set_user_task_return_require_comment。',
+    inputSchema: objectSchema(
+      {
+        allowedTargets: { enum: [...RETURN_TARGET_ENUM], type: 'string' },
+        nodeId: { type: 'string' },
+      },
+      ['nodeId', 'allowedTargets'],
+    ),
+    kind: 'mutation',
+  },
+  {
+    name: 'set_node_entry_condition',
+    description:
+      '設定簽核關卡或系統節點的進入條件（畫面上節點「進階」分頁的「進入條件」）：條件不成立時略過這一關，空字串＝清除條件、一律執行。condition 是 CEL 運算式，寫入前依規則先用 get_expression_catalog（usagePoint=ENTRY_CONDITION）取得可用的欄位與函式，再用 preview_expression（usagePoint=ENTRY_CONDITION）檢查（LINT）；寫入時系統會再檢查一次，有 ERROR 會拒絕。表單欄位須已儲存（先 save_draft）。寫入後用 validate_workflow 看有沒有不允許略過的關卡等問題。',
+    inputSchema: objectSchema(
+      {
+        condition: { type: 'string' },
+        nodeId: { type: 'string' },
+      },
+      ['nodeId', 'condition'],
     ),
     kind: 'mutation',
   },
@@ -316,9 +368,9 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_user_task_sla',
     description:
-      '設定簽核節點的時效與逾時處理。enabled=false 會移除整組時效設定。期限以「數量 + 單位」表示（DAY 日 / HOUR 小時），不接受 ISO duration 字串。' +
+      '設定簽核節點的時效與逾時處理。每次呼叫都會用你給的欄位整組取代原有時效，沒給的欄位用預設（期限 2 日、日曆日、逾時=REMIND 提醒、不預警）；只想改其中一項時，要連同其他欄位的原值一起傳（原值見 get_workflow_snapshot）。enabled=false 會移除整組時效設定。期限以「數量 + 單位」表示（DAY 日 / HOUR 小時），不接受 ISO duration 字串。' +
       'calendar=BUSINESS_DAY 時「日」會跳過非工作日（由 host 注入的行事曆決定，含國定假日與補班日），僅在 durationUnit=DAY 時有意義。' +
-      'onTimeout=ESCALATE 時可用 escalateLevelsUp 指定往上幾層主管。warningAt 為 0~1 之間的預警比例。',
+      'onTimeout=ESCALATE 時可用 escalateLevelsUp 指定往上幾層主管。warningAt 為預警比例，必須大於 0 且小於 1，否則整個呼叫會失敗。',
     inputSchema: objectSchema(
       {
         nodeId: { type: 'string' },
@@ -412,7 +464,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_edge_condition',
     description:
-      '設定條件分流輸出連線的條件（依綁定表單欄位）。fieldKey 為表單欄位、operator 為比較運算子、value 為比較值；系統會自動編譯為 CEL 條件並產生標籤。多選欄位（核取方塊，或多選模式的下拉）的值是清單，EQUALS 代表「包含」該選項、NOT_EQUALS 代表「不包含」；IS_FILLED／IS_EMPTY 代表有／沒有勾選任何選項。需先綁定表單。',
+      '設定條件分流輸出連線的條件（依綁定表單欄位）。fieldKey 不存在或還沒有表單時不會報錯，而是把條件清空；運算子不適用該欄位型別、或選項值不在選項裡時，會被改成該欄位的預設運算子或第一個選項；呼叫後要看回傳 snapshot 的條件確認寫對了。fieldKey 為表單欄位、operator 為比較運算子、value 為比較值；系統會自動編譯為 CEL 條件並產生標籤。多選欄位（核取方塊，或多選模式的下拉）的值是清單，EQUALS 代表「包含」該選項、NOT_EQUALS 代表「不包含」；IS_FILLED／IS_EMPTY 代表有／沒有勾選任何選項。需先綁定表單。',
     inputSchema: objectSchema(
       {
         edgeId: { type: 'string' },
@@ -440,8 +492,9 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
       '設定簽核節點的「欄位顯示與補填」。nodeIds 列出這次要改寫的簽核節點，只有它們會被改寫，其他節點的設定不變。' +
       '欄位補填可以只開放表格的部分欄位：entry 帶 columns（每筆 columnKey＋fill=OPTIONAL 或 REQUIRED），表格列數不變，只有列出的欄可補填。' +
       '每個列在 nodeIds 的節點，設定會換成 entries 裡屬於它的那幾筆：要保留的既有設定（見 get_workflow_snapshot 的「欄位設定」）也必須一併傳入，沒有任何一筆的節點會清空設定。entries 的 nodeId 必須在 nodeIds 裡。' +
-      'display：SHOW=顯示、HIDE=在這一關的畫面上隱藏。fill：NONE=不補填、OPTIONAL=這一關的簽核人可補填（選填）、REQUIRED=必須補填才能核准。fill 不是 NONE 時 display 必須是 SHOW。' +
-      '隱藏只影響畫面，不是權限：資料查詢仍拿得到值，不能拿來保密。同一個欄位不要讓同一條路徑上的兩個關卡都補填；補填節點不能是會簽（PARALLEL_ALL）或過半（QUORUM）、逾時自動核准，或排除申請人後跳過此關。',
+      'display：SHOW=顯示、HIDE=在這一關的畫面上隱藏。fill：NONE=不補填、OPTIONAL=這一關的簽核人可補填（選填）、REQUIRED=必須補填才能核准。fill 不是 NONE 時 display 必須是 SHOW（寫入時不檢查，發布檢查才會擋下）。' +
+      '隱藏只影響畫面，不是權限：資料查詢仍拿得到值，不能拿來保密。同一個欄位不要讓同一條路徑上的兩個關卡都補填；補填節點不能是全部同意（PARALLEL_ALL）或達到指定門檻（QUORUM）、逾時自動核准、排除申請人後跳過此關，或主管鏈起點已達職等就整關略過。' +
+      '在模板工作區裡這個工具不會直接寫入：只會在欄位權限矩陣顯示預覽，使用者按「套用」後才生效，不要重複呼叫。',
     inputSchema: objectSchema(
       {
         entries: {
@@ -499,7 +552,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'insert_approval_step',
     description:
-      '高階：新增一個簽核關卡。approverResolver 可省略 —— 省略或資料不全時，預設為「直屬主管」（ORG_MANAGER，從申請人往上 1 層），不需要真實會員 id（例外：FORM_MEMBER_MANAGER／FORM_ORG_UNIT_MANAGER／NODE_ACTOR／NODE_ACTOR_MANAGER 缺 formPath／nodeIds 時保留該類型，validate_workflow 會回報缺漏欄位；自行編造的類型名稱仍會變成直屬主管）。畫初稿時建議直接省略簽核人、先把流程結構建出來。',
+      '高階：新增一個簽核關卡。approverResolver 可省略 —— 省略或資料不全時，預設為「直屬主管」（ORG_MANAGER，從申請人往上 1 層），不需要真實會員 id（例外：FORM_MEMBER_MANAGER／FORM_ORG_UNIT_MANAGER／NODE_ACTOR／NODE_ACTOR_MANAGER 缺 formPath／nodeIds、ORG_MANAGER_CHAIN 缺 minPositionLevel 時保留該類型，validate_workflow 會回報缺漏欄位；自行編造的類型名稱仍會變成直屬主管）。畫初稿時建議直接省略簽核人、先把流程結構建出來。',
     inputSchema: objectSchema(
       {
         approverResolver: APPROVER_RESOLVER_SCHEMA,
@@ -514,7 +567,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'insert_notification',
     description:
-      '高階：新增一個系統通知關卡。action 可省略 —— 省略或資料不全時，預設為站內通知（NOTIFY / IN_APP / 收件者為直屬主管）。',
+      '高階：新增一個系統通知關卡（通知節點是流程旁邊的終點分支，不能再往下接線；依連線插入時原連線保留，不會串在主線中間）。action 可省略 —— 省略或資料不全時，預設為站內通知（NOTIFY / IN_APP / 收件者為直屬主管）。',
     inputSchema: objectSchema(
       {
         action: SERVICE_ACTION_SCHEMA,
@@ -555,7 +608,8 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     name: 'list_form_fields',
-    description: '列出目前綁定表單的欄位（fieldKey、型別、標籤），供設定條件分流條件時參考。',
+    description:
+      '列出目前綁定表單的欄位，供設定條件分流條件與簽核人來源時參考：fieldKey、型別（type）、標籤、必填、是否隱藏（hidden）、顯示條件摘要（visibility，沒有條件為 null）；單選／下拉／自動完成／複選欄位另有 selection（single＝單選、multiple＝複選）與 options（value 是存的值、label 是畫面文字；選項來自資料來源時沒有 options、optionsFromDataSource 為 true）；人員選擇（member）與組織選擇（org_unit）欄位另有 flowUse，說明可用在哪種簽核人來源，formPath 填 fieldKey。',
     inputSchema: objectSchema({}, []),
     kind: 'query',
   },
@@ -575,7 +629,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'list_positions',
     description:
-      '列出職位（id、名稱），供指定 POSITION / ORG_UNIT_POSITION 簽核人時取得真實 positionId。',
+      '列出職位（id、名稱、職等 level），供指定 POSITION / ORG_UNIT_POSITION 簽核人時取得真實 positionId；ORG_MANAGER_CHAIN 的 minPositionLevel／startPositionLevel 填職等數字，要從這裡的 level 挑，不要編造。',
     inputSchema: objectSchema({}, []),
     kind: 'query',
   },
@@ -822,6 +876,8 @@ export interface WorkflowDirectoryItem {
   readonly id: string;
   readonly name: string;
   readonly email?: string;
+  /** A position's 職等 (`list_positions` only). */
+  readonly level?: number;
 }
 
 /**
@@ -949,6 +1005,12 @@ export async function executeWorkflowTool(
       state,
       input,
     );
+    const unmet = readCommandPrecondition(state, command);
+
+    if (unmet !== null) {
+      return { error: unmet, ok: false };
+    }
+
     const refusal = await lintWrittenExpressions(
       state,
       readCommandExpressions(command),
@@ -965,6 +1027,28 @@ export async function executeWorkflowTool(
   } catch (error: unknown) {
     return { error: readToolError(error), ok: false };
   }
+}
+
+/**
+ * What the designer's own screen requires before a setting can be reached,
+ * so the assistant cannot do what the user could not: 「可退回到」 only shows
+ * once the stage allows returning.
+ */
+function readCommandPrecondition(
+  state: WorkflowDesignerState,
+  command: WorkflowCommand,
+): string | null {
+  if (command.type !== 'setUserTaskReturnAllowedTargets') {
+    return null;
+  }
+
+  const node = state.definition.nodes.find(
+    (candidate) => candidate.id === command.nodeId,
+  );
+
+  return node?.type === 'userTask' && !node.data.returnBehavior.allowReturn
+    ? '這一關目前不允許退回，先用 set_user_task_allow_return 開啟，再設定可退回到哪裡。'
+    : null;
 }
 
 type FallbackCapableApproverResolver = Extract<
@@ -1236,6 +1320,31 @@ function buildPrimitiveCommand(
         ...readOptionalBoolean(input, 'allowAddSigner', 'allowAddSigner'),
         ...readOptionalString(input, 'description', 'description'),
       };
+    case 'set_user_task_allow_return':
+      return {
+        allowReturn: readBoolean(input, 'allowReturn'),
+        nodeId: readString(input, 'nodeId'),
+        type: 'setUserTaskAllowReturn',
+      };
+    case 'set_user_task_return_allowed_targets':
+      return {
+        allowedTargets: readEnum(input, 'allowedTargets', RETURN_TARGET_ENUM),
+        nodeId: readString(input, 'nodeId'),
+        type: 'setUserTaskReturnAllowedTargets',
+      };
+    case 'set_node_entry_condition': {
+      const condition = input['condition'];
+
+      if (typeof condition !== 'string') {
+        throw new Error('參數 condition 必須為字串（空字串＝清除條件）。');
+      }
+
+      return {
+        condition,
+        nodeId: readString(input, 'nodeId'),
+        type: 'setNodeEntryCondition',
+      };
+    }
     case 'set_user_task_return_resubmit_strategy':
       return {
         nodeId: readString(input, 'nodeId'),
@@ -1400,15 +1509,54 @@ function readNodeTypeCatalog(): unknown {
   };
 }
 
+/**
+ * What the form field may feed in the flow: a 人員選擇 single-select field is
+ * a `FORM_MEMBER_MANAGER` / `FORM_MEMBER` source, a 組織選擇 field a
+ * `FORM_ORG_UNIT_MANAGER` source. `formPath` is the field's `fieldKey`.
+ */
+function readFormFieldFlowUse(field: FormFieldDefinition): string | null {
+  if (field.type === 'member') {
+    return field.multiple === true
+      ? '多選人員：不能當簽核人來源（FORM_MEMBER_MANAGER、FORM_MEMBER 只接受單選）'
+      : '可當簽核人來源：FORM_MEMBER_MANAGER（簽這個人往上 levelsUp 層的主管）、ORG_MANAGER_CHAIN 的 startFrom FORM_MEMBER；formPath 填這個 fieldKey';
+  }
+
+  if (field.type === 'org_unit') {
+    return '可當簽核人來源：FORM_ORG_UNIT_MANAGER（簽這個組織的主管）；formPath 填這個 fieldKey';
+  }
+
+  return null;
+}
+
 function readFormFieldCatalog(schema: FormDefinitionSchema | null): unknown {
+  const fields = schema?.fields ?? [];
+
   return {
-    fields:
-      schema?.fields.map((field) => ({
+    fields: fields.map((field) => {
+      const selection = isFormOptionFieldDefinition(field)
+        ? readFormFieldSelectionMode(field)
+        : null;
+      const flowUse = readFormFieldFlowUse(field);
+
+      return {
         fieldKey: field.fieldKey,
+        hidden: field.hidden === true,
         label: field.label,
         required: field.required,
         type: field.type,
-      })) ?? [],
+        visibility: field.visibleWhen
+          ? describeFormCondition(field.visibleWhen, fields)
+          : null,
+        ...(selection === null ? {} : { selection }),
+        ...('options' in field && Array.isArray(field.options)
+          ? { options: field.options }
+          : {}),
+        ...('dataSource' in field && field.dataSource !== undefined
+          ? { optionsFromDataSource: true }
+          : {}),
+        ...(flowUse === null ? {} : { flowUse }),
+      };
+    }),
     hasBoundForm: Boolean(schema),
   };
 }
@@ -2182,6 +2330,17 @@ function readCommandExpressions(
               expression: command.cel,
               targetFieldKey: null,
               usagePoint: 'INITIATOR_POLICY',
+            },
+          ]
+        : [];
+    case 'setNodeEntryCondition':
+      return command.condition.trim()
+        ? [
+            {
+              edgeId: null,
+              expression: command.condition,
+              targetFieldKey: null,
+              usagePoint: 'ENTRY_CONDITION',
             },
           ]
         : [];

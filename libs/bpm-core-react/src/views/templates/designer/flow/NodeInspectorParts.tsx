@@ -37,13 +37,16 @@ import {
   shouldConditionOperatorUseValue,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import type { ApproverSourceOption } from './approver-source-groups';
-import { readApproverSourceGroups } from './approver-source-groups';
+import { InfoTip } from '../InfoTip';
+import {
+  APPROVER_SOURCE_TOOLTIPS,
+  readApproverSourceGroups,
+} from './approver-source-groups';
 import {
   composeSimpleEntryCondition,
   parseSimpleEntryCondition,
   readSimpleConditionFields,
 } from './entry-condition-simple';
-
 
 // InlineMessage is a single nowrap line; the node summary is a sentence that
 // must wrap inside the 400px inspector.
@@ -65,6 +68,13 @@ const TIGHT_STACK_STYLE: CSSProperties = {
   gap: 'var(--mzn-spacing-gap-tight)',
 };
 
+const LABEL_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'inline-flex',
+  gap: 'var(--mzn-spacing-gap-tight)',
+  whiteSpace: 'nowrap',
+};
+
 const ROW_STYLE: CSSProperties = {
   alignItems: 'center',
   display: 'flex',
@@ -75,7 +85,8 @@ const CARD_STYLE: CSSProperties = {
   ...STACK_STYLE,
   background: 'var(--mzn-color-background-neutral-faint)',
   borderRadius: 'var(--mzn-radius-base)',
-  padding: 'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
+  padding:
+    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
 };
 
 const LIST_STYLE: CSSProperties = {
@@ -87,10 +98,27 @@ const LIST_ROW_STYLE: CSSProperties = {
   ...ROW_STYLE,
   borderBottom: '1px solid var(--mzn-color-border-neutral-faint)',
   gap: 'var(--mzn-spacing-gap-base)',
-  padding: 'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
+  padding:
+    'var(--mzn-spacing-padding-vertical-base) var(--mzn-spacing-padding-horizontal-base)',
 };
 
 const GROW_STYLE: CSSProperties = { flex: 1, minWidth: 0 };
+
+const TITLE_ROW_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  gap: 'var(--mzn-spacing-gap-tight)',
+};
+
+// The label keeps one line; a long value is cut and read in its edit modal.
+const NO_WRAP_STYLE: CSSProperties = { flex: 'none', whiteSpace: 'nowrap' };
+
+const TRUNCATE_STYLE: CSSProperties = {
+  ...GROW_STYLE,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
 
 /** A tinted panel that holds one source's settings under the source list. */
 export function InspectorDetailCard({
@@ -103,13 +131,25 @@ export function InspectorDetailCard({
 
 export function InspectorSectionTitle({
   children,
+  info,
 }: {
   readonly children: ReactNode;
+  /** Read on demand from an info icon, so the title stays one line. */
+  readonly info?: string;
 }): ReactElement {
-  return (
+  const title = (
     <Typography component="h3" variant="label-primary-highlight">
       {children}
     </Typography>
+  );
+
+  return info === undefined ? (
+    title
+  ) : (
+    <div style={TITLE_ROW_STYLE}>
+      {title}
+      <InfoTip text={info} />
+    </div>
   );
 }
 
@@ -167,7 +207,11 @@ export function NodeInspectorHeader({
             {accessLink.text}
           </Typography>
           <span style={GROW_STYLE} />
-          <Button onClick={accessLink.onOpen} size="sub" variant="base-text-link">
+          <Button
+            onClick={accessLink.onOpen}
+            size="sub"
+            variant="base-text-link"
+          >
             在欄位權限調整 →
           </Button>
         </div>
@@ -176,7 +220,25 @@ export function NodeInspectorHeader({
   );
 }
 
-/** The 簽核人／知會對象 source list: one radio list in three groups. */
+function RadioLabel({
+  name,
+  tip,
+}: {
+  readonly name: string;
+  readonly tip?: string;
+}): ReactElement {
+  return (
+    <span style={LABEL_STYLE}>
+      {name}
+      {tip ? <InfoTip text={tip} /> : null}
+    </span>
+  );
+}
+
+/**
+ * The 簽核人／知會對象 source list: a segment control picks one of the three
+ * groups, the radios under it list that group's sources one per line.
+ */
 export function ApproverSourcePicker({
   disabledHint,
   onPick,
@@ -188,26 +250,51 @@ export function ApproverSourcePicker({
   readonly options: readonly ApproverSourceOption[];
   readonly selectedId: string;
 }): ReactElement {
+  const groups = readApproverSourceGroups(options);
+  const [browsed, setBrowsed] = useState<{
+    readonly forSelectedId: string;
+    readonly groupId: string;
+  } | null>(null);
+  const selectedGroupId = groups.find((group) =>
+    group.options.some((option) => option.id === selectedId),
+  )?.id;
+  // A group the author browsed to holds only until the selection changes.
+  const activeGroupId =
+    browsed && browsed.forSelectedId === selectedId
+      ? browsed.groupId
+      : (selectedGroupId ?? groups[0]?.id);
+  const activeGroup = groups.find((group) => group.id === activeGroupId);
+
   return (
     <div style={TIGHT_STACK_STYLE}>
+      <RadioGroup
+        aria-label="簽核人來源分類"
+        onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+          setBrowsed({
+            forSelectedId: selectedId,
+            groupId: event.target.value,
+          })
+        }
+        options={groups.map((group) => ({ id: group.id, name: group.label }))}
+        size="sub"
+        type="segment"
+        value={activeGroupId}
+      />
       <RadioGroup
         aria-label="簽核人來源"
         onChange={(event: ChangeEvent<HTMLInputElement>): void =>
           onPick(event.target.value)
         }
+        orientation="vertical"
         value={selectedId}
       >
-        {readApproverSourceGroups(options).map((group) => (
-          <div key={group.label} style={TIGHT_STACK_STYLE}>
-            <Typography color="text-neutral" variant="caption">
-              {group.label}
-            </Typography>
-            {group.options.map((option) => (
-              <Radio key={option.id} value={option.id}>
-                {option.name}
-              </Radio>
-            ))}
-          </div>
+        {(activeGroup?.options ?? []).map((option) => (
+          <Radio key={option.id} value={option.id}>
+            <RadioLabel
+              name={option.name}
+              tip={APPROVER_SOURCE_TOOLTIPS[option.id]}
+            />
+          </Radio>
         ))}
       </RadioGroup>
       {disabledHint ? (
@@ -220,20 +307,20 @@ export function ApproverSourcePicker({
 }
 
 const DECISION_RADIOS: readonly {
-  readonly hint?: string;
   readonly id: string;
   readonly name: string;
   readonly policy: DecisionPolicy['type'];
+  readonly tip?: string;
 }[] = [
+  { id: 'ANY', name: '任一人同意', policy: 'SINGLE' },
+  { id: 'PARALLEL_ALL', name: '全部同意', policy: 'PARALLEL_ALL' },
+  { id: 'SEQUENTIAL', name: '依序簽核', policy: 'SEQUENTIAL' },
   {
-    hint: '只有一位簽核人時也用這個',
-    id: 'ANY',
-    name: '一人同意即通過',
-    policy: 'SINGLE',
+    id: 'QUORUM',
+    name: '達到門檻',
+    policy: 'QUORUM',
+    tip: '同意的人數或比例達到門檻即通過',
   },
-  { id: 'PARALLEL_ALL', name: '全部同意才通過', policy: 'PARALLEL_ALL' },
-  { id: 'SEQUENTIAL', name: '依序逐一簽核', policy: 'SEQUENTIAL' },
-  { id: 'QUORUM', name: '達到門檻（人數或比例）', policy: 'QUORUM' },
 ];
 
 export function readDecisionRadioId(type: DecisionPolicy['type']): string {
@@ -254,6 +341,7 @@ export function DecisionPolicyRadios({
   return (
     <RadioGroup
       aria-label="通過方式"
+      orientation="vertical"
       onChange={(event: ChangeEvent<HTMLInputElement>): void => {
         const picked = DECISION_RADIOS.find(
           (radio) => radio.id === event.target.value,
@@ -270,11 +358,10 @@ export function DecisionPolicyRadios({
           disabled={
             allowedTypes !== null && !allowedTypes.includes(radio.policy)
           }
-          hint={radio.hint}
           key={radio.id}
           value={radio.id}
         >
-          {radio.name}
+          <RadioLabel name={radio.name} tip={radio.tip} />
         </Radio>
       ))}
     </RadioGroup>
@@ -301,11 +388,16 @@ export function ExceptionSummaryList({
       <div style={LIST_STYLE}>
         {rows.map((row) => (
           <div key={row.title} style={LIST_ROW_STYLE}>
-            <Typography color="text-neutral" style={GROW_STYLE} variant="body">
+            <Typography
+              color="text-neutral"
+              style={NO_WRAP_STYLE}
+              variant="body"
+            >
               {row.title}
             </Typography>
             <Typography
               color={row.warn ? 'text-warning' : 'text-neutral'}
+              style={TRUNCATE_STYLE}
               variant="label-primary-highlight"
             >
               {row.value}
@@ -446,9 +538,7 @@ function readInitialDraft(
 ): ConditionDraft {
   const parsed = parseSimpleEntryCondition(schema, expression);
 
-  return parsed
-    ? { ...parsed }
-    : { fieldKey: '', operator: null, value: '' };
+  return parsed ? { ...parsed } : { fieldKey: '', operator: null, value: '' };
 }
 
 /**
@@ -528,10 +618,14 @@ export function EntryConditionEditor({
 
   return (
     <div style={TIGHT_STACK_STYLE}>
-      <Typography color="text-neutral" variant="caption">
-        不符合時略過這一關；留空代表一律執行。
-      </Typography>
-      <div style={{ ...CARD_STYLE, alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap' }}>
+      <div
+        style={{
+          ...CARD_STYLE,
+          alignItems: 'center',
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+        }}
+      >
         <Typography variant="body">當</Typography>
         <Select
           clearable
@@ -551,9 +645,7 @@ export function EntryConditionEditor({
             name: candidate.label,
           }))}
           placeholder="選擇欄位"
-          value={
-            field ? { id: field.fieldKey, name: field.label } : undefined
-          }
+          value={field ? { id: field.fieldKey, name: field.label } : undefined}
         />
         {field ? (
           <Select
@@ -562,15 +654,17 @@ export function EntryConditionEditor({
               commit({
                 ...draft,
                 operator:
-                  operatorOptions.find((candidate) => candidate.id === option?.id)
-                    ?.id ?? draft.operator,
+                  operatorOptions.find(
+                    (candidate) => candidate.id === option?.id,
+                  )?.id ?? draft.operator,
                 value: '',
               })
             }
             options={operatorOptions.map((candidate) => ({ ...candidate }))}
             value={
-              operatorOptions.find((candidate) => candidate.id === draft.operator) ??
-              undefined
+              operatorOptions.find(
+                (candidate) => candidate.id === draft.operator,
+              ) ?? undefined
             }
           />
         ) : null}
@@ -584,8 +678,9 @@ export function EntryConditionEditor({
               options={valueOptions.map((candidate) => ({ ...candidate }))}
               placeholder="選擇值"
               value={
-                valueOptions.find((candidate) => candidate.id === draft.value) ??
-                undefined
+                valueOptions.find(
+                  (candidate) => candidate.id === draft.value,
+                ) ?? undefined
               }
             />
           ) : (
@@ -619,13 +714,16 @@ export function CapabilityCheckbox({
   label,
   name,
   onChange,
+  tip,
 }: {
   readonly checked: boolean;
   readonly label: string;
   readonly name: string;
   readonly onChange: (checked: boolean) => void;
+  /** Explanation shown in a tooltip beside the label. */
+  readonly tip?: string;
 }): ReactElement {
-  return (
+  const checkbox = (
     <Checkbox
       checked={checked}
       inputProps={{ id: name, name }}
@@ -634,6 +732,15 @@ export function CapabilityCheckbox({
         onChange(event.target.checked)
       }
     />
+  );
+
+  return tip ? (
+    <span style={LABEL_STYLE}>
+      {checkbox}
+      <InfoTip text={tip} />
+    </span>
+  ) : (
+    checkbox
   );
 }
 

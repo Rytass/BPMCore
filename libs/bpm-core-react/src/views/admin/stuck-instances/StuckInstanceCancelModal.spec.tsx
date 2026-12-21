@@ -161,7 +161,7 @@ describe('StuckInstanceCancelModal', () => {
 
     expect(container.textContent).toContain('採購申請');
     expect(container.textContent).toContain(
-      '撤銷後無法復原。申請人會收到站內通知，內容含撤銷理由。',
+      '撤銷後無法復原，申請人會收到含理由的站內通知。',
     );
   });
 

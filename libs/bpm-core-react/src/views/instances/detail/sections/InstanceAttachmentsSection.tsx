@@ -1,7 +1,8 @@
 'use client';
 
+import { BPMResponsiveTable } from '../../../../lib/responsive';
 import { CSSProperties, ReactElement, useMemo, useState } from 'react';
-import { Button, Table, Typography } from '@mezzanine-ui/react';
+import { Button, Typography } from '@mezzanine-ui/react';
 import { DownloadIcon, FileSearchIcon, PlusIcon } from '@mezzanine-ui/icons';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import {
@@ -204,7 +205,7 @@ export function InstanceAttachmentsSection({
       </div>
       {!hasAny && !supplementEnabled ? (
         <Typography color="text-neutral" variant="body">
-          此案件沒有附件。
+          尚無附件
         </Typography>
       ) : (
         <>
@@ -213,15 +214,14 @@ export function InstanceAttachmentsSection({
               表單附件
             </Typography>
             {formRows.length > 0 ? (
-              <Table
+              <BPMResponsiveTable
                 actions={attachmentActions}
                 columns={formColumns}
-                dataSource={[...formRows]}
-                fullWidth
+                dataSource={formRows}
               />
             ) : (
               <Typography color="text-neutral" variant="body">
-                此案件沒有表單附件。
+                沒有表單附件
               </Typography>
             )}
           </div>
@@ -231,11 +231,10 @@ export function InstanceAttachmentsSection({
                 補充附件
               </Typography>
               {supplementRows.length > 0 ? (
-                <Table
+                <BPMResponsiveTable
                   actions={attachmentActions}
                   columns={supplementColumns}
-                  dataSource={[...supplementRows]}
-                  fullWidth
+                  dataSource={supplementRows}
                 />
               ) : (
                 <Typography color="text-neutral" variant="body">

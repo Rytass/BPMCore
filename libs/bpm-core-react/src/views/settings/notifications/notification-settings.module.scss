@@ -1,3 +1,5 @@
+@use '../../../lib/responsive/breakpoints' as bp;
+
 .preferenceFilter {
   :global(.mzn-filter-area__actions) {
     display: none;
@@ -10,6 +12,25 @@
   :global(.mzn-form-field__control-field-slot--main) {
     width: 100%;
     min-width: 0;
+  }
+
+  // Narrower than the regular tier the filter line is a wrapping grid of
+  // 240px+ cells (one column on a phone) instead of six fixed columns that
+  // squeeze the three segment controls.
+  @include bp.bpm-container-below(regular) {
+    :global(.mzn-filter-area__line) {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    }
+
+    :global(.mzn-filter-area__filter) {
+      grid-column: auto;
+      min-width: 0 !important;
+    }
+
+    .segmentFilterControl {
+      flex-wrap: wrap;
+      white-space: normal;
+    }
   }
 }
 

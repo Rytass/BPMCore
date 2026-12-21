@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../../lib/responsive';
 import { ChangeEvent, ReactElement, useEffect, useRef, useState } from 'react';
 import { Input, Modal, Typography } from '@mezzanine-ui/react';
 import {
@@ -24,6 +25,8 @@ export function StuckInstanceCancelModal({
   readonly onCancelled: () => void;
   readonly onClose: () => void;
 }): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   // `busy` only reaches the handler after a re-render; a second press that
@@ -84,6 +87,7 @@ export function StuckInstanceCancelModal({
 
   return (
     <Modal
+      fullScreen={compactViewport}
       cancelText="取消"
       confirmButtonProps={{ disabled: !trimmedReason || busy }}
       confirmText="確認撤銷"
@@ -104,7 +108,7 @@ export function StuckInstanceCancelModal({
         <div style={BODY_STYLE}>
           <Typography variant="body">案件：{instance.instanceTitle}</Typography>
           <Typography color="text-neutral" variant="body">
-            撤銷後無法復原。申請人會收到站內通知，內容含撤銷理由。
+            撤銷後無法復原，申請人會收到含理由的站內通知。
           </Typography>
           {error ? (
             <Typography color="text-error" variant="body">

@@ -1,6 +1,10 @@
 'use client';
 
 import {
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+} from '../../../lib/responsive';
+import {
   CSSProperties,
   ReactElement,
   Suspense,
@@ -14,12 +18,11 @@ import {
   PageHeader,
   Section,
   SectionGroup,
-  Table,
   Typography,
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { CheckedIcon } from '@mezzanine-ui/icons';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { FormFieldDefinition } from '@rytass/bpm-core-shared/form';
 import {
   buildFormRendererValues,
@@ -28,8 +31,10 @@ import {
   validateFormRendererValuesInWorker,
 } from '@rytass/bpm-core-client/form';
 import {
+  InitiatorOrgUnitScopeOptionRecord,
   LaunchContext,
   LaunchableTemplateRecord,
+  listInitiatorOrgUnitScopeOptions,
   listLaunchableTemplates,
   readFormDataCaseTitle,
   readLaunchContext,
@@ -52,6 +57,7 @@ import {
 } from '../../forms/renderer/form-data-source-field';
 import { useFileUploadFieldStates } from '../../forms/renderer/file-upload-field';
 import { readErrorMessage } from '../instance-error-message';
+import { InitiatorScopeSelect } from './InitiatorScopeSelect';
 
 const FORM_SECTION_STYLE: CSSProperties = {
   display: 'grid',
@@ -134,6 +140,14 @@ function NewApprovalInstanceContent({
       >
     >
   >({});
+  // The organisation trees the applicant may choose between; empty (no
+  // choice shown) unless the host allows scopes, the template leaves the scope
+  // to the applicant, and the applicant sits in more than one tree. A host
+  // that passes `initiatorOrgUnitScopeIds` has already chosen.
+  const [scopeOptions, setScopeOptions] = useState<
+    readonly InitiatorOrgUnitScopeOptionRecord[]
+  >([]);
+  const [scopeChoiceId, setScopeChoiceId] = useState<string | null>(null);
   const fileUploads = useFileUploadFieldStates();
   const readFormDateRuleClock = useReadFormDateRuleClock();
 
@@ -182,6 +196,33 @@ function NewApprovalInstanceContent({
     [],
   );
 
+  const contextTemplateId = context?.template.id ?? null;
+
+  useEffect((): (() => void) => {
+    let cancelled = false;
+
+    if (!contextTemplateId || initiatorOrgUnitScopeIds) {
+      setScopeOptions([]);
+      setScopeChoiceId(null);
+
+      return (): void => undefined;
+    }
+
+    // A server that does not know the query answers an error: no choice.
+    void listInitiatorOrgUnitScopeOptions(contextTemplateId)
+      .catch((): readonly InitiatorOrgUnitScopeOptionRecord[] => [])
+      .then((options): void => {
+        if (!cancelled) {
+          setScopeOptions(options);
+          setScopeChoiceId(options[0]?.orgUnitId ?? null);
+        }
+      });
+
+    return (): void => {
+      cancelled = true;
+    };
+  }, [contextTemplateId, initiatorOrgUnitScopeIds]);
+
   useEffect((): void => {
     if (!templateId) {
       void refreshTemplates();
@@ -203,8 +244,8 @@ function NewApprovalInstanceContent({
     [templates],
   );
   const columns = useMemo(
-    (): TableColumn<LaunchableTemplateRow>[] => [
-      { dataIndex: 'name', key: 'name', title: '模板名稱', width: 240 },
+    (): BPMResponsiveColumn<LaunchableTemplateRow>[] => [
+      { dataIndex: 'name', key: 'name', title: '模板名稱' },
       {
         dataIndex: 'versionLabel',
         key: 'versionLabel',
@@ -332,7 +373,9 @@ function NewApprovalInstanceContent({
       const instanceId = await submitApprovalInstance({
         formData: submittedValues,
         initiatorMemberId: currentMemberId,
-        initiatorOrgUnitScopeIds,
+        initiatorOrgUnitScopeIds:
+          initiatorOrgUnitScopeIds ??
+          (scopeChoiceId ? [scopeChoiceId] : null),
         templateId: context.template.id,
         title: readFormDataCaseTitle({
           fallbackTitle: context.template.name,
@@ -406,6 +449,15 @@ function NewApprovalInstanceContent({
                 </Typography>
               ) : null}
 
+              {context && scopeOptions.length > 0 ? (
+                <InitiatorScopeSelect
+                  disabled={submitting}
+                  onChange={setScopeChoiceId}
+                  options={scopeOptions}
+                  value={scopeChoiceId}
+                />
+              ) : null}
+
               {context && applicantSchema ? (
                 <FormRenderer
                   dataSourceContext={{
@@ -413,7 +465,6 @@ function NewApprovalInstanceContent({
                     templateId: context.template.id,
                   }}
                   errors={formErrors}
-                  maxWidth={480}
                   onChange={(values): void => {
                     setFormValues(values);
                     setFormErrors({});
@@ -422,7 +473,6 @@ function NewApprovalInstanceContent({
                   onFileUploadStateChange={fileUploads.onFileUploadStateChange}
                   onUploadAttachment={handleUploadAttachment}
                   schema={applicantSchema}
-                  singleColumn
                   uiSchema={context.formVersion.uiSchema}
                   value={formValues}
                 />
@@ -430,11 +480,10 @@ function NewApprovalInstanceContent({
 
               {!templateId && !loading ? (
                 rows.length > 0 ? (
-                  <Table
+                  <BPMResponsiveTable
                     actions={tableActions}
                     columns={columns}
                     dataSource={rows}
-                    fullWidth
                   />
                 ) : (
                   <Typography color="text-neutral" variant="body">
@@ -454,7 +503,6 @@ function NewApprovalInstanceLoading(): ReactElement {
     <>
         <PageHeader>
           <ContentHeader
-            description="選擇可發起的已發布模板後填寫表單內容。"
             title="發起簽核"
           />
         </PageHeader>

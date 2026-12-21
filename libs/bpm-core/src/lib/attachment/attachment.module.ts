@@ -2,9 +2,12 @@ import {
   DynamicModule,
   Global,
   InjectionToken,
+  MiddlewareConsumer,
   Module,
   ModuleMetadata,
+  NestModule,
   Provider,
+  RequestMethod,
 } from '@nestjs/common';
 import { PATH_METADATA } from '@nestjs/common/constants';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -15,7 +18,11 @@ import { ApprovalInstanceEntity } from '../workflow-engine/approval-instance.ent
 import { TaskCandidateEntity } from '../workflow-engine/task-candidate.entity';
 import { TaskDecisionEntity } from '../workflow-engine/task-decision.entity';
 import { TaskEntity } from '../workflow-engine/task.entity';
-import { AttachmentController } from './attachment.controller';
+import {
+  ATTACHMENT_SUPPLEMENT_ROUTE,
+  ATTACHMENT_UPLOAD_ROUTE,
+  AttachmentController,
+} from './attachment.controller';
 import { AttachmentEntity } from './attachment.entity';
 import { AttachmentMutations } from './attachment.mutations';
 import { AttachmentQueries } from './attachment.queries';
@@ -23,6 +30,11 @@ import { attachmentStorageProvider } from './attachment-storage.provider';
 import { AttachmentStorage } from './attachment-storage.token';
 import { ApprovalInstanceAttachmentFields } from './approval-instance-attachment.fields';
 import { AttachmentSupplementEligibilityService } from './attachment-supplement-eligibility.service';
+import {
+  ATTACHMENT_UPLOAD_DISCARD_LIMITS,
+  AttachmentUploadDiscardMiddleware,
+  DEFAULT_ATTACHMENT_UPLOAD_DISCARD_LIMITS,
+} from './attachment-upload-discard.middleware';
 import { AttachmentService } from './attachment.service';
 import {
   BPM_ATTACHMENT_OPTIONS,
@@ -95,6 +107,11 @@ const ATTACHMENT_MODULE_PROVIDERS = [
   AttachmentQueries,
   AttachmentService,
   AttachmentSupplementEligibilityService,
+  AttachmentUploadDiscardMiddleware,
+  {
+    provide: ATTACHMENT_UPLOAD_DISCARD_LIMITS,
+    useValue: DEFAULT_ATTACHMENT_UPLOAD_DISCARD_LIMITS,
+  },
 ];
 const ATTACHMENT_MODULE_EXPORTS = [
   AttachmentService,
@@ -112,7 +129,33 @@ const ATTACHMENT_MODULE_EXPORTS = [
   ],
   exports: ATTACHMENT_MODULE_EXPORTS,
 })
-export class AttachmentModule {
+export class AttachmentModule implements NestModule {
+  /**
+   * Caps what a refused streaming upload may still send (ADR 31 §1.4).
+   *
+   * Bound to the two POST routes by path rather than with
+   * `forRoutes(AttachmentController)`: the controller form would also run the
+   * middleware on the signed-URL download and need a method and path check of
+   * its own. The path is read from the controller's own path metadata, which
+   * `forRoot` / `forRootAsync` wrote from `attachmentRoutePrefix` — the same
+   * value Nest mounts the routes with — and Nest adds the host's global prefix.
+   */
+  configure(consumer: MiddlewareConsumer): void {
+    const controllerPath = String(
+      Reflect.getMetadata(PATH_METADATA, AttachmentController) ?? '',
+    ).replace(/^\/+|\/+$/g, '');
+    const routePath = (route: string): string =>
+      controllerPath ? `${controllerPath}/${route}` : route;
+
+    consumer.apply(AttachmentUploadDiscardMiddleware).forRoutes(
+      { method: RequestMethod.POST, path: routePath(ATTACHMENT_UPLOAD_ROUTE) },
+      {
+        method: RequestMethod.POST,
+        path: routePath(ATTACHMENT_SUPPLEMENT_ROUTE),
+      },
+    );
+  }
+
   static forRoot(options: AttachmentModuleOptions = {}): DynamicModule {
     applyAttachmentControllerPath(options.attachmentRoutePrefix);
 

@@ -90,6 +90,20 @@ export function buildWorkflowAiSdkTools(
   return Object.fromEntries(entries) as ToolSet;
 }
 
+/**
+ * Which assistant a request is for. `workspace` (the default) is the whole
+ * template workspace; `flow` is the canvas-only drawer of the embedded
+ * designer, which has no form, tabs or settings to act on. The client only
+ * names one of these two fixed presets; the prompt and the tools of each are
+ * the route's own, so a client still cannot supply either.
+ */
+export type WorkflowChatScope = 'flow' | 'workspace';
+
+/** The preset a request body names; anything else is the workspace. */
+export function readWorkflowChatScope(value: unknown): WorkflowChatScope {
+  return value === 'flow' ? 'flow' : 'workspace';
+}
+
 /** Upper bound on the request body, in bytes. Tool results carry snapshots. */
 export const DEFAULT_WORKFLOW_CHAT_MAX_REQUEST_BYTES = 1_048_576;
 /** Upper bound on the messages in one request. */
@@ -118,7 +132,10 @@ export interface WorkflowChatRouteOptions {
   readonly maxOutputTokens?: number;
   /** Override the OpenAI model id (else BPM_LLM_MODEL env, else the default). */
   readonly model?: string;
-  /** Override the system prompt (else the strict design-only guardrail). */
+  /**
+   * Override the system prompt for every scope (else the scope's own strict
+   * design-only guardrail).
+   */
   readonly system?: string;
 }
 
@@ -166,6 +183,8 @@ type ReadMessagesResult =
       readonly ok: true;
       /** What the workspace showed when the message was sent, if sent. */
       readonly screenContext?: unknown;
+      /** Which assistant the client is: the canvas-only drawer or the workspace. */
+      readonly scope?: unknown;
     }
   | { readonly ok: false; readonly response: Response };
 
@@ -271,6 +290,7 @@ export async function readWorkflowChatMessages(
     messages: messages.filter((message) => message.role !== 'system'),
     ok: true,
     screenContext: (body as { readonly screenContext?: unknown }).screenContext,
+    scope: (body as { readonly scope?: unknown }).scope,
   };
 }
 
@@ -410,7 +430,8 @@ export function createBPMApiSessionAuthorize(
 export function createWorkflowChatPOST(
   options: WorkflowChatRouteOptions = {},
 ): (request: Request) => Promise<Response> {
-  const tools = buildWorkflowAiSdkTools();
+  const workspaceTools = buildWorkflowAiSdkTools();
+  const flowTools = buildWorkflowAiSdkTools(WORKFLOW_TOOLSET);
 
   return async function POST(request: Request): Promise<Response> {
     if (!isEnabled(options.enabled)) {
@@ -431,6 +452,7 @@ export function createWorkflowChatPOST(
       return read.response;
     }
 
+    const scope = readWorkflowChatScope(read.scope);
     const modelMessages = await convertToModelMessages([...read.messages]);
     const screenContext = formatScreenContextForModel(read.screenContext);
     const lastUserIndex = modelMessages
@@ -453,8 +475,12 @@ export function createWorkflowChatPOST(
       model: resolveModel(
         options.model ?? process.env.BPM_LLM_MODEL ?? DEFAULT_MODEL,
       ),
-      system: options.system ?? WORKSPACE_CHAT_SYSTEM_PROMPT,
-      tools,
+      system:
+        options.system ??
+        (scope === 'flow'
+          ? WORKFLOW_CHAT_SYSTEM_PROMPT
+          : WORKSPACE_CHAT_SYSTEM_PROMPT),
+      tools: scope === 'flow' ? flowTools : workspaceTools,
     });
 
     return result.toUIMessageStreamResponse();

@@ -1,5 +1,6 @@
 'use client';
 
+import { useCoarsePointer, useCompactViewport } from '../../../lib/responsive';
 import {
   ChangeEvent,
   CSSProperties,
@@ -52,8 +53,11 @@ import {
 import {
   AlignLeftIcon,
   CalendarIcon,
+  InfoFilledIcon,
   CheckedIcon,
   CheckedOutlineIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   CopyIcon,
   CurrencyDollarIcon,
   DotGridIcon,
@@ -430,15 +434,17 @@ const BUILDER_LAYOUT_STYLE: CSSProperties = {
   gap: 'var(--mzn-spacing-gap-spacious)',
 };
 
+// 220px beside the canvas (which outgrows it by far), the whole row once the
+// canvas has wrapped below it.
 const LIBRARY_PANE_STYLE: CSSProperties = {
   display: 'grid',
-  flex: '0 0 220px',
+  flex: '1 0 220px',
   gap: 'var(--mzn-spacing-gap-tight)',
 };
 
 const CANVAS_PANE_STYLE: CSSProperties = {
   display: 'grid',
-  flex: '1 1 480px',
+  flex: '9999 1 480px',
   gap: 'var(--mzn-spacing-gap-base)',
   minWidth: 0,
 };
@@ -453,7 +459,8 @@ const SETTINGS_PANE_TRAILING_SPACE = 260;
 const SETTINGS_PANE_STYLE: CSSProperties = {
   display: 'grid',
   alignContent: 'start',
-  flex: '0 0 360px',
+  // Shrinks below 360px on a phone, where the pane is alone on its row.
+  flex: '0 1 360px',
   gap: 'var(--mzn-spacing-gap-base)',
   // One track no wider than the pane, or a horizontal field label pushes the
   // whole settings form past the viewport edge.
@@ -493,7 +500,7 @@ const STACK_STYLE: CSSProperties = {
 const LIBRARY_GRID_STYLE: CSSProperties = {
   display: 'grid',
   gap: 6,
-  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+  gridTemplateColumns: 'repeat(auto-fill, minmax(104px, 1fr))',
 };
 
 const LIBRARY_BUTTON_STYLE: CSSProperties = {
@@ -530,7 +537,7 @@ const CANVAS_GAP = 8;
 
 // Tall enough, with a card's 12px padding, for the part of a selected card's
 // toolbar that rises above it.
-const CANVAS_ROW_GAP = 20;
+const CANVAS_ROW_GAP = 26;
 
 const CANVAS_FIELDS_STYLE: CSSProperties = {
   alignContent: 'flex-start',
@@ -547,6 +554,9 @@ const FIELD_CARD_STYLE: CSSProperties = {
   display: 'grid',
   flex: '0 0 auto',
   gap: 6,
+  // A shrinkable track, so a wide preview cannot spill out of a ⅓ / ½ card.
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  minWidth: 0,
   outline: '1px solid transparent',
   padding: 12,
   position: 'relative',
@@ -588,6 +598,14 @@ const FIELD_CARD_CONTROL_STYLE: CSSProperties = {
   padding: '0 10px',
 };
 
+// A one-line control keeps its placeholder on one line, as the real input does.
+const FIELD_CARD_CONTROL_TEXT_STYLE: CSSProperties = {
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
+
 const FIELD_CARD_TALL_CONTROL_STYLE: CSSProperties = {
   ...FIELD_CARD_CONTROL_STYLE,
   alignItems: 'flex-start',
@@ -604,10 +622,12 @@ const FIELD_TOOLBAR_STYLE: CSSProperties = {
   display: 'flex',
   gap: 4,
   padding: 3,
-  // Straddles the card's top edge, right-aligned: it covers only the card's
-  // top padding (the label starts below it) and the row gap above, never the
-  // field of the row before (see `CANVAS_ROW_GAP`).
-  bottom: 'calc(100% - 8px)',
+  // Straddles the card's top edge, right-aligned: it dips 4px into the card's
+  // 12px top padding, so it never reaches the label (a ⅓-wide card is narrower
+  // than the toolbar, which then also spans its neighbours' tops), and rises
+  // into the row gap above, never onto the field of the row before (see
+  // `CANVAS_ROW_GAP`).
+  bottom: 'calc(100% - 4px)',
   position: 'absolute',
   right: 0,
   whiteSpace: 'nowrap',
@@ -926,6 +946,7 @@ const MEMBER_SELECTABLE_SOURCE_LABELS: Readonly<
 
 const MEMBER_SELECTABLE_HINT: SettingsFormRowHint = {
   severity: 'info',
+  tooltip: true,
   text: '依組織圖的任職與主管設定；送出時伺服器會再檢查一次',
 };
 
@@ -1085,6 +1106,9 @@ export function FormBuilderView({
   value,
   viewMode: viewModeProp,
 }: FormBuilderViewProps): ReactElement {
+  const compactViewport = useCompactViewport();
+  const coarsePointer = useCoarsePointer();
+  const touchReorder = compactViewport || coarsePointer;
   const initialSchema = value?.schema ?? EMPTY_SCHEMA;
   const initialUiSchema = value?.uiSchema ?? EMPTY_UI_SCHEMA;
   const [schema, setSchema] = useState<FormDefinitionSchema>(initialSchema);
@@ -2505,7 +2529,9 @@ export function FormBuilderView({
     const isDragging = snapshot.isDragging;
     const selected = field.fieldKey === selectedField?.fieldKey;
     const width = readFieldWidth(field.fieldKey);
-    const widthStyle = readFieldWidthStyle(width);
+    // On a phone every card spans the row: ⅓ / ½ cards would be too narrow
+    // to read, and the card toolbar would run off the screen.
+    const widthStyle = readFieldWidthStyle(compactViewport ? 'FULL' : width);
     const providedStyle = draggableProvided.draggableProps.style;
     // Only the dragged card moves: the others hold still and the indicator
     // shows the drop point. The drop lands at once, not by sliding to the
@@ -2582,6 +2608,36 @@ export function FormBuilderView({
             />
             {/* Icon-only, named by their tooltips: a narrow toolbar fits a ⅓
                 card. */}
+            {/* A finger cannot drag a card and scroll the page at once, so a
+                touch screen also gets step buttons for the order. */}
+            {touchReorder ? (
+              <>
+                <Button
+                  aria-label="上移"
+                  disabled={index === 0}
+                  icon={ChevronUpIcon}
+                  iconType="icon-only"
+                  onClick={(): void => moveField(index, index - 1)}
+                  size="sub"
+                  type="button"
+                  variant="base-ghost"
+                >
+                  上移
+                </Button>
+                <Button
+                  aria-label="下移"
+                  disabled={index === schema.fields.length - 1}
+                  icon={ChevronDownIcon}
+                  iconType="icon-only"
+                  onClick={(): void => moveField(index, index + 1)}
+                  size="sub"
+                  type="button"
+                  variant="base-ghost"
+                >
+                  下移
+                </Button>
+              </>
+            ) : null}
             <Button
               aria-label="複製"
               icon={CopyIcon}
@@ -2661,7 +2717,13 @@ export function FormBuilderView({
               : FIELD_CARD_CONTROL_STYLE
           }
         >
-          {readFieldPreviewText(field)}
+          {field.type === 'textarea' ? (
+            readFieldPreviewText(field)
+          ) : (
+            <span style={FIELD_CARD_CONTROL_TEXT_STYLE}>
+              {readFieldPreviewText(field)}
+            </span>
+          )}
         </div>
       </>
     );
@@ -5636,7 +5698,15 @@ export function FormBuilderView({
                 : FormFieldLayout.STRETCH
             }
             name={name}
-            {...(hint ? { hintText: hint.text, severity: hint.severity } : {})}
+            {...(hint && !hint.tooltip
+              ? { hintText: hint.text, severity: hint.severity }
+              : {})}
+            {...(hint?.tooltip
+              ? {
+                  labelInformationIcon: InfoFilledIcon,
+                  labelInformationText: hint.text,
+                }
+              : {})}
           >
             {control}
           </BPMFormField>
@@ -5970,6 +6040,12 @@ function isDefaultColumnOptions(options: readonly FormFieldOption[]): boolean {
 interface SettingsFormRowHint {
   readonly severity: 'error' | 'info';
   readonly text: string;
+  /**
+   * Plain explanation of the field: shown in a tooltip beside the label.
+   * Without it a hint is a state message (why a control is disabled, what is
+   * wrong) and stays visible under the control.
+   */
+  readonly tooltip?: boolean;
 }
 
 /**
@@ -6248,6 +6324,7 @@ function readTextFieldPatternHint(
   return {
     severity: 'info',
     text: '填寫的內容要整段符合格式才能送出；留空表示不檢查格式。',
+    tooltip: true,
   };
 }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { type CSSProperties, type ReactElement, useMemo } from 'react';
+import { type CSSProperties, type ReactElement, useMemo, useRef } from 'react';
 import {
   Badge,
   Description,
@@ -12,6 +12,8 @@ import {
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { ChevronRightIcon } from '@mezzanine-ui/icons';
+import { useContainerWidth } from '../../../../lib/responsive';
+import { InfoTip } from '../InfoTip';
 import { InlineDryRun, type InlineDryRunProps } from './InlineDryRun';
 import type { TemplateChangeItem } from './template-change-summary';
 import {
@@ -40,15 +42,31 @@ export interface PublishTabProps {
   readonly nextVersion: number;
 }
 
+const NOTICE_ROW_STYLE: CSSProperties = {
+  alignItems: 'center',
+  display: 'flex',
+  gap: 4,
+};
+
 const LAYOUT_STYLE: CSSProperties = {
   alignItems: 'start',
   display: 'grid',
   gap: 'var(--mzn-spacing-gap-calm)',
   // The checks are a short list of tab names, so their column stays narrow
-  // and the dry run, the widest content, takes what is left.
+  // and the dry run, the widest content, takes what is left. The publish
+  // column keeps 300px so its one-line warning fits on a 1280px screen.
   gridTemplateColumns:
-    'minmax(200px, 240px) minmax(360px, 1.6fr) minmax(280px, 1fr)',
+    'minmax(200px, 240px) minmax(340px, 1.6fr) minmax(300px, 1fr)',
 };
+
+// The three columns need about 940px; narrower, the checks, the dry run and
+// the publish column stack.
+const LAYOUT_STACK_STYLE: CSSProperties = {
+  ...LAYOUT_STYLE,
+  gridTemplateColumns: 'minmax(0, 1fr)',
+};
+
+const THREE_COLUMN_MIN_WIDTH = 940;
 
 const COLUMN_STYLE: CSSProperties = {
   display: 'flex',
@@ -106,8 +124,18 @@ export function PublishTab({
     [issues],
   );
 
+  const layoutRef = useRef<HTMLDivElement | null>(null);
+  const layoutWidth = useContainerWidth(layoutRef);
+
   return (
-    <div style={LAYOUT_STYLE}>
+    <div
+      ref={layoutRef}
+      style={
+        layoutWidth >= THREE_COLUMN_MIN_WIDTH
+          ? LAYOUT_STYLE
+          : LAYOUT_STACK_STYLE
+      }
+    >
       <Section contentHeader={<ContentHeader title="檢查" />}>
         <div style={COLUMN_STYLE}>
           {groups.map((group) => {
@@ -218,10 +246,15 @@ export function PublishTab({
               severity={publishRefused ? 'error' : 'warning'}
             />
           ) : null}
-          <InlineMessage
-            content={`發布後新案件改用 v${nextVersion}，進行中的案件不受影響。`}
-            severity="warning"
-          />
+          {/* InlineMessage keeps to one line, so the message stays short and
+              the reassurance about running cases is a tooltip. */}
+          <div style={NOTICE_ROW_STYLE}>
+            <InlineMessage
+              content={`發布後新案件改用 v${nextVersion}`}
+              severity="warning"
+            />
+            <InfoTip text="進行中的案件不受影響" />
+          </div>
         </div>
       </Section>
     </div>

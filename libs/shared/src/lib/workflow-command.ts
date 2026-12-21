@@ -36,6 +36,8 @@ import {
   readWorkflowDefinitionIssue,
   renameWorkflowNode,
   applyWorkflowNodeTriggerMode,
+  hasWorkflowEntryCondition,
+  setWorkflowNodeEntryCondition,
   WORKFLOW_OUTPUT_HANDLE_ID,
   WORKFLOW_INPUT_HANDLE_ID,
 } from './workflow-graph';
@@ -90,6 +92,15 @@ export type WorkflowCommand =
       readonly type: 'setNodeTriggerMode';
       readonly nodeId: string;
       readonly triggerMode: WorkflowNodeTriggerMode;
+    }
+  | {
+      /**
+       * Sets, or with blank text removes, the condition under which a user
+       * task or service task runs; when it is not met the node is skipped.
+       */
+      readonly type: 'setNodeEntryCondition';
+      readonly nodeId: string;
+      readonly condition: string;
     }
   | {
       readonly type: 'setUserTaskApprover';
@@ -330,6 +341,8 @@ export function applyWorkflowCommand(
       return applyDuplicateNode(state, command, createEdgeId);
     case 'setNodeTriggerMode':
       return applySetNodeTriggerMode(state, command);
+    case 'setNodeEntryCondition':
+      return applySetNodeEntryCondition(state, command);
     case 'setUserTaskApprover':
       return applySetUserTaskApprover(state, command);
     case 'setUserTaskAllowReturn':
@@ -656,6 +669,34 @@ function applyDuplicateNode(
     },
     true,
     LAYOUT_EFFECTS,
+  );
+}
+
+function applySetNodeEntryCondition(
+  state: WorkflowDesignerState,
+  command: Extract<WorkflowCommand, { type: 'setNodeEntryCondition' }>,
+): WorkflowCommandResult {
+  const node = state.definition.nodes.find((n) => n.id === command.nodeId);
+
+  if (!node) {
+    return reject(state, `找不到節點：${command.nodeId}`);
+  }
+
+  if (!hasWorkflowEntryCondition(node)) {
+    return reject(state, '只有簽核關卡與系統節點可以設定進入條件。');
+  }
+
+  return finalize(
+    {
+      ...state,
+      definition: setWorkflowNodeEntryCondition(
+        state.definition,
+        command.nodeId,
+        command.condition,
+      ),
+    },
+    true,
+    NO_EFFECTS,
   );
 }
 

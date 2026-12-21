@@ -434,6 +434,27 @@ Tools have no server `execute` — every tool call is executed in the browser vi
 `useWorkflowDesignerController.executeTool`, so the assistant can only do what a
 user can do on that page (other requests are declined by the system prompt).
 
+**Keep the assistant in step with every designer change — same commit.** Any
+change that adds, removes, renames or changes the behaviour of a template
+designer feature (a setting, a button, a tab, a confirmation, a validation, a
+default) MUST update what the assistant knows about it:
+
+- the tools and their descriptions: `libs/shared/src/lib/workflow-toolset.ts`
+  and `libs/bpm-core-react/src/views/templates/designer/workspace/workspace-ai-toolset.ts`
+  (plus the executor in `TemplateDesignerView.tsx` / `workspace-ai-tools.ts`);
+- the rules: `WORKSPACE_CHAT_SYSTEM_PROMPT` in `workspace-ai-toolset.ts` and
+  `designer/workflow-chat-prompt.ts` — including the rule listing the settings
+  the assistant cannot change and must send the user to;
+- the screen words the assistant quotes (「…」), which must match the UI.
+
+A new setting either gets a tool (with the same limits and confirmation the UI
+applies) or is added to that "cannot change" list; a removed one leaves both.
+Otherwise the assistant tells people to press buttons that no longer exist, or
+never offers what the page can do — both have happened. `assistant-ui-names.spec.ts`
+and `workspace-ai-toolset.spec.ts` fail when a quoted screen name or a named
+tool no longer exists; they cannot tell that a new feature was left out, so
+that part is on the author.
+
 The feature is **opt-in and hidden by default** at the lib level. The designer
 page shim shows it only when `BPM_AI_ASSISTANT_ENABLED=true`; without
 `OPENAI_API_KEY` the toggle is shown disabled as a placeholder. `TemplateDesignerView`
@@ -452,3 +473,7 @@ Next.js server env (the client host, not `apps/api`), in `apps/client/.env.local
   designer also offers 不可與前面關卡同一人 stages that can be skipped, as that
   host's publish accepts them (default off). `TemplateDesignerView` takes the
   same-named prop.
+- `BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED` — `'true'` only when the API host sets
+  `BPMRootModule` `initiatorOrgUnitScopeEnabled`, so the designer's 主管只從這些組織找
+  checkbox (under 指定組織 / 指定職位) is usable; otherwise it shows disabled
+  (default off). `TemplateDesignerView` takes `initiatorOrgUnitScopeEnabled`.

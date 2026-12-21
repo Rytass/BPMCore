@@ -18,6 +18,7 @@ import {
   type WorkflowDashboardSummaryRecord,
 } from '@rytass/bpm-core-client/workflow';
 import { useAuth } from '../lib/auth-provider';
+import { BPMPageContainer } from '../lib/responsive';
 import { useRouterAdapter } from '../lib/router-adapter';
 import { useBPMRoutes } from '../lib/routes-config';
 import styles from './dashboard-page.module.scss';
@@ -126,10 +127,9 @@ export function DashboardPage(): ReactElement {
   );
 
   return (
-    <>
+    <BPMPageContainer>
       <PageHeader>
         <ContentHeader
-          description="查看待處理簽核、近期通知與你發起的案件進度。"
           title="工作台"
         >
           <Button
@@ -150,7 +150,7 @@ export function DashboardPage(): ReactElement {
               {error}
             </Typography>
           ) : null}
-          <CardGroup>
+          <CardGroup className={styles.metricGroup}>
             {metrics.map((metric) => (
               <BaseCard
                 aria-label={`前往${metric.label}`}
@@ -176,7 +176,7 @@ export function DashboardPage(): ReactElement {
           </CardGroup>
         </Section>
       </SectionGroup>
-    </>
+    </BPMPageContainer>
   );
 }
 

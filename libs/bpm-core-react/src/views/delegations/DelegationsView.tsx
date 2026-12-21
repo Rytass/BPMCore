@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompactViewport } from '../../lib/responsive';
 import {
   Key,
   ReactElement,
@@ -13,29 +14,32 @@ import {
 import {
   AutoComplete,
   Badge,
-  Button,
   DateTimePicker,
   Filter,
   FilterArea,
   FilterLine,
   FormField,
   Modal,
-  PageHeader,
   Section,
   SectionGroup,
   Select,
   Tab,
   TabItem,
-  Table,
   Tooltip,
   Typography,
 } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon } from '@mezzanine-ui/icons';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import { BPMFormField } from '../../components/bpm-form-field';
 import { formatDateTime } from '../../lib/format-date-time';
+import {
+  BPMPageActions,
+  BPMPageContainer,
+  useContainerWidth,
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+} from '../../lib/responsive';
 import { formatMemberLabel } from '../../lib/format-member-label';
 import { useAuth } from '../../lib/auth-provider';
 import {
@@ -111,6 +115,8 @@ const SCOPE_OPTIONS: readonly ScopeOption[] = [
 ];
 
 export function DelegationsView(): ReactElement {
+  const compactViewport = useCompactViewport();
+
   const { member } = useAuth();
   const currentMemberId = member?.memberId ?? null;
   const [agentMember, setAgentMember] = useState<MemberOption | null>(null);
@@ -208,8 +214,10 @@ export function DelegationsView(): ReactElement {
   const selectedScopeType =
     SCOPE_OPTIONS.find((option) => option.id === scopeType.id) ??
     SCOPE_OPTIONS[0];
-  const columns = useMemo(
-    (): TableColumn<DelegationRuleRow>[] => [
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+  const allColumns = useMemo(
+    (): readonly BPMResponsiveColumn<DelegationRuleRow>[] => [
       {
         key: 'agent',
         render: (record: DelegationRuleRow): ReactElement => (
@@ -219,9 +227,10 @@ export function DelegationsView(): ReactElement {
           />
         ),
         title: '代理人',
-        width: 220,
+        width: 200,
       },
-      { dataIndex: 'scopeLabel', key: 'scope', title: '代理範圍', width: 220 },
+      // No width on 代理範圍: it takes whatever the table has left.
+      { dataIndex: 'scopeLabel', key: 'scope', title: '代理範圍' },
       {
         key: 'status',
         render: (record: DelegationRuleRow): ReactElement => (
@@ -237,8 +246,9 @@ export function DelegationsView(): ReactElement {
             {formatDateTime(record.startAt)}
           </Typography>
         ),
+        priority: 2,
         title: '開始時間',
-        width: 220,
+        width: 190,
       },
       {
         key: 'endAt',
@@ -247,8 +257,9 @@ export function DelegationsView(): ReactElement {
             {record.endAt ? formatDateTime(record.endAt) : '-'}
           </Typography>
         ),
+        priority: 2,
         title: '結束時間',
-        width: 220,
+        width: 190,
       },
     ],
     [],
@@ -409,22 +420,19 @@ export function DelegationsView(): ReactElement {
   }
 
   return (
-    <>
-      <PageHeader>
-        <ContentHeader
-          description="設定自己的簽核代理，讓指定期間內的新待簽任務自動交由代理人處理。"
+    <BPMPageContainer ref={pageRef}>
+      <BPMPageActions
+          actions={[
+            {
+              icon: PlusIcon,
+              key: 'create',
+              label: '建立代理',
+              onClick: openCreateModal,
+              variant: 'base-primary',
+            },
+          ]}
           title="我的代理"
-        >
-          <Button
-            icon={PlusIcon}
-            iconType="leading"
-            onClick={openCreateModal}
-            variant="base-primary"
-          >
-            建立代理
-          </Button>
-        </ContentHeader>
-      </PageHeader>
+        />
 
       <SectionGroup>
         <Section
@@ -473,11 +481,12 @@ export function DelegationsView(): ReactElement {
               {error}
             </Typography>
           ) : null}
-          <Table
+          <BPMResponsiveTable
             actions={tableActions}
-            columns={columns}
+            actionsWidth={88}
+            columns={allColumns}
+            containerWidth={containerWidth}
             dataSource={rows}
-            fullWidth
             loading={loading}
             pagination={{
               current: rulePage,
@@ -501,6 +510,7 @@ export function DelegationsView(): ReactElement {
       </SectionGroup>
 
       <Modal
+        fullScreen={compactViewport}
         cancelText="取消"
         confirmButtonProps={{
           disabled: !agentMember,
@@ -515,7 +525,6 @@ export function DelegationsView(): ReactElement {
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText="代理生效後，後續建立的待簽任務會依範圍自動指派給代理人。"
         title="建立個人代理"
       >
         <div className={styles.delegationModalFields}>
@@ -608,7 +617,7 @@ export function DelegationsView(): ReactElement {
           </BPMFormField>
         </div>
       </Modal>
-    </>
+    </BPMPageContainer>
   );
 }
 

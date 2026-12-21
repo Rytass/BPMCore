@@ -1,3 +1,5 @@
+@use '../../../lib/responsive/breakpoints' as bp;
+
 .delegationModalFields {
   display: grid;
   gap: 12px;
@@ -53,7 +55,9 @@
 }
 
 .delegationFilterArea {
-  width: calc(100vw - 272px);
+  @include bp.bpm-stack-filter-area;
+
+  width: 100%;
 
   :global(.mzn-filter-area__actions) {
     display: none;

@@ -12,16 +12,12 @@ import {
 } from 'react';
 import {
   Badge,
-  Button,
-  PageHeader,
   Section,
   SectionGroup,
   Tab,
   TabItem,
-  Table,
   Typography,
 } from '@mezzanine-ui/react';
-import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { PlusIcon } from '@mezzanine-ui/icons';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import {
@@ -43,6 +39,13 @@ import { readTaskNodeText } from '../../lib/task-node-label';
 import { readLatestTaskDecision } from '../../lib/task-decision';
 import { useRouterAdapter } from '../../lib/router-adapter';
 import { useBPMRoutes } from '../../lib/routes-config';
+import {
+  BPMPageActions,
+  BPMPageContainer,
+  useContainerWidth,
+  BPMResponsiveTable,
+  type BPMResponsiveColumn,
+} from '../../lib/responsive';
 
 type InboxTabKey = 'history' | 'pending' | 'tracking';
 
@@ -187,10 +190,20 @@ export function InboxView(): ReactElement {
     );
   }, [currentMemberId]);
 
-  const pendingColumns = useMemo(
-    (): TableColumn<InboxTaskRow>[] => [
-      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件', width: 280 },
-      { dataIndex: 'nodeText', key: 'nodeText', title: '節點', width: 180 },
+  const pageRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(pageRef);
+  const allPendingColumns = useMemo(
+    (): readonly BPMResponsiveColumn<InboxTaskRow>[] => [
+      // No width: the case title takes whatever the table has left. Priority 1
+      // (案件, 狀態, 補填) fits the medium tier; the rest return from regular up.
+      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
+      {
+        dataIndex: 'nodeText',
+        key: 'nodeText',
+        priority: 2,
+        title: '節點',
+        width: 180,
+      },
       {
         dataIndex: 'statusLabel',
         key: 'statusLabel',
@@ -218,6 +231,7 @@ export function InboxView(): ReactElement {
             {record.slaStatusText}
           </Typography>
         ),
+        priority: 2,
         title: 'SLA',
         width: 180,
       },
@@ -228,8 +242,9 @@ export function InboxView(): ReactElement {
             {formatDateTime(record.createdAt)}
           </Typography>
         ),
+        priority: 2,
         title: '建立時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],
@@ -249,7 +264,8 @@ export function InboxView(): ReactElement {
   );
   const returnedColumns = useMemo(
     (): TableColumn<ReturnedInstanceRow>[] => [
-      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件', width: 280 },
+      // No width: the case title takes whatever the table has left.
+      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
       {
         key: 'startedAt',
         render: (record: ReturnedInstanceRow): ReactElement => (
@@ -278,10 +294,18 @@ export function InboxView(): ReactElement {
     }),
     [router, routes],
   );
-  const historyColumns = useMemo(
-    (): TableColumn<ApprovalHistoryRow>[] => [
-      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件', width: 280 },
-      { dataIndex: 'nodeText', key: 'nodeText', title: '節點', width: 180 },
+  const allHistoryColumns = useMemo(
+    (): readonly BPMResponsiveColumn<ApprovalHistoryRow>[] => [
+      // No width: the case title takes whatever the table has left. Priority 1
+      // (案件, 決議, 簽核時間) fits the medium tier.
+      { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
+      {
+        dataIndex: 'nodeText',
+        key: 'nodeText',
+        priority: 2,
+        title: '節點',
+        width: 180,
+      },
       {
         key: 'decisionLabel',
         render: (record: ApprovalHistoryRow): ReactElement => (
@@ -303,8 +327,9 @@ export function InboxView(): ReactElement {
             {record.decisionCommentText}
           </Typography>
         ),
+        // No width: shares the leftover space with the case title.
+        priority: 2,
         title: '意見',
-        width: 240,
       },
       {
         key: 'instanceStateLabel',
@@ -317,6 +342,7 @@ export function InboxView(): ReactElement {
             {record.instanceStateLabel}
           </Typography>
         ),
+        priority: 2,
         title: '流程狀態',
         width: 140,
       },
@@ -328,7 +354,7 @@ export function InboxView(): ReactElement {
           </Typography>
         ),
         title: '簽核時間',
-        width: 220,
+        width: 180,
       },
     ],
     [],
@@ -363,22 +389,19 @@ export function InboxView(): ReactElement {
   }
 
   return (
-    <>
-        <PageHeader>
-          <ContentHeader
-            description={`目前以 ${member?.name ?? currentMemberId ?? '目前登入會員'} 查詢待處理與歷史簽核任務。`}
+    <BPMPageContainer ref={pageRef}>
+        <BPMPageActions
+            actions={[
+              {
+                icon: PlusIcon,
+                key: 'new-case',
+                label: '發起簽核',
+                onClick: (): void => router.push(routes.caseNew()),
+                variant: 'base-primary',
+              },
+            ]}
             title="我的待簽"
-          >
-            <Button
-              icon={PlusIcon}
-              iconType="leading"
-              onClick={(): void => router.push(routes.caseNew())}
-              variant="base-primary"
-            >
-              發起簽核
-            </Button>
-          </ContentHeader>
-        </PageHeader>
+          />
 
         <SectionGroup>
           <Section>
@@ -422,21 +445,21 @@ export function InboxView(): ReactElement {
                   )}
                 </Typography>
                 {returnedRows.length > 0 ? (
-                  <Table
+                  <BPMResponsiveTable
                     actions={returnedTableActions}
                     columns={returnedColumns}
-                    dataSource={[...returnedRows]}
-                    fullWidth
+                    containerWidth={containerWidth}
+                    dataSource={returnedRows}
                   />
                 ) : null}
               </div>
             ) : null}
             {activeTab === 'pending' ? (
-              <Table
+              <BPMResponsiveTable
                 actions={pendingTableActions}
-                columns={pendingColumns}
-                dataSource={[...pending.rows]}
-                fullWidth
+                columns={allPendingColumns}
+                containerWidth={containerWidth}
+                dataSource={pending.rows}
                 loading={pending.loading}
                 pagination={readTablePagination(
                   pendingPaging,
@@ -446,11 +469,11 @@ export function InboxView(): ReactElement {
               />
             ) : null}
             {activeTab === 'tracking' ? (
-              <Table
+              <BPMResponsiveTable
                 actions={historyTableActions}
-                columns={historyColumns}
-                dataSource={[...tracking.rows]}
-                fullWidth
+                columns={allHistoryColumns}
+                containerWidth={containerWidth}
+                dataSource={tracking.rows}
                 loading={tracking.loading}
                 pagination={readTablePagination(
                   trackingPaging,
@@ -460,11 +483,11 @@ export function InboxView(): ReactElement {
               />
             ) : null}
             {activeTab === 'history' ? (
-              <Table
+              <BPMResponsiveTable
                 actions={historyTableActions}
-                columns={historyColumns}
-                dataSource={[...history.rows]}
-                fullWidth
+                columns={allHistoryColumns}
+                containerWidth={containerWidth}
+                dataSource={history.rows}
                 loading={history.loading}
                 pagination={readTablePagination(
                   historyPaging,
@@ -475,7 +498,7 @@ export function InboxView(): ReactElement {
             ) : null}
           </Section>
         </SectionGroup>
-      </>
+      </BPMPageContainer>
   );
 }
 

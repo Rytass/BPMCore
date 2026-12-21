@@ -33,7 +33,9 @@ export function useWorkflowChat({
 }: UseWorkflowChatOptions): UseChatHelpers<UIMessage> {
   const transport = useMemo(
     (): DefaultChatTransport<UIMessage> =>
-      new DefaultChatTransport<UIMessage>({ api }),
+      // The drawer only runs flow tools (`controller.executeTool`), so it asks
+      // the route for the flow-only prompt and toolset.
+      new DefaultChatTransport<UIMessage>({ api, body: { scope: 'flow' } }),
     [api],
   );
 

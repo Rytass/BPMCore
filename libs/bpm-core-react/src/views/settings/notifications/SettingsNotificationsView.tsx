@@ -21,6 +21,7 @@ import {
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import { useAuth } from '../../../lib/auth-provider';
+import { BPMPageContainer } from '../../../lib/responsive';
 import {
   NotificationDigestMode,
   NotificationPreferenceRecord,
@@ -124,12 +125,9 @@ export function SettingsNotificationsView(): ReactElement {
   const controlsDisabled = loading || saving;
 
   return (
-    <>
+    <BPMPageContainer>
         <PageHeader>
-          <ContentHeader
-            description="調整站內通知、Email 通知與摘要頻率。"
-            title="通知設定"
-          />
+          <ContentHeader title="通知設定" />
         </PageHeader>
 
         <SectionGroup>
@@ -137,7 +135,7 @@ export function SettingsNotificationsView(): ReactElement {
             filterArea={
               <FilterArea className={styles.preferenceFilter} isDirty={false}>
                 <FilterLine>
-                  <Filter minWidth={160} span={1}>
+                  <Filter minWidth={190} span={2}>
                     <FormField
                       layout={FormFieldLayout.VERTICAL}
                       name="inAppEnabled"
@@ -170,7 +168,7 @@ export function SettingsNotificationsView(): ReactElement {
                       </div>
                     </FormField>
                   </Filter>
-                  <Filter minWidth={180} span={1}>
+                  <Filter minWidth={200} span={2}>
                     <FormField
                       layout={FormFieldLayout.VERTICAL}
                       name="emailEnabled"
@@ -243,14 +241,10 @@ export function SettingsNotificationsView(): ReactElement {
               <Typography color="text-error" variant="body">
                 {error}
               </Typography>
-            ) : (
-              <Typography color="text-neutral" variant="body">
-                偏好設定會立即生效。
-              </Typography>
-            )}
+            ) : null}
           </Section>
         </SectionGroup>
-      </>
+      </BPMPageContainer>
   );
 }
 

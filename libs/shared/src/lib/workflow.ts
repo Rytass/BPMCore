@@ -25,6 +25,16 @@ export interface WorkflowDefinition {
    * answer.
    */
   readonly allowInitiatorRecall?: boolean;
+  /**
+   * When the template's 誰可以發起 policy names organisations (指定組織 or
+   * 指定職位), a submission that brings no `initiatorOrgUnitScopeIds` of its
+   * own is filed with those organisations as its scope, so managers are
+   * looked up only in them (and below). Only the organisations the initiator
+   * actually holds an effective membership in are used; with none the case is
+   * filed unscoped. Needs the host's `initiatorOrgUnitScopeEnabled`; without
+   * it the setting does nothing. Read from the version the case starts on.
+   */
+  readonly scopeManagersToInitiatorPolicyOrgUnits?: boolean;
 }
 
 export interface WorkflowSupplementAttachmentsPolicy {

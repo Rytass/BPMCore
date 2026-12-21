@@ -5,6 +5,20 @@ export type DraftAutosaveStatus =
 
 export const DRAFT_AUTOSAVE_DELAY_MS = 1800;
 
+/**
+ * How long `saveNow` waits before it judges the draft, so the render that
+ * follows the caller's latest edit (or the end of a running save) has landed
+ * and the refs below describe the draft as it is now.
+ */
+export const DRAFT_SAVE_NOW_SETTLE_MS = 100;
+
+/** What `saveNow` did. */
+export type DraftSaveNowResult =
+  | { readonly status: 'saved' }
+  | { readonly status: 'unchanged' }
+  | { readonly status: 'blocked'; readonly reason: string }
+  | { readonly status: 'error'; readonly message: string };
+
 export interface UseDraftAutosaveOptions {
   /** Why saving must wait (a problem the author has to fix first), or `null`. */
   readonly blockedReason?: string | null;
@@ -29,6 +43,12 @@ export interface DraftAutosave {
   readonly errorMessage: string | null;
   /** Saves now instead of waiting for the quiet period (⌘S, leaving). */
   readonly flush: () => Promise<void>;
+  /**
+   * Saves what is stored out of date right now, even while `enabled` is off
+   * (the assistant asks for it mid-turn). It joins the one running save
+   * instead of starting a second, and refuses while `blockedReason` is set.
+   */
+  readonly saveNow: () => Promise<DraftSaveNowResult>;
   readonly retry: () => void;
   readonly savedAt: Date | null;
   readonly status: DraftAutosaveStatus;
@@ -62,12 +82,17 @@ export function useDraftAutosave({
   const revisionRef = useRef(revision);
   const runningRef = useRef<Promise<void> | null>(null);
   const lastAttemptRef = useRef<Attempt | null>(null);
+  const lastErrorRef = useRef<string | null>(null);
+  const dirtyRef = useRef(dirty);
+  const blockedReasonRef = useRef(blockedReason);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   saveRef.current = save;
   revisionRef.current = revision;
+  dirtyRef.current = dirty;
+  blockedReasonRef.current = blockedReason;
 
   const run = useCallback((): Promise<void> => {
     if (runningRef.current !== null) {
@@ -82,10 +107,12 @@ export function useDraftAutosave({
     const running = (async (): Promise<void> => {
       try {
         await saveRef.current();
+        lastErrorRef.current = null;
         setErrorMessage(null);
         setSavedAt(new Date());
       } catch (error: unknown) {
-        setErrorMessage(readErrorText(error));
+        lastErrorRef.current = readErrorText(error);
+        setErrorMessage(lastErrorRef.current);
       } finally {
         runningRef.current = null;
         setSaving(false);
@@ -132,6 +159,36 @@ export function useDraftAutosave({
     }
   }, [blockedReason, dirty, enabled, run]);
 
+  const saveNow = useCallback(async (): Promise<DraftSaveNowResult> => {
+    const settle = (): Promise<void> =>
+      new Promise((resolve): void => {
+        setTimeout(resolve, DRAFT_SAVE_NOW_SETTLE_MS);
+      });
+
+    await settle();
+
+    // A save that is already out covers the edits made before it started:
+    // wait for it, never write beside it.
+    if (runningRef.current !== null) {
+      await runningRef.current;
+      await settle();
+    }
+
+    if (!dirtyRef.current) {
+      return { status: 'unchanged' };
+    }
+
+    if (blockedReasonRef.current) {
+      return { reason: blockedReasonRef.current, status: 'blocked' };
+    }
+
+    await run();
+
+    return lastErrorRef.current === null
+      ? { status: 'saved' }
+      : { message: lastErrorRef.current, status: 'error' };
+  }, [run]);
+
   const retry = useCallback((): void => {
     lastAttemptRef.current = null;
     setErrorMessage(null);
@@ -156,6 +213,7 @@ export function useDraftAutosave({
     errorMessage: failed ? errorMessage : null,
     flush,
     retry,
+    saveNow,
     savedAt,
     status,
   };
