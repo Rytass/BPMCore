@@ -54,7 +54,11 @@ function schemaOf(
   return { fields, schemaVersion: 1 };
 }
 
-function definitionFilling(fieldKeys: readonly string[]): WorkflowDefinition {
+/** `columns` opens single table columns, as `[fieldKey, columnKey]`. */
+function definitionFilling(
+  fieldKeys: readonly string[],
+  columns: readonly (readonly [string, string])[] = [],
+): WorkflowDefinition {
   return {
     edges: [],
     meta: { schemaVersion: 1 },
@@ -66,11 +70,19 @@ function definitionFilling(fieldKeys: readonly string[]): WorkflowDefinition {
           allowTransfer: false,
           approverResolver: { memberIds: ['member-9'], type: 'DIRECT' },
           decisionPolicy: { type: 'SINGLE' },
-          fieldAccess: fieldKeys.map((fieldKey) => ({
-            display: 'SHOW' as const,
-            fieldKey,
-            fill: 'OPTIONAL' as const,
-          })),
+          fieldAccess: [
+            ...fieldKeys.map((fieldKey) => ({
+              display: 'SHOW' as const,
+              fieldKey,
+              fill: 'OPTIONAL' as const,
+            })),
+            ...columns.map(([fieldKey, columnKey]) => ({
+              columns: [{ columnKey, fill: 'OPTIONAL' as const }],
+              display: 'SHOW' as const,
+              fieldKey,
+              fill: 'NONE' as const,
+            })),
+          ],
           label: 'finance',
           returnBehavior: { allowReturn: true, allowedTargets: 'PREVIOUS' },
         },
@@ -92,6 +104,7 @@ function copy(
     definition: definitionFilling([]),
     schema: schemaOf(target),
     sourceData,
+    sourceDefinition: definitionFilling([]),
     sourceSchema: schemaOf(source),
     sourceSnapshots: {},
     ...rest,
@@ -320,6 +333,137 @@ describe('readCaseCopy', () => {
       expect(result.changedLabels).toEqual([]);
     },
   );
+
+  it('skips what an approver filled in the source version, without naming it', (): void => {
+    const fields = [
+      text('a'),
+      text('verdict'),
+      table([column('name', 'text'), column('checked', 'text')]),
+    ];
+
+    const result = copy(
+      fields,
+      fields,
+      { a: '1', items: [{ checked: 'yes', name: 'pen' }], verdict: 'ok' },
+      {
+        sourceDefinition: definitionFilling(
+          ['verdict'],
+          [['items', 'checked']],
+        ),
+      },
+    );
+
+    expect(result.values).toEqual({ a: '1', items: [{ name: 'pen' }] });
+    expect(result.changedLabels).toEqual([]);
+    expect(result.removedLabels).toEqual([]);
+  });
+
+  it('leaves out a field the source case did not show, without naming it', (): void => {
+    const fields = [
+      text('kind'),
+      text('shown', { visibleWhen: 'form.kind == "a"' }),
+      text('unshown', { visibleWhen: 'form.kind == "b"' }),
+    ];
+
+    const result = copy(fields, fields, {
+      kind: 'a',
+      shown: '1',
+      unshown: 'left over',
+    });
+
+    expect(result.values).toEqual({ kind: 'a', shown: '1' });
+    expect(result.changedLabels).toEqual([]);
+    expect(result.removedLabels).toEqual([]);
+  });
+
+  it('keeps a blank cell blank, and gives only an added column its default', (): void => {
+    const before = [
+      column('name', 'text'),
+      column('note', 'text', { defaultValue: 'standard' }),
+      column('flag', 'boolean'),
+    ];
+    const after = [...before, column('added', 'text', { defaultValue: 'new' })];
+
+    const result = copy([table(before)], [table(after)], {
+      items: [{ name: 'pen', note: '' }],
+    });
+
+    expect(result.values).toEqual({ items: [{ added: 'new', name: 'pen' }] });
+  });
+
+  it.each([['readonly'], ['hidden']])(
+    'leaves out an option bound to a %s field, and names it',
+    (flag): void => {
+      const bound = (fieldKey: string): Readonly<Record<string, unknown>> => ({
+        dataSource: {
+          bindings: [{ from: { fieldKey, kind: 'FIELD' }, parameter: 'p' }],
+          key: 'vendors',
+          version: 1,
+        },
+      });
+      const fields = [
+        text('company', { [flag]: true }),
+        text('region'),
+        field('vendor', 'select', bound('company')),
+        field('site', 'select', bound('region')),
+        table([
+          column('name', 'text'),
+          column('vendor', 'select', bound('company')),
+        ]),
+      ];
+
+      const result = copy(fields, fields, {
+        company: 'c-1',
+        items: [{ name: 'pen', vendor: 'v-1' }],
+        region: 'r-1',
+        site: 's-1',
+        vendor: 'v-1',
+      });
+
+      expect(result.values).toEqual({
+        items: [{ name: 'pen' }],
+        region: 'r-1',
+        site: 's-1',
+      });
+      expect(result.changedLabels).toEqual([
+        '欄位 vendor',
+        '明細／欄位 vendor',
+      ]);
+    },
+  );
+
+  it('names the removed fields that had a value', (): void => {
+    const result = copy(
+      [
+        text('kept'),
+        text('gone'),
+        field('files', 'file_upload'),
+        table([column('name', 'text')]),
+        text('blank'),
+        text('system', { readonly: true }),
+        text('store', { hidden: true }),
+        text('unshown', { visibleWhen: 'form.kept == "b"' }),
+        text('verdict'),
+      ],
+      [text('kept')],
+      {
+        files: ['attachment-1'],
+        gone: 'x',
+        items: [{ name: 'pen' }],
+        kept: 'a',
+        store: 'x',
+        system: 'x',
+        unshown: 'x',
+        verdict: 'ok',
+      },
+      { sourceDefinition: definitionFilling(['verdict']) },
+    );
+
+    expect(result.values).toEqual({ kept: 'a' });
+    expect(result.removedLabels).toEqual(['欄位 gone', '欄位 files', '明細']);
+    expect(result.changedLabels).toEqual([]);
+    expect(result.attachmentLabels).toEqual([]);
+  });
 
   it('does not name a changed field that had no value', (): void => {
     const result = copy(

@@ -785,6 +785,7 @@ describe('InstanceNewView copy of an earlier case', () => {
         initiatorMemberId: 'member-001',
         templateId: 'template-1',
         title: '原本的單',
+        workflowSnapshot: createWorkflowDefinition([]),
         ...overrides,
       },
     }) as unknown as Awaited<ReturnType<typeof readApprovalInstance>>;
@@ -829,6 +830,28 @@ describe('InstanceNewView copy of an earlier case', () => {
     expect(submitted?.formData.amount).toBeUndefined();
     expect(submitted?.formData.files).toEqual([]);
     expect(submitted?.title).toBe('事由：出差改期');
+
+    await unmountLaunchView(harness);
+  });
+
+  it('names the fields the form no longer has', async (): Promise<void> => {
+    readInstanceMock.mockResolvedValue(
+      sourceCase({
+        formData: { place: '台中', reason: '出差' },
+        formDefinitionSnapshot: {
+          schema: {
+            fields: [text('reason', '事由'), text('place', '地點')],
+            schemaVersion: 1,
+          },
+        },
+      }),
+    );
+
+    const harness = await mountLaunchView('case-1');
+
+    expect(readNotice(harness.container)).toBe(
+      '內容從「原本的單」帶入，送出前請確認。這些欄位已不在目前的表單：地點。',
+    );
 
     await unmountLaunchView(harness);
   });

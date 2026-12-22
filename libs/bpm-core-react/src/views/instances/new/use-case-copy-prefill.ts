@@ -61,6 +61,9 @@ function readCopiedNotice(title: string, copy: CaseCopy): CaseCopyNotice {
             `這些欄位在目前的表單版本已變更，請重新填寫：${copy.changedLabels.join('、')}。`,
           ]
         : []),
+      ...(copy.removedLabels.length > 0
+        ? [`這些欄位已不在目前的表單：${copy.removedLabels.join('、')}。`]
+        : []),
     ].join(''),
     severity: 'info',
   };
@@ -152,6 +155,7 @@ export function useCaseCopyPrefill({
       definition: context.templateVersion.workflowDefinition,
       schema: context.formVersion.schema,
       sourceData: instance.formData,
+      sourceDefinition: instance.workflowSnapshot,
       sourceSchema,
       sourceSnapshots: instance.formDataOptionSnapshot,
     });

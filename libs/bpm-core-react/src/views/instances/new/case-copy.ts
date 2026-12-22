@@ -18,6 +18,7 @@ import {
 } from '@rytass/bpm-core-shared/form';
 import {
   createFormTableRow,
+  isFormRendererFieldVisible,
   readFormTableCellPath,
   readFormTableRows,
   type FormRendererValues,
@@ -26,6 +27,8 @@ import type { WorkflowFormData } from '@rytass/bpm-core-client/workflow';
 import { readApplicantFormSchema } from '../approver-filled-form';
 
 export interface CaseCopyInput {
+  /** The workflow the source case ran, its `workflowSnapshot`. */
+  readonly sourceDefinition: WorkflowDefinition;
   /** The form schema the source case was submitted with. */
   readonly sourceSchema: FormDefinitionSchema;
   readonly sourceData: WorkflowFormData;
@@ -45,10 +48,13 @@ export interface CaseCopy {
   /** Labels of the attachment fields that had files; files are not copied. */
   readonly attachmentLabels: readonly string[];
   /**
-   * Labels of the fields whose value was not copied, or not all of it,
-   * because the form has changed since the source case.
+   * Labels of the fields whose value was not copied, or not all of it, and
+   * that are to be filled in again: the form has changed since the source
+   * case, or the value is bound to a field the applicant cannot write.
    */
   readonly changedLabels: readonly string[];
+  /** Labels of the fields that had a value and are no longer in the form. */
+  readonly removedLabels: readonly string[];
 }
 
 type CaseCopyLoss = 'attachment' | 'changed';
@@ -78,6 +84,23 @@ function isSystemField(field: FormFieldDefinition): boolean {
   return field.readonly === true || field.hidden === true;
 }
 
+/**
+ * Whether a data-source field reads, through a `FIELD` binding, a field the
+ * applicant cannot write. That field is not copied, so the value here could sit
+ * in a control locked for want of its dependency.
+ */
+function readsSystemField(
+  field: FormFieldDefinition,
+  systemKeys: ReadonlySet<string>,
+): boolean {
+  return (
+    isFormDataSourceFieldDefinition(field) &&
+    field.dataSource.bindings.some(
+      ({ from }) => from.kind === 'FIELD' && systemKeys.has(from.fieldKey),
+    )
+  );
+}
+
 /** `null` for a field type that has no single / multiple shape. */
 function readIsMultiple(field: FormFieldDefinition): boolean | null {
   if (isFormOptionFieldDefinition(field)) {
@@ -96,6 +119,7 @@ function copyValue(
   source: FormFieldDefinition,
   target: FormFieldDefinition,
   value: FormFieldValue | undefined,
+  systemKeys: ReadonlySet<string>,
 ): ValueCopy {
   if (
     isFormDataValueEmpty(value) ||
@@ -105,7 +129,7 @@ function copyValue(
     return NOTHING;
   }
 
-  if (source.type !== target.type) {
+  if (source.type !== target.type || readsSystemField(target, systemKeys)) {
     return CHANGED;
   }
 
@@ -157,18 +181,28 @@ function copyTable(
   source: TableFieldDefinition,
   target: TableFieldDefinition,
   value: FormFieldValue | undefined,
+  systemKeys: ReadonlySet<string>,
 ): FieldCopy {
   const sourceColumns = new Map(
     source.columns.map((column) => [column.fieldKey, column]),
   );
-  // A column the source did not have is left to its default; a column the new
-  // form no longer has is dropped with its cells.
+  // A column the source did not have takes its default, and only such a column:
+  // a cell left blank in the source stays blank. A column the new form no
+  // longer has is dropped with its cells.
+  const added = target.columns.filter(
+    (column) => !sourceColumns.has(column.fieldKey),
+  );
   const rows = readFormTableRows(value).map((row) =>
     target.columns.flatMap((column) => {
       const from = sourceColumns.get(column.fieldKey);
 
       return from
-        ? [{ column, copy: copyValue(from, column, row[column.fieldKey]) }]
+        ? [
+            {
+              column,
+              copy: copyValue(from, column, row[column.fieldKey], systemKeys),
+            },
+          ]
         : [];
     }),
   );
@@ -210,12 +244,10 @@ function copyTable(
           ),
         )
       : [],
-    // Each row starts as a new row of the new form, so a column added since
-    // carries its default.
     ...(carried
       ? {
           value: cells.map((row) => ({
-            ...createFormTableRow(target.columns),
+            ...createFormTableRow(added),
             ...row,
           })),
         }
@@ -227,6 +259,7 @@ function copyField(
   source: FormFieldDefinition,
   target: FormFieldDefinition,
   value: FormFieldValue | undefined,
+  systemKeys: ReadonlySet<string>,
 ): FieldCopy {
   if (
     isTableFieldDefinition(source) &&
@@ -234,10 +267,10 @@ function copyField(
     !isSystemField(source) &&
     !isSystemField(target)
   ) {
-    return copyTable(source, target, value);
+    return copyTable(source, target, value, systemKeys);
   }
 
-  const copy = copyValue(source, target, value);
+  const copy = copyValue(source, target, value, systemKeys);
   const label = target.label || target.fieldKey;
 
   return {
@@ -249,29 +282,59 @@ function copyField(
   };
 }
 
+/** Whether a field of the source case held anything. */
+function holdsValue(
+  field: FormFieldDefinition,
+  value: FormFieldValue | undefined,
+): boolean {
+  return isTableFieldDefinition(field)
+    ? readFormTableRows(value).some((row) =>
+        field.columns.some(
+          (column) => !isFormDataValueEmpty(row[column.fieldKey]),
+        ),
+      )
+    : !isFormDataValueEmpty(value);
+}
+
 /**
  * What a new case of the version published now takes over from an earlier
  * case. Fields are matched by `fieldKey` and must keep their type and their
  * single / multiple shape; an option that is no longer offered is left out.
- * Attachments, fields an approver fills and fields that are `readonly` or
- * `hidden` are never copied. Never mutates its input.
+ * Never copied: attachments, fields an approver fills in either version, fields
+ * that are `readonly` or `hidden`, fields the source case did not show
+ * (`visibleWhen`), and data-source values bound to a `readonly` or `hidden`
+ * field. Never mutates its input.
  */
 export function readCaseCopy({
   definition,
   schema,
   sourceData,
+  sourceDefinition,
   sourceSchema,
   sourceSnapshots,
 }: CaseCopyInput): CaseCopy {
-  const sourceFields = new Map(
-    sourceSchema.fields.map((field) => [field.fieldKey, field]),
+  // What the applicant was shown then, judged as the launch page judges it:
+  // without the approver's fields, on the case's data.
+  const applicantFields = readApplicantFormSchema(
+    sourceSchema,
+    sourceDefinition,
+  ).fields;
+  const shownFields = applicantFields.filter((field) =>
+    isFormRendererFieldVisible(field, applicantFields, sourceData),
   );
+  const sourceFields = new Map(
+    shownFields.map((field) => [field.fieldKey, field]),
+  );
+  const systemKeys = new Set(
+    schema.fields.filter(isSystemField).map((field) => field.fieldKey),
+  );
+  const formKeys = new Set(schema.fields.map((field) => field.fieldKey));
   const copies = readApplicantFormSchema(schema, definition).fields.flatMap(
     (target): readonly FieldCopy[] => {
       const source = sourceFields.get(target.fieldKey);
 
       return source
-        ? [copyField(source, target, sourceData[target.fieldKey])]
+        ? [copyField(source, target, sourceData[target.fieldKey], systemKeys)]
         : [];
     },
   );
@@ -279,6 +342,14 @@ export function readCaseCopy({
   return {
     attachmentLabels: copies.flatMap((copy) => copy.attachmentLabels),
     changedLabels: copies.flatMap((copy) => copy.changedLabels),
+    removedLabels: shownFields
+      .filter(
+        (field) =>
+          !formKeys.has(field.fieldKey) &&
+          !isSystemField(field) &&
+          holdsValue(field, sourceData[field.fieldKey]),
+      )
+      .map((field) => field.label || field.fieldKey),
     optionSnapshots: Object.fromEntries(
       copies
         .flatMap((copy) => copy.snapshotKeys)
