@@ -58,8 +58,9 @@ export interface BPMInboxColumnProvider {
    * 5000 ms) or answers with something that is not a `Map`, a request that
    * sorts or searches by a host column fails with a 503, and any other request
    * still lists the tasks, with the host columns empty and
-   * `hostColumnsUnavailable` set. The cause is logged, never returned. A call
-   * still running when the timeout fires keeps running.
+   * `hostColumnsUnavailable` set. The cause is never returned, and the log
+   * gets only its class, `code` and stack frames, since a message can quote
+   * form content. A call still running when the timeout fires keeps running.
    */
   resolve(
     cases: readonly BPMInboxColumnCase[],

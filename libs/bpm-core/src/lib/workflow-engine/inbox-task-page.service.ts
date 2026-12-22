@@ -34,6 +34,7 @@ import {
   readInboxColumnValues,
   resolveInboxColumnsTimeoutMs,
 } from './inbox-column-provider.runner';
+import { describeInboxCallFailure } from './inbox-host-call';
 import {
   readOwnTaskArrival,
   readTransferCarriedArrivals,
@@ -426,9 +427,14 @@ export class InboxTaskPageService {
 
       return new Map(members.map((member) => [member.memberId, member.name]));
     } catch (error: unknown) {
+      const { frames, summary } = describeInboxCallFailure(
+        error,
+        records.length,
+      );
+
       this.logger.error(
-        `Inbox page cannot read applicant names: ${error instanceof Error ? error.message : String(error)}`,
-        error instanceof Error ? error.stack : undefined,
+        `Inbox page cannot read applicant names: ${summary}`,
+        frames,
       );
 
       return null;

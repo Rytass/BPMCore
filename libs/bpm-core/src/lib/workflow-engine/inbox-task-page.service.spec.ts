@@ -480,6 +480,22 @@ describe('InboxTaskPageService', () => {
         ServiceUnavailableException,
       );
     });
+    it('logs a failed name read without what the error says', async (): Promise<void> => {
+      const log = jest.mocked(Logger.prototype.error);
+      const { service } = setup({
+        cases: [{ id: 'a' }],
+        names: async (): Promise<never> => {
+          throw new Error('invalid input syntax: "SECRET-value"');
+        },
+      });
+
+      log.mockClear();
+      await service.readPage(VIEWER, {});
+
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log.mock.calls.flat().join('\n')).toContain('(cases: 1)');
+      expect(log.mock.calls.flat().join('\n')).not.toContain('SECRET-value');
+    });
   });
 
   describe('arrival', () => {

@@ -5,6 +5,7 @@ import type {
   BPMInboxColumnCase,
   BPMInboxColumnProvider,
 } from './inbox-column-provider';
+import { callWithinTimeout, describeInboxCallFailure } from './inbox-host-call';
 import { isInboxTaskBuiltInField } from './inbox-task-page';
 
 /** Default for `inboxColumnsTimeoutMs`. */
@@ -137,7 +138,8 @@ function readValues(
 /**
  * Asks the host for the values of `cases`, or `null` when it gave no usable
  * answer: it threw, did not answer within `timeoutMs`, or answered with
- * something that is not a `Map`. The cause goes to the log only.
+ * something that is not a `Map`. The log gets what
+ * `describeInboxCallFailure` keeps of the cause.
  */
 export async function readInboxColumnValues(
   provider: BPMInboxColumnProvider,
@@ -147,17 +149,11 @@ export async function readInboxColumnValues(
   timeoutMs: number,
   logger: InboxColumnsLogger,
 ): Promise<InboxColumnValuesByCase | null> {
-  let timer: NodeJS.Timeout | undefined;
-
   try {
-    const answer: unknown = await Promise.race([
-      Promise.resolve().then(() => provider.resolve(cases, viewer)),
-      new Promise<never>((_resolve, reject): void => {
-        timer = setTimeout((): void => {
-          reject(new Error(`did not answer within ${timeoutMs} ms`));
-        }, timeoutMs);
-      }),
-    ]);
+    const answer: unknown = await callWithinTimeout(
+      () => provider.resolve(cases, viewer),
+      timeoutMs,
+    );
 
     if (!(answer instanceof Map)) {
       logger.error(
@@ -169,13 +165,10 @@ export async function readInboxColumnValues(
 
     return readValues(answer, columns, cases, logger);
   } catch (error: unknown) {
-    logger.error(
-      `Inbox column provider failed for member ${viewer.memberId}: ${error instanceof Error ? error.message : String(error)}`,
-      error instanceof Error ? error.stack : undefined,
-    );
+    const { frames, summary } = describeInboxCallFailure(error, cases.length);
+
+    logger.error(`Inbox column provider failed: ${summary}`, frames);
 
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
