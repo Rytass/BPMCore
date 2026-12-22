@@ -821,7 +821,7 @@ const EXCLUDE_INITIATOR_WHEN_EMPTY_OPTIONS: readonly ExcludeInitiatorWhenEmptyOp
   ];
 // Hints for a manager chain that does not start at the initiator.
 const CHAIN_MAY_REACH_INITIATOR_HINT =
-  '往上可能簽到申請人本人；若不允許，請開啟「申請人不可簽核自己的單」。';
+  '往上可能簽到申請人本人；若不允許，請開啟「申請人不可自簽」。';
 const INITIATOR_MANAGER_IS_NOT_START_MANAGER_HINT =
   '「改由申請人的直屬主管簽核」是申請人的主管，不是主管鏈起點那一位的主管。';
 const DEFAULT_EXCLUDE_INITIATOR_CONFIG: ExcludeInitiatorConfig = {
@@ -988,7 +988,7 @@ export interface TemplateDesignerViewProps {
   readonly aiAssistantAvailable?: boolean;
   /**
    * Pass the API host's `BPMRootModule` `excludeNodeActorsAllowSkippableStages`
-   * value. Default `false`: the 不可與前面關卡同一人 picker offers only stages
+   * value. Default `false`: the 不可與前關同一人 picker offers only stages
    * that always have a signer. `true` offers stages that can be skipped too,
    * matching the publish check of a host that accepts them.
    */
@@ -1690,7 +1690,7 @@ export function TemplateDesignerView({
       readNodeActorGraphIssues(workflowDefinition)[0] ?? null,
     [workflowDefinition],
   );
-  // Publish-only as well: every stage of 不可與前面關卡同一人 must sit upstream
+  // Publish-only as well: every stage of 不可與前關同一人 must sit upstream
   // and be on every path to the node (and always signed, unless the host
   // allows stages that can be skipped).
   const excludeNodeActorsPublishIssue = useMemo(
@@ -6512,7 +6512,7 @@ export function TemplateDesignerView({
                 }
                 labelInformationIcon={InfoFilledIcon}
                 labelInformationText="起點本人的最高職等已達簽到職等時整關略過；沒有職等時不略過。"
-                label="起點已達職等時略過"
+                label="起點達職等即略過"
                 name="orgManagerChainSkipWhenStartReached"
               >
                 <Toggle
@@ -7446,7 +7446,7 @@ export function TemplateDesignerView({
         <BPMFormField
           labelInformationIcon={InfoFilledIcon}
           labelInformationText="開啟後，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關。"
-          label="申請人不可簽核自己的單"
+          label="申請人不可自簽"
           name="excludeInitiator"
         >
           <Toggle
@@ -7467,7 +7467,7 @@ export function TemplateDesignerView({
                 ? INITIATOR_MANAGER_IS_NOT_START_MANAGER_HINT
                 : undefined
             }
-            label="排除後沒有簽核人時"
+            label="排除後無人簽核時"
             name="excludeInitiatorWhenEmpty"
             required
           >
@@ -7510,7 +7510,7 @@ export function TemplateDesignerView({
         <BPMFormField
           labelInformationIcon={InfoFilledIcon}
           labelInformationText="開啟後，實際簽核過所選前面關卡的人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關。例：信管審核與會計審核不能是同一人。臨時加簽、會簽的同意者不在此限。"
-          label="不可與前面關卡同一人"
+          label="不可與前關同一人"
           name="excludeNodeActors"
         >
           <Toggle
@@ -7542,7 +7542,7 @@ export function TemplateDesignerView({
                   ? EXCLUDE_NODE_ACTORS_SKIPPABLE_STAGE_HINT
                   : EXCLUDE_NODE_ACTORS_STAGE_HINT
               }
-              label="不能與以下關卡同一人"
+              label="要迴避的關卡"
               name="excludeNodeActorsNodeIds"
               required
             >
@@ -7568,7 +7568,7 @@ export function TemplateDesignerView({
                   ? INITIATOR_MANAGER_IS_NOT_START_MANAGER_HINT
                   : undefined
               }
-              label="排除後沒有簽核人時"
+              label="排除後無人簽核時"
               name="excludeNodeActorsWhenEmpty"
               required
             >
