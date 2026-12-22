@@ -66,6 +66,22 @@ export interface BPMRoutes {
    * @example default `caseNew('tpl-1')` → `/instances/new?templateId=tpl-1`
    */
   caseNew(templateId?: string): string;
+  /**
+   * Launch page pre-filled from an earlier case (the detail page's
+   * 複製再發起). Optional: a `BPMRoutes` without it shows no such button.
+   * The page it points at passes `copyFrom` to `InstanceNewView` as
+   * `copyFromInstanceId`.
+   *
+   * The default builds on this object's own `caseNew`, so spreading
+   * `createDefaultBPMRoutes()` and overriding `caseNew` carries over. Call it
+   * on the routes object (`routes.caseCopy(…)`), never detached.
+   *
+   * @example default → `/instances/new?templateId=tpl-1&copyFrom=abc123`
+   */
+  caseCopy?(input: {
+    readonly instanceId: string;
+    readonly templateId: string;
+  }): string;
 
   /** Template index. */
   templates(): string;
@@ -118,6 +134,15 @@ export function createDefaultBPMRoutes(): BPMRoutes {
       templateId
         ? `/instances/new?templateId=${encodeURIComponent(templateId)}`
         : '/instances/new',
+    caseCopy(
+      this: Pick<BPMRoutes, 'caseNew'>,
+      { instanceId, templateId },
+    ): string {
+      const launch = this.caseNew(templateId);
+      const separator = launch.includes('?') ? '&' : '?';
+
+      return `${launch}${separator}copyFrom=${encodeURIComponent(instanceId)}`;
+    },
 
     templates: () => '/templates',
     templateCompose: () => '/templates?create=1',

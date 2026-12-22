@@ -2,6 +2,7 @@ import { act, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ApprovalInstanceRecord } from '@rytass/bpm-core-client/workflow';
 import * as workflowApi from '@rytass/bpm-core-client/workflow';
+import { RouterAdapterProvider } from '../../../lib/router-adapter';
 import { InstanceDetailView } from './InstanceDetailView';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -134,6 +135,7 @@ jest.mock('@rytass/bpm-core-client/workflow', () => ({
   listWorkflowWebhookDeliveries: jest.fn(),
   readApprovalInstance: jest.fn(),
   readInstanceSignatures: jest.fn(),
+  readLaunchContext: jest.fn(),
   readRecallableTaskId: jest.fn(),
 }));
 
@@ -215,6 +217,28 @@ describe('InstanceDetailView signer recall', () => {
       button(name).click();
     });
   }
+
+  it('offers the applicant a copy of the case and opens the launch page with it', async (): Promise<void> => {
+    const push = jest.fn();
+
+    api.readLaunchContext.mockResolvedValue(
+      {} as Awaited<ReturnType<typeof api.readLaunchContext>>,
+    );
+    await act(async (): Promise<void> => {
+      root.render(
+        <RouterAdapterProvider
+          value={{ pathname: '/', push, replace: jest.fn() }}
+        >
+          <InstanceDetailView instanceId="instance-a" />
+        </RouterAdapterProvider>,
+      );
+    });
+    await click('複製再發起');
+
+    expect(push).toHaveBeenCalledWith(
+      expect.stringContaining('copyFrom=instance-a'),
+    );
+  });
 
   function recallWindow(): HTMLElement | null {
     return container.querySelector('[data-testid="recall-window"]');
