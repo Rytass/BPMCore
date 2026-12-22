@@ -1,0 +1,31 @@
+// Layout-only adjustments to Mezzanine's FormField; its look is untouched.
+// Selectors repeat `.host` to outrank Mezzanine's density rules
+// (`.mzn-form-field--horizontal.mzn-form-field--tight .mzn-form-field__label-area`)
+// whatever order the stylesheets load in.
+
+// A label beside its control never wraps: under the fixed label column of the
+// TIGHT density a long one used to break mid-word. It keeps that column as its
+// minimum, so the controls of a stack still line up, and grows past it when
+// it must.
+.host.host:not(:global(.mzn-form-field--vertical))
+  > :global(.mzn-form-field__label-area) {
+  flex-shrink: 0;
+  min-width: var(--mzn-spacing-size-container-tight);
+  white-space: nowrap;
+  width: max-content;
+}
+
+// A toggle carries no text, so the row's baseline alignment left the switch
+// riding high beside its label. The label area and the control slot share one
+// minimum height; align their tops and centre the switch in its slot.
+.host.host:not(:global(.mzn-form-field--vertical)):has(
+    > :global(.mzn-form-field__data-entry) :global(.mzn-toggle)
+  ) {
+  align-items: flex-start;
+
+  > :global(.mzn-form-field__data-entry)
+    > :global([class*='mzn-form-field__control-field-slot--']) {
+    align-items: center;
+    display: flex;
+  }
+}
