@@ -392,7 +392,7 @@ id                          uuid PK
 task_id                     uuid FK → tasks.id ON DELETE CASCADE
 member_id                   text
 original_member_id          text
-source_type                 text                  -- 解出此候選人的 resolver 型別（見下），或 EXCLUDE_INITIATOR_MANAGER
+source_type                 text                  -- 解出此候選人的 resolver 型別（見下），或 EXCLUDE_INITIATOR_MANAGER / EXCLUDE_FORM_MEMBER_MANAGER
 delegation_chain            jsonb
 sequence                    integer (nullable)    -- SEQUENTIAL task 內的簽核順序（0 起算）；其他 task 與舊資料為 NULL
 status                      text                  -- PENDING / CLAIMED / COMPLETED / CANCELLED / TRANSFERRED / SUPERSEDED / WAITING（SEQUENTIAL 尚未輪到）
@@ -409,7 +409,8 @@ INDEX (original_member_id, task_id)                  -- IDX_task_candidates_orig
 
 `source_type` 的值為 `ApproverResolver['type']`（`DIRECT`、`POSITION`、`ORG_UNIT_MEMBER`、`ORG_UNIT_POSITION`、
 `ORG_UNIT_MANAGER`、`ORG_MANAGER`、`ORG_MANAGER_CHAIN`、`DYNAMIC_FORM`、`EXPRESSION`），
-另有 `EXCLUDE_INITIATOR_MANAGER`（申請人被排除後改派其主管，見 `docs/07` §4.4）。
+另有 `EXCLUDE_INITIATOR_MANAGER`（申請人被排除後改派其主管，見 `docs/07` §4.4）與
+`EXCLUDE_FORM_MEMBER_MANAGER`（表單上選到的人被排除後改派其上一級主管，見 `docs/07` §4.6）。
 ad-hoc 會簽時解析出的候選人同樣記錄其 resolver 型別。
 
 ### `task_decisions`

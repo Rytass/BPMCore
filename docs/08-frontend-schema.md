@@ -150,8 +150,6 @@ runtime 規則、`whenEmpty` 的決定方式與發布檢查見 [07-workflow-exec
 也不能被轉簽、改派或加簽到該節點。欄位空著就不排除任何人。`EXCLUDED_APPROVER_MANAGER` 改派給被拿掉的
 那位簽核人的直屬主管（不是申請人的主管）。省略時行為與過去完全相同；舊版引擎會忽略這個設定。
 可與另外兩個排除同時開。runtime 規則與發布檢查見 [07-workflow-execution.md](./07-workflow-execution.md) §4.6。
-設計器面板目前還不能編輯它（用 `setUserTaskExcludeFormMembers` command 或 AI 工具
-`set_user_task_exclude_form_members`）。
 
 Shared schema 保留完整欄位；目前 designer UI 實際可編輯的是：
 
@@ -383,8 +381,9 @@ position / org id 是否真實存在。
 `NODE_ACTOR`／`NODE_ACTOR_MANAGER` 另有圖檢查 `readNodeActorSourceIssues(definition, nodeId, sourceNodeIds)`：
 來源關卡必須是存在的簽核關卡，不得可能在沒人簽核下結束：進入條件（`entryCondition`）、
 排除發起人後沒人時跳過此關（`skipNode`）、排除前關簽核人後沒人時跳過此關（`skipNodeByNodeActors`）、
+避開表單裡選的人後沒人時跳過此關（`skipNodeByFormMembers`）、
 逾時自動核准（`autoApprove`；引擎不把 SLA 自動核准算成任何人的簽核）、主管鏈起點已達職等而略過或接續前段
-（`managerChainReached`）。五種原因由 `readNodeActorSourceSkipReasons` 統一判斷，
+（`managerChainReached`）。六種原因由 `readNodeActorSourceSkipReasons` 統一判斷，
 設計器的「關卡」選單與發布檢查共用；來源也不得重複或指到自己；
 從起點出發不經過任何來源關卡就走不到本節點（涵蓋）；兩個來源不得分在同一個平行閘道的不同出邊上；
 每個來源都必須在本節點的上游（從該來源出發走得到本節點）——排在本節點之後或沒接上流程的關卡不能當來源。

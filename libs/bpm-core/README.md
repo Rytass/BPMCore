@@ -1838,8 +1838,9 @@ The rules that differ from the holder's own transfer:
 - It is not a decision. No `TaskDecision` and no signature are written. The
   delegation chain gets an `ADMIN_REASSIGN` step carrying `actorMemberId` and
   the typed `comment`, and the activity log records `TASK_REASSIGNED`.
-- The target is not run through delegation rules. The initiator / submitter
-  and `excludeNodeActors` exclusions and the ORG_MANAGER_CHAIN grade check still apply.
+- The target is not run through delegation rules. The initiator / submitter,
+  `excludeNodeActors` and `excludeFormMembers` exclusions and the
+  ORG_MANAGER_CHAIN grade check still apply.
 - The node's `allowTransfer` is not consulted. It governs what a holder may do
   with their own task; an administrator override exists for holders who are
   gone, and a node that forbids transfers must not strand its tasks on them.

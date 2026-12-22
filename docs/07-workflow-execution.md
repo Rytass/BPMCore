@@ -457,7 +457,7 @@ async function resolveApprovers(
   - **略過紀錄**：兩種新設定的略過都不建任務、token 往下走（與 `SKIP_NODE` 同一條路：待生效的臨時加簽順延到下一個
     真正建任務的關卡；退回目標是被略過的關卡時 token 直接往下走），`TOKEN_ADVANCED` 的 payload 是
     `{ skippedByManagerChainReached: true, tokenId }`，**不含** `skippedByInitiatorExclusion`／
-    `skippedByNodeActorExclusion`。
+    `skippedByNodeActorExclusion`／`skippedByFormMembers`。
   - **只在建立簽核任務時有效**：接續與略過旗標需要「接續上下文」（起點、T、是否略過），由建立簽核任務時算出並傳給
     主管鏈解析；其他入口（知會收件人等）看到這兩個設定卻沒有上下文，會丟 `ConflictException` 指名拒絕，不會當成一般
     主管鏈算。臨時加簽、改派、轉簽的職等門檻、`SEQUENTIAL` 逐位推進不產生也不重新解析主管鏈，不受影響；試跑與設計器、
@@ -869,7 +869,7 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   （不是「列表合起來蓋住每條路徑」就算過）。**預設**來源關要通過與 `NODE_ACTOR` 同一套的來源規則：
   - 不可能被跳過或沒人實簽：沒有進入條件、`excludeInitiator.whenEmpty` 與 `excludeNodeActors.whenEmpty` 不是
     `SKIP_NODE`、沒有逾時自動核准（`sla.onTimeout: 'AUTO_APPROVE'`）、主管鏈沒設起點已達就略過
-    （`readNodeActorSourceSkipReasons` 的五種原因）；
+    （`readNodeActorSourceSkipReasons` 的各種原因）；
   - 從 start 不經過這一個來源關就走得到本節點 ⇒ 擋（涵蓋所有分流與「任一分支到達即觸發」的合流；涵蓋判斷把平行閘道當成互斥閘道看）；
   - 在本節點的上游（有路徑走到本節點）。
 
@@ -916,12 +916,20 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   **第一個讓名單變空的規則**的 `whenEmpty` 決定怎麼辦。排除後還有人就由剩下的人簽，不往上找；COUNT 門檻降到
   剩下的人數。
 - **代理**：與 §4.5 相同，被排除者出現在代理路徑任何一段都算。
+- **退回重送**：退回後以 `FROM_RETURN_POINT` 重送時，前面已簽的關卡不會用新的表單值重查，需要重查用 `RESTART`。
 - **`ORG_MANAGER_CHAIN`**：走訪時越過被排除者往上。
 - **`whenEmpty`**：
   - `FAIL`：丟 `ConflictException`，不建立任務。
   - `EXCLUDED_APPROVER_MANAGER`：改派給**被本規則拿掉的那些席位的原簽核人**（代理前的 `originalMemberId`）的
-    直屬主管，不是申請人的主管。每一席各自往上找、合併去重；取最近一層，同樣被排除的主管往上再找一層。
-    `initiatorOrgUnitScopeIds` 的處理與 `FORM_MEMBER_MANAGER` 相同。這關三條規則排除的人都不能接手；
+    直屬主管，不是申請人的主管。每一席各自往上找、合併去重。往哪裡找看簽核來源：
+    - `ORG_UNIT_MANAGER`／`FORM_ORG_UNIT_MANAGER`，而且這一席是那個部門（或其上層）的主管規則選到的：只看
+      **那個部門與它上層**的 `ORG_UNIT` 主管規則，從選到他的那條規則所在的單位起，在同層或上層取最近的一位，
+      **不往下**（`preferClosestOrgUnit` 為 `false` 時，他可能是靠上層單位的優先序被選到；兩層都有選到他的規則時
+      從上面那層起）。他的其他任職、職位規則、個人主管規則都不看。沿線沒有人就是找不到主管。
+    - 其他來源，以及部門沒有主管規則、由 `fallback` 派到的人：依他本人的任職取直屬主管；
+      `initiatorOrgUnitScopeIds` 的處理與 `FORM_MEMBER_MANAGER` 相同。
+
+    兩種都是先拿掉被排除的主管再選層，所以會落到下一層。這關三條規則排除的人都不能接手；
     申請人與代送人**只有開了 `excludeInitiator` 時**才排除（與 `INITIATOR_MANAGER` 不同）。候選列的來源是
     `EXCLUDE_FORM_MEMBER_MANAGER`。全部都找不到主管就丟 `ConflictException`；部分席位找不到時，由找到的主管簽。
     找到的主管若把席位代理給被排除者，該席位照代理規則拿掉，不會再往上找（與 `INITIATOR_MANAGER` 相同）。
@@ -932,6 +940,8 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
 - **發布檢查**：`formPaths` 非空、不重複；每一個都要是綁定表單的最上層「人員選擇」欄位（表格欄不行），而且
   不是 `hidden: true`（只存不顯示）。**不要求** `required`，也不擋 `requiredWhen`／`visibleWhen`：欄位空著只是
   不排除任何人。可由簽核人補填的欄位也不擋——本關建立任務時還沒補填，就不排除任何人，不要拿這種欄位當來源。
+  另外，簽核來源是 `DYNAMIC_FORM`、它的欄位又列在 `formPaths`、而且 `whenEmpty` 是 `FAIL` 或 `SKIP_NODE` 時，
+  每次都會沒人可簽，發布會擋下（存檔不擋）；`EXCLUDED_APPROVER_MANAGER` 不擋。
 - **Dry run**：`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`／`ORG_MANAGER` 照本規則算剩下誰（可見性依傳入的
   `formSchemaJson`，沒傳就當全部可見；不模擬代理）。要改派主管時只顯示說明，不列人名。
 
@@ -949,7 +959,8 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   （同名時加上 fieldKey）。表單沒有這種欄位時顯示「表單還沒有人員選擇欄位」。選到選填或有條件顯示的欄位會提示
   「沒填或沒顯示時，這條規則不會生效」，不擋存檔與發布。
 - 「避開後沒有人可簽時」三選一：停下來報錯、改由被避開的人的上一級主管簽（預設）、略過這一關。接續前一段
-  主管鏈的關卡不提供上一級主管（預設停下來報錯）；有補填欄位的關卡選略過會顯示原因並擋發布。
+  主管鏈的關卡不提供上一級主管（預設停下來報錯）；有補填欄位的關卡選略過、或把指定簽核人的表單欄位也列為
+  避開欄位而不改由主管簽，會顯示原因並擋發布。
 - 一個欄位都沒選時不能存檔。已選的欄位後來被刪、改型別或改成只存不顯示時，仍以「（欄位已刪除）」等
   字樣留在選取中，可移除，發布前必須處理。
 
@@ -1104,7 +1115,7 @@ async function handleReturn(task, targetNodeId) {
      （跟 `excludeNodeActors` 對「最新一批沒人真的簽」的規則一致）。之後該關又有人簽，照算。
   2. `TASK_RECALLED` ⇒ 它的 `payload.decisionId` 指到的那筆同意作廢（簽核者取回自己的同意）。取回後同一個人重新同意，是新的一筆。
   3. `TOKEN_ADVANCED` 且 `nodeId` 是某關、payload 帶任一個略過 key（`skippedByEntryCondition`、`skippedByInitiatorExclusion`、
-     `skippedByManagerChainReached`、`skippedByNodeActorExclusion`，一份清單 `ANY_STAGE_SKIP_PAYLOAD_KEYS`，引擎寫入與這裡讀取都從
+     `skippedByManagerChainReached`、`skippedByNodeActorExclusion`、`skippedByFormMembers`，一份清單 `ANY_STAGE_SKIP_PAYLOAD_KEYS`，引擎寫入與這裡讀取都從
      `@rytass/bpm-core-shared` 取） ⇒ 該關在此之前的同意作廢：最後一次是略過，就蓋過舊的簽核。略過之後該關又有人簽，照算。
   4. `INSTANCE_RESUBMITTED` 且 `payload.resubmitStrategy` 是 `RESTART` ⇒ 之前所有同意作廢（整張單重跑）；`FROM_RETURN_POINT`
      不作廢，因為退回點之前的關卡不會重跑。
