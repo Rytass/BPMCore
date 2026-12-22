@@ -1,3 +1,27 @@
+## 0.30.1 (2026-12-22)
+
+### 🚀 Features
+
+- **workflow-engine:** let a POSITION stage keep to the submission scope ([aa5246b0](https://github.com/Rytass/BPMCore/commit/aa5246b0))
+
+### 🩹 Fixes
+
+- **client:** reserve the scrollbar gutter so pages do not shift ([bb59eead](https://github.com/Rytass/BPMCore/commit/bb59eead))
+- **client:** keep the page still when a dialog opens over a long page ([8a00f7b7](https://github.com/Rytass/BPMCore/commit/8a00f7b7))
+- **designer:** keep the approver source segment at its own width ([d661301d](https://github.com/Rytass/BPMCore/commit/d661301d))
+- **designer:** shorten the stage exception setting names ([bcd7823c](https://github.com/Rytass/BPMCore/commit/bcd7823c))
+- **designer:** show the save-blocking issue only on the tab that can fix it ([07186308](https://github.com/Rytass/BPMCore/commit/07186308))
+- **designer:** line the tab content up with the page header ([93dcf908](https://github.com/Rytass/BPMCore/commit/93dcf908))
+- **designer:** line the basics tab up with the other tabs ([e6a3013e](https://github.com/Rytass/BPMCore/commit/e6a3013e))
+- **designer:** keep the submission scope limit in step with the host and the assistant ([b3036ecc](https://github.com/Rytass/BPMCore/commit/b3036ecc))
+- **form:** align toggles with their labels and keep labels on one line ([bf8df785](https://github.com/Rytass/BPMCore/commit/bf8df785))
+- **workflow-engine:** refuse a scope-limited POSITION stage on a case without a scope ([1a333197](https://github.com/Rytass/BPMCore/commit/1a333197))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Luca
+
 ## 0.30.0 (2026-12-18)
 
 ### 🚀 Features
