@@ -174,7 +174,9 @@ snapshot 若帶有其他策略，designer 會以該策略的實際完成條件�
 `excludeInitiator`（`setUserTaskExcludeInitiator` command；AI 工具
 `set_user_task_exclude_initiator`）、`excludeNodeActors`（面板的「不可與前關同一人」，
 `setUserTaskExcludeNodeActors` command；AI 工具 `set_user_task_exclude_node_actors`；選項只列
-單獨通過發布檢查的關卡：在本節點之前、每條路徑都會經過；有進入條件、可跳過的關卡也列）與 `fieldAccess`（見下方說明），以及
+單獨通過發布檢查的關卡：在本節點之前、每條路徑都會經過；有進入條件、可跳過的關卡也列）、`excludeFormMembers`
+（面板的「避開表單裡選的人」，`setUserTaskExcludeFormMembers` command；AI 工具
+`set_user_task_exclude_form_members`；操作見 [docs/07 §4.6](07-workflow-execution.md)）與 `fieldAccess`（見下方說明），以及
 `description`、`entryCondition`、`notification` 仍未提供
 UI。這些未提供 UI 的欄位仍保留在 shared schema 供後續實作與相容資料使用。
 
