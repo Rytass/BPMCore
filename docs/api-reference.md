@@ -109,7 +109,7 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | Scope asked for by the template and by the applicant (follows #235): `WorkflowDefinition.scopeManagersToInitiatorPolicyOrgUnits?: boolean` — when the template's `initiatorPolicyCel` is a designer 指定組織 / 指定職位 expression, a submission that brings no `initiatorOrgUnitScopeIds` is filed with the organisations that policy lists (the topmost of them, only those the initiator holds an effective membership in or below). Needs the host's `initiatorOrgUnitScopeEnabled`; with it off the setting does nothing and never causes a 400. The publish lint refuses the switch when the policy names no organisation. New query `initiatorOrgUnitScopeOptions(templateId)` (`InitiatorOrgUnitScopeOptionObject`), client `listInitiatorOrgUnitScopeOptions(templateId)` / `InitiatorOrgUnitScopeOptionRecord`: the organisation trees the member belongs to, empty unless the host allows scopes, the template has no initiator policy, and the member is in more than one tree. `InstanceNewView` shows an 組織範圍 select from it (first tree preselected, clearable) unless the host passes `initiatorOrgUnitScopeIds`. Designer: `TemplateDesignerViewProps.initiatorOrgUnitScopeEnabled` (page shim env `BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED`) enables the 主管只從這些組織找 checkbox, shown disabled with a tooltip otherwise. See "Initiator membership scope" | Not yet released |
 | Template description is a three-state value on `updateApprovalTemplate`, like `key`: omitted keeps it, `null` or `""` clears it (stored as `null`), anything else sets it; `createApprovalTemplate` stores `""` as `null` too. An update whose values all equal the stored row now writes nothing and returns the template, where it used to fail with `INTERNAL_SERVER_ERROR` (TypeORM `UpdateValuesMissingError`), which is what a designer autosave that cleared an already-empty description hit. No export changes | Not yet released |
 | Case-title helpers moved to `@rytass/bpm-core-shared` (`readApprovalInstanceCaseTitle`, `isFormDataCaseTitle`, `readFormDataCaseTitle`, `CaseTitleInstance`, `CaseTitleFormData`); `@rytass/bpm-core-client` re-exports the functions unchanged | Not yet released |
-| Inbox page: GraphQL `inboxTaskPage` searches and sorts all of a member's open tasks and pages them, with client `readInboxTaskPage` (`InboxTaskPage`, `InboxTaskPageItem`, `InboxTaskSort`, `InboxTaskFilter`, `InboxTaskHostColumnValue`), host columns through `BPMInboxColumnProvider` (`BPM_INBOX_COLUMN_PROVIDER`, `inboxColumnProvider` / `inboxColumns`, `inboxColumnsTimeoutMs`), `INBOX_TASK_BUILT_IN_FIELDS`, `InboxTaskBuiltInField`, `InboxTaskColumnType`, `INBOX_HOST_COLUMN_LIMIT_ERROR_CODE`, `WorkflowEngineService.listOpenInboxTasks` / `attachInboxCandidateSummaries`. `inboxTasks` and `inboxTaskCount` are unchanged | Not yet released |
+| Inbox page: GraphQL `inboxTaskPage` searches and sorts all of a member's open tasks and pages them, with react `InboxViewProps.pendingList` (`InboxViewPendingList`, `InboxViewColumn`, `InboxViewSearchField`, `InboxViewTaskColumnKey`), client `readInboxTaskPage` (`InboxTaskPage`, `InboxTaskPageItem`, `InboxTaskSort`, `InboxTaskFilter`, `InboxTaskHostColumnValue`), host columns through `BPMInboxColumnProvider` (`BPM_INBOX_COLUMN_PROVIDER`, `inboxColumnProvider` / `inboxColumns`, `inboxColumnsTimeoutMs`), `INBOX_TASK_BUILT_IN_FIELDS`, `InboxTaskBuiltInField`, `InboxTaskColumnType`, `INBOX_HOST_COLUMN_LIMIT_ERROR_CODE`, `WorkflowEngineService.listOpenInboxTasks` / `attachInboxCandidateSummaries`. `inboxTasks` and `inboxTaskCount` are unchanged | Not yet released |
 
 ### Upgrading from 0.25.x to 0.26.0
 
@@ -2761,7 +2761,7 @@ Server route handler for the template-designer LLM assistant. The host wires it 
 |---|---|
 | `views/login` | `LoginView`, `LoginViewProps` |
 | `views/dashboard` | `DashboardView` |
-| `views/inbox` | `InboxView` |
+| `views/inbox` | `InboxView` and its types (see "`InboxView` settings"); `views/workflow` carries the same |
 | `views/sent` | `SentView` |
 | `views/cc` | `CcView` |
 | `views/search` | `SearchView` |
@@ -2773,6 +2773,18 @@ Server route handler for the template-designer LLM assistant. The host wires it 
 | `views/admin/stuck-instances` | `AdminStuckInstancesView`, `StuckInstanceCancelModal` |
 | `views/settings/notifications` | `SettingsNotificationsView` |
 | ~~`views/root`~~ | `RootView` exists in the source but has **no `exports` entry and no Vite entry** — it is not importable and not published. It is a null placeholder; the root path is served by `pages/root`, which redirects to `/dashboard` on the server. |
+
+### `InboxView` settings
+
+`InboxView` takes `InboxViewProps` (`pendingList?: InboxViewPendingList`). Without it the 待簽核 tab is the plain list from `listInboxTasksPage`, newest first. With it the tab reads `readInboxTaskPage` (`inboxTaskPage`): a column header click sorts (a dropdown below 680px), the search bar filters (typing is sent after a 400ms pause), either change returns to page 1, the tab badge counts every open task, and the card list is titled by the case title. The other tabs and 被退回待重送 are the same either way. The settings are plain data.
+
+| Type | Fields |
+|---|---|
+| `InboxViewPendingList` | `columns: readonly InboxViewColumn[]` (display order), `searchFields?: readonly InboxViewSearchField[]`, `defaultSort?: InboxTaskSort` (read on opening and on 清除條件; absent is newest first) |
+| `InboxViewColumn` | All: `priority?: 1 \| 2 \| 3`, `width?`. `{ kind: 'builtIn', key: InboxTaskBuiltInField, title?, sortable? }` (default titles 案件, 範本, 發起人, 發起時間, 到關時間), `{ kind: 'host', key, title, type?: InboxTaskColumnType, sortable? }`, or `{ kind: 'task', key: InboxViewTaskColumnKey, title? }` |
+| `InboxViewTaskColumnKey` | `'node' \| 'status' \| 'fill' \| 'sla'` |
+| `InboxViewSearchField` | `key` (built-in field code or host column key), `placeholder`, `type: InboxTaskColumnType` (`TEXT`: partial match; `DATE`: range of days) |
+| `InboxTaskSort` | Type re-export of `@rytass/bpm-core-client/workflow` |
 
 ### Heavy views (must stay isolated, fat dependencies)
 
