@@ -8,6 +8,7 @@ export * from './lib/field-access-matrix';
 export * from './lib/form';
 export * from './lib/form-filter';
 export * from './lib/identity';
+export * from './lib/inbox';
 export * from './lib/organization';
 export * from './lib/status';
 export * from './lib/workflow';

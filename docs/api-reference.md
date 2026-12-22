@@ -450,6 +450,16 @@ The title a list shows for a case, in `libs/shared/src/lib/case-title.ts`, expor
 | `CaseTitleInstance` | interface | What `readApprovalInstanceCaseTitle` reads: `id`, `title`, `formData`, `formDataOptionSnapshot`, `formDefinitionSnapshot` (`schema?`, `uiSchema?`). A client `ApprovalInstanceRecord` fits it |
 | `CaseTitleFormData` | type | Form values by field key |
 
+### Inbox page columns (root only)
+
+The built-in columns of the `inboxTaskPage` query, in `libs/shared/src/lib/inbox.ts`, exported from the package root only.
+
+| Name | Kind | Purpose |
+|---|---|---|
+| `INBOX_TASK_BUILT_IN_FIELDS` / `InboxTaskBuiltInField` | const / type | Field code to column type: `arrivedAt`, `submittedAt` (`DATE`), `caseTitle`, `initiatorName`, `templateName` (`TEXT`) |
+| `InboxTaskColumnType` | type | `'TEXT'` (searched with `contains`) or `'DATE'` (searched with `from` / `to`) |
+| `INBOX_HOST_COLUMN_LIMIT_ERROR_CODE` | const | `'BPM_INBOX_HOST_COLUMN_LIMIT_EXCEEDED'`, leads the message of the 400 for a host-column sort or search over too many rows |
+
 ## `@rytass/bpm-core-shared/condition`
 
 Audit-condition evaluation context structures.
