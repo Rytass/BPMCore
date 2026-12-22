@@ -76,7 +76,8 @@ export interface InboxTaskPageQuery {
 }
 
 export interface InboxTaskPageSortArgs {
-  readonly direction?: 'ASC' | 'DESC' | null;
+  /** `DESC` for descending; anything else is ascending. */
+  readonly direction?: string | null;
   readonly field: string;
 }
 
@@ -184,7 +185,7 @@ export function parseInboxTaskPageQuery(
     ),
     sort: sort
       ? {
-          direction: sort.direction ?? 'ASC',
+          direction: sort.direction === 'DESC' ? 'DESC' : 'ASC',
           field: readField(sort.field, hostColumns),
         }
       : null,

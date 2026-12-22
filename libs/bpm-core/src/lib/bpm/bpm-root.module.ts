@@ -45,6 +45,7 @@ import { OrganizationModule } from '../organization/organization.module';
 import { SignatureModule } from '../signature/signature.module';
 import { TemplateModule } from '../template/template.module';
 import { WorkflowEngineModule } from '../workflow-engine/workflow-engine.module';
+import type { BPMInboxColumnProvider } from '../workflow-engine/inbox-column-provider';
 import { BPMInitiatorCustomFieldsResolver } from '../workflow-engine/initiator-custom-fields-resolver.token';
 import { BPMInstanceGuard } from '../workflow-engine/instance-guard.token';
 import type { BPMWorkflowReadPolicy } from '../workflow-engine/workflow-read-policy';
@@ -156,6 +157,16 @@ interface BPMRootModuleWiringOptions extends Pick<ModuleMetadata, 'imports'> {
    * template, as before.
    */
   readonly workflowReadPolicyProvider?: Provider<BPMWorkflowReadPolicy>;
+
+  /**
+   * Host-provided columns of the inbox page, as a Nest provider for
+   * `BPM_INBOX_COLUMN_PROVIDER`.
+   *
+   * Runtime twin: {@link BPMRootRuntimeOptions.inboxColumns}. When both are
+   * given this provider wins. When neither is given, the page has only the
+   * built-in columns.
+   */
+  readonly inboxColumnProvider?: Provider<BPMInboxColumnProvider>;
 
   /**
    * Host-provided instance lifecycle event observer, as a Nest provider for
@@ -388,6 +399,7 @@ function createBPMFeatureModules(wiring: BPMRootWiring): BPMModuleImport[] {
     instanceGuardProvider: wiring.instanceGuardProvider,
     serviceTaskDispatcherProvider: wiring.workflowServiceTaskDispatcherProvider,
     workflowReadPolicyProvider: wiring.workflowReadPolicyProvider,
+    inboxColumnProvider: wiring.inboxColumnProvider,
   });
 
   return [

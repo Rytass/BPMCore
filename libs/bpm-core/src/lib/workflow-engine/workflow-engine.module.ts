@@ -17,6 +17,9 @@ import { MembershipEntity } from '../organization/membership.entity';
 import { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
 import { ApprovalTemplateEntity } from '../template/approval-template.entity';
 import { ActivityLogEntity } from './activity-log.entity';
+import type { BPMInboxColumnProvider } from './inbox-column-provider';
+import { InboxTaskPageQueries } from './inbox-task-page.queries';
+import { InboxTaskPageService } from './inbox-task-page.service';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
 import { ApprovalInstanceEntity } from './approval-instance.entity';
 import { TaskDecisionEntity } from './task-decision.entity';
@@ -36,6 +39,7 @@ export interface WorkflowEngineModuleOptions extends Pick<
   ModuleMetadata,
   'imports'
 > {
+  readonly inboxColumnProvider?: Provider<BPMInboxColumnProvider>;
   readonly initiatorCustomFieldsResolverProvider?: Provider<BPMInitiatorCustomFieldsResolver>;
   readonly instanceGuardProvider?: Provider<BPMInstanceGuard>;
   readonly serviceTaskDispatcherProvider?: Provider<BPMWorkflowServiceTaskDispatcher>;
@@ -66,6 +70,8 @@ export interface WorkflowEngineModuleOptions extends Pick<
     ]),
   ],
   providers: [
+    InboxTaskPageQueries,
+    InboxTaskPageService,
     WorkflowEngineMutations,
     WorkflowEngineQueries,
     WorkflowEngineService,
@@ -98,6 +104,7 @@ export class WorkflowEngineModule {
         ...(options.workflowReadPolicyProvider
           ? [options.workflowReadPolicyProvider]
           : []),
+        ...(options.inboxColumnProvider ? [options.inboxColumnProvider] : []),
       ],
     };
   }

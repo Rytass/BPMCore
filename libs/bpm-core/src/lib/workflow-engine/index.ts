@@ -16,6 +16,7 @@ export * from './dto/recall-approval-instance.input';
 export * from './dto/recall-task-approval.input';
 export * from './dto/resubmit-approval-instance.input';
 export * from './dto/submit-approval-instance.input';
+export * from './inbox-column-provider';
 export * from './initiator-custom-fields-resolver.token';
 export * from './instance-guard.token';
 export * from './task-candidate.entity';

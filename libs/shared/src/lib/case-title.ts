@@ -178,7 +178,7 @@ function readFirstCaseTitleField(
   // way. A hidden (store-only) field is never shown to people, so it cannot title a
   // case either.
   const firstLayoutField = uiSchema?.layout
-    .map((layoutItem) => fieldsByKey.get(layoutItem.fieldKey) ?? null)
+    ?.map((layoutItem) => fieldsByKey.get(layoutItem.fieldKey) ?? null)
     .find(
       (field): field is FormFieldDefinition =>
         field !== null && isCaseTitleField(field),
