@@ -14,6 +14,8 @@ import type { BPMExpressionFunction } from '../expression-function/expression-fu
 import {
   ApproverResolver,
   DecisionPolicy,
+  ExcludeFormMembersConfig,
+  ExcludeFormMembersWhenEmpty,
   ExcludeInitiatorConfig,
   ExcludeInitiatorWhenEmpty,
   ExcludeNodeActorsConfig,
@@ -39747,6 +39749,660 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
       await expect(submit(createSubmitFixture(), tooMany)).rejects.toThrow(
         'initiatorOrgUnitScopeIds 最多 50 個組織單位',
       );
+    });
+  });
+});
+
+describe('WorkflowEngineService excludeFormMembers', (): void => {
+  type Options = Parameters<typeof createServiceFixture>[0];
+  type Fixture = ReturnType<typeof createServiceFixture>;
+
+  const exclude = (
+    whenEmpty: ExcludeFormMembersWhenEmpty,
+    formPaths: readonly string[] = ['subject'],
+  ): ExcludeFormMembersConfig => ({ formPaths, whenEmpty });
+  const directOf = (...memberIds: readonly string[]): ApproverResolver => ({
+    memberIds,
+    type: 'DIRECT',
+  });
+  const delegateTo = (from: string, to: string): DelegationResolution => ({
+    delegationChain: [
+      { from, reason: 'ALL', ruleId: `rule-${from}-${to}`, to },
+    ],
+    finalAssigneeMemberId: to,
+  });
+  const unitManager = (
+    id: string,
+    scopeId: string,
+    managerMemberId: string,
+  ): ManagerResolutionEntity =>
+    createManagerResolution({
+      id,
+      managerMemberId,
+      scopeId,
+      scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+    });
+  // company (director) -> finance (head). The initiator, member-001, and the
+  // head both sit in finance.
+  const org = {
+    processManagerResolutions: [
+      unitManager('resolution-finance', 'org-finance', 'member-head'),
+      unitManager('resolution-company', 'org-company', 'member-director'),
+    ],
+    processMemberships: [
+      createMembership({ memberId: 'member-001', orgUnitId: 'org-finance' }),
+      createMembership({
+        id: 'membership-head',
+        memberId: 'member-head',
+        orgUnitId: 'org-finance',
+        positionId: 'position-head',
+      }),
+    ],
+    processOrgUnits: [
+      createOrgUnit({ id: 'org-company', path: 'org' }),
+      createOrgUnit({ id: 'org-finance', path: 'org.finance' }),
+    ],
+    processPositions: [],
+  };
+
+  const workflow = ({
+    excludeFormMembers,
+    excludeInitiator,
+    excludeNodeActors,
+    resolver = directOf('member-head'),
+    ...rest
+  }: {
+    readonly allowAddSigner?: boolean;
+    readonly decisionPolicy?: DecisionPolicy;
+    readonly excludeFormMembers?: ExcludeFormMembersConfig;
+    readonly excludeInitiator?: ExcludeInitiatorConfig;
+    readonly excludeNodeActors?: ExcludeNodeActorsConfig;
+    readonly resolver?: ApproverResolver;
+  }): WorkflowDefinition => {
+    const linear = createLinearUserTaskWorkflow({
+      approverResolver: resolver,
+      decisionPolicy: { type: 'PARALLEL_ANY' },
+      excludeInitiator,
+      excludeNodeActors,
+      ...rest,
+    });
+
+    return {
+      ...linear,
+      nodes: linear.nodes.map((node) =>
+        node.type === 'userTask' && excludeFormMembers
+          ? { ...node, data: { ...node.data, excludeFormMembers } }
+          : node,
+      ),
+    };
+  };
+  const fixtureFor = (
+    definition: WorkflowDefinition,
+    formData: Readonly<Record<string, unknown>> = { subject: 'member-head' },
+    options: Partial<Options> = {},
+  ): Fixture =>
+    createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      ...org,
+      processFormData: formData,
+      processWorkflowSnapshot: definition,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      ...options,
+    });
+  const approversOf = async (fixture: Fixture): Promise<readonly string[]> => {
+    await fixture.service.processInstance('instance-1');
+
+    return fixture.savedTaskCandidates.map((candidate) => candidate.memberId);
+  };
+
+  describe('the two request shapes it is for', (): void => {
+    it('a handover form: the leaver is the position holder who would sign, so their manager does', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({
+          excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+          resolver: { positionId: 'position-head', type: 'POSITION' },
+        }),
+      );
+
+      await expect(approversOf(fixture)).resolves.toEqual(['member-director']);
+      expect(fixture.savedTasks).toEqual([
+        expect.objectContaining({ assigneeMemberId: 'member-director' }),
+      ]);
+    });
+
+    it('a transfer form: the moved person heads the department picked on the form', async (): Promise<void> => {
+      // A unit picked on a form has to be a uuid.
+      const department = '00000000-0000-4000-8000-000000000001';
+      const fixture = fixtureFor(
+        workflow({
+          excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+          resolver: { formPath: 'fromUnit', type: 'FORM_ORG_UNIT_MANAGER' },
+        }),
+        { fromUnit: department, subject: 'member-head' },
+        {
+          processManagerResolutions: [
+            unitManager('resolution-department', department, 'member-head'),
+            unitManager('resolution-company', 'org-company', 'member-director'),
+          ],
+          processMemberships: [
+            createMembership({
+              memberId: 'member-head',
+              orgUnitId: department,
+            }),
+          ],
+          processOrgUnits: [
+            createOrgUnit({ id: 'org-company', path: 'org' }),
+            createOrgUnit({ id: department, path: 'org.department' }),
+          ],
+        },
+      );
+
+      await expect(approversOf(fixture)).resolves.toEqual(['member-director']);
+    });
+  });
+
+  describe('who is picked', (): void => {
+    it.each<readonly [string, Readonly<Record<string, unknown>>]>([
+      ['an empty form', {}],
+      ['an empty value', { subject: '' }],
+      ['an empty list', { subject: [] }],
+      ['a number', { subject: 7 }],
+      ['an object', { subject: { id: 'member-head' } }],
+    ])('keeps nobody out for %s', async (_name, formData): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({ excludeFormMembers: exclude('FAIL') }),
+        formData,
+      );
+
+      await expect(approversOf(fixture)).resolves.toEqual(['member-head']);
+    });
+
+    it('reads every listed field, single and multiple, and leaves the others to sign', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({
+          excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER', [
+            'subject',
+            'others',
+          ]),
+          resolver: directOf('member-head', 'member-a', 'member-b'),
+        }),
+        { others: ['member-a'], subject: 'member-head' },
+      );
+
+      await expect(approversOf(fixture)).resolves.toEqual(['member-b']);
+    });
+
+    it.each<readonly [string, string, readonly string[]]>([
+      ['shown', 'move', ['member-director']],
+      ['hidden by its condition', 'leave', ['member-head']],
+    ])(
+      'reads a conditional field while it is %s',
+      async (_name, kind, expected): Promise<void> => {
+        const fixture = fixtureFor(
+          workflow({
+            excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+          }),
+          { kind, subject: 'member-head' },
+          {
+            processFormDefinitionSnapshot: {
+              schema: {
+                fields: [
+                  { fieldKey: 'kind', label: '類型', type: 'text' },
+                  {
+                    fieldKey: 'subject',
+                    label: '異動人員',
+                    type: 'member',
+                    visibleWhen: 'form.kind == "move"',
+                  },
+                ],
+                schemaVersion: 1,
+              },
+            },
+          },
+        );
+
+        await expect(approversOf(fixture)).resolves.toEqual(expected);
+      },
+    );
+
+    it('caps an all-must-approve policy to the seats left', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({
+          decisionPolicy: {
+            threshold: 2,
+            thresholdType: 'COUNT',
+            type: 'QUORUM',
+          },
+          excludeFormMembers: exclude('FAIL'),
+          resolver: directOf('member-head', 'member-a'),
+        }),
+      );
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(fixture.savedTasks[0]?.decisionPolicySnapshot).toMatchObject({
+        threshold: 1,
+      });
+    });
+  });
+
+  describe('delegation', (): void => {
+    it('climbs from the approver who delegated to the picked person', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({
+          excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+        }),
+        { subject: 'member-x' },
+        {
+          delegationResolutionByMember: {
+            'member-head': delegateTo('member-head', 'member-x'),
+          },
+        },
+      );
+
+      await expect(approversOf(fixture)).resolves.toEqual(['member-director']);
+    });
+
+    it('climbs from the picked person who delegated their seat away', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({
+          excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+        }),
+        { subject: 'member-head' },
+        {
+          delegationResolutionByMember: {
+            'member-head': delegateTo('member-head', 'member-x'),
+          },
+        },
+      );
+
+      await expect(approversOf(fixture)).resolves.toEqual(['member-director']);
+    });
+  });
+
+  describe('the excluded approver manager', (): void => {
+    it('climbs past a manager who is picked too', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({
+          excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+        }),
+        { subject: ['member-head', 'member-director'] },
+        {
+          processManagerResolutions: [
+            ...org.processManagerResolutions,
+            unitManager('resolution-group', 'org-group', 'member-chair'),
+          ],
+          processOrgUnits: [
+            createOrgUnit({ id: 'org-group', path: 'org' }),
+            createOrgUnit({ id: 'org-company', path: 'org.company' }),
+            createOrgUnit({ id: 'org-finance', path: 'org.company.finance' }),
+          ],
+        },
+      );
+
+      await expect(approversOf(fixture)).resolves.toEqual(['member-chair']);
+    });
+
+    it('climbs for each removed seat and combines the managers once', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({
+          excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+          resolver: directOf('member-head', 'member-001'),
+        }),
+        { subject: ['member-head', 'member-001'] },
+      );
+
+      // member-001's own manager is the head, who is picked: both seats end
+      // on the director.
+      await expect(approversOf(fixture)).resolves.toEqual(['member-director']);
+    });
+
+    it('lets the initiator sign as that manager unless the node excludes the initiator', async (): Promise<void> => {
+      const initiatorIsDirector = {
+        processManagerResolutions: [
+          unitManager('resolution-finance', 'org-finance', 'member-head'),
+          unitManager('resolution-company', 'org-company', 'member-001'),
+        ],
+      };
+
+      await expect(
+        approversOf(
+          fixtureFor(
+            workflow({
+              excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+            }),
+            undefined,
+            initiatorIsDirector,
+          ),
+        ),
+      ).resolves.toEqual(['member-001']);
+      await expect(
+        approversOf(
+          fixtureFor(
+            workflow({
+              excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+              excludeInitiator: { whenEmpty: 'FAIL' },
+            }),
+            undefined,
+            initiatorIsDirector,
+          ),
+        ),
+      ).rejects.toThrow('找不到被排除簽核人的主管可改派');
+    });
+
+    it('stops with a message that names the field when nobody is above', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({
+          excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+          resolver: directOf('member-nobody'),
+        }),
+        { subject: 'member-nobody' },
+      );
+
+      await expect(
+        fixture.service.processInstance('instance-1'),
+      ).rejects.toThrow(
+        '簽核節點「財務簽核」 無法建立待簽任務：解析出的簽核人只剩表單欄位「subject」所選的人員，此節點不允許他們簽核，且找不到被排除簽核人的主管可改派。',
+      );
+      expect(fixture.savedTasks).toEqual([]);
+    });
+  });
+
+  describe('the other fallbacks', (): void => {
+    it('stops under FAIL', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({ excludeFormMembers: exclude('FAIL') }),
+      );
+
+      await expect(
+        fixture.service.processInstance('instance-1'),
+      ).rejects.toThrow(
+        '解析出的簽核人只剩表單欄位「subject」所選的人員（含委派後的代理人），此節點不允許他們簽核。',
+      );
+    });
+
+    it('skips under SKIP_NODE and records why', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({ excludeFormMembers: exclude('SKIP_NODE') }),
+      );
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(fixture.savedTasks).toEqual([]);
+      expect(fixture.savedSingleActivityLogs).toContainEqual(
+        expect.objectContaining({
+          eventType: ActivityLogEventTypeEnum.TOKEN_ADVANCED,
+          payload: expect.objectContaining({ skippedByFormMembers: true }),
+        }),
+      );
+    });
+
+    it('walks past the picked person on a manager chain', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({
+          decisionPolicy: { type: 'PARALLEL_ALL' },
+          excludeFormMembers: exclude('FAIL'),
+          resolver: { minPositionLevel: 3, type: 'ORG_MANAGER_CHAIN' },
+        }),
+        { subject: 'member-m2' },
+        createManagerChainOrg({
+          grades: { 'member-m1': 1, 'member-m2': 2, 'member-m3': 3 },
+          links: [
+            ['member-001', 'member-m1'],
+            ['member-m1', 'member-m2'],
+            ['member-m2', 'member-m3'],
+          ],
+        }),
+      );
+
+      await expect(approversOf(fixture)).resolves.toEqual([
+        'member-m1',
+        'member-m3',
+      ]);
+    });
+  });
+
+  describe('with the other two rules', (): void => {
+    const skippedKeys = async (
+      fixture: Fixture,
+    ): Promise<readonly string[]> => {
+      await fixture.service.processInstance('instance-1');
+
+      return fixture.savedSingleActivityLogs.flatMap((log) =>
+        Object.keys(log.payload ?? {}).filter((key) =>
+          key.startsWith('skippedBy'),
+        ),
+      );
+    };
+
+    it('lets the initiator rule decide when it empties the list first', async (): Promise<void> => {
+      await expect(
+        skippedKeys(
+          fixtureFor(
+            workflow({
+              excludeFormMembers: exclude('FAIL'),
+              excludeInitiator: { whenEmpty: 'SKIP_NODE' },
+              resolver: directOf('member-001'),
+            }),
+            { subject: 'member-001' },
+          ),
+        ),
+      ).resolves.toEqual(['skippedByInitiatorExclusion']);
+    });
+
+    it('lets the form rule decide when the initiator rule left somebody', async (): Promise<void> => {
+      await expect(
+        skippedKeys(
+          fixtureFor(
+            workflow({
+              excludeFormMembers: exclude('SKIP_NODE'),
+              excludeInitiator: { whenEmpty: 'FAIL' },
+              resolver: directOf('member-001', 'member-head'),
+            }),
+          ),
+        ),
+      ).resolves.toEqual(['skippedByFormMembers']);
+    });
+
+    it('lets the earlier-stage rule decide before the form rule', async (): Promise<void> => {
+      await expect(
+        skippedKeys(
+          fixtureFor(
+            workflow({
+              excludeFormMembers: exclude('FAIL'),
+              excludeNodeActors: { nodeIds: ['ACT3'], whenEmpty: 'SKIP_NODE' },
+            }),
+            undefined,
+            {
+              additionalProcessTasks: [
+                createTask({
+                  id: 'task-earlier',
+                  nodeId: 'ACT3',
+                  status: TaskStatusEnum.COMPLETED,
+                  tokenId: 'token-0',
+                }),
+              ],
+              processTaskDecisions: [
+                createTaskDecision({
+                  action: TaskDecisionActionEnum.APPROVED,
+                  decidedByMemberId: 'member-head',
+                  id: 'decision-earlier',
+                  taskId: 'task-earlier',
+                }),
+              ],
+            },
+          ),
+        ),
+      ).resolves.toEqual(['skippedByNodeActorExclusion']);
+    });
+
+    it('keeps the picked person out of the initiator manager replacement', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({
+          excludeFormMembers: exclude('FAIL'),
+          excludeInitiator: { whenEmpty: 'INITIATOR_MANAGER' },
+          resolver: directOf('member-001'),
+        }),
+      );
+
+      await expect(approversOf(fixture)).resolves.toEqual(['member-director']);
+    });
+  });
+
+  describe('handing a task to the picked person', (): void => {
+    const openTask = (
+      delegationResolutionByMember?: Readonly<
+        Record<string, DelegationResolution>
+      >,
+    ): Fixture =>
+      fixtureFor(
+        workflow({
+          allowAddSigner: true,
+          excludeFormMembers: exclude('FAIL'),
+          resolver: directOf('member-finance'),
+        }),
+        undefined,
+        {
+          decisionTask: createTask({
+            nodeId: 'task_finance',
+            status: TaskStatusEnum.PENDING,
+            tokenId: 'token-1',
+          }),
+          decisionToken: createWorkflowToken({
+            currentNodeId: 'task_finance',
+            status: WorkflowTokenStatusEnum.WAITING,
+          }),
+          delegationResolutionByMember,
+        },
+      );
+
+    it.each<
+      readonly [string, string, Readonly<Record<string, DelegationResolution>>]
+    >([
+      ['the picked person', 'member-head', {}],
+      [
+        'their delegate',
+        'member-d',
+        { 'member-head': delegateTo('member-head', 'member-d') },
+      ],
+      [
+        'someone who delegates to them',
+        'member-d',
+        { 'member-d': delegateTo('member-d', 'member-head') },
+      ],
+    ])(
+      'refuses a transfer to %s',
+      async (_name, transferToMemberId, delegations): Promise<void> => {
+        await expect(
+          openTask(delegations).service.decideTask({
+            action: TaskDecisionActionEnum.TRANSFERRED,
+            comment: null,
+            decidedByMemberId: 'member-finance',
+            taskId: 'task-1',
+            transferToMemberId,
+          }),
+        ).rejects.toThrow(
+          '簽核節點「財務簽核」不允許表單所選人員簽核，不能將任務轉交給表單欄位「subject」所選的人員',
+        );
+      },
+    );
+
+    it('refuses an administrator reassignment with its own code', async (): Promise<void> => {
+      await expect(
+        openTask().service.reassignTask('task-1', {
+          actorMemberId: 'member-admin',
+          fromMemberId: 'member-finance',
+          reason: '代為處理',
+          toMemberId: 'member-head',
+        }),
+      ).rejects.toThrow(
+        '[TARGET_IS_EXCLUDED_FORM_MEMBER] 此節點不允許表單所選人員簽核，接手人不能是表單所選的人員',
+      );
+    });
+
+    it('refuses an ad-hoc countersign that only names them', async (): Promise<void> => {
+      const fixture = openTask();
+
+      await expect(
+        fixture.service.requestAdhocCountersign({
+          comment: null,
+          requestedByMemberId: 'member-finance',
+          target: {
+            kind: AdhocTargetKindEnum.MEMBER,
+            memberIds: ['member-head'],
+          },
+          taskId: 'task-1',
+        }),
+      ).rejects.toThrow('指定對象只有表單欄位「subject」所選的人員');
+      expect(fixture.savedAdhocDirectives).toEqual([]);
+    });
+  });
+
+  describe('in a dry run', (): void => {
+    const dryRun = (
+      excludeFormMembers: ExcludeFormMembersConfig,
+      memberIds: readonly string[],
+      formSchemaJson: string | null = null,
+    ): unknown =>
+      fixtureFor(workflow({}))
+        .service.dryRunApprovalWorkflow({
+          formDataJson: JSON.stringify({
+            kind: 'leave',
+            subject: 'member-head',
+          }),
+          formSchemaJson,
+          initiatorMemberId: 'member-001',
+          initiatorMetadataSnapshotJson: null,
+          workflowDefinitionJson: JSON.stringify(
+            workflow({
+              excludeFormMembers,
+              resolver: directOf(...memberIds),
+            }),
+          ),
+        })
+        .steps.find((step) => step.nodeId === 'task_finance');
+
+    it('names the approver who is left', (): void => {
+      expect(
+        dryRun(exclude('FAIL'), ['member-head', 'member-a']),
+      ).toMatchObject({ assigneeMemberId: 'member-a' });
+    });
+
+    it.each<readonly [ExcludeFormMembersWhenEmpty, string | null, string]>([
+      ['FAIL', 'STOPPED', '此節點不允許他們簽核'],
+      ['SKIP_NODE', 'SKIPPED', '依設定略過節點'],
+      ['EXCLUDED_APPROVER_MANAGER', null, '試跑不查詢主管人選'],
+    ])(
+      'says what %s does without naming a manager',
+      (whenEmpty, status, message): void => {
+        expect(dryRun(exclude(whenEmpty), ['member-head'])).toMatchObject({
+          assigneeMemberId: null,
+          message: expect.stringContaining(message),
+          ...(status === null ? {} : { status }),
+        });
+      },
+    );
+
+    it('ignores a pick its condition hides', (): void => {
+      expect(
+        dryRun(
+          exclude('FAIL'),
+          ['member-head'],
+          JSON.stringify({
+            fields: [
+              { fieldKey: 'kind', label: '類型', type: 'text' },
+              {
+                fieldKey: 'subject',
+                label: '異動人員',
+                type: 'member',
+                visibleWhen: 'form.kind == "move"',
+              },
+            ],
+            schemaVersion: 1,
+          }),
+        ),
+      ).toMatchObject({ assigneeMemberId: 'member-head' });
     });
   });
 });
