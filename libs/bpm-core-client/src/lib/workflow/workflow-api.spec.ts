@@ -3,10 +3,7 @@ import {
   FormFieldDefinition,
 } from '@rytass/bpm-core-shared/form';
 import { SIGNER_RECALL_ERROR_CODES } from '@rytass/bpm-core-shared/status';
-import {
-  BPMGraphQLRequestError,
-  readRequestErrorCode,
-} from '../graphql-client';
+import { BPMGraphQLRequestError, readRequestErrorCode } from '../graphql-client';
 import {
   adminCancelApprovalInstance,
   decideTask,
@@ -1105,9 +1102,7 @@ describe('@rytass/bpm-core-client/workflow', () => {
         const request = harness.capture();
 
         expect(request.query).toContain('query AdhocTargetCandidates');
-        expect(request.query).toContain(
-          'adhocTargetCandidates(taskId: $taskId',
-        );
+        expect(request.query).toContain('adhocTargetCandidates(taskId: $taskId');
         expect(request.query).toContain('truncated');
         expect(request.variables).toEqual({
           includeDescendants: true,
@@ -2152,9 +2147,7 @@ describe('@rytass/bpm-core-client/workflow', () => {
           unknown
         >;
 
-        expect(request.query).toContain(
-          'mutation SupplementInstanceAttachment',
-        );
+        expect(request.query).toContain('mutation SupplementInstanceAttachment');
         expect(request.query).toContain('source');
         expect(input).toMatchObject({
           contentBase64: 'aGVsbG8=',
