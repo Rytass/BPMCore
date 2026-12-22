@@ -282,6 +282,43 @@ describe('OrganizationService membership search', () => {
     expect(search).toHaveBeenCalledTimes(2);
   });
 
+  it('resolves the members once for two search texts running together', async (): Promise<void> => {
+    const { find, resolveMany, service } = createHarness();
+
+    const [first, second] = await Promise.all([
+      service.listMemberships({ searchText: 'ali' }),
+      service.listMemberships({ searchText: 'bob' }),
+    ]);
+
+    expect(readIds(first)).toEqual(['m-1', 'm-2', 'm-4', 'm-5']);
+    expect(readIds(second)).toEqual(['m-3']);
+    expect(resolveMany).toHaveBeenCalledTimes(1);
+    // One read of who holds a membership, then one list per search.
+    expect(find).toHaveBeenCalledTimes(3);
+    expect(find.mock.calls[0][0]).toMatchObject({
+      order: { memberId: 'ASC' },
+    });
+  });
+
+  it.each([
+    ['looking the members up', 'resolveMany'],
+    ['the host search', 'search'],
+  ] as const)(
+    'reads again after %s failed',
+    async (_case, failing): Promise<void> => {
+      const harness = createHarness();
+
+      harness[failing].mockRejectedValueOnce(new Error('directory is down'));
+
+      await expect(
+        harness.service.countMemberships({ searchText: 'ali' }),
+      ).rejects.toThrow('directory is down');
+      await expect(
+        harness.service.countMemberships({ searchText: 'ali' }),
+      ).resolves.toBe(4);
+    },
+  );
+
   it('matches the member id alone without the identity module', async (): Promise<void> => {
     const { search, service } = createHarness({ identity: false });
 

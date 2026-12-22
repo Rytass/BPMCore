@@ -22,6 +22,7 @@ import {
   Not,
   Repository,
 } from 'typeorm';
+import { MemberMetadata } from '@rytass/bpm-core-shared';
 import {
   BPM_ROOT_OPTIONS,
   BPMRootRuntimeOptions,
@@ -81,6 +82,12 @@ interface MembershipFilter {
   readonly positionId?: string | null;
 }
 
+/** Who a membership search looks among, and their directory records. */
+interface MembershipSearchCandidates {
+  readonly memberIds: readonly string[];
+  readonly members: readonly MemberMetadata[];
+}
+
 /**
  * Upper bound for a single paginated page. Callers that need the complete list
  * (org tree, id->name mapping, dropdowns) must instead opt in explicitly via
@@ -127,6 +134,12 @@ export class OrganizationService {
   private readonly membershipSearches = new Map<
     string,
     Promise<readonly string[]>
+  >();
+
+  /** Reads of who a search looks among still running, by the filters alone. */
+  private readonly membershipCandidateReads = new Map<
+    string,
+    Promise<MembershipSearchCandidates>
   >();
 
   async createOrgUnit(input: CreateOrgUnitInput): Promise<OrgUnitEntity> {
@@ -1325,8 +1338,10 @@ export class OrganizationService {
    * reads nothing.
    *
    * The `memberships` and `membershipCount` fields of one request run side by
-   * side, so they share the search while it runs: two of them resolving the
-   * same uncached members at once would both insert the cache rows.
+   * side, and a new search text can arrive before the last one has answered.
+   * So a running search is shared by its text, and the lookup of the members
+   * under the same filters is shared whatever the text: two lookups resolving
+   * the same uncached members at once would both insert the cache rows.
    */
   private async findSearchedMemberIds(
     filter: MembershipFilter,
@@ -1338,47 +1353,63 @@ export class OrganizationService {
       return null;
     }
 
-    const key = JSON.stringify([
-      trimmedSearchText,
+    const filterKey = [
       filter.activeOnly,
       filter.date,
       filter.memberId ?? null,
       filter.orgUnitId ?? null,
       filter.positionId ?? null,
-    ]);
-    const running = this.membershipSearches.get(key);
+    ];
 
-    if (running) {
-      return running;
-    }
-
-    const search = this.searchMembershipMemberIds(
-      filter,
-      trimmedSearchText,
-    ).finally((): void => {
-      this.membershipSearches.delete(key);
-    });
-
-    this.membershipSearches.set(key, search);
-
-    return search;
+    return shareWhileRunning(
+      this.membershipSearches,
+      JSON.stringify([...filterKey, trimmedSearchText]),
+      async (): Promise<readonly string[]> =>
+        this.matchSearchCandidates(
+          await shareWhileRunning(
+            this.membershipCandidateReads,
+            JSON.stringify(filterKey),
+            (): Promise<MembershipSearchCandidates> =>
+              this.readSearchCandidates(filter),
+          ),
+          trimmedSearchText,
+        ),
+    );
   }
 
-  private async searchMembershipMemberIds(
+  /**
+   * The members holding a membership that passes `filter`, with what the
+   * directory knows of them.
+   */
+  private async readSearchCandidates(
     filter: MembershipFilter,
-    searchText: string,
-  ): Promise<readonly string[]> {
+  ): Promise<MembershipSearchCandidates> {
     const memberships = await this.membershipRepository.find({
+      order: { memberId: 'ASC' },
       select: { id: true, memberId: true },
       where: createMembershipWhere(filter),
     });
     const memberIds = [
       ...new Set(memberships.map((membership): string => membership.memberId)),
     ];
+    const members =
+      (await this.readIdentityService()?.resolveMembers(memberIds)) ?? [];
+
+    return { memberIds, members };
+  }
+
+  private async matchSearchCandidates(
+    { memberIds, members }: MembershipSearchCandidates,
+    searchText: string,
+  ): Promise<readonly string[]> {
     const identityService = this.readIdentityService();
 
     if (identityService) {
-      return identityService.filterMemberIdsBySearch(memberIds, searchText);
+      return identityService.filterMemberIdsBySearch(
+        memberIds,
+        members,
+        searchText,
+      );
     }
 
     return memberIds.filter((memberId): boolean =>
@@ -1635,6 +1666,30 @@ function shiftDateOnly(date: string, days: number): string {
   return new Date(Date.parse(`${date}T00:00:00.000Z`) + days * dayInMs)
     .toISOString()
     .slice(0, 10);
+}
+
+/**
+ * The promise already running under `key`, or a new one from `start`, which
+ * is forgotten once it settles, so the next call reads afresh.
+ */
+function shareWhileRunning<TValue>(
+  running: Map<string, Promise<TValue>>,
+  key: string,
+  start: () => Promise<TValue>,
+): Promise<TValue> {
+  const current = running.get(key);
+
+  if (current) {
+    return current;
+  }
+
+  const started = start().finally((): void => {
+    running.delete(key);
+  });
+
+  running.set(key, started);
+
+  return started;
 }
 
 /** `memberIds`, when given, replaces `memberId`: a search result within it. */

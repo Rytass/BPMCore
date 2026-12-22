@@ -231,22 +231,25 @@ export class IdentityService {
    * (case-insensitive), plus those the host's search returns for it, which
    * may match on what BPM cannot see (an employee number). A cap on the
    * host's search only means fewer of those extra matches. Unlike
-   * {@link searchMembersWithin}, deactivated members and members the picker
-   * would not offer stay in, and an id the directory no longer resolves is
-   * still matched on the id itself. Keeps the order of `memberIds`.
+   * {@link searchMembersWithin}, nobody is left out for being deactivated or
+   * not offered by the picker (though the host's search may leave them out),
+   * and an id the directory no longer resolves is still matched on the id
+   * itself. `members` is what {@link resolveMembers} answers for
+   * `memberIds`, so searches over the same people can share one lookup.
+   * Keeps the order of `memberIds`.
    */
   async filterMemberIdsBySearch(
     memberIds: readonly string[],
+    members: readonly MemberMetadata[],
     searchText: string,
   ): Promise<readonly string[]> {
     if (!memberIds.length) {
       return [];
     }
 
-    const resolved = await this.resolveMembers(memberIds);
     const hostMatches = await this.searchMembers(searchText);
     const metadataByMemberId = new Map(
-      resolved.map((member): readonly [string, MemberMetadata] => [
+      members.map((member): readonly [string, MemberMetadata] => [
         member.memberId,
         member,
       ]),
