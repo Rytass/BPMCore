@@ -19,6 +19,15 @@ import { formatDateOnlyInTimeZone } from '../organization/organization-time-zone
  */
 export const BPM_INBOX_HOST_COLUMN_ROW_LIMIT = 2000;
 
+/**
+ * How much one request may send. The input types declare the same lengths, but
+ * their decorators do not run on a nullable argument, so they are checked here.
+ */
+export const INBOX_TASK_MAX_CONDITIONS = 20;
+export const INBOX_TASK_MAX_FIELD_LENGTH = 200;
+export const INBOX_TASK_MAX_CONTAINS_LENGTH = 500;
+export const INBOX_TASK_MAX_DAY_LENGTH = 10;
+
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
 
@@ -94,10 +103,24 @@ export function isInboxTaskBuiltInField(
   return Object.prototype.hasOwnProperty.call(INBOX_TASK_BUILT_IN_FIELDS, key);
 }
 
+function assertLength(
+  value: string | null | undefined,
+  limit: number,
+  name: string,
+): void {
+  if (value && value.length > limit) {
+    throw new BadRequestException(
+      `inbox ${name} takes at most ${limit} characters`,
+    );
+  }
+}
+
 function readField(
   key: string,
   hostColumns: readonly InboxTaskPageColumn[],
 ): InboxTaskPageField {
+  assertLength(key, INBOX_TASK_MAX_FIELD_LENGTH, 'field');
+
   if (isInboxTaskBuiltInField(key)) {
     return { key, source: 'BUILT_IN', type: INBOX_TASK_BUILT_IN_FIELDS[key] };
   }
@@ -131,6 +154,11 @@ function readCondition(
   hostColumns: readonly InboxTaskPageColumn[],
 ): InboxTaskPageCondition | null {
   const field = readField(filter.field, hostColumns);
+
+  assertLength(filter.contains, INBOX_TASK_MAX_CONTAINS_LENGTH, 'contains');
+  assertLength(filter.from, INBOX_TASK_MAX_DAY_LENGTH, 'from');
+  assertLength(filter.to, INBOX_TASK_MAX_DAY_LENGTH, 'to');
+
   const contains = filter.contains?.trim() ?? '';
   const from = filter.from?.trim() ?? '';
   const to = filter.to?.trim() ?? '';
@@ -166,15 +194,22 @@ function readCondition(
 }
 
 /**
- * Reads the arguments of one request. Throws a 400 for a field neither built
- * in nor declared by the host, a search that does not fit the field's type, a
- * date that is not a real `YYYY-MM-DD` day, and a reversed range.
+ * Reads the arguments of one request. Throws a 400 for more conditions or
+ * longer text than a request may send, a field neither built in nor declared
+ * by the host, a search that does not fit the field's type, a date that is not
+ * a real `YYYY-MM-DD` day, and a reversed range.
  */
 export function parseInboxTaskPageQuery(
   sort: InboxTaskPageSortArgs | null | undefined,
   filters: readonly InboxTaskPageFilterArgs[] | null | undefined,
   hostColumns: readonly InboxTaskPageColumn[],
 ): InboxTaskPageQuery {
+  if (filters && filters.length > INBOX_TASK_MAX_CONDITIONS) {
+    throw new BadRequestException(
+      `inbox takes at most ${INBOX_TASK_MAX_CONDITIONS} conditions`,
+    );
+  }
+
   return {
     conditions: (filters ?? []).flatMap(
       (filter): readonly InboxTaskPageCondition[] => {

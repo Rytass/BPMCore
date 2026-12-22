@@ -114,6 +114,38 @@ describe('parseInboxTaskPageQuery', () => {
   });
 });
 
+describe('the size of a request', () => {
+  const conditions = (
+    count: number,
+  ): readonly { contains: string; field: string }[] =>
+    Array.from({ length: count }, () => ({ contains: 'a', field: 'vendor' }));
+  const long = (length: number): string => 'x'.repeat(length);
+  const parse = (
+    sort: Parameters<typeof parseInboxTaskPageQuery>[0],
+    filters: Parameters<typeof parseInboxTaskPageQuery>[1],
+  ): unknown => parseInboxTaskPageQuery(sort, filters, HOST_COLUMNS);
+
+  it('takes 20 conditions and the longest text', (): void => {
+    expect(() => parse(null, conditions(20))).not.toThrow();
+    expect(() =>
+      parse(null, [{ contains: long(500), field: 'vendor' }]),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ['21 conditions', null, conditions(21)],
+    ['a long text', null, [{ contains: long(501), field: 'vendor' }]],
+    ['a long start', null, [{ field: 'payOn', from: ' 2026-01-01' }]],
+    ['a long end', null, [{ field: 'payOn', to: '2026-01-01 ' }]],
+    ['a long filter field', null, [{ field: long(201) }]],
+    ['a long sort field', { field: long(201) }, null],
+  ])('refuses %s', (_name, sort, filters): void => {
+    expect(() => parse(sort, filters)).toThrow(BadRequestException);
+    // Refused for its size, so what was sent is not said back.
+    expect(() => parse(sort, filters)).toThrow(/at most/u);
+  });
+});
+
 describe('filterInboxTaskRows', () => {
   it('matches part of a text, trimmed and without regard to case', (): void => {
     const rows = [

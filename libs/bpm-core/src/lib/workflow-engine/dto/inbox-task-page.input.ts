@@ -6,6 +6,11 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
+import {
+  INBOX_TASK_MAX_CONTAINS_LENGTH,
+  INBOX_TASK_MAX_DAY_LENGTH,
+  INBOX_TASK_MAX_FIELD_LENGTH,
+} from '../inbox-task-page';
 import { ApprovalInstanceSortDirectionEnum } from '../workflow-engine.enums';
 
 /**
@@ -17,7 +22,7 @@ export class InboxTaskSortInput {
   @Field(() => String)
   @IsString()
   @IsNotEmpty()
-  @MaxLength(200)
+  @MaxLength(INBOX_TASK_MAX_FIELD_LENGTH)
   field!: string;
 
   @Field(() => ApprovalInstanceSortDirectionEnum, { nullable: true })
@@ -35,24 +40,24 @@ export class InboxTaskFilterInput {
   @Field(() => String)
   @IsString()
   @IsNotEmpty()
-  @MaxLength(200)
+  @MaxLength(INBOX_TASK_MAX_FIELD_LENGTH)
   field!: string;
 
   @Field(() => String, { nullable: true })
   @IsOptional()
   @IsString()
-  @MaxLength(500)
+  @MaxLength(INBOX_TASK_MAX_CONTAINS_LENGTH)
   contains?: string | null;
 
   @Field(() => String, { nullable: true })
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(INBOX_TASK_MAX_DAY_LENGTH)
   from?: string | null;
 
   @Field(() => String, { nullable: true })
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(INBOX_TASK_MAX_DAY_LENGTH)
   to?: string | null;
 }

@@ -45,6 +45,7 @@
 
 - 文字欄用 `contains`（去頭尾空白、不分大小寫）；日期欄用 `from`／`to`（`YYYY-MM-DD`），時間依 `organizationTimeZone` 落在哪一天判斷，即 `from` 當天 00:00（含）到 `to` 隔天 00:00（不含）。
 - 不認得的欄位、型別不符、不存在的日期、區間顛倒 → 400。
+- 一次請求的大小：條件最多 20 個，欄位代號最長 200 字，`contains` 最長 500 字，`from`／`to` 最長 10 字，超過 → 400。`X | null` 型別的參數不會執行 DTO 上的 `MaxLength`，所以由解析函式檢查。
 - 排序：空值不論升降冪都排最後；同值以到關時間舊到新、再以任務 id 決定，翻頁不會跳列。沒給 `sort` 時新到舊。文字用 `zh-Hant` 的 `Intl.Collator`（`numeric`）。
 - 申請人姓名由宿主解析，可能失敗，或超過 `inboxColumnsTimeoutMs`（與宿主欄位同一個設定）沒有回應。用姓名排序或搜尋 → 503；否則姓名空白、清單照常回並標 `initiatorNamesUnavailable`。查無此人只是空白。逾時後仍在跑的查詢會繼續跑完。
 
