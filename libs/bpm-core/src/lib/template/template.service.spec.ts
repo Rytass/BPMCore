@@ -963,8 +963,27 @@ describe('TemplateService', () => {
       );
     });
 
+    it('publishes NOTIFY recipients that read an optional member field, but not an approver that does', async (): Promise<void> => {
+      const publishWith = (approverFormPath: string): Promise<unknown> =>
+        createTableConditionPublishService({
+          schema: memberSchema,
+          workflowDefinition: createDynamicFormWorkflow(
+            approverFormPath
+              ? { formPath: approverFormPath, type: 'DYNAMIC_FORM' }
+              : { baseFromInitiator: true, levelsUp: 1, type: 'ORG_MANAGER' },
+            { formPath: 'backup', type: 'DYNAMIC_FORM' },
+          ),
+        }).publishApprovalTemplateVersion('template-version-1');
+
+      await expect(publishWith('')).resolves.toMatchObject({
+        id: 'template-version-1',
+      });
+      await expect(publishWith('backup')).rejects.toThrow(
+        'workflow.nodes.task_manager.approverResolver.formPath must reference a required member field that no visibility rule or hidden flag can leave empty: backup',
+      );
+    });
+
     it.each([
-      ['an optional', 'backup'],
       ['a conditionally hidden', 'auditor'],
       ['a store-only hidden', 'syncedOwner'],
     ])(
@@ -984,7 +1003,7 @@ describe('TemplateService', () => {
           `workflow.nodes.task_manager.approverResolver.formPath must reference a required member field that no visibility rule or hidden flag can leave empty: ${formPath}`,
         );
         await expect(publish).rejects.toThrow(
-          `workflow.nodes.notify_peer.action.recipients.formPath must reference a required member field that no visibility rule or hidden flag can leave empty: ${formPath}`,
+          `workflow.nodes.notify_peer.action.recipients.formPath must reference a member field that no visibility rule or hidden flag can hide: ${formPath}`,
         );
       },
     );

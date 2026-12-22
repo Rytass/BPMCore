@@ -590,9 +590,11 @@ interface NotifyWebhookTarget {
   顯示成目前值（並附上目前的設定摘要）、開面板或改 Webhook 都不會改到 `recipients`，要在來源下拉主動改選才會覆寫。
   本版本不認得的 `type` 顯示成「不支援的知會來源」，儲存前必須改選。換來源只改 `recipients`，
   `channels`、`template`、`webhooks` 都保留。
-- 「依表單欄位指定」的欄位與簽核節點同一套選單：列出表單所有人員選擇欄位，非必填、可能被條件隱藏或
-  隱藏欄位會標警告；欄位空白時引擎會拋「找不到通知對象」並回滾送出，所以發布檢查
-  （`lintWorkflowMemberReferences`）只放行必填、不會被藏起來的人員欄位。
+- 「依表單欄位指定」取欄位裡的人（`DYNAMIC_FORM`）時，人員欄位**可以非必填**：走到節點時欄位空白就不通知任何人，
+  流程照常往下走（活動紀錄的 `recipientMemberIds` 是空陣列，節點上的 webhook 照送）。選單會提示「空白時不會通知任何人」。
+  可能被條件隱藏或設為隱藏的欄位仍然不能發布：被隱藏的欄位會保留送出時的值，會通知到畫面上看不到的人。
+  取欄位那個人的主管（`FORM_MEMBER_MANAGER`）與簽核節點一樣，仍須必填且不會被藏起來。
+  發布檢查在 `lintWorkflowMemberReferences`。
 - 「指定組織主管」未選組織時，shared 的 `readNotifyRecipientsIssue`、設計器儲存前檢查與後端發布 lint
   （`lintNotifyRecipients`）都會擋，三處規則相同。
 - 設計器：知會節點面板的「Webhook」區塊從 `workflowWebhookEndpoints` catalog 選端點，
@@ -985,8 +987,9 @@ BPM 自己的發起頁與重送編輯狀態**不渲染、不驗證、不送出**
 - 節點 `fill: 'REQUIRED'` 的補填欄位不得是 boolean（`false` 是有效答案，會被「為空」檢查擋下）。
 - 申請人欄位的 `requiredWhen`／`visibleWhen`／`readonlyWhen` 不得引用補填欄位
   （`applicantRuleReadsApproverFilled`）：送出時補填欄位還是空的，規則只會拿空值比較。
-- DYNAMIC_FORM 的 `formPath` 指向補填欄位是 V1 不支援的組合：`formPath` 欄位必須是必填成員欄位，補填欄位
+- 簽核節點 DYNAMIC_FORM 的 `formPath` 指向補填欄位是 V1 不支援的組合：`formPath` 欄位必須是必填成員欄位，補填欄位
   又禁止必填，所以兩邊的檢查互相衝突，怎麼設都擋（有時兩行同時出現）。
+  知會節點沒有必填限制，可以讀補填欄位；放在補填關卡之前的知會節點讀到的是空白，不會通知任何人。
 
 **條件式不能在補填之前讀補填欄位**（發布時以圖可達性判斷，不依賴 CEL 語意）
 

@@ -448,6 +448,7 @@ import {
 import {
   readDynamicFormFieldChoice,
   readFormMemberManagerFieldChoice,
+  readNotifyFormFieldChoice,
   readFormOrgUnitFieldChoice,
 } from './dynamic-form-resolver-options';
 import {
@@ -7710,7 +7711,7 @@ export function TemplateDesignerView({
     const recipientFormChoice =
       recipientState.mode === 'DYNAMIC_FORM'
         ? recipientState.levelsUp === null
-          ? readDynamicFormFieldChoice(
+          ? readNotifyFormFieldChoice(
               webhookFormSchema,
               recipientState.formPath,
             )

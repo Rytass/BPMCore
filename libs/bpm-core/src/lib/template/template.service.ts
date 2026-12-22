@@ -2115,6 +2115,11 @@ function lintWorkflowTableReferences(
  * hide it and not a store-only `hidden` field. `FORM_MEMBER_MANAGER` looks one
  * person's manager up, so its field must not be `multiple` either; so does an
  * `ORG_MANAGER_CHAIN` whose `startFrom` is a `FORM_MEMBER`.
+ *
+ * A NOTIFY `DYNAMIC_FORM` recipient is the one reference that may name an
+ * optional field: left blank, the engine notifies nobody and moves on. It must
+ * still be a field nothing can hide, because a hidden field keeps the value it
+ * was submitted with and would notify a person the filler no longer sees.
  */
 function lintWorkflowMemberReferences(
   definition: WorkflowDefinition,
@@ -2137,6 +2142,7 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.approverResolver.formPath,
             label: `workflow.nodes.${node.id}.approverResolver.formPath`,
+            mayBeBlank: false,
             single: node.data.approverResolver.type === 'FORM_MEMBER_MANAGER',
           },
         ];
@@ -2153,13 +2159,15 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.approverResolver.startFrom.formPath,
             label: `workflow.nodes.${node.id}.approverResolver.startFrom.formPath`,
+            mayBeBlank: false,
             single: true,
           },
         ];
       }
 
       // A notify node reads the form pick the same way: DYNAMIC_FORM notifies
-      // everyone picked, FORM_MEMBER_MANAGER one person's manager.
+      // everyone picked (nobody when the field is blank), FORM_MEMBER_MANAGER
+      // one person's manager.
       if (
         node.type === 'serviceTask' &&
         node.data.action?.type === 'NOTIFY' &&
@@ -2170,6 +2178,7 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.action.recipients.formPath,
             label: `workflow.nodes.${node.id}.action.recipients.formPath`,
+            mayBeBlank: node.data.action.recipients.type === 'DYNAMIC_FORM',
             single: node.data.action.recipients.type === 'FORM_MEMBER_MANAGER',
           },
         ];
@@ -2177,7 +2186,7 @@ function lintWorkflowMemberReferences(
 
       return [];
     })
-    .flatMap(({ formPath, label, single }) => {
+    .flatMap(({ formPath, label, mayBeBlank, single }) => {
       // A blank path is reported by the workflow definition lint already.
       if (typeof formPath !== 'string' || formPath.trim() === '') {
         return [];
@@ -2195,6 +2204,14 @@ function lintWorkflowMemberReferences(
         return [
           `${label} must reference a single-person member field, not a multiple one: ${formPath}`,
         ];
+      }
+
+      if (mayBeBlank) {
+        return isFieldNeverHidden(field)
+          ? []
+          : [
+              `${label} must reference a member field that no visibility rule or hidden flag can hide: ${formPath}`,
+            ];
       }
 
       return isMemberFieldAlwaysFilled(field)
@@ -2562,11 +2579,11 @@ function readNotifyRecipientsExpressions(
 // Used for member and org_unit fields alike: a field an approver resolver reads
 // must be one the submit validation guarantees a value for.
 function isMemberFieldAlwaysFilled(field: FormFieldDefinition): boolean {
-  return (
-    field.required === true &&
-    field.hidden !== true &&
-    !field.visibleWhen?.trim()
-  );
+  return field.required === true && isFieldNeverHidden(field);
+}
+
+function isFieldNeverHidden(field: FormFieldDefinition): boolean {
+  return field.hidden !== true && !field.visibleWhen?.trim();
 }
 
 function readEdgeConditionExpressions(
