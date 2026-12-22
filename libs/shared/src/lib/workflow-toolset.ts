@@ -430,7 +430,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
     name: 'set_user_task_exclude_form_members',
     description:
       '設定簽核節點的「避開表單裡選的人」（申請的對象剛好是這一關的簽核人時，不能自己簽，例如異動單上被異動的人是部門主管）。enabled=true 時，表單上 formPaths 所列人員欄位選到的人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。' +
-      'formPaths 為表單上「人員選擇」欄位的 fieldKey（單選或多選皆可），至少一個、不可重複；欄位必須是必填且不會被條件隱藏，發布時會檢查。欄位沒有值時不排除任何人。' +
+      'formPaths 為表單上「人員選擇」欄位的 fieldKey（單選或多選皆可），至少一個、不可重複；欄位可以選填、可以有條件顯示，沒填或沒顯示時不排除任何人；不可用只存不顯示的欄位，發布時會檢查。' +
       'whenEmpty 為排除後沒有任何簽核人時的處理：FAIL=停止流程並提示（預設）；EXCLUDED_APPROVER_MANAGER=改由被排除的那位簽核人的直屬主管簽核（不是申請人的主管）；SKIP_NODE=跳過此關（簽核人需要填寫欄位的關卡不可使用）。',
     inputSchema: objectSchema(
       {
