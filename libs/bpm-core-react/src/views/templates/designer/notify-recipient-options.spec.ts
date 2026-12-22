@@ -502,6 +502,23 @@ describe('notify recipient target edits', () => {
     });
   });
 
+  it('keeps limitToInitiatorOrgUnitScope when the position of 指定職位 changes', () => {
+    expect(
+      withNotifyPosition(
+        {
+          limitToInitiatorOrgUnitScope: true,
+          positionId: 'p0',
+          type: 'POSITION',
+        },
+        'p1',
+      ),
+    ).toEqual({
+      limitToInitiatorOrgUnitScope: true,
+      positionId: 'p1',
+      type: 'POSITION',
+    });
+  });
+
   it('picks the member field of 依表單欄位指定 as the person in the field', () => {
     expect(
       withNotifyFormPath({ formPath: '', type: 'DYNAMIC_FORM' }, 'owner'),
