@@ -106,6 +106,7 @@ export interface UserTaskNodeData extends BaseNodeData {
   readonly decisionPolicy: DecisionPolicy;
   readonly description?: string;
   readonly entryCondition?: string;
+  readonly excludeFormMembers?: ExcludeFormMembersConfig;
   readonly excludeInitiator?: ExcludeInitiatorConfig;
   readonly excludeNodeActors?: ExcludeNodeActorsConfig;
   readonly fieldAccess?: readonly FieldAccessEntry[];
@@ -186,6 +187,37 @@ export interface ExcludeNodeActorsConfig {
   /** What happens when no approver is left after the exclusion. */
   readonly whenEmpty: ExcludeInitiatorWhenEmpty;
 }
+
+/**
+ * Separation of duties against the form itself: when present, nobody picked in
+ * one of the member (人員選擇) fields named by `formPaths` may be one of this
+ * node's approvers (a delegate acting for them counts as them, in either
+ * direction). For the case where the request is about a person who is also
+ * the stage's approver. Absent keeps today's behaviour; an older engine
+ * ignores this key and runs the stage as before.
+ *
+ * The people are read from the instance's form data when the node's tasks are
+ * created. An empty field excludes nobody, and so does a value that is not a
+ * member id or a list of them (publish refuses a field of another type).
+ */
+export interface ExcludeFormMembersConfig {
+  /**
+   * Field keys of member fields (single or multiple), written the way
+   * `FORM_MEMBER_MANAGER.formPath` is. At least one, no repeats.
+   */
+  readonly formPaths: readonly string[];
+  /** What happens when no approver is left after the exclusion. */
+  readonly whenEmpty: ExcludeFormMembersWhenEmpty;
+}
+
+/**
+ * - `FAIL`: the case stops with an error;
+ * - `EXCLUDED_APPROVER_MANAGER`: the direct managers of the approvers this
+ *   setting removed take the stage (not the initiator's manager);
+ * - `SKIP_NODE`: the stage is skipped.
+ */
+export type ExcludeFormMembersWhenEmpty =
+  'EXCLUDED_APPROVER_MANAGER' | 'FAIL' | 'SKIP_NODE';
 
 export type ApproverResolver =
   | { readonly memberIds: readonly string[]; readonly type: 'DIRECT' }
