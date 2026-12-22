@@ -133,6 +133,7 @@ import {
   isPresentText,
   readMemberDisplayText,
   readNodeDisplayLabel,
+  readFormMemberSkippedNodeIds,
 } from './sections/shared';
 import { readInitiatorOrgUnitScopeLabel } from './initiator-org-unit-scope';
 import { readSubmittedOnBehalfLabel } from './submitted-by';
@@ -849,9 +850,10 @@ export function InstanceDetailView({
             tasks,
             workflowTokens,
             instance.state,
+            activityLogs,
           )
         : [],
-    [instance, layoutedWorkflowSnapshot, tasks, workflowTokens],
+    [activityLogs, instance, layoutedWorkflowSnapshot, tasks, workflowTokens],
   );
   const flowEdges = useMemo(
     (): RuntimeFlowEdge[] =>
@@ -1773,9 +1775,18 @@ function readRuntimeFlowNodes(
   tasks: readonly TaskRecord[],
   tokens: readonly WorkflowTokenRecord[],
   instanceState: string,
+  activityLogs: readonly ActivityLogRecord[],
 ): RuntimeFlowNode[] {
+  const formMemberSkippedNodeIds = readFormMemberSkippedNodeIds(activityLogs);
+
   return workflow.nodes.map((node): RuntimeFlowNode => {
-    const state = readNodeRuntimeState(node, tasks, tokens, instanceState);
+    const state = readNodeRuntimeState(
+      node,
+      tasks,
+      tokens,
+      instanceState,
+      formMemberSkippedNodeIds,
+    );
 
     return {
       data: {

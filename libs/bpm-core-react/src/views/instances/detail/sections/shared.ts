@@ -21,6 +21,8 @@ import { WorkflowDefinition, WorkflowNode } from '@rytass/bpm-core-shared/workfl
 import {
   readLastApprovedReturnTargetNodeId,
   readLastApprovedStageApprovals,
+  ANY_STAGE_SKIP_PAYLOAD_KEYS,
+  STAGE_SKIP_PAYLOADS,
   readSelectableReturnTargetNodeIds,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import { formatDateTime } from '../../../../lib/format-date-time';
@@ -947,8 +949,58 @@ export function readCurrentActivityStep(
     : firstPendingStepIndex;
 }
 
+export const FORM_MEMBER_SKIP_REASON = '簽核人就是表單裡選的人，略過此關';
+
+/** A stage `excludeFormMembers.whenEmpty: SKIP_NODE` skipped. */
+function isFormMemberSkip(
+  eventType: string,
+  payload: Readonly<Record<string, unknown>>,
+): boolean {
+  return (
+    eventType === 'TOKEN_ADVANCED' &&
+    Object.keys(STAGE_SKIP_PAYLOADS.FORM_MEMBERS).some(
+      (key) => payload[key] === true,
+    )
+  );
+}
+
+/**
+ * The nodes whose latest round was skipped because the people picked in the
+ * form were the only approvers. A later task or another kind of skip on the
+ * node, or a restart, replaces that. `activityLogs` are in write order.
+ */
+export function readFormMemberSkippedNodeIds(
+  activityLogs: readonly ActivityLogRecord[],
+): ReadonlySet<string> {
+  const skipped = new Set<string>();
+
+  for (const activityLog of activityLogs) {
+    const { eventType, nodeId } = activityLog;
+    const payload = readActivityPayload(activityLog);
+
+    if (
+      eventType === 'INSTANCE_RESUBMITTED' &&
+      payload['resubmitStrategy'] === 'RESTART'
+    ) {
+      skipped.clear();
+    } else if (nodeId && isFormMemberSkip(eventType, payload)) {
+      skipped.add(nodeId);
+    } else if (
+      nodeId &&
+      (eventType === 'TASK_CREATED' ||
+        (eventType === 'TOKEN_ADVANCED' &&
+          ANY_STAGE_SKIP_PAYLOAD_KEYS.some((key) => payload[key] === true)))
+    ) {
+      skipped.delete(nodeId);
+    }
+  }
+
+  return skipped;
+}
+
 export function isUserMeaningfulActivity(activityLog: ActivityLogRecord): boolean {
   return (
+    isFormMemberSkip(activityLog.eventType, readActivityPayload(activityLog)) ||
     activityLog.eventType === 'INSTANCE_STARTED' ||
     activityLog.eventType === 'INSTANCE_CANCELLED' ||
     activityLog.eventType === 'INSTANCE_EXPIRED' ||
@@ -1083,6 +1135,7 @@ export function readActivityEventLabel(
   if (eventType === 'TASK_RECALLED') return '簽核者取回重辦';
   if (eventType === 'TOKEN_CREATED') return '流程路徑已建立';
   if (eventType === 'ENGINE_PROCESS_REQUESTED') return '流程引擎已處理';
+  if (isFormMemberSkip(eventType, payload)) return '已略過此關';
   if (eventType === 'TOKEN_ADVANCED') return '流程已前進';
   if (eventType === 'TASK_CREATED') return '待簽任務已建立';
   if (eventType === 'TASK_CANDIDATE_ACTIVATED') return '輪到下一位簽核';
@@ -1292,6 +1345,10 @@ function readActivityDetail(
               .filter(isPresentText)
               .join(' · ')
           : decisionLabel;
+  }
+
+  if (isFormMemberSkip(activityLog.eventType, payload)) {
+    return `原因：${FORM_MEMBER_SKIP_REASON}`;
   }
 
   if (activityLog.eventType === 'TOKEN_ADVANCED') {
@@ -1893,6 +1950,7 @@ export function readNodeRuntimeState(
   tasks: readonly TaskRecord[],
   tokens: readonly WorkflowTokenRecord[],
   instanceState: string,
+  formMemberSkippedNodeIds: ReadonlySet<string> = new Set(),
 ): Readonly<{
   secondaryLabel: string;
   statusLabel: string;
@@ -1913,6 +1971,15 @@ export function readNodeRuntimeState(
       secondaryLabel: `處理者 ${readTaskAssigneeLabel(pendingTask)}`,
       statusLabel: '待處理',
       tone: 'current',
+    };
+  }
+
+  // Ahead of the earlier rounds' tasks, which the skip replaced.
+  if (formMemberSkippedNodeIds.has(node.id) && !activeToken && !waitingToken) {
+    return {
+      secondaryLabel: FORM_MEMBER_SKIP_REASON,
+      statusLabel: '已略過',
+      tone: 'completed',
     };
   }
 
