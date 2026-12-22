@@ -2091,6 +2091,37 @@ describe('TemplateService', () => {
       );
     });
 
+    const namedBy = (
+      whenEmpty: string,
+      formPaths: readonly string[],
+    ): Readonly<Record<string, unknown>> => ({
+      approverResolver: { formPath: 'leaver', type: 'DYNAMIC_FORM' },
+      excludeFormMembers: { formPaths, whenEmpty },
+    });
+
+    it.each(['FAIL', 'SKIP_NODE'])(
+      'rejects keeping out the field that names the approver under %s',
+      async (whenEmpty): Promise<void> => {
+        await expect(
+          publish(['leaver'], namedBy(whenEmpty, ['leaver'])),
+        ).rejects.toThrow(
+          `${path}: 簽核節點的「避開表單裡選的人」包含了指定簽核人的欄位`,
+        );
+      },
+    );
+
+    it.each([
+      ['the manager hand-over', 'EXCLUDED_APPROVER_MANAGER', ['leaver']],
+      ['another field than the approver one', 'FAIL', ['optionalPerson']],
+    ])(
+      'publishes a form-named approver with %s',
+      async (_name, whenEmpty, formPaths): Promise<void> => {
+        await expect(
+          publish(formPaths, namedBy(whenEmpty, formPaths)),
+        ).resolves.toMatchObject({ id: 'template-version-1' });
+      },
+    );
+
     it('rejects SKIP_NODE on a stage whose approver fills a field', async (): Promise<void> => {
       await expect(
         publish(['leaver'], {
