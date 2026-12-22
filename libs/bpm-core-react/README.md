@@ -274,12 +274,41 @@ and notifications already sent cannot be called back, with an optional
 The recall is written to the timeline as 「簽核者取回重辦」, with the reason
 under 「取回原因」. No extra wiring is needed in the host.
 
+### Copying a case (複製再發起)
+
+The applicant of a case, in any state, sees **複製再發起** on its detail page
+while its template can still be launched. It opens the launch page with
+`?templateId=…&copyFrom=…`: the form of the version published now, filled
+from that case. Nothing is created until the applicant submits.
+
+Values are matched by `fieldKey` and copied only when the field kept its type
+and single / multiple shape. Attachments (they belong to the old case),
+approver-filled fields and `readonly` / `hidden` fields are not copied, nor
+are options the form no longer offers; a notice on the launch page names what
+has to be uploaded or filled in again.
+
+The `pages/instances/new` shim reads `copyFrom` itself. A host with its own
+launch page passes it on:
+
+```tsx
+<InstanceNewView
+  copyFromInstanceId={searchParams.copyFrom ?? null}
+  templateId={searchParams.templateId ?? null}
+/>
+```
+
+The link comes from the optional `BPMRoutes.caseCopy`. The default adds
+`copyFrom` to your own `caseNew(templateId)`, so spreading
+`createDefaultBPMRoutes()` is enough; a `BPMRoutes` written out in full shows
+no button until it provides `caseCopy`.
+
 ### Mounting BPM under a non-root URL prefix
 
 If your host already owns the `/` namespace (an ERP, an existing
 admin console, etc.), wrap the BPM tree in `<BPMRoutesProvider>` and
 override every internal cross-link to a prefixed path. The full
-`BPMRoutes` contract has **19 entries** — overriding only some leaves
+`BPMRoutes` contract has **19 entries** plus the optional `caseCopy` (which
+follows `caseNew`, so it needs no override) — overriding only some leaves
 the rest pointing at the unprefixed defaults, which usually 404s on
 your host. Use a small factory to keep the override exhaustive:
 
