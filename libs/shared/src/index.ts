@@ -1,3 +1,4 @@
+export * from './lib/case-title';
 export * from './lib/condition';
 export * from './lib/expression-function';
 export * from './lib/expression-usage-point';
