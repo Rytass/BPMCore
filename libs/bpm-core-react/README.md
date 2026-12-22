@@ -254,6 +254,8 @@ export default function InboxPage() {
 }
 ```
 
+- Pass `pendingList` from the first render: `defaultSort` is read only then, so a list that arrives later opens without it.
+- Name a built-in column in `defaultSort`, not a host one. While the server cannot read the host's columns it refuses a sort by them, and the list would not open.
 - A click on a sortable header goes ascending, descending, then back to `defaultSort`. Below 680px the list is cards, titled by the case title, and a dropdown sorts.
 - From 680px up, priority 2 and 3 columns move into the expanded row when they do not fit. While a sortable column is there, the dropdown is shown too; it and the headers change the same sort.
 - `overflow: 'scroll'` keeps every column on the table instead: each has its own width (`caseTitle` 240px unless given), the table scrolls sideways without widening the page, the row actions stay at the right, and `priority` is not read. Add `fixed: 'start'` to the first columns to keep them in view. Below 680px the list is still cards.

@@ -74,7 +74,11 @@ export interface InboxViewSearchField {
 
 export interface InboxViewPendingList {
   readonly columns: readonly InboxViewColumn[];
-  /** The sort on opening and after clearing; absent is newest task first. */
+  /**
+   * The sort on opening and after clearing; absent is newest task first. Name
+   * a built-in column: the server refuses a sort by a host column it cannot
+   * read, and the list would then not open at all.
+   */
   readonly defaultSort?: InboxTaskSort;
   /**
    * What the table (680px and up) does with columns that do not fit.

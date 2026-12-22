@@ -105,7 +105,8 @@ export interface InboxViewProps {
   /**
    * Columns, search and sorting of the 待簽核 tab. With it the tab reads the
    * `inboxTaskPage` query, which searches and sorts every open task on the
-   * server; without it the tab is the plain list, newest first.
+   * server; without it the tab is the plain list, newest first. Give it from
+   * the first render: `defaultSort` is read only then.
    */
   readonly pendingList?: InboxViewPendingList;
 }
