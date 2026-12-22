@@ -221,7 +221,19 @@ export type ExcludeFormMembersWhenEmpty =
 
 export type ApproverResolver =
   | { readonly memberIds: readonly string[]; readonly type: 'DIRECT' }
-  | { readonly positionId: string; readonly type: 'POSITION' }
+  | {
+      /**
+       * `true` keeps only the holders whose membership in this position sits
+       * inside the case's submission scope (`initiatorOrgUnitScopeIds`: a
+       * scope unit or a unit below it). A case submitted without a scope
+       * fails the stage (409) rather than reaching every holder. Omitted or
+       * `false` keeps today's behaviour. Older engines ignore this key and
+       * reach every holder.
+       */
+      readonly limitToInitiatorOrgUnitScope?: boolean;
+      readonly positionId: string;
+      readonly type: 'POSITION';
+    }
   | {
       readonly includeDescendants?: boolean;
       readonly orgUnitId: string;
@@ -315,6 +327,13 @@ export type ApproverResolverFallback =
        * Older engines reject it at run time.
        */
       readonly allowInitiatorSelfApproval?: boolean;
+      /**
+       * `true` keeps only the holders inside the case's submission scope, as
+       * on a POSITION node; a case without a scope fails when the fallback
+       * is reached. Omitted or `false` keeps today's behaviour. Older
+       * engines ignore this key and reach every holder.
+       */
+      readonly limitToInitiatorOrgUnitScope?: boolean;
       readonly positionId: string;
       readonly type: 'POSITION';
     };

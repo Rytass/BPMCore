@@ -11588,6 +11588,12 @@ export class WorkflowEngineService {
       return this.resolvePositionCandidates(
         manager,
         resolver.positionId,
+        await this.readPositionScopePaths(
+          manager,
+          instance,
+          resolver.limitToInitiatorOrgUnitScope === true,
+          `${label} 找不到${subject}：`,
+        ),
         label,
         subject,
       );
@@ -11973,17 +11979,19 @@ export class WorkflowEngineService {
   private async resolvePositionCandidates(
     manager: EntityManager,
     positionId: string,
+    scopePaths: readonly string[] | null,
     label: string,
     subject: ResolvedSubject,
   ): Promise<readonly string[]> {
     const memberIds = await this.readActivePositionMemberIds(
       manager,
       positionId,
+      scopePaths,
     );
 
     if (!memberIds.length) {
       throw new ConflictException(
-        `${label} 找不到${subject}：職位「${await this.readPositionName(manager, positionId)}」目前沒有任何有效成員`,
+        `${label} 找不到${subject}：職位「${await this.readPositionName(manager, positionId)}」${scopePaths === null ? '' : '在送件指定的歸屬範圍內'}目前沒有任何有效成員`,
       );
     }
 
@@ -11991,27 +11999,81 @@ export class WorkflowEngineService {
   }
 
   /**
+   * The ltree paths a POSITION node or fallback keeps its holders to, or
+   * `null` when it reaches every holder because it did not opt in.
+   *
+   * An opted-in stage on a case submitted without a scope throws (409,
+   * `failurePrefix` first) instead of reaching every holder: the stage asked
+   * for one company's holder, and every company's holders would be the
+   * wrong answer, not a safe one. When none of the scope's units can be read
+   * any more, the holders are kept to an empty scope, so nobody: the engine
+   * never widens a scoped case back to every holder, as with a manager walk.
+   */
+  private async readPositionScopePaths(
+    manager: EntityManager,
+    instance: Pick<ApprovalInstanceEntity, 'initiatorOrgUnitScopeIds'>,
+    limitToInitiatorOrgUnitScope: boolean,
+    failurePrefix: string,
+  ): Promise<readonly string[] | null> {
+    if (!limitToInitiatorOrgUnitScope) {
+      return null;
+    }
+
+    const scopeIds = instance.initiatorOrgUnitScopeIds;
+
+    if (!scopeIds?.length) {
+      throw new ConflictException(
+        `${failurePrefix}此關的職位限送件歸屬範圍（limitToInitiatorOrgUnitScope），但案件送件時沒有帶歸屬範圍（initiatorOrgUnitScopeIds）。請由送件系統帶入歸屬範圍，或請流程管理員關閉此設定。`,
+      );
+    }
+
+    // A unit retired after the case was filed still marks the same subtree.
+    const scopeOrgUnits = await manager.getRepository(OrgUnitEntity).find({
+      where: { id: In([...scopeIds]) },
+      withDeleted: true,
+    });
+
+    return scopeOrgUnits.map((orgUnit) => orgUnit.path);
+  }
+
+  /**
    * The members who hold the position today (organisation time zone) within
    * their effective period. Primary memberships come first, then the most
    * recently started. Empty when nobody holds it; never throws.
+   *
+   * With `scopePaths`, only a membership in this position whose unit is a
+   * scope unit or lies below one counts: a holder's other memberships do not
+   * bring him into the scope.
    */
   private async readActivePositionMemberIds(
     manager: EntityManager,
     positionId: string,
+    // Required, not defaulted: a caller that forgot it would reach every
+    // holder of a scoped node without any error.
+    scopePaths: readonly string[] | null,
   ): Promise<readonly string[]> {
     const today = this.readOrganizationToday();
     const memberships = await manager.getRepository(MembershipEntity).find({
       where: { positionId },
     });
-    const activeMemberships = memberships
-      .filter((membership) => isMembershipEffectiveOn(membership, today))
-      .sort((first, second) => {
-        if (first.isPrimary !== second.isPrimary) {
-          return first.isPrimary ? -1 : 1;
-        }
+    const effectiveMemberships = memberships.filter((membership) =>
+      isMembershipEffectiveOn(membership, today),
+    );
+    const scopedMemberships =
+      scopePaths === null
+        ? effectiveMemberships
+        : await this.filterMembershipsInOrgUnitScope(
+            manager,
+            effectiveMemberships,
+            scopePaths,
+          );
+    const activeMemberships = [...scopedMemberships].sort((first, second) => {
+      if (first.isPrimary !== second.isPrimary) {
+        return first.isPrimary ? -1 : 1;
+      }
 
-        return second.effectiveFrom.localeCompare(first.effectiveFrom);
-      });
+      return second.effectiveFrom.localeCompare(first.effectiveFrom);
+    });
 
     return uniqueTexts(
       activeMemberships.map((membership) => membership.memberId),
@@ -12420,14 +12482,21 @@ export class WorkflowEngineService {
       throw new ConflictException(`${label} ${failure}：改派職位未設定。`);
     }
 
+    const scopePaths = await this.readPositionScopePaths(
+      manager,
+      instance,
+      fallback.limitToInitiatorOrgUnitScope === true,
+      `${label} ${failure}：${failureReason}，且改派`,
+    );
     const holderMemberIds = await this.readActivePositionMemberIds(
       manager,
       fallback.positionId,
+      scopePaths,
     );
 
     if (holderMemberIds.length === 0) {
       throw new ConflictException(
-        `${label} ${failure}：${failureReason}，且改派職位「${await this.readPositionName(manager, fallback.positionId)}」目前沒有任何有效成員。請聯絡流程管理員調整主管規則或模板 fallback。`,
+        `${label} ${failure}：${failureReason}，且改派職位「${await this.readPositionName(manager, fallback.positionId)}」${scopePaths === null ? '' : '在送件指定的歸屬範圍內'}目前沒有任何有效成員。請聯絡流程管理員調整主管規則或模板 fallback。`,
       );
     }
 

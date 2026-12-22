@@ -1098,6 +1098,242 @@ describe('set_user_task_decision_policy', () => {
     });
   });
 
+  it('keeps limitToInitiatorOrgUnitScope on a POSITION fallback when it is true', async () => {
+    const { nodeId, state } = await stateWithUserTask();
+    const afterApprover = await runTool(state, 'set_user_task_approver', {
+      approverResolver: {
+        fallback: {
+          limitToInitiatorOrgUnitScope: true,
+          positionId: 'position-gm',
+          type: 'POSITION',
+        },
+        levelsUp: 1,
+        type: 'ORG_MANAGER',
+      },
+      nodeId,
+    });
+
+    expect(readApproverResolver(afterApprover)).toEqual({
+      baseFromInitiator: true,
+      fallback: {
+        limitToInitiatorOrgUnitScope: true,
+        positionId: 'position-gm',
+        type: 'POSITION',
+      },
+      levelsUp: 1,
+      preferClosestOrgUnit: false,
+      type: 'ORG_MANAGER',
+    });
+  });
+
+  it.each([
+    ['true', true, { limitToInitiatorOrgUnitScope: true }],
+    ['false', false, {}],
+    ['not a boolean', 'yes', {}],
+  ])(
+    'reads limitToInitiatorOrgUnitScope %s on a POSITION source without failing the call',
+    async (_label, limitToInitiatorOrgUnitScope, expected) => {
+      const { nodeId, state } = await stateWithUserTask();
+      const afterApprover = await runTool(state, 'set_user_task_approver', {
+        approverResolver: {
+          limitToInitiatorOrgUnitScope,
+          positionId: 'position-gm',
+          type: 'POSITION',
+        },
+        nodeId,
+      });
+
+      expect(readApproverResolver(afterApprover)).toEqual({
+        ...expected,
+        positionId: 'position-gm',
+        type: 'POSITION',
+      });
+    },
+  );
+
+  describe('limitToInitiatorOrgUnitScope across calls', () => {
+    const LIMITED = {
+      limitToInitiatorOrgUnitScope: true,
+      positionId: 'position-gm',
+      type: 'POSITION',
+    };
+    const PLAIN = { positionId: 'position-cfo', type: 'POSITION' };
+    const managerWith = (
+      fallback: Readonly<Record<string, unknown>>,
+    ): Readonly<Record<string, unknown>> => ({
+      fallback,
+      levelsUp: 1,
+      type: 'ORG_MANAGER',
+    });
+
+    async function approverAfter(
+      first: Readonly<Record<string, unknown>>,
+      second: Readonly<Record<string, unknown>>,
+    ): Promise<unknown> {
+      const { nodeId, state } = await stateWithUserTask();
+      const before = await runTool(state, 'set_user_task_approver', {
+        approverResolver: first,
+        nodeId,
+      });
+
+      return readApproverResolver(
+        await runTool(before, 'set_user_task_approver', {
+          approverResolver: second,
+          nodeId,
+        }),
+      );
+    }
+
+    it('keeps it on a POSITION source when the call leaves the key out', async () => {
+      expect(await approverAfter(LIMITED, PLAIN)).toEqual({
+        ...PLAIN,
+        limitToInitiatorOrgUnitScope: true,
+      });
+    });
+
+    it('turns it off when the call sends false', async () => {
+      expect(
+        await approverAfter(LIMITED, {
+          ...PLAIN,
+          limitToInitiatorOrgUnitScope: false,
+        }),
+      ).toEqual(PLAIN);
+    });
+
+    it('does not add it to a source that never had it', async () => {
+      expect(await approverAfter(PLAIN, PLAIN)).toEqual(PLAIN);
+    });
+
+    it('keeps it on a rewritten POSITION fallback', async () => {
+      expect(
+        await approverAfter(managerWith(LIMITED), managerWith(PLAIN)),
+      ).toMatchObject({
+        fallback: { ...PLAIN, limitToInitiatorOrgUnitScope: true },
+      });
+    });
+
+    it('turns a fallback limit off when the call sends false', async () => {
+      expect(
+        await approverAfter(
+          managerWith(LIMITED),
+          managerWith({ ...PLAIN, limitToInitiatorOrgUnitScope: false }),
+        ),
+      ).toMatchObject({ fallback: PLAIN });
+    });
+
+    it('shows it in the snapshot, and only when it is on', async () => {
+      const { nodeId, state } = await stateWithUserTask();
+      const summaryOf = async (
+        approverResolver: Readonly<Record<string, unknown>>,
+      ): Promise<string | undefined> =>
+        readWorkflowSnapshot(
+          await runTool(state, 'set_user_task_approver', {
+            approverResolver,
+            nodeId,
+          }),
+        ).nodes.find((node) => node.id === nodeId)?.summary;
+
+      expect(await summaryOf(LIMITED)).toContain('；限送件歸屬範圍');
+      expect(await summaryOf(managerWith(LIMITED))).toContain(
+        '；改派職位限送件歸屬範圍',
+      );
+      expect(await summaryOf(PLAIN)).not.toContain('限送件歸屬範圍');
+    });
+
+    it('keeps it on the recipients of a notify node and shows it', async () => {
+      const inserted = await runTool(
+        (await stateWithUserTask()).state,
+        'insert_notification',
+        {
+          action: { recipients: LIMITED, type: 'NOTIFY' },
+        },
+      );
+      const nodeId =
+        inserted.definition.nodes.find((node) => node.type === 'serviceTask')
+          ?.id ?? '';
+      const rewritten = await runTool(inserted, 'set_service_action', {
+        action: { recipients: PLAIN, type: 'NOTIFY' },
+        nodeId,
+      });
+      const node = rewritten.definition.nodes.find(({ id }) => id === nodeId);
+
+      expect(node?.type === 'serviceTask' ? node.data.action : null).toMatchObject(
+        { recipients: { ...PLAIN, limitToInitiatorOrgUnitScope: true } },
+      );
+      expect(
+        readWorkflowSnapshot(rewritten).nodes.find(({ id }) => id === nodeId)
+          ?.summary,
+      ).toContain('；限送件歸屬範圍');
+    });
+
+    describe('while the host has the submission scope off', () => {
+      const HOST_OFF = { initiatorOrgUnitScopeEnabled: false };
+
+      it.each([
+        ['a POSITION source', LIMITED],
+        ['a POSITION fallback', managerWith(LIMITED)],
+      ])('refuses to turn it on for %s', async (_label, approverResolver) => {
+        const { nodeId, state } = await stateWithUserTask();
+
+        expect(
+          await executeWorkflowTool(
+            state,
+            'set_user_task_approver',
+            { approverResolver, nodeId },
+            HOST_OFF,
+          ),
+        ).toMatchObject({
+          error: expect.stringContaining('限送件歸屬範圍'),
+          ok: false,
+        });
+      });
+
+      it.each([
+        ['insert_approval_step', { approverResolver: LIMITED }],
+        [
+          'insert_notification',
+          { action: { recipients: LIMITED, type: 'NOTIFY' } },
+        ],
+      ])('refuses it in %s', async (toolName, input) => {
+        const { state } = await stateWithUserTask();
+
+        expect(
+          await executeWorkflowTool(
+            state,
+            toolName,
+            input,
+            HOST_OFF,
+          ),
+        ).toMatchObject({
+          error: expect.stringContaining('限送件歸屬範圍'),
+          ok: false,
+        });
+      });
+
+      it('still rewrites a stage that has it on, and can turn it off', async () => {
+        const { nodeId, state } = await stateWithUserTask();
+        const limited = await runTool(state, 'set_user_task_approver', {
+          approverResolver: LIMITED,
+          nodeId,
+        });
+
+        for (const approverResolver of [
+          PLAIN,
+          { ...PLAIN, limitToInitiatorOrgUnitScope: false },
+        ]) {
+          expect(
+            await executeWorkflowTool(
+              limited,
+              'set_user_task_approver',
+              { approverResolver, nodeId },
+              HOST_OFF,
+            ),
+          ).toMatchObject({ ok: true });
+        }
+      });
+    });
+  });
+
   it.each([
     ['a POSITION fallback without a position id', { type: 'POSITION' }],
     ['a blank position id', { positionId: '  ', type: 'POSITION' }],

@@ -39081,6 +39081,7 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
     extraRules = [],
     formData,
     extraOrgUnits = [],
+    managerRules = rules,
     processMemberships = memberships,
     resolver = managerOf(),
     scopeIds,
@@ -39089,6 +39090,7 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
     readonly excludeInitiator?: ExcludeInitiatorConfig;
     readonly extraRules?: readonly ManagerResolutionEntity[];
     readonly formData?: Readonly<Record<string, unknown>>;
+    readonly managerRules?: readonly ManagerResolutionEntity[];
     readonly processMemberships?: readonly MembershipEntity[];
     readonly resolver?: ApproverResolver;
     readonly scopeIds?: readonly string[];
@@ -39098,7 +39100,7 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
       formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
       processFormData: formData,
       processInitiatorOrgUnitScopeIds: scopeIds,
-      processManagerResolutions: [...rules, ...extraRules],
+      processManagerResolutions: [...managerRules, ...extraRules],
       processMemberships,
       processOrgUnits: [...orgUnits, ...extraOrgUnits],
       processWorkflowSnapshot: createLinearUserTaskWorkflow({
@@ -39399,6 +39401,265 @@ describe('WorkflowEngineService initiatorOrgUnitScopeIds', (): void => {
           }),
         ),
       ).toEqual(['member-admin']);
+    });
+  });
+
+  describe('POSITION limited to the submission scope', (): void => {
+    // One general-manager position, one holder in each company. The GM of B
+    // also holds a plain seat in A, which must not bring him into A's scope.
+    const gmMemberships = [
+      ...memberships,
+      membership('member-a-gm', ORG_A, { positionId: 'position-gm' }),
+      membership('member-b-gm', ORG_B, { positionId: 'position-gm' }),
+      membership('member-b-gm', ORG_A),
+    ];
+    const positionNode = (
+      limitToInitiatorOrgUnitScope?: boolean,
+    ): ApproverResolver => ({
+      ...(limitToInitiatorOrgUnitScope === undefined
+        ? {}
+        : { limitToInitiatorOrgUnitScope }),
+      positionId: 'position-gm',
+      type: 'POSITION',
+    });
+    // Nobody has a manager, so the node always reaches its fallback.
+    const managerWithPositionFallback = (
+      limitToInitiatorOrgUnitScope?: boolean,
+    ): ApproverResolver =>
+      managerOf({
+        fallback: {
+          ...(limitToInitiatorOrgUnitScope === undefined
+            ? {}
+            : { limitToInitiatorOrgUnitScope }),
+          positionId: 'position-gm',
+          type: 'POSITION',
+        },
+      });
+
+    describe('on a POSITION node', (): void => {
+      it('with company A as the scope reaches only the holder in A', async (): Promise<void> => {
+        expect(
+          await readAssignees(
+            createScopeFixture({
+              processMemberships: gmMemberships,
+              resolver: positionNode(true),
+              scopeIds: [ORG_A],
+            }),
+          ),
+        ).toEqual(['member-a-gm']);
+      });
+
+      it('with company B as the scope reaches only the holder in B', async (): Promise<void> => {
+        expect(
+          await readAssignees(
+            createScopeFixture({
+              processMemberships: gmMemberships,
+              resolver: positionNode(true),
+              scopeIds: [ORG_B],
+            }),
+          ),
+        ).toEqual(['member-b-gm']);
+      });
+
+      it('reaches a holder in a unit below the scope unit', async (): Promise<void> => {
+        expect(
+          await readAssignees(
+            createScopeFixture({
+              processMemberships: [
+                ...memberships,
+                membership('member-a-gm', ORG_A, { positionId: 'position-gm' }),
+                membership('member-b-gm', ORG_B_SALES, {
+                  positionId: 'position-gm',
+                }),
+              ],
+              resolver: positionNode(true),
+              scopeIds: [ORG_B],
+            }),
+          ),
+        ).toEqual(['member-b-gm']);
+      });
+
+      it('does not reach a holder in a unit above a narrow scope', async (): Promise<void> => {
+        const fixture = createScopeFixture({
+          processMemberships: gmMemberships,
+          resolver: positionNode(true),
+          scopeIds: [ORG_B_SALES],
+        });
+
+        await expect(
+          fixture.service.processInstance('instance-1'),
+        ).rejects.toThrow('在送件指定的歸屬範圍內目前沒有任何有效成員');
+      });
+
+      it('reaches every holder when the node does not opt in, scope or not', async (): Promise<void> => {
+        for (const resolver of [positionNode(), positionNode(false)]) {
+          expect(
+            await readAssignees(
+              createScopeFixture({
+                processMemberships: gmMemberships,
+                resolver,
+                scopeIds: [ORG_B],
+              }),
+            ),
+          ).toEqual(['member-a-gm', 'member-b-gm']);
+        }
+      });
+
+      it('refuses, rather than reaching every holder, a case submitted without a scope', async (): Promise<void> => {
+        const fixture = createScopeFixture({
+          processMemberships: gmMemberships,
+          resolver: positionNode(true),
+        });
+
+        await expect(
+          fixture.service.processInstance('instance-1'),
+        ).rejects.toThrow(
+          '找不到簽核人：此關的職位限送件歸屬範圍（limitToInitiatorOrgUnitScope），但案件送件時沒有帶歸屬範圍（initiatorOrgUnitScopeIds）',
+        );
+        expect(fixture.savedTaskCandidates).toEqual([]);
+      });
+
+      it('reaches every holder of a case without a scope when the node does not opt in, as before', async (): Promise<void> => {
+        expect(
+          await readAssignees(
+            createScopeFixture({
+              processMemberships: gmMemberships,
+              resolver: positionNode(),
+            }),
+          ),
+        ).toEqual(['member-a-gm', 'member-b-gm']);
+      });
+
+      it('leaves out a holder whose position sits outside the scope even though another of his seats is inside', async (): Promise<void> => {
+        // member-b-gm holds a plain seat in A; only member-a-gm holds the
+        // position there.
+        expect(
+          await readAssignees(
+            createScopeFixture({
+              processMemberships: gmMemberships,
+              resolver: positionNode(true),
+              scopeIds: [ORG_A_SALES, ORG_A],
+            }),
+          ),
+        ).toEqual(['member-a-gm']);
+      });
+
+      it('leaves out a holder whose membership in the scope has ended', async (): Promise<void> => {
+        const fixture = createScopeFixture({
+          processMemberships: [
+            ...memberships,
+            membership('member-a-gm', ORG_A, { positionId: 'position-gm' }),
+            membership('member-b-gm', ORG_B, {
+              effectiveTo: '2026-01-31',
+              positionId: 'position-gm',
+            }),
+          ],
+          resolver: positionNode(true),
+          scopeIds: [ORG_B],
+        });
+
+        await expect(
+          fixture.service.processInstance('instance-1'),
+        ).rejects.toThrow(
+          '職位「position-gm」在送件指定的歸屬範圍內目前沒有任何有效成員',
+        );
+      });
+
+      it('reaches nobody, rather than every holder, once every scope unit is gone', async (): Promise<void> => {
+        const fixture = createScopeFixture({
+          processMemberships: gmMemberships,
+          resolver: positionNode(true),
+          scopeIds: [ORG_UNKNOWN],
+        });
+
+        await expect(
+          fixture.service.processInstance('instance-1'),
+        ).rejects.toThrow('在送件指定的歸屬範圍內目前沒有任何有效成員');
+      });
+    });
+
+    describe('on the POSITION fallback of a manager node', (): void => {
+      it('with company A as the scope hands the task to the holder in A', async (): Promise<void> => {
+        expect(
+          await readAssignees(
+            createScopeFixture({
+              managerRules: [],
+              processMemberships: gmMemberships,
+              resolver: managerWithPositionFallback(true),
+              scopeIds: [ORG_A],
+            }),
+          ),
+        ).toEqual(['member-a-gm']);
+      });
+
+      it('with company B as the scope hands the task to the holder in B', async (): Promise<void> => {
+        expect(
+          await readAssignees(
+            createScopeFixture({
+              managerRules: [],
+              processMemberships: gmMemberships,
+              resolver: managerWithPositionFallback(true),
+              scopeIds: [ORG_B],
+            }),
+          ),
+        ).toEqual(['member-b-gm']);
+      });
+
+      it('hands the task to every holder when the fallback does not opt in', async (): Promise<void> => {
+        expect(
+          await readAssignees(
+            createScopeFixture({
+              managerRules: [],
+              processMemberships: gmMemberships,
+              resolver: managerWithPositionFallback(),
+              scopeIds: [ORG_B],
+            }),
+          ),
+        ).toEqual(['member-a-gm', 'member-b-gm']);
+      });
+
+      it('refuses, rather than reaching every holder, a case submitted without a scope', async (): Promise<void> => {
+        const fixture = createScopeFixture({
+          managerRules: [],
+          processMemberships: gmMemberships,
+          resolver: managerWithPositionFallback(true),
+        });
+
+        await expect(
+          fixture.service.processInstance('instance-1'),
+        ).rejects.toThrow(
+          '且改派此關的職位限送件歸屬範圍（limitToInitiatorOrgUnitScope），但案件送件時沒有帶歸屬範圍（initiatorOrgUnitScopeIds）',
+        );
+        expect(fixture.savedTaskCandidates).toEqual([]);
+      });
+
+      it('leaves a case without a scope alone while a manager is found', async (): Promise<void> => {
+        // The fallback is read only when nobody is found, so its scope limit
+        // must not refuse a case that never needs it.
+        expect(
+          await readAssignees(
+            createScopeFixture({
+              processMemberships: gmMemberships,
+              resolver: managerWithPositionFallback(true),
+            }),
+          ),
+        ).toEqual(['member-a-head', 'member-b-head']);
+      });
+
+      it('says the scope was applied when no holder is inside it', async (): Promise<void> => {
+        const fixture = createScopeFixture({
+          managerRules: [],
+          processMemberships: gmMemberships,
+          resolver: managerWithPositionFallback(true),
+          scopeIds: [ORG_B_SALES],
+        });
+
+        await expect(
+          fixture.service.processInstance('instance-1'),
+        ).rejects.toThrow(
+          '且改派職位「position-gm」在送件指定的歸屬範圍內目前沒有任何有效成員',
+        );
+      });
     });
   });
 
