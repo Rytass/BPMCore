@@ -83,7 +83,7 @@ export function readApprovalInstanceCaseTitle(
  * a case, with the value as the field holds it now. The value may be the
  * stored one (the launch view has no option snapshot, so it titles a vendor
  * field "廠商：V-001") or its snapshot label. A title that only starts with a
- * field label, such as "廠商：健鼎 採購單 PO-001", was written by the
+ * field label, such as "廠商：範例公司 採購單 PO-001", was written by the
  * submitter. Any field counts, not only the first one: the launch view builds
  * the title from the applicant's form, which leaves out approver-filled
  * fields.
