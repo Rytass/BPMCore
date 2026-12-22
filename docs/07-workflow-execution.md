@@ -867,8 +867,8 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   - **SLA 升級轉派**（帶 `transferReason`）：與 `excludeInitiator` 一樣**不檢查**。
 - **發布檢查**：`nodeIds` 非空、不重複、不含本節點、每一個都存在且是 userTask。之後**每一個來源關各自**要通過
   （不是「列表合起來蓋住每條路徑」就算過）。**預設**來源關要通過與 `NODE_ACTOR` 同一套的來源規則：
-  - 不可能被跳過或沒人實簽：沒有進入條件、`excludeInitiator.whenEmpty` 與 `excludeNodeActors.whenEmpty` 不是
-    `SKIP_NODE`、沒有逾時自動核准（`sla.onTimeout: 'AUTO_APPROVE'`）、主管鏈沒設起點已達就略過
+  - 不可能被跳過或沒人實簽：沒有進入條件、`excludeInitiator.whenEmpty`、`excludeNodeActors.whenEmpty` 與
+    `excludeFormMembers.whenEmpty` 不是 `SKIP_NODE`、沒有逾時自動核准（`sla.onTimeout: 'AUTO_APPROVE'`）、主管鏈沒設起點已達就略過
     （`readNodeActorSourceSkipReasons` 的各種原因）；
   - 從 start 不經過這一個來源關就走得到本節點 ⇒ 擋（涵蓋所有分流與「任一分支到達即觸發」的合流；涵蓋判斷把平行閘道當成互斥閘道看）；
   - 在本節點的上游（有路徑走到本節點）。
@@ -923,13 +923,15 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   - `EXCLUDED_APPROVER_MANAGER`：改派給**被本規則拿掉的那些席位的原簽核人**（代理前的 `originalMemberId`）的
     直屬主管，不是申請人的主管。每一席各自往上找、合併去重。往哪裡找看簽核來源：
     - `ORG_UNIT_MANAGER`／`FORM_ORG_UNIT_MANAGER`，而且這一席是那個部門（或其上層）的主管規則選到的：只看
-      **那個部門與它上層**的 `ORG_UNIT` 主管規則，從選到他的那條規則所在的單位起，在同層或上層取最近的一位，
-      **不往下**（`preferClosestOrgUnit` 為 `false` 時，他可能是靠上層單位的優先序被選到；兩層都有選到他的規則時
-      從上面那層起）。他的其他任職、職位規則、個人主管規則都不看。沿線沒有人就是找不到主管。
+      **那個部門與它上層**的 `ORG_UNIT` 主管規則。起點是他在這條線上**所有有效的**主管規則裡最上層的那個單位，
+      不只選到他的那一條（例如他同時是公司主管和部門主管，起點是公司）；只往起點的**更上層**找，**不含起點那一層**，
+      所以不會派給他的下屬，也不會派給同一單位的副主管。更上層有多條規則時，排序與其他找主管的地方相同：
+      **先比優先序（大者先），同優先序才取離他最近的單位**。他的其他任職、職位規則、個人主管規則都不看。
+      更上層沒有人就是找不到主管。同一關另一位並列的主管沒被排除時，由他照常簽，不往上找。
     - 其他來源，以及部門沒有主管規則、由 `fallback` 派到的人：依他本人的任職取直屬主管；
       `initiatorOrgUnitScopeIds` 的處理與 `FORM_MEMBER_MANAGER` 相同。
 
-    兩種都是先拿掉被排除的主管再選層，所以會落到下一層。這關三條規則排除的人都不能接手；
+    兩種都是先拿掉被排除的主管再排序，所以會落到下一條規則。這關三條規則排除的人都不能接手；
     申請人與代送人**只有開了 `excludeInitiator` 時**才排除（與 `INITIATOR_MANAGER` 不同）。候選列的來源是
     `EXCLUDE_FORM_MEMBER_MANAGER`。全部都找不到主管就丟 `ConflictException`；部分席位找不到時，由找到的主管簽。
     找到的主管若把席位代理給被排除者，該席位照代理規則拿掉，不會再往上找（與 `INITIATOR_MANAGER` 相同）。
