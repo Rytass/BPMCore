@@ -10452,16 +10452,16 @@ export class WorkflowEngineService {
 
   /**
    * Resolves who gets the node's task. A {@link SkippedRuntimeTask} means the
-   * node asked to be skipped (`excludeInitiator.whenEmpty` or
-   * `excludeNodeActors.whenEmpty` = SKIP_NODE) because everyone left was kept
-   * out, or its manager chain found the level it asks for already reached
-   * (`skipWhenStartReached`, or an earlier stage it continues): the sole
-   * caller creates no task and advances the token instead.
+   * node asked to be skipped (the `whenEmpty` of `excludeInitiator`,
+   * `excludeNodeActors` or `excludeFormMembers` = SKIP_NODE) because everyone
+   * left was kept out, or its manager chain found the level it asks for
+   * already reached (`skipWhenStartReached`, or an earlier stage it
+   * continues): the sole caller creates no task and advances the token
+   * instead.
    *
-   * With both exclusions set the initiator rule runs first. When it alone
-   * leaves nobody, `excludeInitiator.whenEmpty` decides; when it leaves
-   * somebody and the earlier-stage rule then removes them all,
-   * `excludeNodeActors.whenEmpty` decides.
+   * With several exclusions set they apply in the order initiator, earlier
+   * stages, form, and the `whenEmpty` of the first one after which nobody is
+   * left decides.
    */
   private async resolveRuntimeTaskCandidates(
     manager: EntityManager,
