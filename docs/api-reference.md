@@ -2776,7 +2776,7 @@ Server route handler for the template-designer LLM assistant. The host wires it 
 
 ### `InboxView` settings
 
-`InboxView` takes `InboxViewProps` (`pendingList?: InboxViewPendingList`). Without it the 待簽核 tab is the plain list from `listInboxTasksPage`, newest first. With it the tab reads `readInboxTaskPage` (`inboxTaskPage`): a column header click sorts (a dropdown below 680px), the search bar filters (typing is sent after a 400ms pause, which does not start while an input method is composing), either change returns to page 1, the tab badge counts every open task, and the card list is titled by the case title. The other tabs and 被退回待重送 are the same either way. The settings are plain data.
+`InboxView` takes `InboxViewProps` (`pendingList?: InboxViewPendingList`). Without it the 待簽核 tab is the plain list from `listInboxTasksPage`, newest first. With it the tab reads `readInboxTaskPage` (`inboxTaskPage`): a column header click sorts (a dropdown with the same sort appears for cards, and while a sortable column is folded into the expanded row), the search bar filters (typing is sent after a 400ms pause, which does not start while an input method is composing), either change returns to page 1, the tab badge counts every open task, and the card list is titled by the case title. The other tabs and 被退回待重送 are the same either way. The settings are plain data.
 
 | Type | Fields |
 |---|---|

@@ -389,6 +389,21 @@ const notices = (): readonly (string | null)[] =>
   );
 const emptyText = (): string | null | undefined =>
   container.querySelector('[data-empty]')?.textContent;
+const headers = (): readonly (string | null)[] =>
+  [...container.querySelectorAll('[data-header]')].map(
+    (header): string | null => header.getAttribute('data-header'),
+  );
+const sortSelect = (): Element | null =>
+  container.querySelector('[data-sort-select]');
+const table = (): Element | null => container.querySelector('[data-table]');
+
+/** At 1000px the due date column, which can be sorted, no longer fits. */
+const FOLDING_CONFIG: InboxViewPendingList = {
+  ...CONFIG,
+  columns: CONFIG.columns.map((column) =>
+    column.key === 'dueDate' ? { ...column, priority: 3 } : column,
+  ),
+};
 
 describe('InboxView without pendingList', (): void => {
   it('asks what it asked before and draws no search bar', async (): Promise<void> => {
@@ -803,5 +818,34 @@ describe('InboxView with pendingList', (): void => {
     await render(CONFIG);
 
     expect(container.querySelector('[data-sort-select]')).toBeNull();
+  });
+
+  describe('a table too narrow for every column', (): void => {
+    beforeEach((): void => {
+      mockContainerWidth = 1000;
+    });
+
+    it('sorts a folded column from a dropdown that follows the headers', async (): Promise<void> => {
+      await render(FOLDING_CONFIG);
+
+      expect(headers()).not.toContain('到期日');
+      expect(table()?.hasAttribute('data-expandable')).toBe(true);
+
+      await click('[data-sort="單號"]');
+      expect(sortSelect()?.getAttribute('data-selected')).toBe('單號（升冪）');
+
+      await click('[data-option="到期日（新到舊）"]');
+      expect(lastRequest()).toEqual({
+        ...DEFAULT_REQUEST,
+        sort: { direction: 'DESC', field: 'dueDate' },
+      });
+    });
+
+    it('has no sort dropdown when only columns that cannot be sorted are folded', async (): Promise<void> => {
+      await render(CONFIG);
+
+      expect(headers()).not.toContain('節點');
+      expect(sortSelect()).toBeNull();
+    });
   });
 });

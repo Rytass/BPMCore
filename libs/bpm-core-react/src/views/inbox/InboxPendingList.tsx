@@ -26,7 +26,11 @@ import {
 } from '@mezzanine-ui/core/form';
 import type { TableActions } from '@mezzanine-ui/core/table';
 import { formatDatePickerValue } from '@rytass/bpm-core-client/form';
-import { BPM_BREAKPOINTS, BPMResponsiveTable } from '../../lib/responsive';
+import {
+  BPM_BREAKPOINTS,
+  BPMResponsiveTable,
+  selectResponsiveColumns,
+} from '../../lib/responsive';
 import {
   readInboxCardColumns,
   readInboxPendingRow,
@@ -76,6 +80,13 @@ export function InboxPendingList({
     onSort: setSort,
     sort,
   });
+  // A sort without a header on screen needs the dropdown: cards have no
+  // header, and a collapsing table folds some columns away.
+  const columnsWithoutHeader = compact
+    ? tableColumns
+    : selectResponsiveColumns(tableColumns, containerWidth, {
+        actionsWidth: actions.width ?? 0,
+      }).hidden;
   const sortOptions = readInboxSortOptions(config);
   const searchFields = config.searchFields ?? [];
   const pagination: PaginationProps = {
@@ -137,8 +148,7 @@ export function InboxPendingList({
           </FilterLine>
         </FilterArea>
       ) : null}
-      {/* Cards have no column header to click. */}
-      {compact && config.columns.some(isSortableColumn) ? (
+      {columnsWithoutHeader.some(({ onSort }) => onSort !== undefined) ? (
         <Select
           clearable={false}
           fullWidth
@@ -176,12 +186,6 @@ export function InboxPendingList({
       />
     </div>
   );
-}
-
-function isSortableColumn(
-  column: InboxViewPendingList['columns'][number],
-): boolean {
-  return column.kind !== 'task' && column.sortable === true;
 }
 
 function readSelectedId(value: unknown): string | null {
