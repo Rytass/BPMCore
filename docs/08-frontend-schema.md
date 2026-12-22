@@ -156,7 +156,7 @@ snapshot 若帶有其他策略，designer 會以該策略的實際完成條件�
 
 目前 designer 可編輯 `allowAddSigner`、`allowTransfer`、`allowReject`、
 `excludeInitiator`（`setUserTaskExcludeInitiator` command；AI 工具
-`set_user_task_exclude_initiator`）、`excludeNodeActors`（面板的「不可與前面關卡同一人」，
+`set_user_task_exclude_initiator`）、`excludeNodeActors`（面板的「不可與前關同一人」，
 `setUserTaskExcludeNodeActors` command；AI 工具 `set_user_task_exclude_node_actors`；選項只列
 單獨通過發布檢查的關卡：在本節點之前、每條路徑都會經過；有進入條件、可跳過的關卡也列）與 `fieldAccess`（見下方說明），以及
 `description`、`entryCondition`、`notification` 仍未提供
@@ -218,7 +218,12 @@ designer 不會產生 `P1DT4H` 這種日與時混用的值——`BUSINESS_DAY` �
 ```ts
 type ApproverResolver =
   | { readonly memberIds: readonly string[]; readonly type: 'DIRECT' }
-  | { readonly positionId: string; readonly type: 'POSITION' }
+  // limitToInitiatorOrgUnitScope（未發佈，#238）：true 時只取職位歸屬落在案件送件歸屬範圍內的持有人
+  | {
+      readonly limitToInitiatorOrgUnitScope?: boolean;
+      readonly positionId: string;
+      readonly type: 'POSITION';
+    }
   | {
       readonly includeDescendants?: boolean;
       readonly orgUnitId: string;
@@ -300,6 +305,8 @@ type ApproverResolverFallback =
   // 未發佈（v0.16.2 之後）：該職位目前所有有效成員都成為候選人
   | {
       readonly allowInitiatorSelfApproval?: boolean;
+      // 未發佈（#238）：同 POSITION 來源，只取送件歸屬範圍內的持有人
+      readonly limitToInitiatorOrgUnitScope?: boolean;
       readonly positionId: string;
       readonly type: 'POSITION';
     };
@@ -327,8 +334,8 @@ position / org id 是否真實存在。
 「從職等幾開始簽」只列不高於「簽到職等」的職等；已存的值高於它，或不是整數（不是數字、或 2.5 這類小數）時保留顯示並提示，就緒檢查擋下。
 前面只剩可能有多位簽核人的關卡時，關卡選單會說明「前面的關卡都可能有多位簽核人，所以不能當起點」，而不是「前面沒有可選的關卡」。
 兩個設定都沒設時，「無主管時」的說明維持原文；設了之後會補上「找不到起點」與「鏈上沒有人達到起始職等」這兩種也會走改派的情況。
-起點不是發起人時：沒開「申請人不可簽核自己的單」，「簽到職等」的說明會提醒鏈可能簽到申請人本人；
-兩個「排除後沒有簽核人時」選單選了「改由申請人的直屬主管簽核」時，會說明那是申請人的主管，不是起點那一位的主管（v0.21.2）。
+起點不是發起人時：沒開「申請人不可自簽」，「簽到職等」的說明會提醒鏈可能簽到申請人本人；
+兩個「排除後無人簽核時」選單選了「改由申請人的直屬主管簽核」時，會說明那是申請人的主管，不是起點那一位的主管（v0.21.2）。
 只在「切換簽核來源」時才會清掉這兩個設定，切換「從誰的主管開始」只重設起點，不動起始職等與 `fallback`；
 本版不認得的起點以唯讀的「不支援的起點（…）」顯示，不會被重寫。節點摘要會寫出起點與起始職等；
 試跑的處理者文字則把占位字串（用 `parseOrgManagerChainPlaceholder` 解析）轉成同樣的寫法，
@@ -345,7 +352,7 @@ position / org id 是否真實存在。
   「（已勾選略過，不能同時使用）」，選了無效；已選接續時開關停用並說明原因。選了接續時，略過旗標是 `false`、`null` 或非布林的殘值就會移除；
   旗標是 `true` 時這個選擇會被拒絕（見上一句，`readOrgManagerChainStartPick` 回 `null`）。切到其他起點則保留旗標；開關關閉時移除 key 而不是寫 `false`。壞掉的草稿兩者並存時，開關仍可操作，方便使用者自己解開。
 - **簽到職等**：改了前一段（或接續關卡自己）的「簽到職等」之後，「必須高於」前一段職等的問題會顯示在接續關卡自己身上；
-  接續關卡的兩個「排除後沒有簽核人時」選單選「改由申請人的直屬主管簽核」也會顯示問題（見發布檢查）。
+  接續關卡的兩個「排除後無人簽核時」選單選「改由申請人的直屬主管簽核」也會顯示問題（見發布檢查）。
 - **摘要與試跑**：節點摘要寫成「主管鏈：接續前一段主管鏈「單位主管」，簽到職等 40」，開關開啟時結尾加
   「（起點本人已達簽到職等時略過此關）」；試跑的處理者文字由占位字串轉成「主管鏈：接續「…」往上；若前一段已簽到
   此職等則略過，簽到職等 40（送出時依組織決定實際主管）」。占位字串：接續為
@@ -494,7 +501,7 @@ type OrgUnitFieldDefinition = BaseFormFieldDefinition<'org_unit'>;
 `startFrom: { type: 'FORM_MEMBER', formPath }` 指到的欄位須是必填、永遠顯示的單選人員欄位，
 `startFrom: { type: 'NODE_ACTOR', nodeIds }` 指到的關卡須符合 `NODE_ACTOR` 的圖規則，
 而且每個關卡都只能有一位實際簽核人（`canUserTaskHaveMultipleApprovers`：`PARALLEL_ALL`、
-`SEQUENTIAL`、`COUNT` 門檻大於 1 或任何百分比門檻的 `QUORUM` 都不行，除非它只列了一位 `DIRECT` 成員；但那一關若開了「申請人不可簽核自己的單」
+`SEQUENTIAL`、`COUNT` 門檻大於 1 或任何百分比門檻的 `QUORUM` 都不行，除非它只列了一位 `DIRECT` 成員；但那一關若開了「申請人不可自簽」
 且沒人可簽時改派申請人主管（`whenEmpty: 'INITIATOR_MANAGER'`），仍照決策方式判斷，因為唯一成員
 剛好是申請人時會改派給可能是多人的主管），設計器的關卡選項請用同一個函式過濾。
 用在 `NOTIFY.recipients` 時 `startFrom` 只能省略或 `INITIATOR`。
