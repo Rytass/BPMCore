@@ -1848,6 +1848,8 @@ The rules that differ from the holder's own transfer:
   `TARGET_ALREADY_DECIDED`, `TARGET_IS_INITIATOR`, `TARGET_IS_SUBMITTER`,
   `TARGET_IS_EXCLUDED_NODE_ACTOR` (the node's `excludeNodeActors` keeps the
   target out),
+  `TARGET_IS_EXCLUDED_FORM_MEMBER` (the node's `excludeFormMembers` keeps the
+  target out),
   `TARGET_GRADE_TOO_LOW`, `TASK_NOT_OPEN`, `INSTANCE_NOT_RUNNING`,
   `REASON_REQUIRED`, `UNEXPECTED_ERROR`). `UNEXPECTED_ERROR` is reported by
   `reassignMemberTasks` for the one task that failed, and the other tasks are still

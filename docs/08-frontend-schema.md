@@ -85,6 +85,7 @@ interface UserTaskNodeData extends BaseNodeData {
   readonly decisionPolicy: DecisionPolicy;
   readonly description?: string;
   readonly entryCondition?: string;
+  readonly excludeFormMembers?: ExcludeFormMembersConfig;
   readonly excludeInitiator?: ExcludeInitiatorConfig;
   readonly excludeNodeActors?: ExcludeNodeActorsConfig;
   readonly fieldAccess?: readonly FieldAccessEntry[];
@@ -107,6 +108,13 @@ interface ExcludeNodeActorsConfig {
   readonly nodeIds: readonly string[];
   /** 排除後沒有任何簽核人時的處理方式，三個值與 `excludeInitiator` 相同。 */
   readonly whenEmpty: 'FAIL' | 'INITIATOR_MANAGER' | 'SKIP_NODE';
+}
+
+interface ExcludeFormMembersConfig {
+  /** 表單「人員選擇」欄位的 fieldKey；欄位裡選到的人不能是本關的簽核人。 */
+  readonly formPaths: readonly string[];
+  /** 排除後沒有任何簽核人時的處理方式。 */
+  readonly whenEmpty: 'FAIL' | 'EXCLUDED_APPROVER_MANAGER' | 'SKIP_NODE';
 }
 
 interface FieldAccessEntry {
@@ -136,6 +144,14 @@ Client 端的 `ApprovalInstanceRecord.submittedByMemberId`（選填、可為 `nu
 也可以是有進入條件、可跳過、會逾時自動核准的關卡：那一關最近一次被跳過、或沒有人實際核准時，它不排除任何人
 （設計器以同名 prop 跟隨）。省略時行為與過去完全相同；可與 `excludeInitiator` 同時開，兩組名單取聯集。
 runtime 規則、`whenEmpty` 的決定方式與發布檢查見 [07-workflow-execution.md](./07-workflow-execution.md) §4.5。
+
+`excludeFormMembers` 是「申請的對象剛好是簽核人」的權責分離設定（例：異動單上被異動的人是原部門主管）：
+存在時，建立任務當下表單 `formPaths` 所列人員欄位選到的人（含代理關係的任何一端）不會是該節點的簽核人，
+也不能被轉簽、改派或加簽到該節點。欄位空著就不排除任何人。`EXCLUDED_APPROVER_MANAGER` 改派給被拿掉的
+那位簽核人的直屬主管（不是申請人的主管）。省略時行為與過去完全相同；舊版引擎會忽略這個設定。
+可與另外兩個排除同時開。runtime 規則與發布檢查見 [07-workflow-execution.md](./07-workflow-execution.md) §4.6。
+設計器面板目前還不能編輯它（用 `setUserTaskExcludeFormMembers` command 或 AI 工具
+`set_user_task_exclude_form_members`）。
 
 Shared schema 保留完整欄位；目前 designer UI 實際可編輯的是：
 
@@ -504,10 +520,12 @@ type OrgUnitFieldDefinition = BaseFormFieldDefinition<'org_unit'>;
 - **互斥**：同一個主管鏈不能同時設接續起點與 `skipWhenStartReached: true`。
 - **本關職等要高於 S**：接續關卡的 `minPositionLevel` 必須**高於**前一段 S 的 `minPositionLevel`；等於或更低時，
   只要 S 有人簽到它自己的職等，本關就一定略過。本關也不能設 `excludeInitiator.whenEmpty` 或
-  `excludeNodeActors.whenEmpty` 為 `INITIATOR_MANAGER`。
+  `excludeNodeActors.whenEmpty` 為 `INITIATOR_MANAGER`，也不能設
+  `excludeFormMembers.whenEmpty` 為 `EXCLUDED_APPROVER_MANAGER`。
 - **S 的起點限制**（`readChainContinuationSourceIssues`）：S 必須存在、是 `userTask`、簽核來源是 `ORG_MANAGER_CHAIN`、
   本身不是接續型（不支援多段串接）、起點只能是 `INITIATOR` 或 `NODE_ACTOR`（不能是 `FORM_MEMBER`）；S 在本關上游，
-  而且從開始到本關的每條路徑都經過它；S 不能有 `entryCondition`、`SKIP_NODE`、`skipNodeByNodeActors`，
+  而且從開始到本關的每條路徑都經過它；S 不能有 `entryCondition`、`SKIP_NODE`、`skipNodeByNodeActors`、
+  `skipNodeByFormMembers`，
   但可以設 `skipWhenStartReached` 或 SLA 自動同意。
 - **可能被略過的關卡不能有補填欄位**：設了 `skipWhenStartReached`、或起點是接續的 `userTask`，不能有可由簽核人補填的欄位
   （規則同 `excludeInitiator.whenEmpty: SKIP_NODE`）；就緒檢查與發布檢查都擋。
