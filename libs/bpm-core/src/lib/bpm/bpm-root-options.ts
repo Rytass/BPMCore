@@ -309,8 +309,8 @@ export interface BPMRootRuntimeOptions
   readonly inboxColumns?: BPMInboxColumnProvider;
 
   /**
-   * How long the inbox page waits for the host's columns, in milliseconds.
-   * Default 5000. A value that is not an integer from 1 to 2147483647 fails
+   * How long the inbox page waits for the host's columns, and for applicant
+   * names, in milliseconds. Default 5000. A value that is not an integer from 1 to 2147483647 fails
    * the boot.
    */
   readonly inboxColumnsTimeoutMs?: number;

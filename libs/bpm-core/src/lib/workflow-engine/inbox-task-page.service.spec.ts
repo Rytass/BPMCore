@@ -496,6 +496,53 @@ describe('InboxTaskPageService', () => {
       expect(log.mock.calls.flat().join('\n')).toContain('(cases: 1)');
       expect(log.mock.calls.flat().join('\n')).not.toContain('SECRET-value');
     });
+    describe('when the directory does not answer', () => {
+      const silent = (): Promise<never> => new Promise<never>(() => undefined);
+      const options = { inboxColumnsTimeoutMs: 10 };
+
+      it('still lists the tasks, and says so', async (): Promise<void> => {
+        const { service } = setup({
+          cases: [{ id: 'a' }],
+          names: silent,
+          options,
+        });
+
+        const page = await service.readPage(VIEWER, {});
+
+        expect(ids(page)).toEqual(['task-a']);
+        expect(page.initiatorNamesUnavailable).toBe(true);
+        expect(page.items[0].initiatorName).toBeNull();
+      });
+
+      it.each([
+        ['sort', { sort: { field: 'initiatorName' } }],
+        ['search', { filters: [{ contains: 'a', field: 'initiatorName' }] }],
+      ])('answers 503 to a %s by name', async (_name, args): Promise<void> => {
+        const { service } = setup({
+          cases: [{ id: 'a' }],
+          names: silent,
+          options,
+        });
+
+        await expect(service.readPage(VIEWER, args)).rejects.toBeInstanceOf(
+          ServiceUnavailableException,
+        );
+      });
+    });
+
+    it('leaves no timer behind once the names are read', async (): Promise<void> => {
+      jest.useFakeTimers();
+
+      try {
+        const { service } = setup({ cases: [{ id: 'a' }] });
+
+        await service.readPage(VIEWER, {});
+
+        expect(jest.getTimerCount()).toBe(0);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   describe('arrival', () => {

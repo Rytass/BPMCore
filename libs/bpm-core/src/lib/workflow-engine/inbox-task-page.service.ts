@@ -34,7 +34,7 @@ import {
   readInboxColumnValues,
   resolveInboxColumnsTimeoutMs,
 } from './inbox-column-provider.runner';
-import { describeInboxCallFailure } from './inbox-host-call';
+import { callWithinTimeout, describeInboxCallFailure } from './inbox-host-call';
 import {
   readOwnTaskArrival,
   readTransferCarriedArrivals,
@@ -412,7 +412,10 @@ export class InboxTaskPageService {
     return new Map(forms.map((form) => [form.id, form]));
   }
 
-  /** Applicant names by member id, or `null` when they cannot be read. */
+  /**
+   * Applicant names by member id, or `null` when they cannot be read, which
+   * includes no answer within `inboxColumnsTimeoutMs`.
+   */
   private async readNames(
     records: readonly CaseRecord[],
   ): Promise<ReadonlyMap<string, string> | null> {
@@ -421,9 +424,14 @@ export class InboxTaskPageService {
     }
 
     try {
-      const members = await this.moduleRef
-        .get(IdentityService, { strict: false })
-        .resolveMembers(records.map((record) => record.initiatorMemberId));
+      const identity = this.moduleRef.get(IdentityService, { strict: false });
+      const members = await callWithinTimeout(
+        () =>
+          identity.resolveMembers(
+            records.map((record) => record.initiatorMemberId),
+          ),
+        this.timeoutMs,
+      );
 
       return new Map(members.map((member) => [member.memberId, member.name]));
     } catch (error: unknown) {
