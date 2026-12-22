@@ -65,7 +65,7 @@ export function ExcludeFormMembersPanel({
                 ? state.fieldHints.join('；')
                 : undefined
             }
-            label="不能簽核的人取自哪些欄位"
+            label="要迴避的人員欄位"
             name="excludeFormMembersFormPaths"
             required
           >
@@ -86,7 +86,7 @@ export function ExcludeFormMembersPanel({
           </BPMFormField>
           <BPMFormField
             hintText={state.whenEmptyProblem ?? undefined}
-            label="避開後沒有人可簽時"
+            label="排除後無人簽核時"
             name="excludeFormMembersWhenEmpty"
             required
           >
