@@ -526,12 +526,18 @@ const WORKSPACE_PAGE_STYLE: CSSProperties = {
   width: '100%',
 };
 
+// No inline padding here: a Section brings its own, the same as the page
+// header's and the tab bar's, so a second one would indent every tab's text
+// past them. Content that is not a Section takes `WORKSPACE_GUTTER_STYLE`.
 const WORKSPACE_BODY_STYLE: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   paddingBlockEnd: 'var(--mzn-spacing-padding-vertical-spacious)',
-  paddingInline: 'var(--mzn-spacing-padding-horizontal-spacious)',
   rowGap: 'var(--mzn-spacing-gap-calm)',
+};
+
+const WORKSPACE_GUTTER_STYLE: CSSProperties = {
+  paddingInline: 'var(--mzn-spacing-padding-horizontal-spacious)',
 };
 
 // The floating 助理 button is fixed bottom-right; the extra room lets the end
@@ -542,6 +548,7 @@ const WORKSPACE_BODY_WITH_FAB_STYLE: CSSProperties = {
 };
 
 const ASSISTANT_BANNER_STYLE: CSSProperties = {
+  ...WORKSPACE_GUTTER_STYLE,
   alignItems: 'center',
   display: 'flex',
   gap: 'var(--mzn-spacing-gap-base)',
@@ -4950,7 +4957,9 @@ export function TemplateDesignerView({
           {renderWorkspaceMessages()}
           {workspaceTab === 'basics' ? renderBasicsTab() : null}
           {workspaceTab === 'form' ? renderFormTab() : null}
-          {workspaceTab === 'flow' ? renderFlowEditor() : null}
+          {workspaceTab === 'flow' ? (
+            <div style={WORKSPACE_GUTTER_STYLE}>{renderFlowEditor()}</div>
+          ) : null}
           {workspaceTab === 'access' ? renderAccessTab() : null}
           {workspaceTab === 'publish' ? renderPublishTab() : null}
         </div>
@@ -5137,7 +5146,7 @@ export function TemplateDesignerView({
     }
 
     return (
-      <div style={FORM_STACK_STYLE}>
+      <div style={{ ...FORM_STACK_STYLE, ...WORKSPACE_GUTTER_STYLE }}>
         {messages.map((message): ReactElement => (
           <InlineMessage
             content={message.text}
