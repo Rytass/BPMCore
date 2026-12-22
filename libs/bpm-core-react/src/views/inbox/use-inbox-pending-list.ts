@@ -1,5 +1,6 @@
 /** What a configured pending list asks the server, and what came back. */
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   readInboxTaskPage,
   type InboxTaskFilter,
@@ -46,6 +47,11 @@ const INITIAL_RESULT: Result = {
 };
 
 export interface InboxPendingListState extends Result {
+  /**
+   * How often the search was cleared. A control that keeps a value of its own
+   * takes it as its `key`, so clearing draws a new one.
+   */
+  readonly clearCount: number;
   readonly drafts: Readonly<Record<string, InboxSearchDraft>>;
   readonly page: number;
   readonly pageSize: number;
@@ -83,6 +89,7 @@ export function useInboxPendingList(
     Readonly<Record<string, InboxSearchDraft>>
   >({});
   const [result, setResult] = useState<Result>(INITIAL_RESULT);
+  const [clearCount, setClearCount] = useState(0);
   const draftsRef = useRef(drafts);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const latestRequestRef = useRef(0);
@@ -171,6 +178,7 @@ export function useInboxPendingList(
 
   return {
     ...result,
+    clearCount,
     drafts,
     page: query.page,
     pageSize: query.pageSize,
@@ -180,6 +188,9 @@ export function useInboxPendingList(
 
       clearTimeout(timerRef.current);
       writeDrafts({});
+      // Committed before the click goes on to `document`: a calendar still
+      // open would take it as a click away and send its range again.
+      flushSync((): void => setClearCount((previous) => previous + 1));
       setQuery((previous): Query =>
         !previous.filters.length &&
         readInboxSortOptionId(previous.sort) === readInboxSortOptionId(sort)

@@ -269,7 +269,7 @@ function TextSearchControl({
 
 function renderSearchControl(
   field: InboxViewSearchField,
-  { drafts, setDraft }: InboxPendingListState,
+  { clearCount, drafts, setDraft }: InboxPendingListState,
 ): ReactElement {
   const draft = drafts[field.key] ?? EMPTY_SEARCH_DRAFT;
 
@@ -279,8 +279,11 @@ function renderSearchControl(
     );
   }
 
+  // Once a range was picked the picker shows its own copy, which an empty
+  // `value` does not clear.
   return (
     <DateRangePicker
+      key={clearCount}
       clearable
       fullWidth
       inputFromPlaceholder={`${field.placeholder}：起`}
