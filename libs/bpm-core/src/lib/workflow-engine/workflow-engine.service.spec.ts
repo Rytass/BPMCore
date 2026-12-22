@@ -40161,9 +40161,11 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
         formData = { fromUnit: department, subject: 'member-head' },
         managerRules = lineRules,
         otherPath,
+        orgUnits = units(otherPath),
       }: {
         readonly formData?: Readonly<Record<string, unknown>>;
         readonly managerRules?: readonly ManagerResolutionEntity[];
+        readonly orgUnits?: readonly OrgUnitEntity[];
         readonly otherPath?: string;
       } = {},
     ): Fixture =>
@@ -40176,7 +40178,7 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
         {
           processManagerResolutions: managerRules,
           processMemberships: memberships,
-          processOrgUnits: units(otherPath),
+          processOrgUnits: orgUnits,
         },
       );
     const sources: readonly (readonly [string, ApproverResolver])[] = [
@@ -40298,6 +40300,122 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
         );
 
         await expect(approversOf(fixture)).resolves.toEqual(['member-other']);
+      },
+    );
+
+    // The company with one more unit above it.
+    const group = '00000000-0000-4000-8000-000000000006';
+    const groupedUnits: readonly OrgUnitEntity[] = [
+      createOrgUnit({ id: group, path: 'group' }),
+      createOrgUnit({ id: company, path: 'group.line' }),
+      createOrgUnit({ id: division, path: 'group.line.division' }),
+      createOrgUnit({
+        id: department,
+        path: 'group.line.division.department',
+      }),
+    ];
+
+    it.each(
+      sources.flatMap(([source, resolver]) =>
+        (
+          [
+            [true, 0],
+            [false, 10],
+          ] as const
+        ).map(
+          ([closest, priority]) =>
+            [source, closest, resolver, priority] as const,
+        ),
+      ),
+    )(
+      'goes above every unit they head, chosen or not (%s, closest unit %s)',
+      async (_source, closest, resolver, priority): Promise<void> => {
+        const fixture = departmentFixture(
+          { ...resolver, preferClosestOrgUnit: closest } as ApproverResolver,
+          {
+            managerRules: rules(
+              [group, 'member-chair'],
+              [company, 'member-head'],
+              [division, 'member-division-head'],
+              [department, 'member-head', priority],
+            ),
+            orgUnits: groupedUnits,
+          },
+        );
+
+        await expect(approversOf(fixture)).resolves.toEqual(['member-chair']);
+      },
+    );
+
+    it('does not start from a unit whose rule for them has ended', async (): Promise<void> => {
+      const fixture = departmentFixture(sources[0][1], {
+        managerRules: [
+          ...lineRules.filter(
+            (resolution) => resolution.scopeId === department,
+          ),
+          ...rules([division, 'member-division-head']),
+          createManagerResolution({
+            effectiveTo: '2026-01-31',
+            id: 'resolution-ended',
+            managerMemberId: 'member-head',
+            scopeId: company,
+          }),
+        ],
+      });
+
+      await expect(approversOf(fixture)).resolves.toEqual([
+        'member-division-head',
+      ]);
+    });
+
+    it.each(sources)(
+      'does not hand a head over to their own deputy (%s)',
+      async (_source, resolver): Promise<void> => {
+        const fixture = departmentFixture(resolver, {
+          managerRules: rules(
+            [division, 'member-division-head'],
+            [department, 'member-head', 10],
+            [department, 'member-deputy'],
+          ),
+        });
+
+        await expect(approversOf(fixture)).resolves.toEqual([
+          'member-division-head',
+        ]);
+      },
+    );
+
+    const coHeadRules = rules(
+      [division, 'member-division-head'],
+      [department, 'member-head'],
+      [department, 'member-co-head'],
+    );
+
+    it.each(sources)(
+      'leaves the stage to the other head of the same rank (%s)',
+      async (_source, resolver): Promise<void> => {
+        const fixture = departmentFixture(resolver, {
+          managerRules: coHeadRules,
+        });
+
+        await expect(approversOf(fixture)).resolves.toEqual(['member-co-head']);
+      },
+    );
+
+    it.each(sources)(
+      'climbs when both heads of the same rank are picked (%s)',
+      async (_source, resolver): Promise<void> => {
+        const fixture = departmentFixture(resolver, {
+          formData: {
+            fromUnit: department,
+            subject: ['member-head', 'member-co-head'],
+          },
+          managerRules: coHeadRules,
+        });
+
+        await expect(approversOf(fixture)).resolves.toEqual([
+          'member-division-head',
+        ]);
       },
     );
 

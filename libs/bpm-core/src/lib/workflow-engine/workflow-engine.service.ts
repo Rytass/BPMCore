@@ -1028,18 +1028,21 @@ interface OrgManagerChainContext {
   readonly skipped: boolean;
 }
 
-// Everyone one node keeps out of its approvers, kept per rule because each
-// rule has its own `whenEmpty`.
 /**
  * How an ORG_UNIT_MANAGER or FORM_ORG_UNIT_MANAGER source picked its
- * approvers: the unit's own line, and the rules on it that were chosen.
+ * approvers: the unit's own line, its manager rules, and those chosen.
  */
 interface DepartmentManagerSelection {
+  /** Every effective manager rule of those units, chosen or not. */
+  readonly lineResolutions: readonly ManagerResolutionEntity[];
   /** The unit the source names and its ancestors. */
   readonly orgUnits: readonly OrgUnitEntity[];
-  readonly resolutions: readonly ManagerResolutionEntity[];
+  /** The rules the source took its approvers from. */
+  readonly pickedResolutions: readonly ManagerResolutionEntity[];
 }
 
+// Everyone one node keeps out of its approvers, kept per rule because each
+// rule has its own `whenEmpty`.
 interface NodeExclusions {
   readonly formMemberIds: readonly string[];
   readonly initiatorMemberIds: readonly string[];
@@ -11187,16 +11190,32 @@ export class WorkflowEngineService {
     const orgUnits = await this.readOrgUnitAndAncestors(manager, [
       orgUnitValue.trim(),
     ]);
+    const orgUnitIds = orgUnits.map((orgUnit) => orgUnit.id);
+    const date = this.readOrganizationToday();
+    const unitResolutions = await manager
+      .getRepository(ManagerResolutionEntity)
+      .find({
+        where: {
+          scopeId: In(orgUnitIds),
+          scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+        },
+      });
 
     return {
+      lineResolutions: unitResolutions.filter(
+        (resolution) =>
+          resolution.scopeType === ManagerResolutionScopeTypeEnum.ORG_UNIT &&
+          orgUnitIds.includes(resolution.scopeId) &&
+          isDateRangeActive(resolution, date),
+      ),
       orgUnits,
-      resolutions: await this.readTopManagerResolutions(
+      pickedResolutions: await this.readTopManagerResolutions(
         manager,
         orgUnits.map((orgUnit) => ({
           scopeId: orgUnit.id,
           scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
         })),
-        this.readOrganizationToday(),
+        date,
         readOrgUnitDepthMap(orgUnits),
         resolver.preferClosestOrgUnit === true,
       ),
@@ -11204,34 +11223,44 @@ export class WorkflowEngineService {
   }
 
   /**
-   * The superiors of a member a department's manager rule picked: the closest
-   * manager rule of the unit that picked them or of a unit above it, never
-   * one below. `null` when no rule of the department picked them (they came
-   * from the fallback); `[]` when the line has nobody else.
+   * The superiors of a member a department's manager rule picked. The climb
+   * starts at the top unit of the department's line that any effective
+   * manager rule of theirs names, chosen or not, and reads the units above it
+   * only: everyone who heads that unit or one below it is their peer or
+   * their subordinate. Among those, rules rank as they do elsewhere, by
+   * priority first and then the closest unit. `null` when no rule of the
+   * department picked them (they came from the fallback); `[]` when the line
+   * above has nobody else.
    */
   private async resolveDepartmentSuperiorMemberIds(
     manager: EntityManager,
-    { orgUnits, resolutions }: DepartmentManagerSelection,
+    {
+      lineResolutions,
+      orgUnits,
+      pickedResolutions,
+    }: DepartmentManagerSelection,
     startMemberId: string,
     excludedMemberIds: readonly string[],
   ): Promise<readonly string[] | null> {
-    const depths = readOrgUnitDepthMap(orgUnits);
-    const pickingDepths = resolutions
-      .filter((resolution) => resolution.managerMemberId === startMemberId)
-      .map((resolution) => depths.get(resolution.scopeId) ?? 0);
-
-    if (pickingDepths.length === 0) {
+    if (
+      !pickedResolutions.some(
+        (resolution) => resolution.managerMemberId === startMemberId,
+      )
+    ) {
       return null;
     }
 
-    // Picked by rules on two levels, the climb starts at the upper one: a
-    // unit below it is headed by their own subordinate.
-    const startDepth = Math.min(...pickingDepths);
+    const depths = readOrgUnitDepthMap(orgUnits);
+    const startDepth = Math.min(
+      ...lineResolutions
+        .filter((resolution) => resolution.managerMemberId === startMemberId)
+        .map((resolution) => depths.get(resolution.scopeId) ?? 0),
+    );
 
     return this.resolveManagerResolutionCandidates(
       manager,
       orgUnits
-        .filter((orgUnit) => (depths.get(orgUnit.id) ?? 0) <= startDepth)
+        .filter((orgUnit) => (depths.get(orgUnit.id) ?? 0) < startDepth)
         .map((orgUnit) => ({
           scopeId: orgUnit.id,
           scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
@@ -11239,7 +11268,7 @@ export class WorkflowEngineService {
       this.readOrganizationToday(),
       depths,
       true,
-      uniqueTexts([startMemberId, ...excludedMemberIds]),
+      excludedMemberIds,
     );
   }
 
