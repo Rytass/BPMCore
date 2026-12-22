@@ -4,9 +4,14 @@ import type { WorkflowDefinition } from '@rytass/bpm-core-shared';
 import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import {
   listInitiatorOrgUnitScopeOptions,
+  readApprovalInstance,
   readLaunchContext,
   submitApprovalInstance,
 } from '@rytass/bpm-core-client/workflow';
+import {
+  readFormFieldOptions,
+  resolveFormFieldOptions,
+} from '@rytass/bpm-core-client/form';
 import {
   useFormDataSourceField,
   type FormDataSourceFieldState,
@@ -147,6 +152,11 @@ jest.mock('@mezzanine-ui/react', () => {
     DatePicker: MockContainer,
     DateTimePicker: MockContainer,
     FormField: MockFormField,
+    InlineMessage: (props: Readonly<Record<string, unknown>>): ReactElement => (
+      <div data-mock-inline={String(props.severity)}>
+        {String(props.content)}
+      </div>
+    ),
     Input: MockInput,
     PageHeader: MockContainer,
     RadioGroup: MockContainer,
@@ -174,9 +184,26 @@ jest.mock(
       ...actual,
       listInitiatorOrgUnitScopeOptions: jest.fn(() => Promise.resolve([])),
       listLaunchableTemplates: jest.fn(),
+      readApprovalInstance: jest.fn(),
       readLaunchContext: jest.fn(),
       submitApprovalInstance: jest.fn(),
       uploadAttachment: jest.fn(),
+    };
+  },
+);
+
+// The real option requests unless a test answers them.
+jest.mock(
+  '@rytass/bpm-core-client/form',
+  (): typeof import('@rytass/bpm-core-client/form') => {
+    const actual = jest.requireActual(
+      '@rytass/bpm-core-client/form',
+    ) as typeof import('@rytass/bpm-core-client/form');
+
+    return {
+      ...actual,
+      readFormFieldOptions: jest.fn(actual.readFormFieldOptions),
+      resolveFormFieldOptions: jest.fn(actual.resolveFormFieldOptions),
     };
   },
 );
@@ -217,6 +244,15 @@ jest.mock('../../../lib/routes-config', () => ({
 
 const readLaunchContextMock = readLaunchContext as jest.MockedFunction<
   typeof readLaunchContext
+>;
+const readInstanceMock = readApprovalInstance as jest.MockedFunction<
+  typeof readApprovalInstance
+>;
+const readOptionsMock = readFormFieldOptions as jest.MockedFunction<
+  typeof readFormFieldOptions
+>;
+const resolveOptionsMock = resolveFormFieldOptions as jest.MockedFunction<
+  typeof resolveFormFieldOptions
 >;
 const scopeOptionsMock = listInitiatorOrgUnitScopeOptions as jest.MockedFunction<
   typeof listInitiatorOrgUnitScopeOptions
@@ -681,13 +717,257 @@ interface LaunchHarness {
   readonly root: ReturnType<typeof createRoot>;
 }
 
-async function mountLaunchView(): Promise<LaunchHarness> {
+describe('InstanceNewView copy of an earlier case', () => {
+  const text = (fieldKey: string, label: string): Record<string, unknown> => ({
+    fieldKey,
+    label,
+    required: false,
+    type: 'text',
+  });
+  const schema = {
+    fields: [
+      text('reason', '事由'),
+      { ...text('serial', '單號'), readonly: true },
+      { ...text('files', '收據'), type: 'file_upload' },
+      { ...text('amount', '金額'), type: 'number' },
+    ],
+    schemaVersion: 1,
+  } as unknown as FormDefinitionSchema;
+  const sourceSchema = {
+    ...schema,
+    fields: schema.fields.map((field) =>
+      field.fieldKey === 'amount' ? { ...field, type: 'text' } : field,
+    ),
+  } as unknown as FormDefinitionSchema;
+  const dynamicSchema = {
+    fields: [
+      {
+        ...text('vendor', '廠商'),
+        dataSource: { bindings: [], key: 'vendors', version: 1 },
+        type: 'select',
+      },
+    ],
+    schemaVersion: 1,
+  } as unknown as FormDefinitionSchema;
+
+  const launchWith = (formSchema: FormDefinitionSchema): void => {
+    readLaunchContextMock.mockResolvedValue({
+      formVersion: {
+        schema: formSchema,
+        uiSchema: {
+          layout: formSchema.fields.map((field) => ({
+            fieldKey: field.fieldKey,
+            width: 'FULL',
+          })),
+          schemaVersion: 1,
+        },
+        version: 2,
+      },
+      template: { id: 'template-1', name: '請款單' },
+      templateVersion: { workflowDefinition: createWorkflowDefinition([]) },
+    } as unknown as Awaited<ReturnType<typeof readLaunchContext>>);
+  };
+
+  const sourceCase = (
+    overrides: Readonly<Record<string, unknown>> = {},
+  ): Awaited<ReturnType<typeof readApprovalInstance>> =>
+    ({
+      instance: {
+        formData: {
+          amount: '10',
+          files: ['attachment-1'],
+          reason: '出差',
+          serial: 'EX-001',
+        },
+        formDataOptionSnapshot: {},
+        formDefinitionSnapshot: { schema: sourceSchema },
+        id: 'case-1',
+        initiatorMemberId: 'member-001',
+        templateId: 'template-1',
+        title: '原本的單',
+        ...overrides,
+      },
+    }) as unknown as Awaited<ReturnType<typeof readApprovalInstance>>;
+
+  const inputValues = (container: HTMLElement): readonly string[] =>
+    [...container.querySelectorAll('[data-mock-input]')].map(
+      (input) => (input as HTMLInputElement).value,
+    );
+
+  const readNotice = (container: HTMLElement): string =>
+    container.querySelector('[data-mock-inline]')?.textContent ?? '';
+
+  beforeEach((): void => {
+    launchWith(schema);
+    submitMock.mockResolvedValue('instance-2');
+    scopeOptionsMock.mockResolvedValue([]);
+  });
+
+  afterEach((): void => {
+    jest.clearAllMocks();
+  });
+
+  it('fills the form, says what did not come over and submits it as edited', async (): Promise<void> => {
+    readInstanceMock.mockResolvedValue(sourceCase());
+
+    const harness = await mountLaunchView('case-1');
+
+    expect(readInstanceMock).toHaveBeenCalledWith('case-1');
+    expect(inputValues(harness.container)).toContain('出差');
+    expect(inputValues(harness.container)).not.toContain('EX-001');
+    expect(readNotice(harness.container)).toBe(
+      '內容從「原本的單」帶入，送出前請確認。附件不會帶過來，請重新上傳：收據。這些欄位在目前的表單版本已變更，請重新填寫：金額。',
+    );
+
+    typeInto(harness.container, '出差', '出差改期');
+    await clickSubmit(harness.container);
+
+    const submitted = submitMock.mock.calls[0]?.[0];
+
+    expect(submitted?.formData).toMatchObject({ reason: '出差改期' });
+    expect(submitted?.formData.serial).toBeUndefined();
+    expect(submitted?.formData.amount).toBeUndefined();
+    expect(submitted?.formData.files).toEqual([]);
+    expect(submitted?.title).toBe('事由：出差改期');
+
+    await unmountLaunchView(harness);
+  });
+
+  it('shows no form until the source case has been read', async (): Promise<void> => {
+    const pending: {
+      resolve?: (value: ReturnType<typeof sourceCase>) => void;
+    } = {};
+
+    readInstanceMock.mockReturnValue(
+      new Promise((resolve): void => {
+        pending.resolve = resolve;
+      }),
+    );
+
+    const harness = await mountLaunchView('case-1');
+
+    expect(inputValues(harness.container)).toEqual([]);
+    expect(harness.container.textContent).toContain('載入中...');
+
+    await act(async (): Promise<void> => {
+      pending.resolve?.(sourceCase());
+    });
+
+    expect(inputValues(harness.container)).toContain('出差');
+
+    await unmountLaunchView(harness);
+  });
+
+  it.each([
+    ['cannot be read', null],
+    ["is someone else's", { initiatorMemberId: 'member-002' }],
+    ['belongs to another template', { templateId: 'template-2' }],
+  ])(
+    'offers a blank form when the case %s',
+    async (_, overrides): Promise<void> => {
+      if (overrides) {
+        readInstanceMock.mockResolvedValue(sourceCase(overrides));
+      } else {
+        readInstanceMock.mockRejectedValue(new Error('Forbidden'));
+      }
+
+      const harness = await mountLaunchView('case-1');
+
+      expect(readNotice(harness.container)).toBe(
+        '無法從原本的案件帶入內容，請直接填寫表單。',
+      );
+      expect(inputValues(harness.container)).not.toContain('出差');
+
+      await clickSubmit(harness.container);
+
+      expect(submitMock).toHaveBeenCalledTimes(1);
+
+      await unmountLaunchView(harness);
+    },
+  );
+
+  it('reads no case on a plain launch', async (): Promise<void> => {
+    const harness = await mountLaunchView();
+
+    expect(readInstanceMock).not.toHaveBeenCalled();
+    expect(harness.container.querySelector('[data-mock-inline]')).toBeNull();
+
+    await unmountLaunchView(harness);
+  });
+
+  it.each([
+    ['still offered', [] as readonly string[], 1],
+    ['no longer offered', ['v-1'], 0],
+  ])(
+    'asks the source about a copied option that is %s',
+    async (_, unresolvedValues, submissions): Promise<void> => {
+      launchWith(dynamicSchema);
+      readInstanceMock.mockResolvedValue(
+        sourceCase({
+          formData: { vendor: 'v-1' },
+          formDataOptionSnapshot: {
+            vendor: {
+              bindingHash: 'hash',
+              dataSourceKey: 'vendors',
+              dataSourceVersion: 1,
+              options: [{ label: '供應商甲', value: 'v-1' }],
+              validatedAt: '2026-01-01T00:00:00.000Z',
+            },
+          },
+          formDefinitionSnapshot: { schema: dynamicSchema },
+        }),
+      );
+      readOptionsMock.mockResolvedValue({
+        dataSourceKey: 'vendors',
+        dataSourceVersion: 1,
+        nextCursor: null,
+        options: [],
+        waitingForFieldKeys: [],
+      });
+      resolveOptionsMock.mockResolvedValue({
+        dataSourceKey: 'vendors',
+        dataSourceVersion: 1,
+        options: [],
+        unresolvedValues,
+        waitingForFieldKeys: [],
+      });
+
+      const harness = await mountLaunchView('case-1');
+
+      expect(resolveOptionsMock).toHaveBeenCalledWith(
+        expect.objectContaining({ fieldKey: 'vendor', values: ['v-1'] }),
+      );
+      expect(
+        harness.container.querySelector('[data-mock-select-value]')
+          ?.textContent,
+      ).toBe('供應商甲');
+
+      await clickSubmit(harness.container);
+
+      expect(submitMock).toHaveBeenCalledTimes(submissions);
+      expect(harness.container.textContent?.includes('無法辨識選項：v-1')).toBe(
+        submissions === 0,
+      );
+
+      await unmountLaunchView(harness);
+    },
+  );
+});
+
+async function mountLaunchView(
+  copyFromInstanceId: string | null = null,
+): Promise<LaunchHarness> {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
 
   await act(async (): Promise<void> => {
-    root.render(<InstanceNewView templateId="template-1" />);
+    root.render(
+      <InstanceNewView
+        copyFromInstanceId={copyFromInstanceId}
+        templateId="template-1"
+      />,
+    );
   });
   await act(async (): Promise<void> => {
     await Promise.resolve();
@@ -761,6 +1041,28 @@ function typeIntoCell(
 
   if (!input) {
     throw new Error(`Cell ${columnKey} of row ${rowIndex} was not rendered.`);
+  }
+
+  act((): void => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )?.set?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+function typeInto(
+  container: HTMLElement,
+  currentValue: string,
+  value: string,
+): void {
+  const input = [...container.querySelectorAll('[data-mock-input]')].find(
+    (candidate) => (candidate as HTMLInputElement).value === currentValue,
+  );
+
+  if (!input) {
+    throw new Error(`No input holds ${currentValue}.`);
   }
 
   act((): void => {
