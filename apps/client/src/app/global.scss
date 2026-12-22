@@ -20,6 +20,13 @@
 
 @include mzn-core.styles();
 
+// Keep room for the page scrollbar even when the page is short, so a page
+// whose height changes as you work (the form designer's properties pane)
+// does not shift sideways each time the scrollbar comes and goes.
+html {
+  scrollbar-gutter: stable;
+}
+
 body {
   margin: 0;
 }
