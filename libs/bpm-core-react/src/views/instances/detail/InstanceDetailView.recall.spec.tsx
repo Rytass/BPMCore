@@ -240,6 +240,69 @@ describe('InstanceDetailView signer recall', () => {
     );
   });
 
+  it('offers the copy in the bottom bar of a narrow screen', async (): Promise<void> => {
+    const push = jest.fn();
+    const scope = globalThis as unknown as { ResizeObserver?: unknown };
+
+    // jsdom has no layout; this reports a phone-width page.
+    scope.ResizeObserver = class {
+      constructor(
+        private readonly report: (
+          entries: readonly { contentRect: { width: number } }[],
+        ) => void,
+      ) {}
+
+      observe(): void {
+        this.report([{ contentRect: { width: 360 } }]);
+      }
+
+      disconnect(): void {
+        return undefined;
+      }
+    };
+    api.readLaunchContext.mockResolvedValue(
+      {} as Awaited<ReturnType<typeof api.readLaunchContext>>,
+    );
+    // A closed case, so the copy is the bar's only action.
+    api.readApprovalInstance.mockResolvedValue({
+      activityLogs: [],
+      instance: { ...signedInstance('instance-a'), state: 'APPROVED' },
+      tasks: [],
+      workflowTokens: [],
+    } as unknown as Awaited<ReturnType<typeof api.readApprovalInstance>>);
+
+    try {
+      await act(async (): Promise<void> => {
+        root.render(
+          <RouterAdapterProvider
+            value={{ pathname: '/', push, replace: jest.fn() }}
+          >
+            <InstanceDetailView instanceId="instance-a" />
+          </RouterAdapterProvider>,
+        );
+      });
+
+      const inBar = [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          '[data-instance-action-bar] button',
+        ),
+      ].find((candidate) => candidate.textContent === '複製再發起');
+
+      expect(findButton('複製再發起')).toBeUndefined();
+      expect(inBar).toBeDefined();
+
+      await act(async (): Promise<void> => {
+        inBar?.click();
+      });
+
+      expect(push).toHaveBeenCalledWith(
+        expect.stringContaining('copyFrom=instance-a'),
+      );
+    } finally {
+      delete scope.ResizeObserver;
+    }
+  });
+
   function recallWindow(): HTMLElement | null {
     return container.querySelector('[data-testid="recall-window"]');
   }
