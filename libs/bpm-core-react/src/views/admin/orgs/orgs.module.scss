@@ -139,8 +139,8 @@
     min-width: 0;
   }
 
-  :global(.mzn-filter:nth-child(3)),
-  :global(.mzn-filter-area__filter:nth-child(3)) {
+  :global(.mzn-filter:nth-child(4)),
+  :global(.mzn-filter-area__filter:nth-child(4)) {
     flex: 0 0 180px;
   }
 
@@ -149,7 +149,7 @@
     min-width: 0;
   }
 
-  // Narrower than the regular tier the three filters wrap instead of forcing
+  // Narrower than the regular tier the four filters wrap instead of forcing
   // a 760px line into a scrolling box.
   @include bp.bpm-container-below(regular) {
     overflow-x: visible;
@@ -162,8 +162,8 @@
 
     :global(.mzn-filter),
     :global(.mzn-filter-area__filter),
-    :global(.mzn-filter:nth-child(3)),
-    :global(.mzn-filter-area__filter:nth-child(3)) {
+    :global(.mzn-filter:nth-child(4)),
+    :global(.mzn-filter-area__filter:nth-child(4)) {
       flex: 1 1 200px;
     }
   }
