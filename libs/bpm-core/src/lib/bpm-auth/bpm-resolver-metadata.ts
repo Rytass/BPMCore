@@ -16,6 +16,7 @@
  * any of this metadata, which it only does per request.
  */
 
+import { METHOD_METADATA } from '@nestjs/common/constants';
 import { RESOLVER_TYPE_METADATA } from '@nestjs/graphql';
 
 const ACCESS_BY_RESOLVER = new Map<object, BPMResolverAccessRegistration>();
@@ -31,8 +32,9 @@ export interface BPMResolverHandlerDescriptor {
   readonly access: BPMResolverAccessLevel;
 
   /**
-   * Method name on the resolver class. Across BPM this is also the GraphQL
-   * field name — `orgUnits`, `createOrgUnit`, `member`.
+   * GraphQL field name or REST handler name — the method name on the resolver
+   * or controller class. For a resolver this is the field name: `orgUnits`,
+   * `createOrgUnit`, `member`.
    */
   readonly methodName: string;
 
@@ -114,8 +116,7 @@ export function applyBPMResolverMetadata(
 
     for (const methodName of listHandlerMethodNames(prototype)) {
       const access =
-        registration.accessByMethod.get(methodName) ??
-        registration.classAccess;
+        registration.accessByMethod.get(methodName) ?? registration.classAccess;
 
       if (access === null || access === undefined) {
         continue;
@@ -164,8 +165,7 @@ export function listBPMResolverHandlers(): readonly BPMResolverHandlerDescriptor
 
     for (const methodName of listHandlerMethodNames(prototype)) {
       const access =
-        registration.accessByMethod.get(methodName) ??
-        registration.classAccess;
+        registration.accessByMethod.get(methodName) ?? registration.classAccess;
 
       if (access === null || access === undefined) {
         continue;
@@ -201,9 +201,7 @@ function readRegistration(
   return registration;
 }
 
-function readPrototype(
-  resolverClass: object,
-): Record<string, unknown> | null {
+function readPrototype(resolverClass: object): Record<string, unknown> | null {
   const prototype = (resolverClass as { readonly prototype?: unknown })
     .prototype;
 
@@ -219,7 +217,8 @@ function readResolverName(resolverClass: object): string {
 }
 
 /**
- * The GraphQL handlers on a resolver prototype and everything it inherits.
+ * The GraphQL and REST handlers on a resolver prototype and everything it
+ * inherits.
  *
  * Two things this must not do. It must not list a plain helper method: a host
  * builds its permission map from `listBPMResolverHandlers()`, and a private
@@ -229,7 +228,9 @@ function readResolverName(resolverClass: object): string {
  * unexplained 403.
  *
  * `@Query` / `@Mutation` / `@ResolveField` each stamp
- * `RESOLVER_TYPE_METADATA` on the method, so that is the test.
+ * `RESOLVER_TYPE_METADATA` on the method, and `@Get` / `@Post` / ... stamp
+ * Nest's `METHOD_METADATA`, so either is the test. The REST check is
+ * `!== undefined`, never truthiness: `RequestMethod.GET` is `0`.
  */
 function listHandlerMethodNames(
   prototype: Record<string, unknown>,
@@ -250,7 +251,8 @@ function listHandlerMethodNames(
 
       if (
         typeof member === 'function' &&
-        Reflect.getMetadata(RESOLVER_TYPE_METADATA, member) !== undefined
+        (Reflect.getMetadata(RESOLVER_TYPE_METADATA, member) !== undefined ||
+          Reflect.getMetadata(METHOD_METADATA, member) !== undefined)
       ) {
         methodNames.add(methodName);
       }

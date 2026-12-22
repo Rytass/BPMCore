@@ -48,6 +48,14 @@ export interface BPMRootAttachmentOptions {
    * Storage provider id recorded on attachment metadata.
    */
   readonly attachmentStorageProviderId?: string | null;
+
+  /**
+   * Largest file, in bytes, the streaming upload endpoints
+   * (`POST <attachmentRoutePrefix>/upload` and `/supplement`) accept.
+   * Defaults to 10 MiB; anything but a positive safe integer falls back to the
+   * default. The GraphQL base64 mutations are not governed by it.
+   */
+  readonly attachmentUploadMaxBytes?: number;
 }
 
 export interface BPMResolvedAttachmentOptions {
@@ -57,6 +65,8 @@ export interface BPMResolvedAttachmentOptions {
   readonly signedUrlSecret: string;
   readonly signedUrlTtlSeconds: number;
   readonly storageProviderId: string;
+  /** Streaming upload size cap in bytes. */
+  readonly uploadMaxBytes: number;
 }
 
 export const BPM_ATTACHMENT_OPTIONS: InjectionToken<BPMResolvedAttachmentOptions> =
@@ -76,6 +86,7 @@ export const DEFAULT_BPM_ATTACHMENT_OPTIONS: Omit<
   routePrefix: '/attachments',
   signedUrlTtlSeconds: 300,
   storageProviderId: 'local',
+  uploadMaxBytes: 10 * 1024 * 1024,
 };
 
 export function resolveBPMAttachmentOptions(
@@ -108,6 +119,10 @@ export function resolveBPMAttachmentOptions(
     storageProviderId:
       normalizeText(options.attachmentStorageProviderId) ??
       DEFAULT_BPM_ATTACHMENT_OPTIONS.storageProviderId,
+    uploadMaxBytes: normalizePositiveSafeInteger(
+      options.attachmentUploadMaxBytes,
+      DEFAULT_BPM_ATTACHMENT_OPTIONS.uploadMaxBytes,
+    ),
   };
 }
 
@@ -152,6 +167,17 @@ function normalizePositiveInteger(
   fallback: number,
 ): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    return fallback;
+  }
+
+  return value;
+}
+
+function normalizePositiveSafeInteger(
+  value: number | undefined,
+  fallback: number,
+): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
     return fallback;
   }
 

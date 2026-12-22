@@ -1,9 +1,12 @@
 import 'reflect-metadata';
+import { Get, Post } from '@nestjs/common';
+import { METHOD_METADATA } from '@nestjs/common/constants';
 import { Query, Resolver } from '@nestjs/graphql';
 // The package root, so the registry holds every BPM resolver rather than the
 // three this file names — which is what makes the count assertion meaningful.
 import '../../index';
 import { BPMAdminOnly } from './bpm-auth.authorization';
+import { BPMAuthenticated } from './bpm-auth.decorators';
 import { IdentityQueries } from '../identity/identity.queries';
 import { OrganizationDirectoryQueries } from '../organization/organization-directory.queries';
 import { OrganizationMutations } from '../organization/organization.mutations';
@@ -32,6 +35,36 @@ class ProbeResolver {
   }
 
   buildThingFilter(): string {
+    return '';
+  }
+}
+
+/**
+ * Stands in for a REST controller. `uploadFile` (`@Post`) and `readFile`
+ * (`@Get`, whose `RequestMethod.GET` is `0`) are guarded; `openFile` is a
+ * route with no BPM decorator, like `downloadAttachment`, and has no
+ * registered access, so it must stay out of the listing.
+ */
+class ProbeController {
+  @Post('probe-upload')
+  @BPMAuthenticated()
+  uploadFile(): string {
+    return '';
+  }
+
+  @Get('probe-read')
+  @BPMAuthenticated()
+  readFile(): string {
+    return '';
+  }
+
+  @Get('probe-open')
+  openFile(): string {
+    return '';
+  }
+
+  @BPMAuthenticated()
+  notARoute(): string {
     return '';
   }
 }
@@ -101,6 +134,50 @@ describe('BPM resolver metadata', () => {
 
     expect(find('ProbeResolver', 'listThings')?.access).toBe('admin');
     expect(find('ProbeResolver', 'buildThingFilter')).toBeUndefined();
+  });
+
+  it('lists guarded REST handlers, including a GET whose method value is 0', (): void => {
+    const handlers = listBPMResolverHandlers();
+    const names = handlers
+      .filter((handler): boolean => handler.resolverName === 'ProbeController')
+      .map((handler): string => handler.methodName);
+
+    // `@Get` stores `RequestMethod.GET`, which is 0: a truthiness test would
+    // have dropped it.
+    expect(
+      Reflect.getMetadata(METHOD_METADATA, ProbeController.prototype.readFile),
+    ).toBe(0);
+    expect(names).toEqual(expect.arrayContaining(['uploadFile', 'readFile']));
+    expect(
+      handlers.find(
+        (handler): boolean =>
+          handler.resolverName === 'ProbeController' &&
+          handler.methodName === 'uploadFile',
+      )?.access,
+    ).toBe('authenticated');
+    // A route without a BPM decorator has no registered access, and a guarded
+    // method that is not a route is not a handler at all.
+    expect(names).not.toContain('openFile');
+    expect(names).not.toContain('notARoute');
+  });
+
+  it('stamps host metadata onto guarded REST handlers and leaves unguarded ones alone', (): void => {
+    const restKey = 'host:rest-permission';
+
+    applyBPMResolverMetadata(({ access }) => ({ [restKey]: access }));
+
+    expect(
+      Reflect.getMetadata(restKey, ProbeController.prototype.uploadFile),
+    ).toBe('authenticated');
+    expect(
+      Reflect.getMetadata(restKey, ProbeController.prototype.readFile),
+    ).toBe('authenticated');
+    expect(
+      Reflect.getMetadata(restKey, ProbeController.prototype.openFile),
+    ).toBeUndefined();
+    expect(
+      Reflect.getMetadata(restKey, ProbeController.prototype.notARoute),
+    ).toBeUndefined();
   });
 
   it('stamps host metadata onto the prototype method a guard receives', (): void => {

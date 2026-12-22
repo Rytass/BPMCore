@@ -112,7 +112,6 @@ export interface BasicsTabProps {
 const COLUMN_STYLE: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  margin: '0 auto',
   maxWidth: 880,
   rowGap: 'var(--mzn-spacing-gap-calm)',
   width: '100%',
@@ -349,7 +348,7 @@ function InitiatorDetail({
   return null;
 }
 
-/** 基本設定: the template-level settings, one centred 880px column. */
+/** 基本設定: the template-level settings, one 880px column, left-aligned with the page header like every other tab. */
 export function BasicsTab({
   advanced,
   info,

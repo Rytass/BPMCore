@@ -80,6 +80,9 @@ jest.mock('@mezzanine-ui/react', () => {
       <div
         data-mock-control={controlName}
         data-mock-disabled={String(props.disabled === true)}
+        data-mock-placeholder={
+          typeof props.placeholder === 'string' ? props.placeholder : undefined
+        }
       >
         <input
           data-mock-search={controlName}
@@ -171,7 +174,24 @@ jest.mock('@mezzanine-ui/react', () => {
       <input
         data-mock-input=""
         onChange={props.onChange as never}
+        placeholder={
+          typeof props.placeholder === 'string' ? props.placeholder : undefined
+        }
         readOnly={props.readonly === true}
+        value={String(props.value ?? '')}
+      />
+    );
+  }
+
+  function MockTextarea(
+    props: Readonly<Record<string, unknown>>,
+  ): ReactElement {
+    return (
+      <textarea
+        data-mock-textarea=""
+        onChange={props.onChange as never}
+        readOnly={props.readOnly === true}
+        rows={typeof props.rows === 'number' ? props.rows : undefined}
         value={String(props.value ?? '')}
       />
     );
@@ -286,7 +306,7 @@ jest.mock('@mezzanine-ui/react', () => {
     Select: (props: Readonly<Record<string, unknown>>): ReactElement =>
       MockOptionControl(props, 'Select'),
     Table: MockTable,
-    Textarea: MockBasicControl,
+    Textarea: MockTextarea,
     Toggle: MockBasicControl,
     Typography: MockTypography,
     Upload: MockBasicControl,
@@ -1317,6 +1337,83 @@ describe('FormRenderer always read-only fields', () => {
   );
 });
 
+describe('FormRenderer placeholders', () => {
+  const placeholderSchema: FormDefinitionSchema = {
+    fields: [
+      { fieldKey: 'remark', label: '備註', required: false, type: 'text' },
+      {
+        fieldKey: 'reason',
+        label: '原因',
+        placeholder: '請說明原因',
+        required: false,
+        type: 'text',
+      },
+      {
+        fieldKey: 'kind',
+        label: '類別',
+        options: [{ label: '甲', value: 'A' }],
+        required: false,
+        type: 'select',
+      },
+    ],
+    schemaVersion: 1,
+  };
+
+  function readPlaceholders(container: HTMLElement): {
+    readonly kind: string | null | undefined;
+    readonly reason: string | null | undefined;
+    readonly remark: string | null | undefined;
+  } {
+    const readInput = (fieldKey: string): string | null | undefined =>
+      container
+        .querySelector<HTMLInputElement>(
+          `[data-form-field-key="${fieldKey}"] [data-mock-input]`,
+        )
+        ?.getAttribute('placeholder');
+
+    return {
+      kind: container
+        .querySelector<HTMLElement>(
+          '[data-form-field-key="kind"] [data-mock-control="Select"]',
+        )
+        ?.getAttribute('data-mock-placeholder'),
+      reason: readInput('reason'),
+      remark: readInput('remark'),
+    };
+  }
+
+  it('shows the default and the field placeholders while the form is editable', async (): Promise<void> => {
+    const harness = await mountRenderer({ schema: placeholderSchema });
+
+    try {
+      expect(readPlaceholders(harness.container)).toEqual({
+        kind: '請選擇',
+        reason: '請說明原因',
+        remark: '請輸入文字',
+      });
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('shows a dash in empty read-only fields instead of an input hint', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      readonly: true,
+      schema: placeholderSchema,
+    });
+
+    try {
+      expect(readPlaceholders(harness.container)).toEqual({
+        kind: '—',
+        reason: '—',
+        remark: '—',
+      });
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+});
+
 describe('FormRenderer link display', () => {
   function createLinkSchema(
     overrides: Readonly<Record<string, unknown>> = {},
@@ -1442,6 +1539,142 @@ describe('FormRenderer link display', () => {
 
     try {
       expect(harness.container.querySelector('a')).toBeNull();
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+});
+
+describe('FormRenderer read-only text with line breaks', () => {
+  const textSchema: FormDefinitionSchema = {
+    fields: [
+      { fieldKey: 'summary', label: '摘要', required: false, type: 'text' },
+    ],
+    schemaVersion: 1,
+  };
+
+  function readField(
+    container: HTMLElement,
+    fieldKey: string,
+  ): {
+    readonly input: HTMLInputElement | null;
+    readonly textarea: HTMLTextAreaElement | null;
+  } {
+    const scope = `[data-form-field-key="${fieldKey}"]`;
+
+    return {
+      input: container.querySelector<HTMLInputElement>(
+        `${scope} [data-mock-input]`,
+      ),
+      textarea: container.querySelector<HTMLTextAreaElement>(
+        `${scope} [data-mock-textarea]`,
+      ),
+    };
+  }
+
+  it.each([
+    ['\\n', 'Need a new drill\nCharged to: Workshop B'],
+    ['\\r\\n', 'Need a new drill\r\nCharged to: Workshop B'],
+    ['\\r', 'Need a new drill\rCharged to: Workshop B'],
+  ])(
+    'shows a read-only value split by %s on separate lines',
+    async (_separator, summary): Promise<void> => {
+      const harness = await mountRenderer({
+        readonly: true,
+        schema: textSchema,
+        value: { summary },
+      });
+
+      try {
+        const { input, textarea } = readField(harness.container, 'summary');
+
+        // A native input would drop the line break, so none may be rendered.
+        expect(input).toBeNull();
+        expect(textarea?.readOnly).toBe(true);
+        // The attribute, not `.rows`: jsdom reports 2 when none is set.
+        expect(textarea?.getAttribute('rows')).toBe('2');
+        expect(textarea?.value.split(/\r\n|\r|\n/)).toEqual([
+          'Need a new drill',
+          'Charged to: Workshop B',
+        ]);
+      } finally {
+        await unmountRenderer(harness);
+      }
+    },
+  );
+
+  it('caps a long read-only value at 8 rows so it scrolls', async (): Promise<void> => {
+    const summary = Array.from(
+      { length: 300 },
+      (_unused, index): string => `line ${index + 1}`,
+    ).join('\n');
+    const harness = await mountRenderer({
+      readonly: true,
+      schema: textSchema,
+      value: { summary },
+    });
+
+    try {
+      const { textarea } = readField(harness.container, 'summary');
+
+      expect(textarea?.getAttribute('rows')).toBe('8');
+      expect(textarea?.value).toBe(summary);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('keeps a single-line read-only value in the ordinary input', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      readonly: true,
+      schema: textSchema,
+      value: { summary: 'Need a new drill' },
+    });
+
+    try {
+      const { input, textarea } = readField(harness.container, 'summary');
+
+      expect(textarea).toBeNull();
+      expect(input?.readOnly).toBe(true);
+      expect(input?.value).toBe('Need a new drill');
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('keeps an editable value with a line break in the ordinary input', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      readonly: false,
+      schema: textSchema,
+      value: { summary: 'Need a new drill\nCharged to: Workshop B' },
+    });
+
+    try {
+      const { input, textarea } = readField(harness.container, 'summary');
+
+      expect(textarea).toBeNull();
+      expect(input?.readOnly).toBe(false);
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('splits a read-only table cell the same way', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      readonly: true,
+      schema: createTableSchema({ minRows: 1 }),
+      value: { items: [{ inStock: false, name: 'Drill\nSpare bits' }] },
+    });
+
+    try {
+      const textarea = harness.container.querySelector<HTMLTextAreaElement>(
+        '[data-mock-textarea]',
+      );
+
+      expect(harness.container.querySelector('[data-mock-input]')).toBeNull();
+      expect(textarea?.readOnly).toBe(true);
+      expect(textarea?.getAttribute('rows')).toBe('2');
+      expect(textarea?.value).toBe('Drill\nSpare bits');
     } finally {
       await unmountRenderer(harness);
     }
