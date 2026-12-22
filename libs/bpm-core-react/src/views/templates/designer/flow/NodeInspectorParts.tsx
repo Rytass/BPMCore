@@ -68,6 +68,10 @@ const TIGHT_STACK_STYLE: CSSProperties = {
   gap: 'var(--mzn-spacing-gap-tight)',
 };
 
+// A segment keeps its own width: stretched across the column, its options
+// spread apart while the selected pill stays content-sized.
+const SEGMENT_STYLE: CSSProperties = { alignSelf: 'flex-start' };
+
 const LABEL_STYLE: CSSProperties = {
   alignItems: 'center',
   display: 'inline-flex',
@@ -277,6 +281,7 @@ export function ApproverSourcePicker({
         }
         options={groups.map((group) => ({ id: group.id, name: group.label }))}
         size="sub"
+        style={SEGMENT_STYLE}
         type="segment"
         value={activeGroupId}
       />

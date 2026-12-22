@@ -84,7 +84,7 @@ export interface WorkspaceIssueInput {
   /** The form edit was refused (an expression still reads a removed field). */
   readonly formEditIssue: string | null;
   readonly formSchema: FormDefinitionSchema | null;
-  /** 依前面關卡的簽核者／不可與前面關卡同一人／主管鏈接續 graph rules. */
+  /** 依前面關卡的簽核者／不可與前關同一人／主管鏈接續 graph rules. */
   readonly graphIssues: readonly string[];
   readonly initiatorPolicyIssue: string | null;
   readonly templateName: string;

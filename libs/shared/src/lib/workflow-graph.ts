@@ -1500,7 +1500,7 @@ export function readExcludeInitiatorIssue(
 
   return EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES.includes(config?.whenEmpty)
     ? null
-    : '簽核節點的「申請人不可簽核自己的單」需要指定沒有其他簽核人時的處理方式。';
+    : '簽核節點的「申請人不可自簽」需要指定沒有其他簽核人時的處理方式。';
 }
 
 /**
@@ -1524,19 +1524,19 @@ export function readExcludeNodeActorsShapeIssue(
     : [];
 
   if (nodeIds.length === 0) {
-    return '簽核節點的「不可與前面關卡同一人」需要指定前面的簽核關卡。';
+    return '簽核節點的「不可與前關同一人」需要指定前面的簽核關卡。';
   }
 
   if (
     nodeIds.some((id) => typeof id !== 'string' || id.trim() === '') ||
     new Set(nodeIds).size !== nodeIds.length
   ) {
-    return '「不可與前面關卡同一人」所選的前面關卡不可重複，也不可留白。';
+    return '「不可與前關同一人」所選的前面關卡不可重複，也不可留白。';
   }
 
   return EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES.includes(config.whenEmpty)
     ? null
-    : '簽核節點的「不可與前面關卡同一人」需要指定沒有其他簽核人時的處理方式。';
+    : '簽核節點的「不可與前關同一人」需要指定沒有其他簽核人時的處理方式。';
 }
 
 /** Options of {@link readExcludeNodeActorsIssues}. */
@@ -1611,7 +1611,7 @@ export function readExcludeNodeActorsIssues(
   const sourceNodeIds = config.nodeIds;
 
   if (sourceNodeIds.includes(nodeId)) {
-    return ['「不可與前面關卡同一人」所選的前面關卡不可以是自己。'];
+    return ['「不可與前關同一人」所選的前面關卡不可以是自己。'];
   }
 
   const labelOf = (id: string): string => {
@@ -1627,7 +1627,7 @@ export function readExcludeNodeActorsIssues(
   );
 
   if (missingId !== undefined) {
-    return [`「不可與前面關卡同一人」所選的前面關卡「${missingId}」不存在。`];
+    return [`「不可與前關同一人」所選的前面關卡「${missingId}」不存在。`];
   }
 
   const notUserTaskId = sourceNodeIds.find(
@@ -1636,7 +1636,7 @@ export function readExcludeNodeActorsIssues(
 
   if (notUserTaskId !== undefined) {
     return [
-      `「不可與前面關卡同一人」所選的前面關卡 ${labelOf(notUserTaskId)} 不是簽核關卡。`,
+      `「不可與前關同一人」所選的前面關卡 ${labelOf(notUserTaskId)} 不是簽核關卡。`,
     ];
   }
 
@@ -1667,7 +1667,7 @@ export function readExcludeNodeActorsIssues(
     self?.type === 'userTask' &&
     readNodeFillGrantFieldKeys(self).size > 0
     ? [
-        `簽核節點 ${labelOf(nodeId)} 有可由簽核人填寫的欄位，「不可與前面關卡同一人」不能選擇略過此節點。`,
+        `簽核節點 ${labelOf(nodeId)} 有可由簽核人填寫的欄位，「不可與前關同一人」不能選擇略過此節點。`,
       ]
     : [];
 }
@@ -2420,12 +2420,12 @@ export function readChainContinuationSourceIssues(
   const handOverIssues = [
     ...(self.data.excludeInitiator?.whenEmpty === 'INITIATOR_MANAGER'
       ? [
-          `接續關卡 ${labelOf(nodeId)} 的「申請人不可簽核自己的單」不能選擇改派給申請人的直屬主管，這會繞過前一段已簽到的職等。`,
+          `接續關卡 ${labelOf(nodeId)} 的「申請人不可自簽」不能選擇改派給申請人的直屬主管，這會繞過前一段已簽到的職等。`,
         ]
       : []),
     ...(self.data.excludeNodeActors?.whenEmpty === 'INITIATOR_MANAGER'
       ? [
-          `接續關卡 ${labelOf(nodeId)} 的「不可與前面關卡同一人」不能選擇改派給申請人的直屬主管，這會繞過前一段已簽到的職等。`,
+          `接續關卡 ${labelOf(nodeId)} 的「不可與前關同一人」不能選擇改派給申請人的直屬主管，這會繞過前一段已簽到的職等。`,
         ]
       : []),
   ];

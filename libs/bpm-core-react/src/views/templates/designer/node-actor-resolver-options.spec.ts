@@ -915,7 +915,7 @@ describe('manager chain NODE_ACTOR start', () => {
   });
 });
 
-describe('readExcludeNodeActorStageChoice (不可與前面關卡同一人)', () => {
+describe('readExcludeNodeActorStageChoice (不可與前關同一人)', () => {
   it('offers every user task upstream of the node, in definition order, and nothing else', () => {
     const choice = readExcludeNodeActorStageChoice(LINE, 'me', [], 'FAIL');
 
