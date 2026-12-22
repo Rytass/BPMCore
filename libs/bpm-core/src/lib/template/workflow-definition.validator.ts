@@ -1,5 +1,6 @@
 import {
   ApproverResolver,
+  ExcludeFormMembersConfig,
   ExcludeInitiatorConfig,
   ExcludeInitiatorWhenEmpty,
   ExcludeNodeActorsConfig,
@@ -20,6 +21,7 @@ import {
   readReachableWorkflowNodeIds,
 } from '@rytass/bpm-core-shared';
 import {
+  EXCLUDE_FORM_MEMBERS_WHEN_EMPTY_VALUES,
   isDecisionPolicyUnsatisfiable,
   isNotifyRecipientsEmpty,
   NOTIFY_WEBHOOK_ENDPOINT_VERSION_MAX,
@@ -396,6 +398,7 @@ function lintUserTaskNodes(nodes: readonly WorkflowNode[]): readonly string[] {
             ]),
         ...lintExcludeInitiator(data.excludeInitiator, node.id),
         ...lintExcludeNodeActors(data.excludeNodeActors, node.id, nodes),
+        ...lintExcludeFormMembers(data.excludeFormMembers, node.id),
         ...lintSlaConfig(data.sla, node.id),
         ...readNodeFieldAccessIssues(node).map((issue) => issue.message),
       ];
@@ -470,6 +473,43 @@ function lintExcludeNodeActors(
   return notUserTaskIds.length
     ? [`${path}.nodeIds must reference userTask nodes: ${notUserTaskIds.join(', ')}`]
     : [];
+}
+
+/**
+ * The local half of the `excludeFormMembers` checks: shape only. Whether each
+ * path names a usable member field needs the bound form, so `TemplateService`
+ * checks that at publish.
+ */
+function lintExcludeFormMembers(
+  config: ExcludeFormMembersConfig | undefined,
+  nodeId: string,
+): readonly string[] {
+  if (config === undefined) {
+    return [];
+  }
+
+  const path = `workflow.nodes.${nodeId}.excludeFormMembers`;
+  const rawFormPaths: unknown = config?.formPaths;
+  const formPaths: readonly unknown[] = Array.isArray(rawFormPaths)
+    ? rawFormPaths
+    : [];
+
+  if (formPaths.length === 0) {
+    return [`${path}.formPaths is required`];
+  }
+
+  if (
+    formPaths.some(
+      (formPath) => typeof formPath !== 'string' || formPath.trim() === '',
+    ) ||
+    new Set(formPaths).size !== formPaths.length
+  ) {
+    return [`${path}.formPaths must be unique non-empty strings`];
+  }
+
+  return EXCLUDE_FORM_MEMBERS_WHEN_EMPTY_VALUES.includes(config.whenEmpty)
+    ? []
+    : [`${path}.whenEmpty is invalid`];
 }
 
 function lintSlaConfig(
