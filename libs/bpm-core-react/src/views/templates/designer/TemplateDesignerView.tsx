@@ -5072,8 +5072,14 @@ export function TemplateDesignerView({
   }
 
   function renderWorkspaceMessages(): ReactElement | null {
-    // Why save or publish is disabled, said once above every tab.
-    const blockingIssue = workflowIssue ?? initiatorPolicyIssue;
+    // Why save or publish is disabled, said above the tab that can fix it
+    // and on 檢查與發布. Elsewhere it could not be acted on, and the tab's
+    // badge and the header's 「有問題，暫未儲存」 already point to it.
+    const blockingIssueTab: WorkspaceTabKey = workflowIssue ? 'flow' : 'basics';
+    const blockingIssue =
+      workspaceTab === blockingIssueTab || workspaceTab === 'publish'
+        ? (workflowIssue ?? initiatorPolicyIssue)
+        : null;
     // Things not filled in yet are listed on 檢查與發布, not above every tab.
     const pendingPublishIssue = publishIssue;
     const messages = [
@@ -5094,7 +5100,7 @@ export function TemplateDesignerView({
             },
           ]
         : []),
-      ...(!blockingIssue && pendingPublishIssue
+      ...(!(workflowIssue ?? initiatorPolicyIssue) && pendingPublishIssue
         ? [
             {
               key: 'publish',
