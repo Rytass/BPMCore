@@ -1030,6 +1030,16 @@ interface OrgManagerChainContext {
 
 // Everyone one node keeps out of its approvers, kept per rule because each
 // rule has its own `whenEmpty`.
+/**
+ * How an ORG_UNIT_MANAGER or FORM_ORG_UNIT_MANAGER source picked its
+ * approvers: the unit's own line, and the rules on it that were chosen.
+ */
+interface DepartmentManagerSelection {
+  /** The unit the source names and its ancestors. */
+  readonly orgUnits: readonly OrgUnitEntity[];
+  readonly resolutions: readonly ManagerResolutionEntity[];
+}
+
 interface NodeExclusions {
   readonly formMemberIds: readonly string[];
   readonly initiatorMemberIds: readonly string[];
@@ -11066,13 +11076,20 @@ export class WorkflowEngineService {
     // initiator and the submitter always (even when only `excludeNodeActors`
     // asked for this replacement), plus the earlier-stage approvers and the
     // people picked in the form.
-    return this.resolveManagerReplacements(manager, instance, node, {
-      excludedMemberIds: uniqueTexts([
-        ...readInitiatorAndSubmitter(instance),
-        ...excludedMemberIds,
-      ]),
+    const keptOutMemberIds = uniqueTexts([
+      ...readInitiatorAndSubmitter(instance),
+      ...excludedMemberIds,
+    ]);
+
+    return this.buildManagerReplacements(manager, instance, node, {
+      excludedMemberIds: keptOutMemberIds,
+      managerMemberIds: await this.resolveOwnManagerMemberIds(
+        manager,
+        instance,
+        instance.initiatorMemberId,
+        keptOutMemberIds,
+      ),
       sourceType: 'EXCLUDE_INITIATOR_MANAGER',
-      startMemberIds: [instance.initiatorMemberId],
     });
   }
 
@@ -11083,6 +11100,11 @@ export class WorkflowEngineService {
    * for (before delegation). Only the node's own settings keep people out
    * here: the initiator and the submitter may sign unless `excludeInitiator`
    * is set.
+   *
+   * A member a department's manager rule picked is replaced along that
+   * department's line only (see {@link resolveDepartmentSuperiorMemberIds});
+   * anyone else, including a department's fallback, is climbed from their own
+   * memberships.
    */
   private async resolveExcludedApproverManagers(
     manager: EntityManager,
@@ -11096,67 +11118,176 @@ export class WorkflowEngineService {
       ...exclusions.nodeActorMemberIds,
     ];
 
-    return this.resolveManagerReplacements(manager, instance, node, {
-      excludedMemberIds: exclusions.memberIds,
-      sourceType: 'EXCLUDE_FORM_MEMBER_MANAGER',
-      startMemberIds: uniqueTexts(
-        delegatedCandidates
-          .filter(
-            (candidate) =>
-              !isExcludedMemberOnCandidatePath(candidate, keptOutEarlier),
+    const startMemberIds = uniqueTexts(
+      delegatedCandidates
+        .filter(
+          (candidate) =>
+            !isExcludedMemberOnCandidatePath(candidate, keptOutEarlier),
+        )
+        .map((candidate) => candidate.originalMemberId),
+    );
+    const department = await this.readDepartmentManagerSelection(
+      manager,
+      instance,
+      node.data.approverResolver,
+    );
+    const managerGroups = await Promise.all(
+      startMemberIds.map(async (startMemberId) => {
+        const departmentSuperiors = department
+          ? await this.resolveDepartmentSuperiorMemberIds(
+              manager,
+              department,
+              startMemberId,
+              exclusions.memberIds,
+            )
+          : null;
+
+        return (
+          departmentSuperiors ??
+          this.resolveOwnManagerMemberIds(
+            manager,
+            instance,
+            startMemberId,
+            exclusions.memberIds,
           )
-          .map((candidate) => candidate.originalMemberId),
-      ),
+        );
+      }),
+    );
+
+    return this.buildManagerReplacements(manager, instance, node, {
+      excludedMemberIds: exclusions.memberIds,
+      managerMemberIds: uniqueTexts(managerGroups.flat()),
+      sourceType: 'EXCLUDE_FORM_MEMBER_MANAGER',
     });
   }
 
+  /** `null` unless `resolver` routes to the manager of a department. */
+  private async readDepartmentManagerSelection(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    resolver: ApproverResolver,
+  ): Promise<DepartmentManagerSelection | null> {
+    if (
+      resolver.type !== 'ORG_UNIT_MANAGER' &&
+      resolver.type !== 'FORM_ORG_UNIT_MANAGER'
+    ) {
+      return null;
+    }
+
+    const orgUnitValue =
+      resolver.type === 'ORG_UNIT_MANAGER'
+        ? resolver.orgUnitId
+        : readValueAtPath(instance.formData, resolver.formPath);
+
+    // The source resolved already, so a form value here is a unit id.
+    if (typeof orgUnitValue !== 'string') {
+      return null;
+    }
+
+    const orgUnits = await this.readOrgUnitAndAncestors(manager, [
+      orgUnitValue.trim(),
+    ]);
+
+    return {
+      orgUnits,
+      resolutions: await this.readTopManagerResolutions(
+        manager,
+        orgUnits.map((orgUnit) => ({
+          scopeId: orgUnit.id,
+          scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+        })),
+        this.readOrganizationToday(),
+        readOrgUnitDepthMap(orgUnits),
+        resolver.preferClosestOrgUnit === true,
+      ),
+    };
+  }
+
   /**
-   * The seats that replace a node's excluded ones: the direct managers of
-   * `startMemberIds` (each found on their own, then combined), delegated and
-   * filtered like any other candidate.
+   * The superiors of a member a department's manager rule picked: the closest
+   * manager rule of the unit that picked them or of a unit above it, never
+   * one below. `null` when no rule of the department picked them (they came
+   * from the fallback); `[]` when the line has nobody else.
    */
-  private async resolveManagerReplacements(
+  private async resolveDepartmentSuperiorMemberIds(
+    manager: EntityManager,
+    { orgUnits, resolutions }: DepartmentManagerSelection,
+    startMemberId: string,
+    excludedMemberIds: readonly string[],
+  ): Promise<readonly string[] | null> {
+    const depths = readOrgUnitDepthMap(orgUnits);
+    const pickingDepths = resolutions
+      .filter((resolution) => resolution.managerMemberId === startMemberId)
+      .map((resolution) => depths.get(resolution.scopeId) ?? 0);
+
+    if (pickingDepths.length === 0) {
+      return null;
+    }
+
+    // Picked by rules on two levels, the climb starts at the upper one: a
+    // unit below it is headed by their own subordinate.
+    const startDepth = Math.min(...pickingDepths);
+
+    return this.resolveManagerResolutionCandidates(
+      manager,
+      orgUnits
+        .filter((orgUnit) => (depths.get(orgUnit.id) ?? 0) <= startDepth)
+        .map((orgUnit) => ({
+          scopeId: orgUnit.id,
+          scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+        })),
+      this.readOrganizationToday(),
+      depths,
+      true,
+      uniqueTexts([startMemberId, ...excludedMemberIds]),
+    );
+  }
+
+  /**
+   * The direct manager of `startMemberId` by their own memberships: the
+   * closest org unit only. The person climbed from (a unit head) and everyone
+   * kept out are skipped before the tier is chosen, so resolution falls
+   * through to the next tier instead of ending on any of them.
+   */
+  private async resolveOwnManagerMemberIds(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    startMemberId: string,
+    excludedMemberIds: readonly string[],
+  ): Promise<readonly string[]> {
+    return this.resolveDirectManagerMemberIds(
+      manager,
+      startMemberId,
+      this.readOrganizationToday(),
+      true,
+      uniqueTexts([startMemberId, ...excludedMemberIds]),
+      await this.readManagerWalkScopePaths(manager, instance, startMemberId),
+    );
+  }
+
+  /**
+   * The seats that replace a node's excluded ones, from the managers found:
+   * delegated and filtered like any other candidate.
+   */
+  private async buildManagerReplacements(
     manager: EntityManager,
     instance: ApprovalInstanceEntity,
     node: UserTaskNode,
     {
       excludedMemberIds,
+      managerMemberIds,
       sourceType,
-      startMemberIds,
     }: {
       readonly excludedMemberIds: readonly string[];
+      readonly managerMemberIds: readonly string[];
       readonly sourceType: CandidateSourceType;
-      readonly startMemberIds: readonly string[];
     },
   ): Promise<ResolvedRuntimeTaskCandidates> {
-    // The direct manager: the closest org unit only. The person climbed from
-    // (a unit head) and everyone kept out are skipped before the tier is
-    // chosen, so resolution falls through to the next tier instead of ending
-    // on any of them.
-    const managerGroups = await Promise.all(
-      startMemberIds.map(async (startMemberId) =>
-        this.resolveDirectManagerMemberIds(
-          manager,
-          startMemberId,
-          this.readOrganizationToday(),
-          true,
-          uniqueTexts([startMemberId, ...excludedMemberIds]),
-          await this.readManagerWalkScopePaths(
-            manager,
-            instance,
-            startMemberId,
-          ),
-        ),
-      ),
-    );
     const delegatedCandidates = await this.delegateResolvedCandidates(
       manager,
       instance,
       node.id,
-      uniqueTexts(managerGroups.flat()).map((memberId) => ({
-        memberId,
-        sourceType,
-      })),
+      managerMemberIds.map((memberId) => ({ memberId, sourceType })),
       isOrgManagerChainNode(node),
     );
 
@@ -12855,6 +12986,32 @@ export class WorkflowEngineService {
     preferClosestOrgUnit: boolean,
     excludedManagerMemberIds: readonly string[] = [],
   ): Promise<readonly string[]> {
+    const resolutions = await this.readTopManagerResolutions(
+      manager,
+      candidatePairs,
+      date,
+      orgUnitDepths,
+      preferClosestOrgUnit,
+      excludedManagerMemberIds,
+    );
+
+    return uniqueTexts(
+      resolutions.map((resolution) => resolution.managerMemberId),
+    );
+  }
+
+  /** The manager rules of the top tier among `candidatePairs`. */
+  private async readTopManagerResolutions(
+    manager: EntityManager,
+    candidatePairs: readonly {
+      readonly scopeId: string;
+      readonly scopeType: ManagerResolutionScopeTypeEnum;
+    }[],
+    date: string,
+    orgUnitDepths: ReadonlyMap<string, number>,
+    preferClosestOrgUnit: boolean,
+    excludedManagerMemberIds: readonly string[] = [],
+  ): Promise<readonly ManagerResolutionEntity[]> {
     const scopeIds = candidatePairs.map((pair) => pair.scopeId);
 
     if (!scopeIds.length) {
@@ -12893,11 +13050,7 @@ export class WorkflowEngineService {
         compareManagerResolution(left, right, depthLookup),
       );
 
-    return uniqueTexts(
-      readTopPriorityResolutions(active, depthLookup).map(
-        (resolution) => resolution.managerMemberId,
-      ),
-    );
+    return readTopPriorityResolutions(active, depthLookup);
   }
 
   private async resolveOrgUnitMemberCandidates(

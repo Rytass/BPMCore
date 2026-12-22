@@ -40109,6 +40109,240 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
     });
   });
 
+  describe('the superior of a department head', (): void => {
+    // Units picked on a form have to be uuids.
+    const company = '00000000-0000-4000-8000-000000000001';
+    const division = '00000000-0000-4000-8000-000000000002';
+    const department = '00000000-0000-4000-8000-000000000003';
+    const team = '00000000-0000-4000-8000-000000000004';
+    const otherLine = '00000000-0000-4000-8000-000000000005';
+    const units = (otherPath = 'other'): readonly OrgUnitEntity[] => [
+      createOrgUnit({ id: company, path: 'line' }),
+      createOrgUnit({ id: division, path: 'line.division' }),
+      createOrgUnit({ id: department, path: 'line.division.department' }),
+      createOrgUnit({ id: team, path: 'line.division.department.team' }),
+      createOrgUnit({ id: otherLine, path: otherPath }),
+    ];
+    const rules = (
+      ...entries: readonly (readonly [string, string, number?])[]
+    ): readonly ManagerResolutionEntity[] =>
+      entries.map(([scopeId, managerMemberId, priority], index) =>
+        createManagerResolution({
+          id: `resolution-${index}`,
+          managerMemberId,
+          priority,
+          scopeId,
+          scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+        }),
+      );
+    const lineRules = rules(
+      [company, 'member-chief'],
+      [division, 'member-division-head'],
+      [department, 'member-head'],
+      [team, 'member-team-lead'],
+      [otherLine, 'member-other'],
+    );
+    // The picked person heads the department and also sits on another line.
+    const memberships = [
+      createMembership({
+        memberId: 'member-head',
+        orgUnitId: department,
+        positionId: 'position-head',
+      }),
+      createMembership({
+        id: 'membership-other',
+        memberId: 'member-head',
+        orgUnitId: otherLine,
+      }),
+    ];
+    const departmentFixture = (
+      resolver: ApproverResolver,
+      {
+        formData = { fromUnit: department, subject: 'member-head' },
+        managerRules = lineRules,
+        otherPath,
+      }: {
+        readonly formData?: Readonly<Record<string, unknown>>;
+        readonly managerRules?: readonly ManagerResolutionEntity[];
+        readonly otherPath?: string;
+      } = {},
+    ): Fixture =>
+      fixtureFor(
+        workflow({
+          excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+          resolver,
+        }),
+        formData,
+        {
+          processManagerResolutions: managerRules,
+          processMemberships: memberships,
+          processOrgUnits: units(otherPath),
+        },
+      );
+    const sources: readonly (readonly [string, ApproverResolver])[] = [
+      [
+        'ORG_UNIT_MANAGER',
+        {
+          orgUnitId: department,
+          preferClosestOrgUnit: true,
+          type: 'ORG_UNIT_MANAGER',
+        },
+      ],
+      [
+        'FORM_ORG_UNIT_MANAGER',
+        {
+          formPath: 'fromUnit',
+          preferClosestOrgUnit: true,
+          type: 'FORM_ORG_UNIT_MANAGER',
+        },
+      ],
+    ];
+    const otherDepths: readonly (readonly [string, string])[] = [
+      ['higher up', 'other'],
+      ['on the same level', 'other.division'],
+      ['deeper', 'other.division.department'],
+    ];
+
+    it.each(
+      sources.flatMap(([source, resolver]) =>
+        otherDepths.map(
+          ([depth, otherPath]) => [source, depth, resolver, otherPath] as const,
+        ),
+      ),
+    )(
+      'stays on the line of a %s when the other unit sits %s',
+      async (_source, _depth, resolver, otherPath): Promise<void> => {
+        await expect(
+          approversOf(departmentFixture(resolver, { otherPath })),
+        ).resolves.toEqual(['member-division-head']);
+      },
+    );
+
+    it.each(sources)(
+      'climbs past a superior who is picked too (%s)',
+      async (_source, resolver): Promise<void> => {
+        await expect(
+          approversOf(
+            departmentFixture(resolver, {
+              formData: {
+                fromUnit: department,
+                subject: ['member-head', 'member-division-head'],
+              },
+            }),
+          ),
+        ).resolves.toEqual(['member-chief']);
+      },
+    );
+
+    it.each(sources)(
+      'never goes down when an upper unit rule picked them (%s)',
+      async (_source, resolver): Promise<void> => {
+        const fixture = departmentFixture(
+          { ...resolver, preferClosestOrgUnit: false } as ApproverResolver,
+          {
+            managerRules: rules(
+              [company, 'member-chief'],
+              [division, 'member-head', 10],
+              [department, 'member-department-lead'],
+            ),
+          },
+        );
+
+        await expect(approversOf(fixture)).resolves.toEqual(['member-chief']);
+      },
+    );
+
+    it('starts from the upper unit when rules on two levels picked them', async (): Promise<void> => {
+      const fixture = departmentFixture(
+        { orgUnitId: department, type: 'ORG_UNIT_MANAGER' },
+        {
+          managerRules: rules(
+            [company, 'member-head', 5],
+            [division, 'member-division-head'],
+            [department, 'member-head', 5],
+          ),
+        },
+      );
+
+      await expect(
+        fixture.service.processInstance('instance-1'),
+      ).rejects.toThrow('找不到被排除簽核人的主管可改派');
+    });
+
+    it.each(sources)(
+      'stops when the line has nobody else, whatever their other unit has (%s)',
+      async (_source, resolver): Promise<void> => {
+        const fixture = departmentFixture(resolver, {
+          managerRules: rules(
+            [department, 'member-head'],
+            [otherLine, 'member-other'],
+          ),
+        });
+
+        await expect(
+          fixture.service.processInstance('instance-1'),
+        ).rejects.toThrow('找不到被排除簽核人的主管可改派');
+        expect(fixture.savedTasks).toEqual([]);
+      },
+    );
+
+    it.each(sources)(
+      'climbs from the person when the fallback named them (%s)',
+      async (_source, resolver): Promise<void> => {
+        const fixture = departmentFixture(
+          {
+            ...resolver,
+            fallback: { memberId: 'member-head', type: 'DIRECT' },
+          } as ApproverResolver,
+          { managerRules: rules([otherLine, 'member-other']) },
+        );
+
+        await expect(approversOf(fixture)).resolves.toEqual(['member-other']);
+      },
+    );
+
+    it('leaves other sources climbing from every unit the person sits in', async (): Promise<void> => {
+      await expect(
+        approversOf(
+          departmentFixture(directOf('member-head'), {
+            otherPath: 'other.division.department',
+          }),
+        ),
+      ).resolves.toEqual(['member-other']);
+    });
+  });
+
+  it('does not climb from a seat an earlier rule already removed', async (): Promise<void> => {
+    const fixture = fixtureFor(
+      workflow({
+        excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+        excludeInitiator: { whenEmpty: 'FAIL' },
+        resolver: directOf('member-001', 'member-subject'),
+      }),
+      { subject: 'member-subject' },
+      {
+        processManagerResolutions: [
+          unitManager('resolution-sales', 'org-sales', 'member-sales-head'),
+          unitManager('resolution-ops', 'org-ops', 'member-ops-head'),
+        ],
+        processMemberships: [
+          createMembership({ memberId: 'member-001', orgUnitId: 'org-sales' }),
+          createMembership({
+            id: 'membership-subject',
+            memberId: 'member-subject',
+            orgUnitId: 'org-ops',
+          }),
+        ],
+        processOrgUnits: [
+          createOrgUnit({ id: 'org-sales', path: 'sales' }),
+          createOrgUnit({ id: 'org-ops', path: 'ops' }),
+        ],
+      },
+    );
+
+    await expect(approversOf(fixture)).resolves.toEqual(['member-ops-head']);
+  });
+
   describe('the other fallbacks', (): void => {
     it('stops under FAIL', async (): Promise<void> => {
       const fixture = fixtureFor(
