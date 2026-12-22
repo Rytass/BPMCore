@@ -165,6 +165,21 @@ export function hasWorkflowLastDecision(nodeType: string): boolean {
  * only as a breaking change.
  */
 export const WORKFLOW_LINT_MESSAGES = Object.freeze({
+  excludeFormMembersFieldHidden: (nodeId: string, formPath: string): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers.formPaths must not reference a hidden (只存不顯示) field: ${formPath}`,
+  excludeFormMembersFieldNotMember: (
+    nodeId: string,
+    formPath: string,
+  ): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers.formPaths must reference a member (人員選擇) field of the bound form: ${formPath}`,
+  excludeFormMembersIssue: (nodeId: string, issue: string): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers: ${issue}`,
+  excludeFormMembersPathsInvalid: (nodeId: string): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers.formPaths must be unique non-empty strings`,
+  excludeFormMembersPathsRequired: (nodeId: string): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers.formPaths is required`,
+  excludeFormMembersWhenEmptyInvalid: (nodeId: string): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers.whenEmpty is invalid`,
   approverFilledFieldDataSource: (fieldKey: string): string =>
     `formData.${fieldKey} is filled in by an approver, so it cannot be a data-source field`,
   /** @deprecated No longer emitted (ADR 29 §1). */
@@ -1711,19 +1726,19 @@ export function readExcludeFormMembersShapeIssue(
     : [];
 
   if (formPaths.length === 0) {
-    return '簽核節點的「表單所選人員不可簽核」需要指定表單的人員欄位。';
+    return '簽核節點的「避開表單裡選的人」需要指定表單的人員欄位。';
   }
 
   if (
     formPaths.some((path) => typeof path !== 'string' || path.trim() === '') ||
     new Set(formPaths).size !== formPaths.length
   ) {
-    return '「表單所選人員不可簽核」所選的表單欄位不可重複，也不可留白。';
+    return '「避開表單裡選的人」所選的表單欄位不可重複，也不可留白。';
   }
 
   return EXCLUDE_FORM_MEMBERS_WHEN_EMPTY_VALUES.includes(config.whenEmpty)
     ? null
-    : '簽核節點的「表單所選人員不可簽核」需要指定沒有其他簽核人時的處理方式。';
+    : '簽核節點的「避開表單裡選的人」需要指定沒有其他簽核人時的處理方式。';
 }
 
 /**
@@ -1755,7 +1770,7 @@ export function readExcludeFormMembersIssues(
     self?.type === 'userTask' &&
     readNodeFillGrantFieldKeys(self).size > 0
     ? [
-        `簽核節點 ${label} 有可由簽核人填寫的欄位，「表單所選人員不可簽核」不能選擇略過此節點。`,
+        `簽核節點 ${label} 有可由簽核人填寫的欄位，「避開表單裡選的人」不能選擇略過此節點。`,
       ]
     : [];
 }
@@ -2539,7 +2554,7 @@ export function readChainContinuationSourceIssues(
       : []),
     ...(self.data.excludeFormMembers?.whenEmpty === 'EXCLUDED_APPROVER_MANAGER'
       ? [
-          `接續關卡 ${labelOf(nodeId)} 的「表單所選人員不可簽核」不能選擇改派給被排除簽核人的直屬主管，這會繞過前一段已簽到的職等。`,
+          `接續關卡 ${labelOf(nodeId)} 的「避開表單裡選的人」不能選擇改派給被排除簽核人的直屬主管，這會繞過前一段已簽到的職等。`,
         ]
       : []),
   ];
