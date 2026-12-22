@@ -245,7 +245,7 @@ function readRowValue(
 function matchesCondition(
   row: InboxTaskPageRow,
   condition: InboxTaskPageCondition,
-  timeZone: string,
+  readDay: (value: Date) => string,
 ): boolean {
   const value = readRowValue(row, condition.field);
 
@@ -259,13 +259,28 @@ function matchesCondition(
 
   // An instant belongs to the day it falls on in the organization's zone, so a
   // range runs from 00:00 of `from` up to 00:00 of the day after `to`.
-  const day =
-    value instanceof Date ? formatDateOnlyInTimeZone(value, timeZone) : value;
+  const day = value instanceof Date ? readDay(value) : value;
 
   return (
     (condition.from === null || day >= condition.from) &&
     (condition.to === null || day <= condition.to)
   );
+}
+
+/**
+ * The day of an instant in `timeZone`, worked out once however many conditions
+ * of a row ask for it.
+ */
+function createDayReader(timeZone: string): (value: Date) => string {
+  const days = new Map<Date, string>();
+
+  return (value: Date): string => {
+    const day = days.get(value) ?? formatDateOnlyInTimeZone(value, timeZone);
+
+    days.set(value, day);
+
+    return day;
+  };
 }
 
 /** The rows every condition matches. A row without the value never matches. */
@@ -275,11 +290,13 @@ export function filterInboxTaskRows<Row extends InboxTaskPageRow>(
   timeZone: string,
 ): readonly Row[] {
   return conditions.length
-    ? rows.filter((row: Row): boolean =>
-        conditions.every((condition): boolean =>
-          matchesCondition(row, condition, timeZone),
-        ),
-      )
+    ? rows.filter((row: Row): boolean => {
+        const readDay = createDayReader(timeZone);
+
+        return conditions.every((condition): boolean =>
+          matchesCondition(row, condition, readDay),
+        );
+      })
     : rows;
 }
 

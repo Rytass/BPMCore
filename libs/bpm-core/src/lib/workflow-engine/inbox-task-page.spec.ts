@@ -211,6 +211,38 @@ describe('filterInboxTaskRows', () => {
   });
 });
 
+describe('the dates of a filtered list', () => {
+  afterEach((): void => {
+    jest.restoreAllMocks();
+  });
+
+  it('shares one formatter and reads each date of a row once', (): void => {
+    // The method first: the spy on the constructor hides its prototype.
+    const format = jest.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts');
+    const create = jest.spyOn(Intl, 'DateTimeFormat');
+    const { conditions } = parseInboxTaskPageQuery(
+      null,
+      [
+        { field: 'submittedAt', from: '2025-01-01' },
+        { field: 'submittedAt', to: '2027-01-01' },
+        { field: 'arrivedAt', from: '2025-01-01' },
+      ],
+      HOST_COLUMNS,
+    );
+    const rows = [row('a'), row('b'), row('c')];
+
+    // A zone no other test uses, so nothing is cached for it yet.
+    expect(
+      ids(filterInboxTaskRows(rows, conditions, 'Pacific/Chatham')),
+    ).toEqual(['a', 'b', 'c']);
+    filterInboxTaskRows(rows, conditions, 'Pacific/Chatham');
+
+    expect(create).toHaveBeenCalledTimes(1);
+    // Two date fields by three rows, on each of the two calls.
+    expect(format).toHaveBeenCalledTimes(12);
+  });
+});
+
 describe('sortInboxTaskRows', () => {
   it('lists the newest task first without a sort', (): void => {
     const rows = [
