@@ -273,8 +273,11 @@ export function readExcludeFormMembersPublishIssues(
       : [];
 
     return [
-      ...readExcludeFormMembersIssues(definition, node.id, config),
-      ...fieldLines.map((line) => readWorkflowLintMessage(line, definition)),
-    ];
+      ...readExcludeFormMembersIssues(definition, node.id, config).map(
+        (issue) =>
+          WORKFLOW_LINT_MESSAGES.excludeFormMembersIssue(node.id, issue),
+      ),
+      ...fieldLines,
+    ].map((line) => readWorkflowLintMessage(line, definition));
   });
 }

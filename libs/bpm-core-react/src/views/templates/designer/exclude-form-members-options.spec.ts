@@ -263,14 +263,37 @@ describe('excludeFormMembers designer checks', (): void => {
       excludeFormMembers: config,
     });
     const definition = lineOf(node);
-    const issue =
-      '簽核節點的「避開表單裡選的人」包含了指定簽核人的欄位，這一關每次都會沒有人可簽；請移除該欄位，或改由被避開的人的上一級主管簽。';
+    const problem =
+      '「避開表單裡選的人」包含了指定簽核人的欄位，這一關每次都會沒有人可簽；請移除該欄位，或改由被避開的人的上一級主管簽。';
 
     expect(readDesignerWorkflowIssue(definition)).toBeNull();
     expect(readExcludeFormMembersPublishIssues(definition, SCHEMA)).toEqual([
-      issue,
+      `簽核節點「關卡b」的${problem}`,
     ]);
-    expect(stateOf(config, { approverResolver }).whenEmptyProblem).toBe(issue);
+    expect(stateOf(config, { approverResolver }).whenEmptyProblem).toBe(
+      `簽核節點的${problem}`,
+    );
+  });
+
+  it('names only the stage that keeps out its own approver field', (): void => {
+    const data = {
+      approverResolver: { formPath: 'subject', type: 'DYNAMIC_FORM' },
+    };
+    const definition = lineOf(
+      userTask('a', {
+        ...data,
+        excludeFormMembers: { formPaths: ['delegate'], whenEmpty: 'FAIL' },
+      }),
+      userTask('b', {
+        ...data,
+        excludeFormMembers: { formPaths: ['subject'], whenEmpty: 'FAIL' },
+      }),
+    );
+    const issues = readExcludeFormMembersPublishIssues(definition, SCHEMA);
+
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain('「關卡b」');
+    expect(issues[0]).not.toContain('「關卡a」');
   });
 
   it('accepts an optional member field', (): void => {
