@@ -73,8 +73,10 @@ export interface BPMRoutes {
    * `copyFromInstanceId`.
    *
    * The default builds on this object's own `caseNew`, so spreading
-   * `createDefaultBPMRoutes()` and overriding `caseNew` carries over. Call it
-   * on the routes object (`routes.caseCopy(…)`), never detached.
+   * `createDefaultBPMRoutes()` and overriding `caseNew` carries over. Called
+   * detached from a routes object (a host that wraps every entry in its own
+   * function), it builds on the default `caseNew` instead, and the wrapper
+   * adds its prefix.
    *
    * @example default → `/instances/new?templateId=tpl-1&copyFrom=abc123`
    */
@@ -120,6 +122,11 @@ export interface BPMRoutes {
  * hosts (no provider mounted) keep working unchanged.
  */
 export function createDefaultBPMRoutes(): BPMRoutes {
+  const launchPath: BPMRoutes['caseNew'] = (templateId) =>
+    templateId
+      ? `/instances/new?templateId=${encodeURIComponent(templateId)}`
+      : '/instances/new';
+
   return {
     dashboard: () => '/dashboard',
     inbox: () => '/inbox',
@@ -130,15 +137,12 @@ export function createDefaultBPMRoutes(): BPMRoutes {
     notifications: () => '/notifications',
 
     caseDetail: (instanceId) => `/instances/${instanceId}`,
-    caseNew: (templateId) =>
-      templateId
-        ? `/instances/new?templateId=${encodeURIComponent(templateId)}`
-        : '/instances/new',
+    caseNew: launchPath,
     caseCopy(
-      this: Pick<BPMRoutes, 'caseNew'>,
+      this: Partial<Pick<BPMRoutes, 'caseNew'>> | undefined,
       { instanceId, templateId },
     ): string {
-      const launch = this.caseNew(templateId);
+      const launch = this?.caseNew?.(templateId) ?? launchPath(templateId);
       const separator = launch.includes('?') ? '&' : '?';
 
       return `${launch}${separator}copyFrom=${encodeURIComponent(instanceId)}`;

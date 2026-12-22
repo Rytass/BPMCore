@@ -109,6 +109,21 @@ describe('useCaseCopy', () => {
     );
   });
 
+  it('keeps the prefix of a host that wraps every route', async (): Promise<void> => {
+    // Each entry is called detached from the object it came from.
+    const routes = Object.fromEntries(
+      Object.entries(createDefaultBPMRoutes()).map(([name, route]) => [
+        name,
+        (...args: readonly unknown[]): string =>
+          `/workspace${(route as (...input: readonly unknown[]) => string)(...args)}`,
+      ]),
+    ) as unknown as BPMRoutes;
+
+    expect(await followCopy({ routes })).toBe(
+      '/workspace/instances/new?templateId=tpl-1&copyFrom=case%201',
+    );
+  });
+
   it('uses the route a host provides', async (): Promise<void> => {
     const routes: BPMRoutes = {
       ...createDefaultBPMRoutes(),
