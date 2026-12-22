@@ -532,8 +532,10 @@ operation stays administrator-only.
 `memberships` and `membershipCount` take an optional `searchText` that finds
 people by part of their name, email or member id, plus whatever the host's
 `BPMMemberResolver.search` returns for it (an employee number, for instance).
-Deactivated members are included, so an administrator can clear their
-memberships.
+Deactivated members are found by name, email or member id, so an
+administrator can clear their memberships; finding them by employee number
+needs a host `search` that returns deactivated members, or a name that holds
+the number.
 
 ### Who can read a case
 
@@ -1273,6 +1275,9 @@ import { OrganizationModule, OrganizationService } from '@rytass/bpm-core-nestjs
 @Module({ imports: [OrganizationModule] })
 export class HostOrganizationModule {}
 ```
+
+Without `IdentityModule`, a membership search (`searchText`) matches the member
+id only.
 
 | Module               | Self-contained | Notes                                                                                                                                                                                                                               |
 | -------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
