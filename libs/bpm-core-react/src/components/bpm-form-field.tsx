@@ -4,6 +4,7 @@ import type { ReactElement } from 'react';
 import { FormField, type FormFieldProps } from '@mezzanine-ui/react';
 import { InfoOutlineIcon } from '@mezzanine-ui/icons';
 import { FormFieldDensity, FormFieldLayout } from '@mezzanine-ui/core/form';
+import styles from './bpm-form-field.module.scss';
 
 type BPMFormFieldProps = Omit<
   FormFieldProps,
@@ -20,6 +21,7 @@ type BPMFormFieldProps = Omit<
  * label-aligned field is needed.
  */
 export function BPMFormField({
+  className,
   density = FormFieldDensity.TIGHT,
   fullWidth = true,
   info,
@@ -28,6 +30,7 @@ export function BPMFormField({
 }: BPMFormFieldProps): ReactElement {
   return (
     <FormField
+      className={className ? `${styles.host} ${className}` : styles.host}
       density={density}
       fullWidth={fullWidth}
       layout={layout}

@@ -389,7 +389,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_user_task_exclude_initiator',
     description:
-      '設定簽核節點的「申請人不可簽核自己的單」（職責分離）。enabled=true 時，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。' +
+      '設定簽核節點的「申請人不可自簽」（職責分離）。enabled=true 時，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。' +
       'whenEmpty 為排除後沒有任何簽核人時的處理：INITIATOR_MANAGER=改由申請人的直屬主管簽核（預設）；SKIP_NODE=跳過此關；FAIL=停止流程並提示。',
     inputSchema: objectSchema(
       {
@@ -407,7 +407,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_user_task_exclude_node_actors',
     description:
-      '設定簽核節點的「不可與前面關卡同一人」（關卡之間的職責分離，例如信管審核與會計審核不能是同一人；臨時加簽、會簽的同意者不在此限）。enabled=true 時，實際簽核過 nodeIds 所列前面關卡的人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。' +
+      '設定簽核節點的「不可與前關同一人」（關卡之間的職責分離，例如信管審核與會計審核不能是同一人；臨時加簽、會簽的同意者不在此限）。enabled=true 時，實際簽核過 nodeIds 所列前面關卡的人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。' +
       'nodeIds 為前面的簽核節點 id，不可是本節點自己；每一個都必須是每條路徑都會經過的關卡，發布時會檢查。前面的關卡預設必須一定有人實際簽核（沒有進入條件、不可略過、沒有逾時自動核准），否則發布會擋下並說明；系統設定允許時，也可以選有進入條件、可略過、會逾時自動核准的關卡：那一關最近一次被跳過、或沒有人實際核准時，它不排除任何人；退回後沒有重跑的關卡（退回到它與本關之間的關卡，或從退回點繼續），沿用它最近一次的結果：有人簽就排除那個人，被跳過就仍不排除任何人。不在每條路徑上的前面關卡不支援，請把那一關留在主線上、改設進入條件，或改用分流把兩關放在同一條路線上；平行分支上的前面關卡也不支援，要改成先後串接。' +
       'whenEmpty 為排除後沒有任何簽核人時的處理：FAIL=停止流程並提示（預設）；INITIATOR_MANAGER=改由申請人的直屬主管簽核；SKIP_NODE=跳過此關。',
     inputSchema: objectSchema(
@@ -810,10 +810,10 @@ function readNodeSummary(node: WorkflowNode): string {
       // Only reported when set, so the assistant can read back what
       // set_user_task_exclude_initiator wrote; absent means "not excluded".
       (node.data.excludeInitiator
-        ? `；申請人不可簽核自己的單=${node.data.excludeInitiator.whenEmpty}`
+        ? `；申請人不可自簽=${node.data.excludeInitiator.whenEmpty}`
         : '') +
       (node.data.excludeNodeActors
-        ? `；不可與前面關卡同一人=${readExcludeNodeActorsNodeIdsSummary(node.data.excludeNodeActors)}（${node.data.excludeNodeActors.whenEmpty}）`
+        ? `；不可與前關同一人=${readExcludeNodeActorsNodeIdsSummary(node.data.excludeNodeActors)}（${node.data.excludeNodeActors.whenEmpty}）`
         : '') +
       // Only reported when on, so the assistant can read back what
       // set_user_task_require_approval_comment wrote; absent means "optional".

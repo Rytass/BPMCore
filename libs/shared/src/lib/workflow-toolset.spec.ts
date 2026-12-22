@@ -754,7 +754,7 @@ describe('set_user_task_exclude_initiator', () => {
       readWorkflowSnapshot(target).nodes.find((node) => node.id === nodeId)
         ?.summary;
 
-    expect(readSummary(state)).not.toContain('申請人不可簽核自己的單');
+    expect(readSummary(state)).not.toContain('申請人不可自簽');
 
     const enabled = await run(state, {
       enabled: true,
@@ -762,11 +762,11 @@ describe('set_user_task_exclude_initiator', () => {
       whenEmpty: 'SKIP_NODE',
     });
 
-    expect(readSummary(enabled)).toContain('申請人不可簽核自己的單=SKIP_NODE');
+    expect(readSummary(enabled)).toContain('申請人不可自簽=SKIP_NODE');
 
     const disabled = await run(enabled, { enabled: false, nodeId });
 
-    expect(readSummary(disabled)).not.toContain('申請人不可簽核自己的單');
+    expect(readSummary(disabled)).not.toContain('申請人不可自簽');
   });
 
   it('removes the setting when disabled', async () => {
@@ -3303,7 +3303,7 @@ describe('set_user_task_exclude_node_actors', () => {
       (node) => node.id === nodeId,
     )?.summary;
 
-    expect(summary).toContain('不可與前面關卡同一人=task_a（FAIL）');
+    expect(summary).toContain('不可與前關同一人=task_a（FAIL）');
   });
 
   it('still reads a snapshot whose raw nodeIds is not a list', async () => {
@@ -3331,6 +3331,6 @@ describe('set_user_task_exclude_node_actors', () => {
     expect(
       readWorkflowSnapshot(broken).nodes.find((node) => node.id === nodeId)
         ?.summary,
-    ).toContain('不可與前面關卡同一人=（FAIL）');
+    ).toContain('不可與前關同一人=（FAIL）');
   });
 });
