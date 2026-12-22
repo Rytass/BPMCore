@@ -1,4 +1,9 @@
-import { act, type ReactElement, type ReactNode } from 'react';
+import {
+  act,
+  type InputHTMLAttributes,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import * as workflowApi from '@rytass/bpm-core-client/workflow';
 import type {
@@ -66,7 +71,7 @@ jest.mock('@mezzanine-ui/react', () => {
       Readonly<{ title?: string }> | undefined;
 
     return (
-      <div data-table="">
+      <div data-expandable={props.expandable ? '' : undefined} data-table="">
         {columns.map((column): ReactElement => (
           <div data-header={column.title} key={column.key}>
             {column.onSort ? (
@@ -145,6 +150,7 @@ jest.mock('@mezzanine-ui/react', () => {
     ),
     Input: (props: Props): ReactElement => (
       <input
+        {...(props.inputProps as InputHTMLAttributes<HTMLInputElement>)}
         data-search={props.placeholder as string}
         onChange={props.onChange as () => void}
         value={props.value as string}
@@ -352,6 +358,17 @@ async function type(placeholder: string, value: string): Promise<void> {
   });
 }
 
+async function compose(
+  placeholder: string,
+  phase: 'compositionstart' | 'compositionend',
+): Promise<void> {
+  await act(async (): Promise<void> => {
+    container
+      .querySelector(`[data-search="${placeholder}"]`)
+      ?.dispatchEvent(new CompositionEvent(phase, { bubbles: true }));
+  });
+}
+
 async function wait(ms: number): Promise<void> {
   await act(async (): Promise<void> => {
     jest.advanceTimersByTime(ms);
@@ -495,6 +512,43 @@ describe('InboxView with pendingList', (): void => {
     expect(api.readInboxTaskPage).not.toHaveBeenCalled();
 
     await wait(1);
+    expect(api.readInboxTaskPage.mock.calls).toEqual([
+      [{ ...DEFAULT_REQUEST, filters: [{ contains: 'EX', field: 'docNo' }] }],
+    ]);
+  });
+
+  it('holds typed text while an input method is composing it', async (): Promise<void> => {
+    await render(CONFIG);
+    api.readInboxTaskPage.mockClear();
+
+    await type('搜尋單號', 'EX');
+    await compose('搜尋單號', 'compositionstart');
+    await type('搜尋單號', 'EXㄉ');
+    await wait(1000);
+    await type('搜尋單號', 'EX單');
+    await wait(1000);
+    expect(api.readInboxTaskPage).not.toHaveBeenCalled();
+
+    await compose('搜尋單號', 'compositionend');
+    await wait(399);
+    expect(api.readInboxTaskPage).not.toHaveBeenCalled();
+
+    await wait(1);
+    await wait(1000);
+    expect(api.readInboxTaskPage.mock.calls).toEqual([
+      [{ ...DEFAULT_REQUEST, filters: [{ contains: 'EX單', field: 'docNo' }] }],
+    ]);
+  });
+
+  it('still sends the earlier text when a composition is abandoned', async (): Promise<void> => {
+    await render(CONFIG);
+    api.readInboxTaskPage.mockClear();
+
+    await type('搜尋單號', 'EX');
+    await compose('搜尋單號', 'compositionstart');
+    await compose('搜尋單號', 'compositionend');
+    await wait(400);
+
     expect(api.readInboxTaskPage.mock.calls).toEqual([
       [{ ...DEFAULT_REQUEST, filters: [{ contains: 'EX', field: 'docNo' }] }],
     ]);

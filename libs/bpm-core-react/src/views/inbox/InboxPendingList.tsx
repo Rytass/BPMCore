@@ -1,9 +1,11 @@
 /** The pending tab of `InboxView` when it is given settings. */
 import {
   type ChangeEvent,
+  type CompositionEvent,
   type CSSProperties,
   type ReactElement,
   useMemo,
+  useRef,
 } from 'react';
 import {
   DateRangePicker,
@@ -35,6 +37,7 @@ import {
   EMPTY_SEARCH_DRAFT,
   readInboxSortOptionId,
   readInboxSortOptions,
+  type InboxSearchDraft,
   type InboxViewPendingList,
   type InboxViewSearchField,
 } from './inbox-pending-list';
@@ -199,6 +202,48 @@ function readEmptyTitle({
   return filtered && loaded?.openCount ? '沒有符合條件的待簽' : '目前沒有待簽';
 }
 
+function TextSearchControl({
+  draft,
+  field,
+  setDraft,
+}: {
+  readonly draft: InboxSearchDraft;
+  readonly field: InboxViewSearchField;
+  readonly setDraft: InboxPendingListState['setDraft'];
+}): ReactElement {
+  // The unfinished syllables of an input method are not what is searched for.
+  const composingRef = useRef(false);
+  const write = (text: string): void =>
+    setDraft(
+      field.key,
+      { ...draft, text },
+      composingRef.current ? 'hold' : 'after-pause',
+    );
+
+  return (
+    <Input
+      fullWidth
+      inputProps={{
+        onCompositionEnd: (event: CompositionEvent<HTMLInputElement>): void => {
+          composingRef.current = false;
+          write(event.currentTarget.value);
+        },
+        onCompositionStart: (): void => {
+          composingRef.current = true;
+          write(draft.text);
+        },
+      }}
+      onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+        write(event.target.value)
+      }
+      placeholder={field.placeholder}
+      size="sub"
+      value={draft.text}
+      variant="base"
+    />
+  );
+}
+
 function renderSearchControl(
   field: InboxViewSearchField,
   { drafts, setDraft }: InboxPendingListState,
@@ -207,16 +252,7 @@ function renderSearchControl(
 
   if (field.type === 'TEXT') {
     return (
-      <Input
-        fullWidth
-        onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-          setDraft(field.key, { ...draft, text: event.target.value }, false)
-        }
-        placeholder={field.placeholder}
-        size="sub"
-        value={draft.text}
-        variant="base"
-      />
+      <TextSearchControl draft={draft} field={field} setDraft={setDraft} />
     );
   }
 
@@ -234,7 +270,7 @@ function renderSearchControl(
             from: formatDatePickerValue(target?.[0]) ?? '',
             to: formatDatePickerValue(target?.[1]) ?? '',
           },
-          true,
+          'now',
         )
       }
       size="sub"

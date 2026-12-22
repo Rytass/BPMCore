@@ -256,6 +256,7 @@ export default function InboxPage() {
 
 - A click on a sortable header goes ascending, descending, then back to `defaultSort`. Below 680px the list is cards, titled by the case title, and a dropdown sorts.
 - Priority 2 and 3 columns move into the expanded row when they do not fit, and have no header to click while they are there.
+- Text typed through an input method is searched after the composition ends.
 - The `type` of a search field must be the type of that column on the server: `TEXT` is a partial match, `DATE` a range of whole days.
 - The tab badge counts every open task, searched or not.
 - Without `pendingList` the view reads and draws what it did before.

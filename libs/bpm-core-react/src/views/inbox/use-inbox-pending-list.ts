@@ -17,6 +17,12 @@ import {
 /** How long typing has to pause before the text is searched. */
 export const INBOX_SEARCH_DELAY_MS = 400;
 
+/**
+ * When a changed draft is searched: at once, after typing pauses, or not until
+ * a later change says so.
+ */
+export type InboxSearchTiming = 'now' | 'after-pause' | 'hold';
+
 interface Query {
   readonly filters: readonly InboxTaskFilter[];
   readonly page: number;
@@ -46,11 +52,10 @@ export interface InboxPendingListState extends Result {
   readonly sort: InboxTaskSort | null;
   /** Clears the search and returns to the default sort. */
   readonly reset: () => void;
-  /** `immediately` skips the pause, for a control that is not typed into. */
   readonly setDraft: (
     key: string,
     draft: InboxSearchDraft,
-    immediately: boolean,
+    timing: InboxSearchTiming,
   ) => void;
   readonly setPage: (page: number) => void;
   readonly setPageSize: (pageSize: number) => void;
@@ -182,20 +187,18 @@ export function useInboxPendingList(
           : { ...previous, filters: [], page: 1, sort },
       );
     },
-    setDraft: (key, draft, immediately): void => {
+    setDraft: (key, draft, timing): void => {
       writeDrafts({ ...draftsRef.current, [key]: draft });
       clearTimeout(timerRef.current);
 
-      if (immediately) {
+      if (timing === 'now') {
         search(false);
-
-        return;
+      } else if (timing === 'after-pause') {
+        timerRef.current = setTimeout(
+          (): void => search(false),
+          INBOX_SEARCH_DELAY_MS,
+        );
       }
-
-      timerRef.current = setTimeout(
-        (): void => search(false),
-        INBOX_SEARCH_DELAY_MS,
-      );
     },
     setPage: (page): void => setQuery((previous) => ({ ...previous, page })),
     setPageSize: (pageSize): void =>
