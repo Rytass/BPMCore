@@ -989,7 +989,7 @@ BPM 自己的發起頁與重送編輯狀態**不渲染、不驗證、不送出**
   （`applicantRuleReadsApproverFilled`）：送出時補填欄位還是空的，規則只會拿空值比較。
 - 簽核節點 DYNAMIC_FORM 的 `formPath` 指向補填欄位是 V1 不支援的組合：`formPath` 欄位必須是必填成員欄位，補填欄位
   又禁止必填，所以兩邊的檢查互相衝突，怎麼設都擋（有時兩行同時出現）。
-  知會節點沒有必填限制，可以讀補填欄位；放在補填關卡之前的知會節點讀到的是空白，不會通知任何人。
+  知會節點沒有必填限制，可以讀補填欄位，但要放在補填關卡之後（見下一節）；補填時留空就不會通知任何人。
 
 **條件式不能在補填之前讀補填欄位**（發布時以圖可達性判斷，不依賴 CEL 語意）
 
@@ -998,7 +998,8 @@ BPM 自己的發起頁與重送編輯狀態**不渲染、不驗證、不送出**
 
 - 邊的 `condition`（CEL）與結構化的 `conditionFieldKey`；
 - 節點的 `entryCondition`、`EXPRESSION` approver resolver、`WEBHOOK` payload、`SET_FORM_FIELD` 的值、
-  NOTIFY 通知對象的 `EXPRESSION` 運算式。補填節點自己的 `entryCondition`／resolver 運算式也算
+  NOTIFY 通知對象的 `EXPRESSION` 運算式與 `DYNAMIC_FORM` 的 `formPath`（退回重送會保留上一輪補填的值，
+  太早讀會通知到上一輪選的人）。補填節點自己的 `entryCondition`／resolver 運算式也算
   （它們在補填之前跑）。
 
 辨識的寫法：`form.x`、`form["x"]`、`formData.x`（含 `form . x` 空白與其後的 `.y`、`[0]`），`has(form.x)`

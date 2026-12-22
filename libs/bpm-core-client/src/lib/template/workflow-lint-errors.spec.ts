@@ -881,6 +881,11 @@ describe('readWorkflowLintMessage: reads before an approver fills a field in', (
       '知會節點「通知會計」的通知對象運算式在簽核人補填「invoiceKind」之前就讀取它，這時欄位還是空的，流程會卡住。請把這個條件改到補填那關之後。',
       'The recipients expression of the notify node "通知會計" reads the field "invoiceKind" before an approver fills it in, when it is still empty, so the flow would get stuck. Move this condition to after the approval node that fills it in.',
     ],
+    [
+      early('workflow.nodes.serviceTask_notify.action.recipients.formPath'),
+      '知會節點「通知會計」的通知對象欄位在簽核人補填「invoiceKind」之前就讀取它，這時欄位還是空的，流程會卡住。請把這個條件改到補填那關之後。',
+      'The recipients field of the notify node "通知會計" reads the field "invoiceKind" before an approver fills it in, when it is still empty, so the flow would get stuck. Move this condition to after the approval node that fills it in.',
+    ],
   ];
 
   it.each(cases)('writes %s in Chinese', (backend, zhTw): void => {
@@ -902,6 +907,9 @@ describe('readWorkflowLintMessage: reads before an approver fills a field in', (
       WORKFLOW_EXPRESSION_LABELS.nodeActionPayload('serviceTask_hook'),
       WORKFLOW_EXPRESSION_LABELS.nodeActionValue('serviceTask_set'),
       WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsExpression(
+        'serviceTask_notify',
+      ),
+      WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsFormPath(
         'serviceTask_notify',
       ),
     ].map((label) =>

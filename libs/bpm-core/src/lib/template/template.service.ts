@@ -2438,7 +2438,8 @@ function lintWorkflowChainContinuations(
  *   source, so it is early when the source is in `R`. A node expression is
  *   evaluated on arrival, before the task is created, so it is early when the
  *   node is in `R` or `F` (the filling node's own `entryCondition` and
- *   EXPRESSION resolver run before the fill-in).
+ *   EXPRESSION resolver run before the fill-in). The member field a NOTIFY node
+ *   takes its recipients from is read on arrival too.
  *
  * Deliberately conservative: the graph cannot tell "parallel, all branches
  * run, AND join waits" from "exclusive, one branch runs", so a read after a
@@ -2505,14 +2506,40 @@ function lintApproverFilledFieldReads(
           fieldReader.readsField(expression, fieldKey),
       )
       .map(({ label }) => label);
+    const notifyFormPathLabels = definition.nodes
+      .filter(
+        (node) =>
+          nodeIdsReadingEarly.has(node.id) &&
+          readNotifyFormPathFieldKey(node) === fieldKey,
+      )
+      .map((node) =>
+        WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsFormPath(node.id),
+      );
     const edgeLabels = definition.edges
       .filter((edge) => earlyNodeIds.has(edge.source))
       .flatMap((edge) => readEdgeFieldReadLabels(edge, fieldKey, fieldReader));
 
-    return [...nodeLabels, ...edgeLabels].map((label) =>
-      WORKFLOW_LINT_MESSAGES.approverFilledFieldReadEarly(label, fieldKey),
+    return [...nodeLabels, ...notifyFormPathLabels, ...edgeLabels].map(
+      (label) =>
+        WORKFLOW_LINT_MESSAGES.approverFilledFieldReadEarly(label, fieldKey),
     );
   });
+}
+
+// The form field a NOTIFY node takes its recipients from. Reading one that is
+// filled in later throws nothing, the field is just blank; but a returned case
+// keeps the filled value, so the second round would notify the person picked in
+// the first round before the filling node confirms them.
+function readNotifyFormPathFieldKey(node: WorkflowNode): string | null {
+  // A draft is not shape-checked, see `readNotifyRecipientsExpressions`.
+  const action: ServiceAction | undefined =
+    node.type === 'serviceTask' ? node.data?.action : undefined;
+  const recipients: ApproverResolver | undefined =
+    action?.type === 'NOTIFY' ? action.recipients : undefined;
+  const formPath: unknown =
+    recipients?.type === 'DYNAMIC_FORM' ? recipients.formPath : undefined;
+
+  return typeof formPath === 'string' ? readTopLevelFieldKey(formPath) : null;
 }
 
 function hasEntryCondition(node: UserTaskNode): boolean {

@@ -130,6 +130,7 @@ interface ReadEarlyLocationCopy {
   readonly edge: (name: string) => string;
   readonly entryCondition: (name: string) => string;
   readonly notifyRecipients: (name: string) => string;
+  readonly notifyRecipientsField: (name: string) => string;
   readonly systemExpression: (name: string) => string;
 }
 
@@ -288,6 +289,8 @@ const WORKFLOW_LINT_COPY: Readonly<
         `The entry condition (進入條件) of the node "${name}"`,
       notifyRecipients: (name): string =>
         `The recipients expression of the notify node "${name}"`,
+      notifyRecipientsField: (name): string =>
+        `The recipients field of the notify node "${name}"`,
       systemExpression: (name): string =>
         `The expression of the system node "${name}"`,
     },
@@ -435,6 +438,8 @@ const WORKFLOW_LINT_COPY: Readonly<
       edge: (name): string => `從「${name}」出發的連線條件`,
       entryCondition: (name): string => `節點「${name}」的進入條件`,
       notifyRecipients: (name): string => `知會節點「${name}」的通知對象運算式`,
+      notifyRecipientsField: (name): string =>
+        `知會節點「${name}」的通知對象欄位`,
       systemExpression: (name): string => `系統節點「${name}」的運算式`,
     },
     setFormFieldApproverFilled: (name, fieldKey): string =>
@@ -1088,6 +1093,10 @@ function readNodeReadEarlyLocations(
         [
           WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsExpression(node.id),
           locations.notifyRecipients(name),
+        ],
+        [
+          WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsFormPath(node.id),
+          locations.notifyRecipientsField(name),
         ],
       ]
     : entry;
