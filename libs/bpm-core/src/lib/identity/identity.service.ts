@@ -44,10 +44,11 @@ const paginateMembers = (
 };
 
 /**
- * BPM's own match of a member against a search text, for when the host's
- * search is not asked: case-insensitive, on the name, email and member id.
+ * BPM's own match of a member against a search text, used where the host's
+ * search is not asked or is not the only source of matches: case-insensitive,
+ * on the name, email and member id.
  */
-function matchesMemberSearchText(
+export function matchesMemberSearchText(
   metadata: MemberMetadata,
   searchText: string,
 ): boolean {
@@ -222,6 +223,51 @@ export class IdentityService {
     const members = await this.searchAllMembers(searchText);
 
     return members.length;
+  }
+
+  /**
+   * Of `memberIds`, the ones an administrator's search for `searchText`
+   * finds: those whose name, email or member id contains it
+   * (case-insensitive), plus those the host's search returns for it, which
+   * may match on what BPM cannot see (an employee number). A cap on the
+   * host's search only means fewer of those extra matches. Unlike
+   * {@link searchMembersWithin}, deactivated members and members the picker
+   * would not offer stay in, and an id the directory no longer resolves is
+   * still matched on the id itself. Keeps the order of `memberIds`.
+   */
+  async filterMemberIdsBySearch(
+    memberIds: readonly string[],
+    searchText: string,
+  ): Promise<readonly string[]> {
+    if (!memberIds.length) {
+      return [];
+    }
+
+    const resolved = await this.resolveMembers(memberIds);
+    const hostMatches = await this.searchMembers(searchText);
+    const metadataByMemberId = new Map(
+      resolved.map((member): readonly [string, MemberMetadata] => [
+        member.memberId,
+        member,
+      ]),
+    );
+    const hostMatchIds = new Set(
+      hostMatches.map((member): string => member.memberId),
+    );
+
+    return memberIds.filter(
+      (memberId): boolean =>
+        hostMatchIds.has(memberId) ||
+        matchesMemberSearchText(
+          metadataByMemberId.get(memberId) ?? {
+            customFields: {},
+            email: '',
+            memberId,
+            name: '',
+          },
+          searchText,
+        ),
+    );
   }
 
   async searchMembers(
