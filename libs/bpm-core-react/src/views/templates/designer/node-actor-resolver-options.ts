@@ -426,7 +426,12 @@ function readContinuationProbe(
         return node;
       }
 
-      const { excludeInitiator, excludeNodeActors, ...rest } = node.data;
+      const {
+        excludeFormMembers,
+        excludeInitiator,
+        excludeNodeActors,
+        ...rest
+      } = node.data;
 
       return {
         ...node,
@@ -444,6 +449,10 @@ function readContinuationProbe(
           ...(excludeNodeActors &&
           excludeNodeActors.whenEmpty !== 'INITIATOR_MANAGER'
             ? { excludeNodeActors }
+            : {}),
+          ...(excludeFormMembers &&
+          excludeFormMembers.whenEmpty !== 'EXCLUDED_APPROVER_MANAGER'
+            ? { excludeFormMembers }
             : {}),
         },
       };
