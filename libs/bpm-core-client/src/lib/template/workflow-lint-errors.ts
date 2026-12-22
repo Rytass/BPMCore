@@ -16,6 +16,7 @@ import {
   APPLICANT_FIELD_CONDITION_RULES,
   APPROVER_FILLED_FORM_RULES,
   ApproverFilledFormRule,
+  EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE,
   readExcludeFormMembersIssues,
   WORKFLOW_EXPRESSION_LABELS,
   WORKFLOW_LINT_MESSAGES,
@@ -65,6 +66,7 @@ interface WorkflowLintCopy {
   readonly blankNodeLabel: (typeLabel: string) => string;
   readonly cycle: (name: string) => string;
   readonly endEventMissing: string;
+  readonly excludeFormMembersApproverSource: (name: string) => string;
   readonly excludeFormMembersFieldHidden: (
     name: string,
     fieldKey: string,
@@ -199,6 +201,8 @@ const WORKFLOW_LINT_COPY: Readonly<
     cycle: (name): string =>
       `The connections around "${name}" form a loop, so the flow would keep coming back. Remove the connection that closes the loop.`,
     endEventMissing: 'The flow needs at least one "End" (結束) node.',
+    excludeFormMembersApproverSource: (name): string =>
+      `The approval node "${name}" keeps out the field that names its approver under "Avoid the people picked in the form" (避開表單裡選的人), so nobody could ever sign it. Remove that field, or hand the node to the avoided person's manager.`,
     excludeFormMembersFieldHidden: (name, fieldKey): string =>
       `The approval node "${name}" keeps out the people in the field "${fieldKey}", which is "Store only, not shown" (只存不顯示). Pick another member field.`,
     excludeFormMembersFieldNotMember: (name, fieldKey): string =>
@@ -367,6 +371,8 @@ const WORKFLOW_LINT_COPY: Readonly<
     cycle: (name): string =>
       `節點「${name}」所在的連線繞成了迴圈，流程會一直繞回來。請移除造成迴圈的那條連線。`,
     endEventMissing: '流程至少要有一個「結束」節點。',
+    excludeFormMembersApproverSource: (name): string =>
+      `簽核節點「${name}」的「避開表單裡選的人」包含了指定簽核人的欄位，這一關每次都會沒有人可簽；請移除該欄位，或改由被避開的人的上一級主管簽。`,
     excludeFormMembersFieldHidden: (name, fieldKey): string =>
       `簽核節點「${name}」的「避開表單裡選的人」指定了只存不顯示的欄位「${fieldKey}」，請改選其他人員欄位。`,
     excludeFormMembersFieldNotMember: (name, fieldKey): string =>
@@ -1359,7 +1365,9 @@ function readExcludeFormMembersTranslations(
       config as unknown as ExcludeFormMembersConfig,
     ).map((issue): Translation => [
       WORKFLOW_LINT_MESSAGES.excludeFormMembersIssue(node.id, issue),
-      copy.excludeFormMembersIssue(name, issue),
+      issue === EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE
+        ? copy.excludeFormMembersApproverSource(name)
+        : copy.excludeFormMembersIssue(name, issue),
     ]),
   ];
 }

@@ -1,5 +1,6 @@
 import type { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
 import {
+  EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE,
   WORKFLOW_EXPRESSION_LABELS,
   WORKFLOW_LINT_MESSAGES,
 } from '@rytass/bpm-core-shared/workflow-graph';
@@ -1014,6 +1015,37 @@ describe('readWorkflowLintMessage: excludeFormMembers', (): void => {
         '簽核節點「原部門主管」的「避開表單裡選的人」指定的欄位「subject」不是表單上的人員選擇欄位，請重新選擇。',
         '簽核節點「原部門主管」的「避開表單裡選的人」指定了只存不顯示的欄位「subject」，請改選其他人員欄位。',
       ].join('; '),
+    );
+  });
+
+  it('translates the approver source line in both languages', (): void => {
+    const line = WORKFLOW_LINT_MESSAGES.excludeFormMembersIssue(
+      'userTask_1',
+      EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE,
+    );
+    const namedBySubject = {
+      ...excluding,
+      nodes: excluding.nodes.map((node) =>
+        node.id === 'userTask_1'
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                approverResolver: {
+                  formPath: 'subject',
+                  type: 'DYNAMIC_FORM',
+                },
+              },
+            }
+          : node,
+      ),
+    } as unknown as WorkflowDefinition;
+
+    expect(readWorkflowLintMessage(line, namedBySubject)).toBe(
+      '簽核節點「原部門主管」的「避開表單裡選的人」包含了指定簽核人的欄位，這一關每次都會沒有人可簽；請移除該欄位，或改由被避開的人的上一級主管簽。',
+    );
+    expect(readWorkflowLintMessage(line, namedBySubject, 'en')).toContain(
+      'so nobody could ever sign it',
     );
   });
 
