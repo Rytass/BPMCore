@@ -3114,7 +3114,9 @@ describe('set_user_task_exclude_form_members', () => {
 
     if (!result.ok || result.kind === 'query') {
       throw new Error(
-        result.ok ? 'Expected a mutation result' : `Tool failed: ${result.error}`,
+        result.ok
+          ? 'Expected a mutation result'
+          : `Tool failed: ${result.error}`,
       );
     }
 
