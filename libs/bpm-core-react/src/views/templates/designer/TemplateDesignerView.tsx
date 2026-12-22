@@ -83,6 +83,7 @@ import {
   type ExceptionRow,
   type GatewayRoute,
 } from './flow/NodeInspectorParts';
+import { PositionScopeLimitField } from './flow/PositionScopeLimitField';
 import {
   readFieldAccessNodeCounts,
   readFieldAccessNodeTag,
@@ -403,7 +404,6 @@ import {
   readOrgManagerChainStartPick,
   readSelectedOrgUnitOption,
   readSelectedPositionOption,
-  POSITION_SCOPE_LIMIT_HINT,
   updateApproverResolverFallback,
   withPositionScopeLimit,
   withOrgManagerChainContinuationNodeId,
@@ -1112,6 +1112,7 @@ export function TemplateDesignerView({
   const controller = useWorkflowDesignerController({
     directory,
     expressionTools: createWorkflowExpressionTools,
+    initiatorOrgUnitScopeEnabled,
     initialState: {
       definition:
         embedded && initialWorkflowDefinition != null
@@ -6749,24 +6750,14 @@ export function TemplateDesignerView({
           </BPMFormField>
         ) : null}
         {resolver.type === 'POSITION' ? (
-          <BPMFormField
-            hintText={POSITION_SCOPE_LIMIT_HINT}
-            label="限送件歸屬範圍"
+          <PositionScopeLimitField
+            checked={resolver.limitToInitiatorOrgUnitScope === true}
+            hostEnabled={initiatorOrgUnitScopeEnabled}
             name="limitToInitiatorOrgUnitScope"
-          >
-            <Toggle
-              checked={resolver.limitToInitiatorOrgUnitScope === true}
-              inputProps={{
-                id: 'limitToInitiatorOrgUnitScope',
-                name: 'limitToInitiatorOrgUnitScope',
-              }}
-              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                updateUserTaskResolver(
-                  withPositionScopeLimit(resolver, event.target.checked),
-                )
-              }
-            />
-          </BPMFormField>
+            onChange={(enabled): void =>
+              updateUserTaskResolver(withPositionScopeLimit(resolver, enabled))
+            }
+          />
         ) : null}
         {resolver.type === 'ORG_UNIT_POSITION' ? (
           <BPMFormField
@@ -7443,30 +7434,19 @@ export function TemplateDesignerView({
                     }
                   />
                 </BPMFormField>
-                <BPMFormField
-                  hintText={POSITION_SCOPE_LIMIT_HINT}
-                  label="限送件歸屬範圍"
+                <PositionScopeLimitField
+                  checked={fallback.limitToInitiatorOrgUnitScope === true}
+                  hostEnabled={initiatorOrgUnitScopeEnabled}
                   name="approverFallbackLimitToInitiatorOrgUnitScope"
-                >
-                  <Toggle
-                    checked={fallback.limitToInitiatorOrgUnitScope === true}
-                    inputProps={{
-                      id: 'approverFallbackLimitToInitiatorOrgUnitScope',
-                      name: 'approverFallbackLimitToInitiatorOrgUnitScope',
-                    }}
-                    onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                      updateUserTaskResolver(
-                        updateApproverResolverFallback(
-                          resolver,
-                          withPositionScopeLimit(
-                            fallback,
-                            event.target.checked,
-                          ),
-                        ),
-                      )
-                    }
-                  />
-                </BPMFormField>
+                  onChange={(enabled): void =>
+                    updateUserTaskResolver(
+                      updateApproverResolverFallback(
+                        resolver,
+                        withPositionScopeLimit(fallback, enabled),
+                      ),
+                    )
+                  }
+                />
               </>
             ) : null}
           </div>
@@ -8146,6 +8126,18 @@ export function TemplateDesignerView({
               value={selectedRecipientPosition}
             />
           </BPMFormField>
+        ) : null}
+        {recipients.type === 'POSITION' ? (
+          <PositionScopeLimitField
+            checked={recipients.limitToInitiatorOrgUnitScope === true}
+            hostEnabled={initiatorOrgUnitScopeEnabled}
+            name="notifyLimitToInitiatorOrgUnitScope"
+            onChange={(enabled): void =>
+              updateNotifyRecipients(
+                withPositionScopeLimit(recipients, enabled),
+              )
+            }
+          />
         ) : null}
         {recipients.type === 'ORG_UNIT_POSITION' ? (
           <BPMFormField

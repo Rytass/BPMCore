@@ -132,7 +132,7 @@ const QUORUM_THRESHOLD_TYPE_ENUM = ['COUNT', 'PERCENTAGE'] as const;
 
 const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
   description:
-    '簽核人員解析策略，以 type 區分。DIRECT: { type, memberIds[] }；POSITION: { type, positionId, limitToInitiatorOrgUnitScope? }（limitToInitiatorOrgUnitScope 為 true 時只取職位歸屬落在案件送件歸屬範圍內的持有人；送件沒帶範圍時走到這關會報錯，不會取全部持有人）；' +
+    '簽核人員解析策略，以 type 區分。DIRECT: { type, memberIds[] }；POSITION: { type, positionId, limitToInitiatorOrgUnitScope? }（limitToInitiatorOrgUnitScope 為 true 時只取職位歸屬落在案件送件歸屬範圍內的持有人；送件沒帶範圍時走到這關會報錯，不會取全部持有人。畫面上叫「限送件歸屬範圍」；系統端沒有開啟送件歸屬範圍時不能設為 true，工具會回傳原因。改寫簽核人或收件人時，原本和新的都是 POSITION、又沒帶這個 key，就沿用原有的設定，要取消請傳 false）；' +
     'ORG_UNIT_MEMBER: { type, orgUnitId, includeDescendants? }；ORG_UNIT_POSITION: { type, orgUnitId, positionId, includeDescendants? }；' +
     'ORG_MANAGER: { type, baseFromInitiator, levelsUp, fallback? }；' +
     'ORG_MANAGER_CHAIN: { type, minPositionLevel, startFrom?, startPositionLevel?, skipWhenStartReached?, fallback? }（沿主管鏈往上簽到職等 minPositionLevel 為止，需全部同意；決策方式請用 SEQUENTIAL 由近到遠依序簽，或 PARALLEL_ALL 同時簽。' +
@@ -140,7 +140,7 @@ const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
     'skipWhenStartReached 為 true 時，起點本人的職等已達 minPositionLevel 就整關略過（不能與 CHAIN_CONTINUATION 並用，知會節點不能用；這種可能被略過的關卡不能有簽核人補填的欄位）。' +
     "startPositionLevel 為起始職等，職等低於它的主管穿過不簽、第一位達到的主管才開始簽，省略＝第一位有職等的主管就開始簽，不可高於 minPositionLevel。改寫簽核人時，若沒有帶 startFrom／startPositionLevel／skipWhenStartReached 這三個 key，會沿用節點原有的設定；要改回從發起人起算請傳 startFrom: { type: 'INITIATOR' } 或 null，要清掉起始職等請傳 startPositionLevel: null，要取消略過請傳 skipWhenStartReached: false 或 null。" +
     '只有真的互斥時才不沿用：這次傳 CHAIN_CONTINUATION 起點就不沿用原有的 skipWhenStartReached；這次傳 skipWhenStartReached: true 而節點原本是接續起點，就不沿用原有的起點（改回從發起人起算，節點摘要會顯示主管鏈起點=發起人））；ORG_UNIT_MANAGER: { type, orgUnitId, fallback? }；' +
-    "fallback（無主管時的改派）可為 { type: 'NONE' }（預設，停止流程）、{ type: 'DIRECT', memberId, allowInitiatorSelfApproval? }（改派固定會員）、或 { type: 'POSITION', positionId, allowInitiatorSelfApproval?, limitToInitiatorOrgUnitScope? }（改派給該職位目前的有效成員，多人時全部成為簽核人；limitToInitiatorOrgUnitScope 同 POSITION 來源）；" +
+    "fallback（無主管時的改派）可為 { type: 'NONE' }（預設，停止流程）、{ type: 'DIRECT', memberId, allowInitiatorSelfApproval? }（改派固定會員）、或 { type: 'POSITION', positionId, allowInitiatorSelfApproval?, limitToInitiatorOrgUnitScope? }（改派給該職位目前的有效成員，多人時全部成為簽核人；limitToInitiatorOrgUnitScope 同 POSITION 來源，沿用規則也相同）；" +
     'DYNAMIC_FORM: { type, formPath }；EXPRESSION: { type, expression }；' +
     'FORM_ORG_UNIT_MANAGER: { type, formPath, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「組織選擇」欄位，簽該組織的主管）；' +
     'FORM_MEMBER_MANAGER: { type, formPath, levelsUp, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「人員選擇」單選欄位，簽該成員往上 levelsUp 層的主管）；' +
@@ -791,11 +791,20 @@ function readExcludeNodeActorsNodeIdsSummary(
   return Array.isArray(rawNodeIds) ? rawNodeIds.join('、') : '';
 }
 
+// Only reported when on, so the assistant can see a limit it would otherwise
+// not know about; absent means every holder.
+function readScopeLimitSummary(resolver: ApproverResolver): string {
+  return `${isSourceScopeLimited(resolver) ? '；限送件歸屬範圍' : ''}${
+    isFallbackScopeLimited(resolver) ? '；改派職位限送件歸屬範圍' : ''
+  }`;
+}
+
 function readNodeSummary(node: WorkflowNode): string {
   if (node.type === 'userTask') {
     return (
       `簽核人=${node.data.approverResolver.type}` +
       readOrgManagerChainSummary(node.data.approverResolver) +
+      readScopeLimitSummary(node.data.approverResolver) +
       `；決策=${readDecisionPolicySummary(node.data.decisionPolicy)}` +
       `；觸發=${node.data.triggerMode ?? 'AND'}` +
       // Only reported when set, so the assistant can read back what
@@ -815,7 +824,11 @@ function readNodeSummary(node: WorkflowNode): string {
   }
 
   if (node.type === 'serviceTask') {
-    return `動作=${node.data.action.type}`;
+    return `動作=${node.data.action.type}${
+      node.data.action.type === 'NOTIFY'
+        ? readScopeLimitSummary(node.data.action.recipients)
+        : ''
+    }`;
   }
 
   if (node.type === 'endEvent') {
@@ -935,6 +948,13 @@ export interface WorkflowExpressionTools {
 
 export interface ExecuteWorkflowToolOptions extends WorkflowCommandOptions {
   /**
+   * The API host's `initiatorOrgUnitScopeEnabled`. `false` refuses a call that
+   * newly turns `limitToInitiatorOrgUnitScope` on, as the designer's switch
+   * does: such a host files no case with a scope, so the stage could only fail.
+   * Left out, nothing is refused.
+   */
+  readonly initiatorOrgUnitScopeEnabled?: boolean;
+  /**
    * Host-injected expression lint / preview / catalog. Every tool call that
    * writes a free-text expression is linted through it first and refused on
    * an error finding; without it such a call is refused outright.
@@ -985,6 +1005,16 @@ export async function executeWorkflowTool(
 
     if (tool.kind === 'macro') {
       const macro = buildMacroCommand(toolName, input);
+      const macroScopeRefusal = readScopeLimitRefusal(
+        readMacroResolver(macro),
+        undefined,
+        options,
+      );
+
+      if (macroScopeRefusal !== null) {
+        return { error: macroScopeRefusal, ok: false };
+      }
+
       const macroRefusal = await lintWrittenExpressions(
         state,
         readMacroExpressions(macro),
@@ -1005,7 +1035,13 @@ export async function executeWorkflowTool(
       state,
       input,
     );
-    const unmet = readCommandPrecondition(state, command);
+    const unmet =
+      readCommandPrecondition(state, command) ??
+      readScopeLimitRefusal(
+        readCommandResolver(command),
+        readCurrentResolver(state, command),
+        options,
+      );
 
     if (unmet !== null) {
       return { error: unmet, ok: false };
@@ -1051,6 +1087,89 @@ function readCommandPrecondition(
     : null;
 }
 
+/** The approvers or notify recipients a command writes, if it writes any. */
+function readCommandResolver(
+  command: WorkflowCommand,
+): ApproverResolver | undefined {
+  if (command.type === 'setUserTaskApprover') {
+    return command.approverResolver;
+  }
+
+  return command.type === 'setServiceAction' && command.action.type === 'NOTIFY'
+    ? command.action.recipients
+    : undefined;
+}
+
+function readMacroResolver(
+  macro: WorkflowMacroCommand,
+): ApproverResolver | undefined {
+  if (macro.type === 'insertApprovalStep') {
+    return macro.approverResolver;
+  }
+
+  return macro.type === 'insertNotification' && macro.action?.type === 'NOTIFY'
+    ? macro.action.recipients
+    : undefined;
+}
+
+/** What the node a command rewrites names today. */
+function readCurrentResolver(
+  state: WorkflowDesignerState,
+  command: WorkflowCommand,
+): ApproverResolver | undefined {
+  if (
+    command.type !== 'setUserTaskApprover' &&
+    command.type !== 'setServiceAction'
+  ) {
+    return undefined;
+  }
+
+  const node = state.definition.nodes.find(
+    (candidate) => candidate.id === command.nodeId,
+  );
+
+  if (node?.type === 'userTask') {
+    return node.data.approverResolver;
+  }
+
+  return node?.type === 'serviceTask' && node.data.action.type === 'NOTIFY'
+    ? node.data.action.recipients
+    : undefined;
+}
+
+function isSourceScopeLimited(resolver: ApproverResolver | undefined): boolean {
+  return (
+    resolver?.type === 'POSITION' &&
+    resolver.limitToInitiatorOrgUnitScope === true
+  );
+}
+
+function isFallbackScopeLimited(
+  resolver: ApproverResolver | undefined,
+): boolean {
+  return (
+    isFallbackCapableApproverResolver(resolver) &&
+    resolver.fallback?.type === 'POSITION' &&
+    resolver.fallback.limitToInitiatorOrgUnitScope === true
+  );
+}
+
+function readScopeLimitRefusal(
+  nextResolver: ApproverResolver | undefined,
+  currentResolver: ApproverResolver | undefined,
+  options: ExecuteWorkflowToolOptions,
+): string | null {
+  const turnsOn =
+    (isSourceScopeLimited(nextResolver) &&
+      !isSourceScopeLimited(currentResolver)) ||
+    (isFallbackScopeLimited(nextResolver) &&
+      !isFallbackScopeLimited(currentResolver));
+
+  return options.initiatorOrgUnitScopeEnabled === false && turnsOn
+    ? '系統端沒有開啟 initiatorOrgUnitScopeEnabled，畫面上的「限送件歸屬範圍」是停用的，無法開啟；需要請使用者請系統管理員開啟。'
+    : null;
+}
+
 type FallbackCapableApproverResolver = Extract<
   ApproverResolver,
   { readonly fallback?: ApproverResolverFallback }
@@ -1073,6 +1192,10 @@ function isFallbackCapableApproverResolver(
  *
  * - `fallback`, when both the old and the new resolver take one
  *   (`{ type: 'NONE' }` clears it);
+ * - `limitToInitiatorOrgUnitScope`, when both the old and the new source (or
+ *   both fallbacks) are `POSITION`, on a notify node's recipients too. Dropping
+ *   it would send the case to every company's holders without any error. Send
+ *   `false` to turn it off;
  * - `startFrom`, `startPositionLevel` and `skipWhenStartReached`, when both
  *   the old and the new resolver are `ORG_MANAGER_CHAIN`. Dropping the start
  *   would send the chain back to the initiator without any error. To reset it,
@@ -1092,6 +1215,29 @@ function carryOverApproverSettings(
   state: WorkflowDesignerState,
   input: Readonly<Record<string, unknown>>,
 ): WorkflowCommand {
+  const currentResolver = readCurrentResolver(state, command);
+
+  if (command.type === 'setServiceAction') {
+    const rawAction = input['action'];
+    const rawRecipients = isRecord(rawAction)
+      ? rawAction['recipients']
+      : undefined;
+
+    return command.action.type === 'NOTIFY' && isRecord(rawRecipients)
+      ? {
+          ...command,
+          action: {
+            ...command.action,
+            recipients: carryOverScopeLimit(
+              command.action.recipients,
+              currentResolver,
+              rawRecipients,
+            ),
+          },
+        }
+      : command;
+  }
+
   if (command.type !== 'setUserTaskApprover') {
     return command;
   }
@@ -1100,13 +1246,12 @@ function carryOverApproverSettings(
   const writtenKeys: Readonly<Record<string, unknown>> = isRecord(rawResolver)
     ? rawResolver
     : {};
-  const node = state.definition.nodes.find(
-    (candidate) => candidate.id === command.nodeId,
-  );
-  const currentResolver =
-    node?.type === 'userTask' ? node.data.approverResolver : undefined;
   const approverResolver = carryOverChainStart(
-    carryOverFallback(command.approverResolver, currentResolver, writtenKeys),
+    carryOverScopeLimit(
+      carryOverFallback(command.approverResolver, currentResolver, writtenKeys),
+      currentResolver,
+      writtenKeys,
+    ),
     currentResolver,
     writtenKeys,
   );
@@ -1132,6 +1277,35 @@ function carryOverFallback(
   }
 
   return { ...nextResolver, fallback: currentResolver.fallback };
+}
+
+function carryOverScopeLimit(
+  nextResolver: ApproverResolver,
+  currentResolver: ApproverResolver | undefined,
+  writtenKeys: Readonly<Record<string, unknown>>,
+): ApproverResolver {
+  if (nextResolver.type === 'POSITION') {
+    return isSourceScopeLimited(currentResolver) &&
+      !('limitToInitiatorOrgUnitScope' in writtenKeys)
+      ? { ...nextResolver, limitToInitiatorOrgUnitScope: true }
+      : nextResolver;
+  }
+
+  const writtenFallback = writtenKeys['fallback'];
+
+  return isFallbackCapableApproverResolver(nextResolver) &&
+    nextResolver.fallback?.type === 'POSITION' &&
+    isFallbackScopeLimited(currentResolver) &&
+    isRecord(writtenFallback) &&
+    !('limitToInitiatorOrgUnitScope' in writtenFallback)
+    ? {
+        ...nextResolver,
+        fallback: {
+          ...nextResolver.fallback,
+          limitToInitiatorOrgUnitScope: true,
+        },
+      }
+    : nextResolver;
 }
 
 function carryOverChainStart(

@@ -1948,9 +1948,13 @@ it looks for a manager, so the managers of both trees become candidates.
   `職位「…」在送件指定的歸屬範圍內目前沒有任何有效成員`; once every scope unit
   is gone from the database the stage reaches nobody rather than every
   holder. `ORG_UNIT_POSITION` names its own unit and is not affected. The
-  designer shows the switch as 「限送件歸屬範圍」 on the POSITION source and
-  the POSITION fallback; a notify node keeps the key when its position is
-  changed but has no switch for it. Older engines ignore the key and reach
+  designer shows the switch as 「限送件歸屬範圍」 on the POSITION source, the
+  POSITION fallback and a notify node's POSITION recipients. Without
+  `TemplateDesignerView` `initiatorOrgUnitScopeEnabled` it cannot be turned on,
+  only off, and the assistant's tools refuse to turn it on
+  (`ExecuteWorkflowToolOptions.initiatorOrgUnitScopeEnabled: false`). A tool
+  call that rewrites a POSITION source, fallback or recipient without the key
+  keeps the setting. Older engines ignore the key and reach
   every holder.
 - **Refused, never dropped.** Submit answers 400 while the host option is
   off, when the list is empty, holds

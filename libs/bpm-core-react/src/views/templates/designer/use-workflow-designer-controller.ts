@@ -45,6 +45,11 @@ export interface UseWorkflowDesignerControllerOptions {
   readonly expressionTools?: (
     state: WorkflowDesignerState,
   ) => WorkflowExpressionTools;
+  /**
+   * The API host's `initiatorOrgUnitScopeEnabled`; `false` keeps the assistant
+   * from turning 限送件歸屬範圍 on, as the screen does.
+   */
+  readonly initiatorOrgUnitScopeEnabled?: boolean;
 }
 
 export interface WorkflowDesignerController {
@@ -77,6 +82,7 @@ export interface WorkflowDesignerController {
 export function useWorkflowDesignerController({
   directory,
   expressionTools,
+  initiatorOrgUnitScopeEnabled,
   initialState,
   layout,
   onLayout,
@@ -90,6 +96,8 @@ export function useWorkflowDesignerController({
   directoryRef.current = directory;
   const expressionToolsRef = useRef(expressionTools);
   expressionToolsRef.current = expressionTools;
+  const initiatorOrgUnitScopeEnabledRef = useRef(initiatorOrgUnitScopeEnabled);
+  initiatorOrgUnitScopeEnabledRef.current = initiatorOrgUnitScopeEnabled;
 
   const commit = useCallback(
     (result: WorkflowCommandResult): WorkflowCommandResult => {
@@ -140,6 +148,7 @@ export function useWorkflowDesignerController({
       const result = await executeWorkflowTool(before, toolName, input, {
         directory: directoryRef.current,
         expressions: expressionToolsRef.current?.(before),
+        initiatorOrgUnitScopeEnabled: initiatorOrgUnitScopeEnabledRef.current,
       });
 
       if (result.ok && (result.kind === 'mutation' || result.kind === 'macro')) {
