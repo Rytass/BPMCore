@@ -312,6 +312,43 @@ describe('AdminOrgsView membership filters', () => {
       expect(readTable()?.dataset.rows).toBe('newer');
       expect(readTable()?.dataset.loading).toBe('true');
     });
+
+    it('shows the error of the newest search only', async (): Promise<void> => {
+      const failures = new Map<string, (error: Error) => void>();
+      const answers = new Map<string, (dashboard: Dashboard) => void>();
+
+      readOrganizationDashboard.mockImplementation(
+        (request): Promise<Dashboard> =>
+          new Promise((resolve, reject): void => {
+            answers.set(request?.membershipSearchText ?? '', resolve);
+            failures.set(request?.membershipSearchText ?? '', reject);
+          }),
+      );
+      const fail = async (searchText: string): Promise<void> => {
+        await act(async (): Promise<void> => {
+          failures.get(searchText)?.(new Error(`failed for ${searchText}`));
+        });
+      };
+
+      type('A');
+      await wait(300);
+      type('Al');
+      await wait(300);
+      await act(async (): Promise<void> => {
+        answers.get('Al')?.(createDashboard('newer'));
+      });
+      await fail('A');
+
+      expect(container.textContent).not.toContain('failed for A');
+      expect(readTable()?.dataset.rows).toBe('newer');
+
+      // The newest read failing is still reported.
+      type('Ali');
+      await wait(300);
+      await fail('Ali');
+
+      expect(container.textContent).toContain('failed for Ali');
+    });
   });
 });
 
