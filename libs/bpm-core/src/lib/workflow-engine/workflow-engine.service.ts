@@ -11104,8 +11104,8 @@ export class WorkflowEngineService {
    * here: the initiator and the submitter may sign unless `excludeInitiator`
    * is set.
    *
-   * A member a department's manager rule picked is replaced along that
-   * department's line only (see {@link resolveDepartmentSuperiorMemberIds});
+   * A member a department's manager rule picked is replaced from above along
+   * that department's line only (see {@link resolveDepartmentSuperiorMemberIds});
    * anyone else, including a department's fallback, is climbed from their own
    * memberships.
    */
