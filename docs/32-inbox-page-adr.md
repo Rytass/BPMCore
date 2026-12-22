@@ -87,12 +87,15 @@
 
 ## 5. 畫面設定
 
-`InboxView` 加選用 prop `pendingList`（`columns`、`searchFields`、`defaultSort`），只影響「待簽核」分頁。
+`InboxView` 加選用 prop `pendingList`（`columns`、`searchFields`、`defaultSort`、`overflow`），只影響「待簽核」分頁。
 
 - **沒給就完全照舊**：同樣的 `listInboxTasksPage` 加逐筆讀案件、同樣的畫面。新行為要 host 明確開啟，也不要求舊版伺服器有新查詢。
 - 有給時改用 client 的 `readInboxTaskPage`，不再逐筆讀案件。排序或篩選變動回第 1 頁；文字輸入停 400ms 才送出，輸入法組字中不計時，組字結束才開始；只有最後一次請求能寫入畫面。
 - 欄位分三種：`builtIn`（內建代號，有預設標題）、`host`（宿主代號，標題由使用端給）、`task`（節點、狀態、補填、期限，來自任務本身，不能排序搜尋）。設定是純資料，不收 render 函式。
 - 排序點欄位標題（升冪、降冪、回預設）。有可排序的欄位沒有標題可點時（寬度小於 680px 的卡片，或該欄被收進展開列）另給下拉，與標題共用同一個排序狀態；都點得到時不顯示。卡片標題固定用案件標題，所以卡片的欄位順序把它排第一。
+- `overflow` 決定 680px 以上放不下時怎麼辦。預設 `collapse`：依 `priority` 收進展開列。`scroll`：給需要在常見桌機寬度看到全部欄位的使用端，不收合、沒有展開列，表格在自己裡面橫向捲動，操作欄固定在右邊，欄位可用 `fixed: 'start'` 固定在左邊。
+  - `scroll` 直接用 Mezzanine `Table`，不經 `BPMResponsiveTable`：後者會收欄，而且每欄都有寬度時會拿掉第一欄的寬度。
+  - `scroll` 下每欄都有寬度（`caseTitle` 預設 240px）：固定欄的位移只算宣告的寬度，沒寬度的欄在寬度不足時也可能被壓到看不見。表格比欄寬總和寬時，多出的寬度由瀏覽器分給各欄。
 - 徽章用 `openCount`，分頁器用 `totalCount`。
 - 三個錯誤代碼換成看得懂的句子；`hostColumnsUnavailable`、`initiatorNamesUnavailable` 各顯示一行提示，清單照常可用。
 - 沒有值的欄位顯示 `-`，和其他清單一致。

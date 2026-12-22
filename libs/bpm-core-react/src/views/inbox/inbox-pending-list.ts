@@ -17,11 +17,19 @@ import type { BPMColumnPriority } from '../../lib/responsive';
 
 interface InboxViewColumnLayout {
   /**
+   * Pins the column at the left of a table that scrolls sideways; read only
+   * with `overflow: 'scroll'`.
+   */
+  readonly fixed?: 'start';
+  /**
    * 1 (default) is always shown; 2 and 3 move into the expanded row when they
-   * do not fit. Cards list every column.
+   * do not fit. Cards list every column. Not read with `overflow: 'scroll'`.
    */
   readonly priority?: BPMColumnPriority;
-  /** Width in px; `caseTitle` has none and takes what is left. */
+  /**
+   * Width in px. Without one `caseTitle` takes what is left, or 240 with
+   * `overflow: 'scroll'`.
+   */
   readonly width?: number;
 }
 
@@ -68,6 +76,13 @@ export interface InboxViewPendingList {
   readonly columns: readonly InboxViewColumn[];
   /** The sort on opening and after clearing; absent is newest task first. */
   readonly defaultSort?: InboxTaskSort;
+  /**
+   * What the table (680px and up) does with columns that do not fit.
+   * `collapse` (default) folds them into the expanded row by `priority`.
+   * `scroll` keeps every column at its width and scrolls sideways inside the
+   * table, with the row actions pinned at the right.
+   */
+  readonly overflow?: 'collapse' | 'scroll';
   readonly searchFields?: readonly InboxViewSearchField[];
 }
 

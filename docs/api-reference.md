@@ -2780,8 +2780,8 @@ Server route handler for the template-designer LLM assistant. The host wires it 
 
 | Type | Fields |
 |---|---|
-| `InboxViewPendingList` | `columns: readonly InboxViewColumn[]` (display order), `searchFields?: readonly InboxViewSearchField[]`, `defaultSort?: InboxTaskSort` (read on opening and on 清除條件; absent is newest first) |
-| `InboxViewColumn` | All: `priority?: 1 \| 2 \| 3`, `width?`. `{ kind: 'builtIn', key: InboxTaskBuiltInField, title?, sortable? }` (default titles 案件, 範本, 發起人, 發起時間, 到關時間), `{ kind: 'host', key, title, type?: InboxTaskColumnType, sortable? }`, or `{ kind: 'task', key: InboxViewTaskColumnKey, title? }` |
+| `InboxViewPendingList` | `columns: readonly InboxViewColumn[]` (display order), `searchFields?: readonly InboxViewSearchField[]`, `defaultSort?: InboxTaskSort` (read on opening and on 清除條件; absent is newest first), `overflow?: 'collapse' \| 'scroll'` (from 680px up: `collapse`, the default, folds priority 2 and 3 columns into the expanded row; `scroll` shows every column at its width, scrolls sideways inside the table and pins the row actions at the right) |
+| `InboxViewColumn` | All: `priority?: 1 \| 2 \| 3` (not read with `overflow: 'scroll'`), `width?` (without one `caseTitle` takes what is left, or 240px with `scroll`), `fixed?: 'start'` (pinned at the left; read only with `scroll`). `{ kind: 'builtIn', key: InboxTaskBuiltInField, title?, sortable? }` (default titles 案件, 範本, 發起人, 發起時間, 到關時間), `{ kind: 'host', key, title, type?: InboxTaskColumnType, sortable? }`, or `{ kind: 'task', key: InboxViewTaskColumnKey, title? }` |
 | `InboxViewTaskColumnKey` | `'node' \| 'status' \| 'fill' \| 'sla'` |
 | `InboxViewSearchField` | `key` (built-in field code or host column key), `placeholder`, `type: InboxTaskColumnType` (`TEXT`: partial match; `DATE`: range of days) |
 | `InboxTaskSort` | Type re-export of `@rytass/bpm-core-client/workflow` |

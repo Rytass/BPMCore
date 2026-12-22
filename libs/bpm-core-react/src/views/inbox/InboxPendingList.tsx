@@ -16,6 +16,7 @@ import {
   InlineMessage,
   Input,
   Select,
+  Table,
   Typography,
   type FilterProps,
   type PaginationProps,
@@ -70,23 +71,26 @@ export function InboxPendingList({
   const { loaded, setSort, sort } = state;
   const compact = containerWidth < BPM_BREAKPOINTS.compact;
   const rows = useMemo(
-    (): readonly InboxPendingRow[] =>
-      loaded?.items.map(readInboxPendingRow) ?? [],
+    (): InboxPendingRow[] => loaded?.items.map(readInboxPendingRow) ?? [],
     [loaded],
   );
   const tableColumns = readInboxTableColumns({
     columns: config.columns,
     defaultSort: config.defaultSort,
     onSort: setSort,
+    overflow: config.overflow,
     sort,
   });
+  const scrollingTable = !compact && config.overflow === 'scroll';
   // A sort without a header on screen needs the dropdown: cards have no
   // header, and a collapsing table folds some columns away.
   const columnsWithoutHeader = compact
     ? tableColumns
-    : selectResponsiveColumns(tableColumns, containerWidth, {
-        actionsWidth: actions.width ?? 0,
-      }).hidden;
+    : scrollingTable
+      ? []
+      : selectResponsiveColumns(tableColumns, containerWidth, {
+          actionsWidth: actions.width ?? 0,
+        }).hidden;
   const sortOptions = readInboxSortOptions(config);
   const searchFields = config.searchFields ?? [];
   const pagination: PaginationProps = {
@@ -171,19 +175,34 @@ export function InboxPendingList({
           }
         />
       ) : null}
-      <BPMResponsiveTable
-        actions={actions}
-        columns={
-          compact
-            ? readInboxCardColumns(config.columns, tableColumns)
-            : tableColumns
-        }
-        containerWidth={containerWidth}
-        dataSource={rows}
-        emptyProps={{ title: readEmptyTitle(state) }}
-        loading={state.loading}
-        pagination={pagination}
-      />
+      {scrollingTable ? (
+        // Not BPMResponsiveTable: it folds columns, and takes the width off
+        // the first one when every column has one. A table wider than the
+        // page scrolls inside itself.
+        <Table
+          actions={{ ...actions, fixed: 'end' }}
+          columns={[...tableColumns]}
+          dataSource={rows}
+          emptyProps={{ title: readEmptyTitle(state) }}
+          fullWidth
+          loading={state.loading}
+          pagination={pagination}
+        />
+      ) : (
+        <BPMResponsiveTable
+          actions={actions}
+          columns={
+            compact
+              ? readInboxCardColumns(config.columns, tableColumns)
+              : tableColumns
+          }
+          containerWidth={containerWidth}
+          dataSource={rows}
+          emptyProps={{ title: readEmptyTitle(state) }}
+          loading={state.loading}
+          pagination={pagination}
+        />
+      )}
     </div>
   );
 }

@@ -34,11 +34,13 @@ jest.mock('@mezzanine-ui/react', () => {
   type Props = Readonly<Record<string, unknown>>;
   type Column = Readonly<{
     dataIndex?: string;
+    fixed?: string;
     key: string;
     onSort?: (key: string, order: 'ascend' | 'descend' | null) => void;
     render?: (row: unknown) => ReactNode;
     sortOrder?: 'ascend' | 'descend' | null;
     title: string;
+    width?: number;
   }>;
   type PaginationLike = Readonly<{
     current: number;
@@ -70,10 +72,21 @@ jest.mock('@mezzanine-ui/react', () => {
     const emptyProps = props.emptyProps as
       Readonly<{ title?: string }> | undefined;
 
+    const actions = props.actions as Readonly<{ fixed?: string }> | undefined;
+
     return (
-      <div data-expandable={props.expandable ? '' : undefined} data-table="">
+      <div
+        data-actions-fixed={actions?.fixed}
+        data-expandable={props.expandable ? '' : undefined}
+        data-table=""
+      >
         {columns.map((column): ReactElement => (
-          <div data-header={column.title} key={column.key}>
+          <div
+            data-fixed={column.fixed}
+            data-header={column.title}
+            data-width={column.width}
+            key={column.key}
+          >
             {column.onSort ? (
               <button
                 data-order={column.sortOrder ?? ''}
@@ -393,6 +406,9 @@ const headers = (): readonly (string | null)[] =>
   [...container.querySelectorAll('[data-header]')].map(
     (header): string | null => header.getAttribute('data-header'),
   );
+const headerAttribute = (title: string, name: string): string | null =>
+  container.querySelector(`[data-header="${title}"]`)?.getAttribute(name) ??
+  null;
 const sortSelect = (): Element | null =>
   container.querySelector('[data-sort-select]');
 const table = (): Element | null => container.querySelector('[data-table]');
@@ -402,6 +418,13 @@ const FOLDING_CONFIG: InboxViewPendingList = {
   ...CONFIG,
   columns: CONFIG.columns.map((column) =>
     column.key === 'dueDate' ? { ...column, priority: 3 } : column,
+  ),
+};
+
+const PINNED_CONFIG: InboxViewPendingList = {
+  ...FOLDING_CONFIG,
+  columns: FOLDING_CONFIG.columns.map((column) =>
+    column.key === 'docNo' ? { ...column, fixed: 'start' } : column,
   ),
 };
 
@@ -846,6 +869,55 @@ describe('InboxView with pendingList', (): void => {
 
       expect(headers()).not.toContain('節點');
       expect(sortSelect()).toBeNull();
+    });
+
+    it('folds by priority and pins nothing without overflow', async (): Promise<void> => {
+      await render(PINNED_CONFIG);
+
+      expect(headers()).not.toContain('到期日');
+      expect(table()?.hasAttribute('data-expandable')).toBe(true);
+      expect(table()?.hasAttribute('data-actions-fixed')).toBe(false);
+      expect(headerAttribute('單號', 'data-fixed')).toBeNull();
+    });
+
+    it('shows every column in a table that scrolls, with pinned ends', async (): Promise<void> => {
+      await render({ ...PINNED_CONFIG, overflow: 'scroll' });
+
+      expect(headers()).toEqual([
+        '單號',
+        '範本',
+        '申請人',
+        '到期日',
+        '發起時間',
+        '到關時間',
+        '案件',
+        '節點',
+        '補填',
+      ]);
+      expect(table()?.hasAttribute('data-expandable')).toBe(false);
+      expect(sortSelect()).toBeNull();
+      expect(headerAttribute('單號', 'data-fixed')).toBe('start');
+      expect(headerAttribute('範本', 'data-fixed')).toBeNull();
+      expect(table()?.getAttribute('data-actions-fixed')).toBe('end');
+      // No column is left to share what is over, which could be nothing.
+      expect(headerAttribute('單號', 'data-width')).toBe('160');
+      expect(headerAttribute('案件', 'data-width')).toBe('240');
+
+      await click('[data-sort="到期日"]');
+      expect(lastRequest()).toEqual({
+        ...DEFAULT_REQUEST,
+        sort: { direction: 'ASC', field: 'dueDate' },
+      });
+    });
+
+    it('is still cards with a sort dropdown below the compact width', async (): Promise<void> => {
+      mockContainerWidth = 390;
+
+      await render({ ...PINNED_CONFIG, overflow: 'scroll' });
+
+      expect(table()).toBeNull();
+      expect(container.querySelector('[data-card="Acme 1"]')).not.toBeNull();
+      expect(sortSelect()).not.toBeNull();
     });
   });
 });

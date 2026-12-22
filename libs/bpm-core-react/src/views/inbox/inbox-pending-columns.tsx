@@ -12,6 +12,7 @@ import {
   readInboxColumnTitle,
   readInboxHeaderSort,
   type InboxViewColumn,
+  type InboxViewPendingList,
   type InboxViewTaskColumnKey,
 } from './inbox-pending-list';
 import {
@@ -41,6 +42,9 @@ const BUILT_IN_WIDTHS: Readonly<
   submittedAt: 180,
   templateName: 180,
 };
+
+/** A table that scrolls has no leftover width for a column to take. */
+const SCROLLING_CASE_TITLE_WIDTH = 240;
 
 const TASK_WIDTHS: Readonly<Record<InboxViewTaskColumnKey, number>> = {
   fill: 120,
@@ -123,19 +127,24 @@ export function readInboxTableColumns({
   columns,
   defaultSort,
   onSort,
+  overflow,
   sort,
 }: {
   readonly columns: readonly InboxViewColumn[];
   readonly defaultSort: InboxTaskSort | undefined;
   readonly onSort: (sort: InboxTaskSort | null) => void;
+  readonly overflow: InboxViewPendingList['overflow'];
   readonly sort: InboxTaskSort | null;
 }): readonly Column[] {
+  const scrolls = overflow === 'scroll';
+
   return columns.map((column): Column => {
     const sortable = column.kind !== 'task' && column.sortable === true;
     const width =
       column.width ??
       (column.kind === 'builtIn'
-        ? BUILT_IN_WIDTHS[column.key]
+        ? (BUILT_IN_WIDTHS[column.key] ??
+          (scrolls ? SCROLLING_CASE_TITLE_WIDTH : undefined))
         : column.kind === 'task'
           ? TASK_WIDTHS[column.key]
           : HOST_WIDTH);
@@ -152,7 +161,14 @@ export function readInboxTableColumns({
         column.kind === 'builtIn' ? column.key : `${column.kind}:${column.key}`,
       title: readInboxColumnTitle(column),
       ...(width === undefined ? {} : { width }),
-      ...(column.priority === undefined ? {} : { priority: column.priority }),
+      // Columns fold by priority or are pinned where they scroll, never both.
+      ...(scrolls
+        ? column.fixed === undefined
+          ? {}
+          : { fixed: column.fixed }
+        : column.priority === undefined
+          ? {}
+          : { priority: column.priority }),
       ...(sortable
         ? {
             onSort: (_key: string, order: 'ascend' | 'descend' | null): void =>
