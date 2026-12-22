@@ -529,6 +529,12 @@ the organization, a membership or a manager rule, every task reassignment
 (`reassignTask`, `reassignMemberTasks`) and every webhook endpoint management
 operation stays administrator-only.
 
+`memberships` and `membershipCount` take an optional `searchText` that finds
+people by part of their name, email or member id, plus whatever the host's
+`BPMMemberResolver.search` returns for it (an employee number, for instance).
+Deactivated members are included, so an administrator can clear their
+memberships.
+
 ### Who can read a case
 
 Reading a case (`approvalInstance`, and every read that opens one first: tasks,
