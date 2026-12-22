@@ -817,7 +817,7 @@ describe('InstanceNewView copy of an earlier case', () => {
     expect(inputValues(harness.container)).toContain('出差');
     expect(inputValues(harness.container)).not.toContain('EX-001');
     expect(readNotice(harness.container)).toBe(
-      '內容從「原本的單」帶入，送出前請確認。附件不會帶過來，請重新上傳：收據。這些欄位在目前的表單版本已變更，請重新填寫：金額。',
+      '內容從「原本的單」帶入，送出前請確認。附件不會帶過來，請重新上傳：收據。這些欄位沒有帶過來，請重新填寫：金額。',
     );
 
     typeInto(harness.container, '出差', '出差改期');

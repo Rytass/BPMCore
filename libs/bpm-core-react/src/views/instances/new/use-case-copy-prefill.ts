@@ -58,7 +58,7 @@ function readCopiedNotice(title: string, copy: CaseCopy): CaseCopyNotice {
         : []),
       ...(copy.changedLabels.length > 0
         ? [
-            `這些欄位在目前的表單版本已變更，請重新填寫：${copy.changedLabels.join('、')}。`,
+            `這些欄位沒有帶過來，請重新填寫：${copy.changedLabels.join('、')}。`,
           ]
         : []),
       ...(copy.removedLabels.length > 0
