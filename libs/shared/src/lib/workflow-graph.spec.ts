@@ -180,7 +180,7 @@ describe('readWorkflowDefinitionIssue — excludeInitiator', () => {
       }),
     );
 
-    expect(issue).toContain('申請人不可簽核自己的單');
+    expect(issue).toContain('申請人不可自簽');
   });
 
   it.each(['FAIL', 'INITIATOR_MANAGER', 'SKIP_NODE'] as const)(
@@ -3237,7 +3237,7 @@ describe('excludeNodeActors', () => {
       ],
     ])('names %s', (_name, config) => {
       expect(readExcludeNodeActorsShapeIssue(config)).toContain(
-        '不可與前面關卡同一人',
+        '不可與前關同一人',
       );
     });
   });
@@ -3254,7 +3254,7 @@ describe('excludeNodeActors', () => {
       );
 
       expect(readWorkflowDefinitionIssue(definition)).toContain(
-        '不可與前面關卡同一人',
+        '不可與前關同一人',
       );
     });
 
@@ -4387,7 +4387,7 @@ describe('manager chain continuation and skipWhenStartReached', () => {
             't',
           ),
         ).toEqual([
-          expect.stringContaining('「申請人不可簽核自己的單」不能選擇改派'),
+          expect.stringContaining('「申請人不可自簽」不能選擇改派'),
         ]);
       });
 
@@ -4403,7 +4403,7 @@ describe('manager chain continuation and skipWhenStartReached', () => {
             't',
           ),
         ).toEqual([
-          expect.stringContaining('「不可與前面關卡同一人」不能選擇改派'),
+          expect.stringContaining('「不可與前關同一人」不能選擇改派'),
         ]);
       });
 
@@ -4431,7 +4431,7 @@ describe('manager chain continuation and skipWhenStartReached', () => {
           ),
         ).toEqual([
           expect.stringContaining('不是「沿主管鏈簽核」'),
-          expect.stringContaining('「申請人不可簽核自己的單」不能選擇改派'),
+          expect.stringContaining('「申請人不可自簽」不能選擇改派'),
         ]);
       });
     });

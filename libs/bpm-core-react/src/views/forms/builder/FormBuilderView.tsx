@@ -5692,10 +5692,12 @@ export function FormBuilderView({
             layout={
               // The label sits above its control, as in the design: beside it,
               // a label column eats into a 360px pane, long labels wrap and
-              // placeholders are cut off. A toggle keeps its label beside it.
+              // placeholders are cut off. A toggle keeps its label beside it,
+              // in the shared label column so every switch lines up (STRETCH
+              // pushed each one to the far end of a row of its own width).
               wide || control.type !== Toggle
                 ? FormFieldLayout.VERTICAL
-                : FormFieldLayout.STRETCH
+                : FormFieldLayout.HORIZONTAL
             }
             name={name}
             {...(hint && !hint.tooltip

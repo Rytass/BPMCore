@@ -470,7 +470,7 @@ Next.js server env (the client host, not `apps/api`), in `apps/client/.env.local
   accepts a `showDryRun` prop for direct control.
 - `BPM_EXCLUDE_NODE_ACTORS_ALLOW_SKIPPABLE_STAGES` — `'true'` only when the API
   host sets `BPMRootModule` `excludeNodeActorsAllowSkippableStages`, so the
-  designer also offers 不可與前面關卡同一人 stages that can be skipped, as that
+  designer also offers 不可與前關同一人 stages that can be skipped, as that
   host's publish accepts them (default off). `TemplateDesignerView` takes the
   same-named prop.
 - `BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED` — `'true'` only when the API host sets
