@@ -970,3 +970,70 @@ describe('readWorkflowLintMessage: reads before an approver fills a field in', (
     expect(readWorkflowLintMessage(line, badDraft)).toBe(line);
   });
 });
+
+describe('readWorkflowLintMessage: excludeFormMembers', (): void => {
+  const excluding = {
+    edges: [],
+    meta: { schemaVersion: 1 },
+    nodes: [
+      {
+        data: {
+          excludeFormMembers: { formPaths: ['subject'], whenEmpty: 'FAIL' },
+          label: '原部門主管',
+        },
+        id: 'userTask_1',
+        position: { x: 0, y: 0 },
+        type: 'userTask',
+      },
+      {
+        data: {
+          excludeFormMembers: { formPaths: [], whenEmpty: 'FAIL' },
+          label: '休假結餘',
+        },
+        id: 'userTask_2',
+        position: { x: 0, y: 0 },
+        type: 'userTask',
+      },
+    ],
+  } as unknown as WorkflowDefinition;
+
+  it('names the stage and the field in the publish lines', (): void => {
+    const message = [
+      WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldNotMember(
+        'userTask_1',
+        'subject',
+      ),
+      WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldHidden(
+        'userTask_1',
+        'subject',
+      ),
+    ].join('; ');
+
+    expect(readWorkflowLintMessage(message, excluding)).toBe(
+      [
+        '簽核節點「原部門主管」的「避開表單裡選的人」指定的欄位「subject」不是表單上的人員選擇欄位，請重新選擇。',
+        '簽核節點「原部門主管」的「避開表單裡選的人」指定了只存不顯示的欄位「subject」，請改選其他人員欄位。',
+      ].join('; '),
+    );
+  });
+
+  it('translates the save-time shape line and the shared issue', (): void => {
+    expect(
+      readWorkflowLintMessage(
+        [
+          WORKFLOW_LINT_MESSAGES.excludeFormMembersPathsRequired('userTask_2'),
+          WORKFLOW_LINT_MESSAGES.excludeFormMembersIssue(
+            'userTask_2',
+            '簽核節點的「避開表單裡選的人」需要指定表單的人員欄位。',
+          ),
+        ].join('; '),
+        excluding,
+      ),
+    ).toBe(
+      [
+        '簽核節點「休假結餘」的「避開表單裡選的人」需要指定表單的人員欄位。',
+        '簽核節點「休假結餘」的「避開表單裡選的人」需要指定表單的人員欄位。',
+      ].join('; '),
+    );
+  });
+});
