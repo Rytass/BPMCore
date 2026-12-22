@@ -136,10 +136,13 @@ function readWhenEmptyProblem(
   }
 
   // The shared rule reports the shape first; a placeholder key lets it judge
-  // the choice before any field is picked.
+  // the choice before the fields are in order.
   return (
     readExcludeFormMembersIssues(definition, node.id, {
-      formPaths: ['field'],
+      formPaths:
+        readExcludeFormMembersShapeIssue(config) === null
+          ? config.formPaths
+          : ['field'],
       whenEmpty: config.whenEmpty,
     })[0] ?? null
   );
