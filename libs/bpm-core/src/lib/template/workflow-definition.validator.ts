@@ -488,14 +488,13 @@ function lintExcludeFormMembers(
     return [];
   }
 
-  const path = `workflow.nodes.${nodeId}.excludeFormMembers`;
   const rawFormPaths: unknown = config?.formPaths;
   const formPaths: readonly unknown[] = Array.isArray(rawFormPaths)
     ? rawFormPaths
     : [];
 
   if (formPaths.length === 0) {
-    return [`${path}.formPaths is required`];
+    return [WORKFLOW_LINT_MESSAGES.excludeFormMembersPathsRequired(nodeId)];
   }
 
   if (
@@ -504,12 +503,12 @@ function lintExcludeFormMembers(
     ) ||
     new Set(formPaths).size !== formPaths.length
   ) {
-    return [`${path}.formPaths must be unique non-empty strings`];
+    return [WORKFLOW_LINT_MESSAGES.excludeFormMembersPathsInvalid(nodeId)];
   }
 
   return EXCLUDE_FORM_MEMBERS_WHEN_EMPTY_VALUES.includes(config.whenEmpty)
     ? []
-    : [`${path}.whenEmpty is invalid`];
+    : [WORKFLOW_LINT_MESSAGES.excludeFormMembersWhenEmptyInvalid(nodeId)];
 }
 
 function lintSlaConfig(

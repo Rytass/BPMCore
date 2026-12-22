@@ -2412,20 +2412,25 @@ function lintWorkflowExcludeFormMembers(
       return [];
     }
 
-    const path = `workflow.nodes.${node.id}.excludeFormMembers`;
     const fieldErrors = node.data.excludeFormMembers.formPaths.flatMap(
       (formPath): readonly string[] => {
         const field = memberFields.get(formPath);
 
         if (!field) {
           return [
-            `${path}.formPaths must reference a member (人員選擇) field of the bound form: ${formPath}`,
+            WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldNotMember(
+              node.id,
+              formPath,
+            ),
           ];
         }
 
         return field.hidden === true
           ? [
-              `${path}.formPaths must not reference a hidden (只存不顯示) field: ${formPath}`,
+              WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldHidden(
+                node.id,
+                formPath,
+              ),
             ]
           : [];
       },
@@ -2436,7 +2441,9 @@ function lintWorkflowExcludeFormMembers(
         definition,
         node.id,
         node.data.excludeFormMembers,
-      ).map((issue) => `${path}: ${issue}`),
+      ).map((issue) =>
+        WORKFLOW_LINT_MESSAGES.excludeFormMembersIssue(node.id, issue),
+      ),
       ...fieldErrors,
     ];
   });
