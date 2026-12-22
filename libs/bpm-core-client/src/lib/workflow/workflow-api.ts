@@ -7,6 +7,7 @@ import {
 import {
   type ApprovalInstanceFieldFilter,
   type ApprovalInstanceSort,
+  type ApprovalInstanceSortDirection,
 } from '@rytass/bpm-core-shared';
 import {
   WorkflowDefinition,
@@ -1530,6 +1531,124 @@ export async function listInboxTasksPage({
   return {
     tasks: normalizeTaskRecords(data.inboxTasks),
     totalCount: data.inboxTaskCount,
+  };
+}
+
+/**
+ * The sort of the inbox page. `field` is a built-in field code
+ * (`INBOX_TASK_BUILT_IN_FIELDS`) or a host column key; `direction` defaults to
+ * ascending.
+ */
+export interface InboxTaskSort {
+  readonly direction?: ApprovalInstanceSortDirection;
+  readonly field: string;
+}
+
+/**
+ * One condition of the inbox page; all of them must hold. A text field takes
+ * `contains`, a date field `from` / `to` (`YYYY-MM-DD`, both ends included).
+ */
+export interface InboxTaskFilter {
+  readonly contains?: string;
+  readonly field: string;
+  readonly from?: string;
+  readonly to?: string;
+}
+
+/** One host column of a row: text, or `YYYY-MM-DD`; `null` when empty. */
+export interface InboxTaskHostColumnValue {
+  readonly key: string;
+  readonly value: string | null;
+}
+
+export interface InboxTaskPageItem {
+  /** When the task arrived at this stage; a transfer does not reset it. */
+  readonly arrivedAt: string;
+  readonly caseTitle: string;
+  readonly hostColumns: readonly InboxTaskHostColumnValue[];
+  readonly initiatorMemberId: string;
+  readonly initiatorName: string | null;
+  /** When the case was submitted. */
+  readonly submittedAt: string;
+  readonly task: TaskRecord;
+  readonly templateName: string | null;
+}
+
+export interface InboxTaskPage {
+  readonly hostColumnsUnavailable: boolean;
+  readonly initiatorNamesUnavailable: boolean;
+  readonly items: readonly InboxTaskPageItem[];
+  /** All open tasks, whatever the filters. */
+  readonly openCount: number;
+  /** Rows matching the filters, over all pages. */
+  readonly totalCount: number;
+}
+
+interface InboxTaskPageQueryData {
+  readonly inboxTaskPage: InboxTaskPage;
+}
+
+/**
+ * The signed-in member's open tasks, searched, sorted and paged by the server
+ * over all of them. Without `sort` the newest task is first. The server caps a
+ * page at 100.
+ */
+export async function readInboxTaskPage({
+  filters,
+  page,
+  pageSize,
+  sort,
+}: {
+  readonly filters?: readonly InboxTaskFilter[];
+  readonly page: number;
+  readonly pageSize: number;
+  readonly sort?: InboxTaskSort | null;
+}): Promise<InboxTaskPage> {
+  const data = await requestGraphQl<InboxTaskPageQueryData>(
+    `query InboxTaskPage(
+      $page: Int
+      $pageSize: Int
+      $sort: BPMInboxTaskSortInput
+      $filters: [BPMInboxTaskFilterInput!]
+    ) {
+      inboxTaskPage(
+        page: $page
+        pageSize: $pageSize
+        sort: $sort
+        filters: $filters
+      ) {
+        items {
+          task {
+            ${MEMBER_TASK_SELECTION}
+          }
+          caseTitle
+          templateName
+          initiatorMemberId
+          initiatorName
+          submittedAt
+          arrivedAt
+          hostColumns {
+            key
+            value
+          }
+        }
+        totalCount
+        openCount
+        hostColumnsUnavailable
+        initiatorNamesUnavailable
+      }
+    }`,
+    { filters: filters ?? null, page, pageSize, sort: sort ?? null },
+  );
+  const result = data.inboxTaskPage;
+  const tasks = normalizeTaskRecords(result.items.map((item) => item.task));
+
+  return {
+    ...result,
+    items: result.items.map((item, index): InboxTaskPageItem => ({
+      ...item,
+      task: tasks[index],
+    })),
   };
 }
 
