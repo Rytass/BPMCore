@@ -27,6 +27,12 @@ html {
   scrollbar-gutter: stable;
 }
 
+// An open Mezzanine dialog hides the page scrollbar and pads the body by its
+// width instead; keeping the gutter as well would shift the page twice.
+html:has(> body[style*='padding-right']) {
+  scrollbar-gutter: auto;
+}
+
 body {
   margin: 0;
 }
