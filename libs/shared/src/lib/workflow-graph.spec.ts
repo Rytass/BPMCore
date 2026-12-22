@@ -16,6 +16,7 @@ import {
   readConditionExpression,
   readConditionOperatorIds,
   readDesignTimeApproverCount,
+  EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE,
   readExcludeFormMembersIssues,
   readExcludeFormMembersShapeIssue,
   readExcludeNodeActorsIssues,
@@ -4657,6 +4658,39 @@ describe('excludeFormMembers', () => {
     expect(
       readExcludeFormMembersIssues(graph([node]), 'me', exclude('FAIL')),
     ).toEqual([]);
+  });
+
+  it.each(['FAIL', 'SKIP_NODE', 'EXCLUDED_APPROVER_MANAGER'])(
+    'judges keeping out the field that names the approver under %s',
+    (whenEmpty) => {
+      const config = exclude(whenEmpty, ['other', 'leaver']);
+      const definition = graph([
+        taskNode('me', {
+          approverResolver: { formPath: 'leaver', type: 'DYNAMIC_FORM' },
+          excludeFormMembers: config,
+        }),
+      ]);
+
+      expect(readExcludeFormMembersIssues(definition, 'me', config)).toEqual(
+        whenEmpty === 'EXCLUDED_APPROVER_MANAGER'
+          ? []
+          : [EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE],
+      );
+      // Publish only: the draft still saves.
+      expect(readWorkflowDefinitionIssue(definition)).toBeNull();
+    },
+  );
+
+  it('accepts keeping out a field other than the one that names the approver', () => {
+    const config = exclude('FAIL', ['subject']);
+    const definition = graph([
+      taskNode('me', {
+        approverResolver: { formPath: 'leaver', type: 'DYNAMIC_FORM' },
+        excludeFormMembers: config,
+      }),
+    ]);
+
+    expect(readExcludeFormMembersIssues(definition, 'me', config)).toEqual([]);
   });
 
   it('counts SKIP_NODE as a way the stage ends with no signer', () => {

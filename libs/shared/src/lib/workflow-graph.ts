@@ -1742,6 +1742,13 @@ export function readExcludeFormMembersShapeIssue(
 }
 
 /**
+ * The line {@link readExcludeFormMembersIssues} reports when a node keeps out
+ * the very field that names its approver and does not hand over to a manager.
+ */
+export const EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE =
+  '簽核節點的「避開表單裡選的人」包含了指定簽核人的欄位，這一關每次都會沒有人可簽；請移除該欄位，或改由被避開的人的上一級主管簽。';
+
+/**
  * The designer-facing issues for a node's `excludeFormMembers` setting that
  * the workflow graph alone can tell: the shape, and `whenEmpty: 'SKIP_NODE'`
  * on a node whose approver fills fields in (refused for the same reason
@@ -1765,14 +1772,24 @@ export function readExcludeFormMembersIssues(
 
   const self = definition.nodes.find((node) => node.id === nodeId);
   const label = self?.data.label ? `「${self.data.label}」` : `「${nodeId}」`;
+  // The field that names the approver is required at publish and has no
+  // fallback, so keeping it out leaves every case with nobody.
+  const avoidsOwnSource =
+    config.whenEmpty !== 'EXCLUDED_APPROVER_MANAGER' &&
+    self?.type === 'userTask' &&
+    self.data.approverResolver?.type === 'DYNAMIC_FORM' &&
+    config.formPaths.includes(self.data.approverResolver.formPath);
 
-  return config.whenEmpty === 'SKIP_NODE' &&
+  return [
+    ...(avoidsOwnSource ? [EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE] : []),
+    ...(config.whenEmpty === 'SKIP_NODE' &&
     self?.type === 'userTask' &&
     readNodeFillGrantFieldKeys(self).size > 0
-    ? [
-        `簽核節點 ${label} 有可由簽核人填寫的欄位，「避開表單裡選的人」不能選擇略過此節點。`,
-      ]
-    : [];
+      ? [
+          `簽核節點 ${label} 有可由簽核人填寫的欄位，「避開表單裡選的人」不能選擇略過此節點。`,
+        ]
+      : []),
+  ];
 }
 
 /**
