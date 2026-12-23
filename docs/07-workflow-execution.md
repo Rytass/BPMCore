@@ -337,7 +337,8 @@ async function resolveApprovers(
       return resolver.memberIds;
 
     case 'POSITION':
-      // 該職位當前的所有持有者
+      // 該職位當前的所有持有者；limitToInitiatorOrgUnitScope 為 true 且案件有送件歸屬範圍時，
+      // 只取「這個職位的歸屬」落在範圍單位本身或其下層的持有者
       return await memberships.findByPosition(resolver.positionId);
 
     case 'ORG_MANAGER':
@@ -549,6 +550,10 @@ async function resolveApprovers(
 | `POSITION` | 該職位**目前**的有效成員（規則同 `POSITION` 節點：組織時區的今天、有效期間內、主要職位優先、依 `effectiveFrom` 由新到舊） | 預設先過濾掉；除非 `allowInitiatorSelfApproval`，否則過濾後若沒人就丟錯 |
 
 - `POSITION` 備援解析成 0 人（職位沒有任何有效成員）→ 與 `NONE` 相同，丟 `ConflictException`。
+- `POSITION` 備援（與 `POSITION` 節點）設 `limitToInitiatorOrgUnitScope: true`（v0.30.1，#238）時，案件若帶了
+  送件歸屬範圍 `initiatorOrgUnitScopeIds`，只取「這個職位的歸屬」落在範圍單位本身或其下層的持有人（範圍上層不算）；
+  範圍內沒人時同上丟錯，訊息註明「在送件指定的歸屬範圍內」。開了旗標但案件沒帶範圍時，走到這關（或用到這個備援）也丟 `ConflictException`，
+  不會退回全部持有人。沒開這個旗標的關卡，行為不變。
 - `POSITION` 解析成多人時，這些人全部成為候選人，之後照節點自己的 `decisionPolicy` 處理
   （`PARALLEL_ANY` 任一人、`PARALLEL_ALL` 全部、`SEQUENTIAL` 依序）。
 - `ORG_MANAGER_CHAIN` 的備援多人時，他們全部接在清單最後一關、與鏈上其他人一樣**全部要簽**

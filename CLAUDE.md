@@ -383,6 +383,7 @@ happened:
 | `pdfjs-dist` | `PDFDocumentProxy` and react-pdf's `DocumentCallback` became unrelated types, and two PDF workers would ship |
 | `@mezzanine-ui/*` | two React contexts and two stylesheets; providers stop matching the components under them |
 | `ai` / `@ai-sdk/*` | ai 7 / @ai-sdk 4 installed beside the assistant's 6 / 3 |
+| `@xyflow/react` | 13 installed beside the app's 12; 13 removes `applyNodeChanges`, so moving means raising the published peer — a release of its own |
 | `@rytass/secret-adapter-vault-nestjs` | two `VaultService` classes; `apps/api` injects one into `TypeOrmModule.forRootAsync` and gets the other tree's |
 
 Only `pdfjs-dist` and `@mezzanine-ui/*` are exact pins, and they mirror pins the
@@ -470,7 +471,7 @@ Next.js server env (the client host, not `apps/api`), in `apps/client/.env.local
   accepts a `showDryRun` prop for direct control.
 - `BPM_EXCLUDE_NODE_ACTORS_ALLOW_SKIPPABLE_STAGES` — `'true'` only when the API
   host sets `BPMRootModule` `excludeNodeActorsAllowSkippableStages`, so the
-  designer also offers 不可與前面關卡同一人 stages that can be skipped, as that
+  designer also offers 不可與前關同一人 stages that can be skipped, as that
   host's publish accepts them (default off). `TemplateDesignerView` takes the
   same-named prop.
 - `BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED` — `'true'` only when the API host sets

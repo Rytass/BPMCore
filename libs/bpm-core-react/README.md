@@ -108,7 +108,7 @@ environment variables. Set them in the host's `.env.local` or deployment config.
   button is shown by default; only the exact value `'false'` hides it.
 - `BPM_EXCLUDE_NODE_ACTORS_ALLOW_SKIPPABLE_STAGES=true`: set it only when the API
   host sets `BPMRootModule` `excludeNodeActorsAllowSkippableStages: true`. The
-  不可與前面關卡同一人 picker then also offers stages that can be skipped,
+  不可與前關同一人 picker then also offers stages that can be skipped,
   matching that host's publish check. Off by default.
 - `BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED=true`: set it only when the API host sets
   `BPMRootModule` `initiatorOrgUnitScopeEnabled: true`. The 主管只從這些組織找

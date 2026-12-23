@@ -275,7 +275,7 @@ function readGraphCheckedNodeIds(
 }
 
 /**
- * The hint under the 不可與前面關卡同一人 picker while it has no problem to
+ * The hint under the 不可與前關同一人 picker while it has no problem to
  * report, for the default rule: only stages that always have a signer.
  */
 export const EXCLUDE_NODE_ACTORS_STAGE_HINT =
@@ -299,10 +299,10 @@ export const NO_EXCLUDABLE_STAGE_HINT =
 
 /** {@link NO_EXCLUDABLE_STAGE_HINT} under `excludeNodeActorsAllowSkippableStages`. */
 export const NO_EXCLUDABLE_SKIPPABLE_STAGE_HINT =
-  '這個節點前面沒有可以選的簽核關卡，請先在它前面加入簽核節點（每條路徑都會經過；有進入條件、可跳過、會逾時自動核准、主管鏈起點已達職等時略過的關卡也可以選）';
+  '這個節點前面沒有可以選的簽核關卡，請先在它前面加入簽核節點（每條路徑都會經過；有進入條件、可跳過、會逾時自動核准、主管鏈起點達職等即略過的關卡也可以選）';
 
 /**
- * The 不可與前面關卡同一人 picker: the user tasks that pass the publish
+ * The 不可與前關同一人 picker: the user tasks that pass the publish
  * check on their own (`readExcludeNodeActorsIssues` with just that stage
  * listed: upstream of `nodeId` and on every path to it, and by default always
  * signed). With `allowSkippableStages` (the host's
@@ -376,10 +376,10 @@ export function readExcludeNodeActorStageChoice(
 }
 
 /**
- * The graph problems of every node with 不可與前面關卡同一人, naming the node:
+ * The graph problems of every node with 不可與前關同一人, naming the node:
  * the checks the backend publish lint runs (`readExcludeNodeActorsIssues`),
  * for the designer to show before publish. The shape of the setting (no stage
- * chosen, no 排除後沒有簽核人時) is left to `readExcludeNodeActorsShapeIssue`,
+ * chosen, no 排除後無人簽核時) is left to `readExcludeNodeActorsShapeIssue`,
  * which blocks saving. `allowSkippableStages` mirrors the host's
  * `excludeNodeActorsAllowSkippableStages`, as in
  * {@link readExcludeNodeActorStageChoice}.
