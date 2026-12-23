@@ -10,6 +10,12 @@ describe('readBatchLookupIds', () => {
     ]);
   });
 
+  it('keeps a fixed id that carries no uuid version', (): void => {
+    const fixedId = '00000000-0000-0000-0000-000000000001';
+
+    expect(readBatchLookupIds([fixedId])).toEqual([fixedId]);
+  });
+
   it('refuses more ids than one request may carry', (): void => {
     expect(() =>
       readBatchLookupIds(

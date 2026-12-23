@@ -5,8 +5,9 @@ import { isUUID } from 'class-validator';
 export const MAX_BATCH_LOOKUP_IDS = 100;
 
 /**
- * The distinct ids of a "by ids" query. An id that is not a uuid cannot match
- * a row and is dropped rather than sent to a uuid column.
+ * The distinct ids of a "by ids" query. An id that a uuid column would refuse
+ * is dropped rather than sent to it. `loose`, as PostgreSQL reads them: a
+ * hand-written fixed id need not carry a version or variant digit.
  */
 export function readBatchLookupIds(ids: readonly string[]): readonly string[] {
   if (ids.length > MAX_BATCH_LOOKUP_IDS) {
@@ -17,7 +18,9 @@ export function readBatchLookupIds(ids: readonly string[]): readonly string[] {
 
   return [
     ...new Set(
-      ids.filter((id) => isUUID(id)).map((id): string => id.toLowerCase()),
+      ids
+        .filter((id) => isUUID(id, 'loose'))
+        .map((id): string => id.toLowerCase()),
     ),
   ];
 }
