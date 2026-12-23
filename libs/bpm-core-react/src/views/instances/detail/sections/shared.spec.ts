@@ -786,6 +786,22 @@ describe('sequential signing in the instance timeline', () => {
     expect(textOf(result[2])).toContain('輪到：BOB（bob@example.com）');
   });
 
+  it('shows who a manager chain went on without, and that nobody above could take an overdue task', () => {
+    const result = steps([
+      log('created', 'TASK_CREATED', {
+        assigneeMemberId: 'alice',
+        waivedChainMemberIds: ['bob'],
+      }),
+      log('overdue', 'SLA_TRIGGERED', { escalationSkipped: true }),
+    ]);
+
+    expect(textOf(result[0])).toContain(
+      '待簽人：ALICE（alice@example.com） · 已排除：BOB（bob@example.com）（簽核人為表單中的人員）',
+    );
+    expect(result[1].title).toBe('逾時未升級');
+    expect(textOf(result[1])).toContain('原因：上層主管皆不可簽核此關');
+  });
+
   it('keeps an ordinary TASK_CREATED off the timeline', () => {
     const result = steps([
       log('created', 'TASK_CREATED', {
@@ -2074,7 +2090,7 @@ describe('stages skipped for the people picked in the form', (): void => {
 
     expect(steps.map((step) => step.title)).toEqual(['已略過此關']);
     expect(JSON.stringify(steps[0].descriptionParts)).toContain(
-      '原因：簽核人就是表單裡選的人，略過此關',
+      '原因：簽核人為表單中的人員',
     );
   });
 
@@ -2088,7 +2104,7 @@ describe('stages skipped for the people picked in the form', (): void => {
         readFormMemberSkippedNodeIds([skip]),
       ),
     ).toEqual({
-      secondaryLabel: '簽核人就是表單裡選的人，略過此關',
+      secondaryLabel: '簽核人為表單中的人員',
       statusLabel: '已略過',
       tone: 'completed',
     });

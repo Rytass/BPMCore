@@ -534,7 +534,7 @@ async function resolveApprovers(
     **原本的主管**——若他是代理人，就是 `delegation_chain` 的第一個 `from`，否則是本人。目標沒有職等或職等較低時，
     回 `ForbiddenException`：`簽核節點「{label}」需由職等 {N} 以上的成員簽核，不能轉簽給職等不足的成員`
     （`N` 為被取代者的職等）。臨時加簽／會簽的任務不受影響。
-  - **SLA 升級（`ESCALATE`）不在此限**：它帶 `transferReason`，與 §4.4 的申請人轉交檢查相同，不經過這個檢查
+  - **SLA 升級（`ESCALATE`）不在此限**：它帶 `transferReason`，不經過這個檢查
     （部分宿主沒有開啟 SLA 排程）。
 
 #### 4.1.2 無主管時的改派（`fallback`）
@@ -814,8 +814,6 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
 
 **不涵蓋**：
 
-- SLA 升級（`ESCALATE`）選出的轉交對象——它帶 `transferReason`，不經過上面的轉交檢查，
-  升級對象仍可能是申請人或代送人。
 - Dry run 沒有「代送人」輸入，所以不模擬代送人的排除。
 - 設定開啟之前就已啟動的 instance（節點讀的是啟動時的 snapshot）。
 - 其餘組織推導型 resolver（`POSITION`／`ORG_UNIT_*` 等）在 dry run 中的比對（dry run 只回傳佔位字串）；
@@ -869,7 +867,7 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   - **依序簽（`SEQUENTIAL`）輪到下一位**：重新解析代理時，若新的代理路徑會經過被排除者，沿用建立時存下的值。
   - **管理員改派**（`reassignTask`／`reassignMemberTasks`）：接手人是被排除者時回報
     `TARGET_IS_EXCLUDED_NODE_ACTOR`，與 `TARGET_IS_INITIATOR` 並列；接手人與被排除者的代理關係同樣適用（判斷與手動轉簽相同）。
-  - **SLA 升級轉派**（帶 `transferReason`）：與 `excludeInitiator` 一樣**不檢查**。
+  - **SLA 升級轉派**：跳過被排除者往上找，見 §6.2。
 - **發布檢查**：`nodeIds` 非空、不重複、不含本節點、每一個都存在且是 userTask。之後**每一個來源關各自**要通過
   （不是「列表合起來蓋住每條路徑」就算過）。**預設**來源關要通過與 `NODE_ACTOR` 同一套的來源規則：
   - 不可能被跳過或沒人實簽：沒有進入條件、`excludeInitiator.whenEmpty`、`excludeNodeActors.whenEmpty` 與
@@ -925,7 +923,8 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
 - **`ORG_MANAGER_CHAIN`**：走訪時越過被排除者往上。走到頂時，職等達到 `minPositionLevel` 的主管只有被本規則排除的人、
   又沒設 `fallback`，就是那一席沒有人可簽，照 `whenEmpty` 處理：
   - 鏈上沒有別人：等同「排除後沒有人」，三種 `whenEmpty` 都照下面的說明。
-  - 鏈上還有職等較低的主管：`SKIP_NODE` 只拿掉那一席，由其餘主管簽；`FAIL` 與 `EXCLUDED_APPROVER_MANAGER` 丟
+  - 鏈上還有職等較低的主管：`SKIP_NODE` 只拿掉那一席，由其餘主管簽，`TASK_CREATED` 的 payload
+    以 `waivedChainMemberIds` 記下被拿掉的人，簽核歷程顯示「已排除」；`FAIL` 與 `EXCLUDED_APPROVER_MANAGER` 丟
     `ConflictException`（訊息點名表單欄位），不讓職等不足的主管自己簽完這一關。
   - 設了 `fallback` 就照舊派給它，不看 `whenEmpty`。同時被 `excludeInitiator` 或 `excludeNodeActors` 排除的人不適用，
     維持找不到主管的錯誤。
@@ -949,7 +948,7 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   - `SKIP_NODE`：不建立任務，寫一筆 `TOKEN_ADVANCED`（`payload: { skippedByFormMembers: true, tokenId }`）。
     本節點有可由簽核人補填的欄位時不能選。
 - **後門一起關**：手動轉簽、臨時加簽／會簽、依序簽輪到下一位、管理員改派（`TARGET_IS_EXCLUDED_FORM_MEMBER`）的
-  檢查與 §4.5 相同；SLA 升級轉派不檢查。
+  檢查與 §4.5 相同；SLA 升級轉派跳過被排除者往上找，見 §6.2。
 - **發布檢查**：`formPaths` 非空、不重複；每一個都要是綁定表單的最上層「人員選擇」欄位（表格欄不行），而且
   不是 `hidden: true`（只存不顯示）。**不要求** `required`，也不擋 `requiredWhen`／`visibleWhen`：欄位空著只是
   不排除任何人。可由簽核人補填的欄位也不擋——本關建立任務時還沒補填，就不排除任何人，不要拿這種欄位當來源。
@@ -966,18 +965,18 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
 - `簽核節點「{節點}」不允許表單所選人員簽核，不能將任務轉交給表單{欄位}所選的人員`
 - 管理員改派 `TARGET_IS_EXCLUDED_FORM_MEMBER`：`此節點不允許表單所選人員簽核，接手人不能是表單所選的人員`
 
-**設計器操作**：簽核節點檢查面板的「表單裡選的人」開啟例外視窗，打開「避開表單裡選的人」後：
+**設計器操作**：簽核節點檢查面板的「表單中的人員」開啟例外視窗，打開「表單中的人員不可簽核」後：
 
-- 「要迴避的人員欄位」可複選，只列表單最上層、會存值的「人員選擇」欄位，以欄位名稱顯示
-  （同名時加上 fieldKey）。表單沒有這種欄位時顯示「表單還沒有人員選擇欄位」。選到選填或有條件顯示的欄位會提示
-  「沒填或沒顯示時，這條規則不會生效」，不擋存檔與發布。
-- 「排除後無人簽核時」三選一：停下來報錯、改由被避開的人的上一級主管簽（預設）、略過這一關。接續前一段
-  主管鏈的關卡不提供上一級主管（預設停下來報錯）；有補填欄位的關卡選略過、或把指定簽核人的表單欄位也列為
+- 「人員欄位」可複選，只列表單最上層、會存值的「人員選擇」欄位，以欄位名稱顯示
+  （同名時加上 fieldKey）。表單沒有這種欄位時顯示「表單沒有人員欄位」。選到選填或有條件顯示的欄位會提示
+  「欄位沒填或未顯示時不限制」，不擋存檔與發布。
+- 「無人可簽時」三選一：停止流程並提示、改由原簽核人的主管簽核（預設）、跳過此關。接續前一段
+  主管鏈的關卡不提供改由主管簽核（預設停止流程並提示）；有補填欄位的關卡選跳過、或把指定簽核人的表單欄位也列為
   避開欄位而不改由主管簽，會顯示原因並擋發布。
 - 一個欄位都沒選時不能存檔。已選的欄位後來被刪、改型別或改成只存不顯示時，仍以「（欄位已刪除）」等
   字樣留在選取中，可移除，發布前必須處理。
 
-**詳情頁**：因本規則略過的關卡，簽核歷程顯示「已略過此關」與原因「簽核人就是表單裡選的人，略過此關」，
+**詳情頁**：因本規則略過的關卡，簽核歷程顯示「已略過此關」與原因「簽核人為表單中的人員」，
 流程圖節點顯示「已略過」。該關之後又建立任務（例如退回後重跑）或整張單重新起跑時，不再標示。
 
 ---
@@ -1539,7 +1538,12 @@ async function handleOverdueTask(task) {
 
 **ESCALATE 的細節**：升級目標不是 delegation rule 查到的，而是組織主管解析（`NotificationService.resolveEscalationTargetMemberId`，逐層呼叫 `OrganizationService.resolveManagerMemberId`，從 actor 往上
 `escalateLevelsUp` 層，至少 1 層）。實際轉交走 `decideTask(TRANSFERRED)` 並帶 `transferReason: 'SLA_ESCALATION'`，
-因此不受 §4.3 的申請人／代送人轉交檢查約束（見 §4.3 的「不涵蓋」）。
+不受 `allowTransfer` 與主管鏈職等檢查約束。
+
+找到的主管若被這一關的 `excludeInitiator`（§4.4）、`excludeNodeActors`（§4.5）或 `excludeFormMembers`（§4.6）排除
+（含代理關係，由 `WorkflowEngineService.isMemberExcludedFromTask` 判斷），就再往上一層找，直到找到可簽的人。
+往上都沒有可簽的人時不升級，任務留在原簽核人，另寫一筆 `SLA_TRIGGERED`（`payload.escalationSkipped: true`），
+簽核歷程顯示「逾時未升級」。
 
 **TERMINATE_INSTANCE 的結果**（未發佈，v0.16.2 之後）：`expireApprovalInstance` 收尾與取消相同（token、task、候選人、通知 supersede、
 ad-hoc 結案通知，標籤為「逾期終止」），案件終態為 `EXPIRED`，活動紀錄為 `INSTANCE_EXPIRED`（actor 為 null，帶逾期任務的 nodeId／taskId）。

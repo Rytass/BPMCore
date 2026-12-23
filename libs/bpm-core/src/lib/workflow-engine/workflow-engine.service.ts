@@ -961,6 +961,9 @@ interface ResolvedRuntimeTaskCandidates {
   // Collected before the initiator filter and the dedupe, so a refusal on a row
   // those drop is still on record.
   readonly skippedDelegations: readonly SkippedDelegation[];
+  // Set when a manager chain goes on without a seat it needed to reach its
+  // level, because the form names whoever would have sat in it.
+  readonly waivedChainMemberIds?: readonly string[];
 }
 
 // A node that is skipped instead of getting a task: either everyone it
@@ -2455,6 +2458,41 @@ export class WorkflowEngineService {
     });
   }
 
+  /**
+   * Whether `memberId` may not sign the stage `taskId` belongs to, by any of
+   * its `excludeInitiator`, `excludeNodeActors` and `excludeFormMembers`,
+   * delegations included. SLA escalation asks before it hands a task over.
+   */
+  async isMemberExcludedFromTask(input: {
+    readonly memberId: string;
+    readonly taskId: string;
+  }): Promise<boolean> {
+    return this.runEngineTransaction(async (manager): Promise<boolean> => {
+      const task = await manager
+        .getRepository(TaskEntity)
+        .findOne({ where: { id: input.taskId } });
+      const instance = task
+        ? await manager
+            .getRepository(ApprovalInstanceEntity)
+            .findOne({ where: { id: task.instanceId } })
+        : null;
+
+      if (!task || !instance) {
+        return false;
+      }
+
+      const node = readWorkflowNodeOrThrow(
+        instance.workflowSnapshot,
+        task.nodeId,
+      );
+
+      return (
+        node.type === 'userTask' &&
+        (await this.isKeptOutOfNode(manager, instance, node, input.memberId))
+      );
+    });
+  }
+
   async decideTask(
     input: DecideTaskInput,
     options: DecideTaskOptions = {},
@@ -2650,8 +2688,26 @@ export class WorkflowEngineService {
           );
         }
 
-        // Only guards a human picking the target; SLA escalation passes a
-        // `transferReason` and is deliberately left alone.
+        // SLA escalation passes a `transferReason`. It looks for a target the
+        // node lets sign before it gets here; this holds when the case changed
+        // in between.
+        if (
+          input.action === TaskDecisionActionEnum.TRANSFERRED &&
+          options.transferReason !== undefined &&
+          transferToMemberId !== null &&
+          (await this.isKeptOutOfNode(
+            manager,
+            instance,
+            taskNode,
+            transferToMemberId,
+          ))
+        ) {
+          throw new ConflictException(
+            `簽核節點「${taskNode.data.label}」不允許 ${transferToMemberId} 簽核，不能逾時升級給此人員`,
+          );
+        }
+
+        // The checks below word the refusal for a person picking the target.
         if (
           input.action === TaskDecisionActionEnum.TRANSFERRED &&
           options.transferReason === undefined &&
@@ -8858,7 +8914,11 @@ export class WorkflowEngineService {
       return;
     }
 
-    const { candidates, skippedDelegations } = resolvedCandidates;
+    const {
+      candidates,
+      skippedDelegations,
+      waivedChainMemberIds = [],
+    } = resolvedCandidates;
 
     const primaryCandidate = candidates[0];
     // Legacy snapshots may carry no policy at all; they behave as before.
@@ -8959,6 +9019,7 @@ export class WorkflowEngineService {
               }
             : {}),
           ...(skippedDelegations.length > 0 ? { skippedDelegations } : {}),
+          ...(waivedChainMemberIds.length > 0 ? { waivedChainMemberIds } : {}),
           tokenId: token.id,
         },
         taskId: task.id,
@@ -10524,6 +10585,9 @@ export class WorkflowEngineService {
     }
 
     const exclusions = await this.readNodeExclusions(manager, instance, node);
+    const chainFormExclusion = isOrgManagerChainNode(node)
+      ? readChainFormExclusion(instance, node, exclusions)
+      : null;
     const resolvedCandidates = await this.resolveApproverResolver(
       manager,
       instance,
@@ -10532,7 +10596,7 @@ export class WorkflowEngineService {
       '簽核人',
       exclusions.memberIds,
       chainContext,
-      readChainFormExclusion(instance, node, exclusions),
+      chainFormExclusion,
     );
     const delegatedCandidates = await this.delegateResolvedCandidates(
       manager,
@@ -10557,6 +10621,11 @@ export class WorkflowEngineService {
           hasExclusion,
           exclusions.memberIds,
         ),
+        waivedChainMemberIds: resolvedCandidates
+          .map((candidate) => candidate.memberId)
+          .filter((memberId) =>
+            chainFormExclusion?.memberIds.includes(memberId),
+          ),
       };
     }
 
@@ -10870,6 +10939,25 @@ export class WorkflowEngineService {
 
     return (
       skippedSeq !== null && (createdSeq === null || skippedSeq > createdSeq)
+    );
+  }
+
+  /** Whether any exclusion rule of `node` keeps `memberId` out of its seats. */
+  private async isKeptOutOfNode(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    node: UserTaskNode,
+    memberId: string,
+  ): Promise<boolean> {
+    return (
+      hasSeatExclusion(node) &&
+      (await this.isExcludedSeatTarget(
+        manager,
+        instance,
+        node,
+        (await this.readNodeExclusions(manager, instance, node)).memberIds,
+        memberId,
+      ))
     );
   }
 

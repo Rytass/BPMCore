@@ -12729,18 +12729,14 @@ describe('WorkflowEngineService', () => {
             ).toBe(true);
           });
 
-          it('leaves an SLA escalation alone, as excludeInitiator does', async (): Promise<void> => {
+          it('refuses an SLA escalation to them too', async (): Promise<void> => {
             const fixture = transferFixture(nodeActors(['ACT3']));
 
-            await transferTo(fixture, 'member-a', {
-              transferReason: SLA_ESCALATION_DELEGATION_REASON,
-            });
-
-            expect(
-              fixture.savedTasks.some(
-                (task) => task.assigneeMemberId === 'member-a',
-              ),
-            ).toBe(true);
+            await expect(
+              transferTo(fixture, 'member-a', {
+                transferReason: SLA_ESCALATION_DELEGATION_REASON,
+              }),
+            ).rejects.toThrow('不能逾時升級給此人員');
           });
         });
 
@@ -13809,7 +13805,7 @@ describe('WorkflowEngineService', () => {
     });
   });
 
-  it('allows an SLA escalation to transfer to the initiator on an excluding node', async (): Promise<void> => {
+  it('refuses an SLA escalation to the initiator on an excluding node', async (): Promise<void> => {
     const fixture = createServiceFixture({
       currentVersionId: 'template-version-1',
       decisionTask: createTask({
@@ -13829,20 +13825,18 @@ describe('WorkflowEngineService', () => {
       templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
     });
 
-    await fixture.service.decideTask(
-      {
-        action: TaskDecisionActionEnum.TRANSFERRED,
-        comment: null,
-        decidedByMemberId: 'member-finance',
-        taskId: 'task-1',
-        transferToMemberId: 'member-001',
-      },
-      { transferReason: SLA_ESCALATION_DELEGATION_REASON },
-    );
-
-    expect(
-      fixture.savedTasks.some((task) => task.assigneeMemberId === 'member-001'),
-    ).toBe(true);
+    await expect(
+      fixture.service.decideTask(
+        {
+          action: TaskDecisionActionEnum.TRANSFERRED,
+          comment: null,
+          decidedByMemberId: 'member-finance',
+          taskId: 'task-1',
+          transferToMemberId: 'member-001',
+        },
+        { transferReason: SLA_ESCALATION_DELEGATION_REASON },
+      ),
+    ).rejects.toThrow('不能逾時升級給此人員');
   });
 
   it('filters a countersign spawned onto a later excluding node and cancels the directive', async (): Promise<void> => {
@@ -14381,18 +14375,14 @@ describe('WorkflowEngineService', () => {
         ).toBe(true);
       });
 
-      it('leaves an SLA escalation alone', async (): Promise<void> => {
+      it('refuses an SLA escalation to the submitter too', async (): Promise<void> => {
         const fixture = createTransferFixture({ whenEmpty: 'FAIL' });
 
-        await transferTo(fixture, SUBMITTER, {
-          transferReason: SLA_ESCALATION_DELEGATION_REASON,
-        });
-
-        expect(
-          fixture.savedTasks.some(
-            (task) => task.assigneeMemberId === SUBMITTER,
-          ),
-        ).toBe(true);
+        await expect(
+          transferTo(fixture, SUBMITTER, {
+            transferReason: SLA_ESCALATION_DELEGATION_REASON,
+          }),
+        ).rejects.toThrow('不能逾時升級給此人員');
       });
 
       it('records who acted as the transferring member', async (): Promise<void> => {
@@ -40868,9 +40858,17 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
       });
 
       it('leaves the lower managers to sign under SKIP_NODE', async (): Promise<void> => {
-        await expect(approversOf(chainFixture('SKIP_NODE'))).resolves.toEqual([
-          'member-m1',
-        ]);
+        const fixture = chainFixture('SKIP_NODE');
+
+        await expect(approversOf(fixture)).resolves.toEqual(['member-m1']);
+        expect(fixture.savedSingleActivityLogs).toContainEqual(
+          expect.objectContaining({
+            eventType: ActivityLogEventTypeEnum.TASK_CREATED,
+            payload: expect.objectContaining({
+              waivedChainMemberIds: ['member-m2'],
+            }),
+          }),
+        );
       });
 
       it.each(['FAIL', 'EXCLUDED_APPROVER_MANAGER'] as const)(
@@ -41048,6 +41046,29 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
         );
       },
     );
+
+    it('tells an SLA escalation who may not take the task, and refuses them', async (): Promise<void> => {
+      const excluded = (memberId: string): Promise<boolean> =>
+        openTask({
+          'member-head': delegateTo('member-head', 'member-d'),
+        }).service.isMemberExcludedFromTask({ memberId, taskId: 'task-1' });
+
+      await expect(excluded('member-head')).resolves.toBe(true);
+      await expect(excluded('member-d')).resolves.toBe(true);
+      await expect(excluded('member-director')).resolves.toBe(false);
+      await expect(
+        openTask().service.decideTask(
+          {
+            action: TaskDecisionActionEnum.TRANSFERRED,
+            comment: null,
+            decidedByMemberId: 'member-finance',
+            taskId: 'task-1',
+            transferToMemberId: 'member-head',
+          },
+          { transferReason: SLA_ESCALATION_DELEGATION_REASON },
+        ),
+      ).rejects.toThrow('不能逾時升級給此人員');
+    });
 
     it('refuses an administrator reassignment with its own code', async (): Promise<void> => {
       await expect(

@@ -1373,11 +1373,14 @@ export class NotificationService {
   }
 
   private async recordSlaActivity({
+    escalationSkipped = false,
     instance,
     node,
     task,
     trigger,
   }: {
+    /** Every manager above the approver is one the stage keeps out. */
+    readonly escalationSkipped?: boolean;
     readonly instance: ApprovalInstanceEntity;
     readonly node: UserTaskNode;
     readonly task: TaskEntity;
@@ -1391,6 +1394,7 @@ export class NotificationService {
         nodeId: task.nodeId,
         payload: {
           assigneeMemberId: task.assigneeMemberId,
+          ...(escalationSkipped ? { escalationSkipped } : {}),
           nodeLabel: node.data.label,
           onTimeout: node.data.sla?.onTimeout ?? 'REMIND',
           slaDueAt: task.slaDueAt?.toISOString() ?? null,
@@ -1499,12 +1503,25 @@ export class NotificationService {
       }
 
       const actorMemberId = await this.resolveTaskActorMemberId(task);
-      const targetMemberId = await this.resolveEscalationTargetMemberId({
-        actorMemberId,
-        node,
-      });
+      const { passedExcluded, targetMemberId } =
+        await this.resolveEscalationTarget({
+          actorMemberId,
+          node,
+          taskId: task.id,
+          workflowEngine,
+        });
 
       if (!targetMemberId || targetMemberId === actorMemberId) {
+        if (passedExcluded) {
+          await this.recordSlaActivity({
+            escalationSkipped: true,
+            instance,
+            node,
+            task,
+            trigger: 'OVERDUE',
+          });
+        }
+
         this.logger.warn(`SLA escalation skipped for task ${task.id}`);
 
         return;
@@ -1574,13 +1591,25 @@ export class NotificationService {
     );
   }
 
-  private async resolveEscalationTargetMemberId({
+  /**
+   * The manager `escalateLevelsUp` levels above the approver. One the stage's
+   * exclusion rules keep out is passed for the next manager up;
+   * `passedExcluded` tells that this happened.
+   */
+  private async resolveEscalationTarget({
     actorMemberId,
     node,
+    taskId,
+    workflowEngine,
   }: {
     readonly actorMemberId: string;
     readonly node: UserTaskNode;
-  }): Promise<string | null> {
+    readonly taskId: string;
+    readonly workflowEngine: BPMWorkflowEngineService;
+  }): Promise<{
+    readonly passedExcluded: boolean;
+    readonly targetMemberId: string | null;
+  }> {
     const organizationService = this.moduleRef.get(OrganizationService, {
       strict: false,
     });
@@ -1592,7 +1621,30 @@ export class NotificationService {
         await organizationService.resolveManagerMemberId(currentMemberId);
     }
 
-    return currentMemberId;
+    const passedMemberIds = new Set<string>();
+
+    while (
+      currentMemberId &&
+      currentMemberId !== actorMemberId &&
+      (await workflowEngine.isMemberExcludedFromTask({
+        memberId: currentMemberId,
+        taskId,
+      }))
+    ) {
+      passedMemberIds.add(currentMemberId);
+
+      const nextMemberId: string | null =
+        await organizationService.resolveManagerMemberId(currentMemberId);
+
+      // Managers can point at each other.
+      currentMemberId =
+        nextMemberId && passedMemberIds.has(nextMemberId) ? null : nextMemberId;
+    }
+
+    return {
+      passedExcluded: passedMemberIds.size > 0,
+      targetMemberId: currentMemberId,
+    };
   }
 }
 

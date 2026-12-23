@@ -949,7 +949,7 @@ export function readCurrentActivityStep(
     : firstPendingStepIndex;
 }
 
-export const FORM_MEMBER_SKIP_REASON = '簽核人就是表單裡選的人，略過此關';
+export const FORM_MEMBER_SKIP_REASON = '簽核人為表單中的人員';
 
 /** A stage `excludeFormMembers.whenEmpty: SKIP_NODE` skipped. */
 function isFormMemberSkip(
@@ -1012,7 +1012,7 @@ export function isUserMeaningfulActivity(activityLog: ActivityLogRecord): boolea
     activityLog.eventType === 'TASK_CANDIDATE_ACTIVATED' ||
     activityLog.eventType === 'TASK_REASSIGNED' ||
     activityLog.eventType === 'ADVANCE_FAILED' ||
-    isSequentialTaskCreation(activityLog) ||
+    isNotableTaskCreation(activityLog) ||
     isNotifyWebhookActivity(
       activityLog.eventType,
       readActivityPayload(activityLog),
@@ -1022,15 +1022,15 @@ export function isUserMeaningfulActivity(activityLog: ActivityLogRecord): boolea
 
 /**
  * Only a SEQUENTIAL task's creation is worth a timeline entry (it carries the
- * signing order); every other TASK_CREATED row stays hidden as before.
+ * signing order), or one whose manager chain went on without a seat; every other TASK_CREATED row stays hidden as before.
  */
-function isSequentialTaskCreation(activityLog: ActivityLogRecord): boolean {
+function isNotableTaskCreation(activityLog: ActivityLogRecord): boolean {
   return (
     activityLog.eventType === 'TASK_CREATED' &&
-    readStringArrayField(
-      readActivityPayload(activityLog),
-      'sequentialCandidateMemberIds',
-    ).length > 0
+    ['sequentialCandidateMemberIds', 'waivedChainMemberIds'].some(
+      (key) =>
+        readStringArrayField(readActivityPayload(activityLog), key).length > 0,
+    )
   );
 }
 
@@ -1064,6 +1064,7 @@ export function readSequentialActivityPayloadMemberIds(
 
   return [
     ...readStringArrayField(payload, 'sequentialCandidateMemberIds'),
+    ...readStringArrayField(payload, 'waivedChainMemberIds'),
     readStringField(payload, 'candidateMemberId'),
     readStringField(payload, 'previousMemberId'),
   ].filter(isPresentText);
@@ -1142,7 +1143,11 @@ export function readActivityEventLabel(
   if (eventType === 'TASK_DECIDED') {
     return readTaskDecisionEventLabel(readStringField(payload, 'action'));
   }
-  if (eventType === 'SLA_TRIGGERED') return '時限提醒已觸發';
+  if (eventType === 'SLA_TRIGGERED') {
+    return payload['escalationSkipped'] === true
+      ? '逾時未升級'
+      : '時限提醒已觸發';
+  }
   if (eventType === 'TASK_REASSIGNED') return '管理者改派待辦';
   if (isNotifyWebhookActivity(eventType, payload)) {
     const endpointLabel = readNotifyWebhookEndpointLabel(payload);
@@ -1220,6 +1225,59 @@ function readTaskReassignedLabel(
   );
 }
 
+function readTaskCreatedDetail(
+  payload: Readonly<Record<string, unknown>>,
+  memberProfilesById: ReadonlyMap<string, MemberProfileRecord>,
+): string | null {
+  // A SEQUENTIAL task opens one candidate at a time; show the whole order
+  // rather than only the person who is up first.
+  const sequentialMemberIds = readStringArrayField(
+    payload,
+    'sequentialCandidateMemberIds',
+  );
+
+  if (sequentialMemberIds.length) {
+    return `簽核順序：${sequentialMemberIds
+      .map((memberId) => readMemberDisplayText(memberId, memberProfilesById))
+      .join(' → ')}`;
+  }
+
+  const assigneeMemberId = readStringField(payload, 'assigneeMemberId');
+  const originalAssigneeMemberId = readStringField(
+    payload,
+    'originalAssigneeMemberId',
+  );
+
+  if (!assigneeMemberId) {
+    const candidateMemberIds = readStringArrayField(
+      payload,
+      'candidateMemberIds',
+    );
+
+    return candidateMemberIds.length
+      ? `候選簽核人：${candidateMemberIds
+          .map((memberId) =>
+            readMemberDisplayText(memberId, memberProfilesById),
+          )
+          .join('、')}`
+      : null;
+  }
+
+  const assigneeLabel = readMemberDisplayText(
+    assigneeMemberId,
+    memberProfilesById,
+  );
+  const originalAssigneeLabel = readMemberDisplayText(
+    originalAssigneeMemberId,
+    memberProfilesById,
+  );
+
+  return originalAssigneeMemberId &&
+    originalAssigneeMemberId !== assigneeMemberId
+    ? `待簽人：${assigneeLabel}（原簽核人：${originalAssigneeLabel}）`
+    : `待簽人：${assigneeLabel}`;
+}
+
 function readActivityDetail(
   activityLog: ActivityLogRecord,
   payload: Readonly<Record<string, unknown>>,
@@ -1268,53 +1326,29 @@ function readActivityDetail(
   }
 
   if (activityLog.eventType === 'TASK_CREATED') {
-    // A SEQUENTIAL task opens one candidate at a time; show the whole order
-    // rather than only the person who is up first.
-    const sequentialMemberIds = readStringArrayField(
+    const waivedMemberIds = readStringArrayField(
       payload,
-      'sequentialCandidateMemberIds',
+      'waivedChainMemberIds',
     );
 
-    if (sequentialMemberIds.length) {
-      return `簽核順序：${sequentialMemberIds
-        .map((memberId) => readMemberDisplayText(memberId, memberProfilesById))
-        .join(' → ')}`;
-    }
-
-    const assigneeMemberId = readStringField(payload, 'assigneeMemberId');
-    const originalAssigneeMemberId = readStringField(
-      payload,
-      'originalAssigneeMemberId',
+    return (
+      [
+        readTaskCreatedDetail(payload, memberProfilesById),
+        waivedMemberIds.length > 0
+          ? `已排除：${waivedMemberIds
+              .map((memberId) =>
+                readMemberDisplayText(memberId, memberProfilesById),
+              )
+              .join('、')}（${FORM_MEMBER_SKIP_REASON}）`
+          : null,
+      ]
+        .filter(isPresentText)
+        .join(' · ') || null
     );
+  }
 
-    if (!assigneeMemberId) {
-      const candidateMemberIds = readStringArrayField(
-        payload,
-        'candidateMemberIds',
-      );
-
-      return candidateMemberIds.length
-        ? `候選簽核人：${candidateMemberIds
-            .map((memberId) =>
-              readMemberDisplayText(memberId, memberProfilesById),
-            )
-            .join('、')}`
-        : null;
-    }
-
-    const assigneeLabel = readMemberDisplayText(
-      assigneeMemberId,
-      memberProfilesById,
-    );
-    const originalAssigneeLabel = readMemberDisplayText(
-      originalAssigneeMemberId,
-      memberProfilesById,
-    );
-
-    return originalAssigneeMemberId &&
-      originalAssigneeMemberId !== assigneeMemberId
-      ? `待簽人：${assigneeLabel}（原簽核人：${originalAssigneeLabel}）`
-      : `待簽人：${assigneeLabel}`;
+  if (payload['escalationSkipped'] === true) {
+    return '原因：上層主管皆不可簽核此關';
   }
 
   if (activityLog.eventType === 'TASK_DECIDED') {
