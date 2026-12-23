@@ -4113,6 +4113,8 @@ export class WorkflowEngineService {
           );
         }
 
+        await lockAdhocTargetPosition(manager, targetValue);
+
         const directiveRepository = manager.getRepository(AdhocDirectiveEntity);
         const directive = await directiveRepository.save(
           directiveRepository.create({
@@ -4170,6 +4172,9 @@ export class WorkflowEngineService {
       buildAdhocApproverResolver(targetValue);
 
       const now = new Date();
+
+      await lockAdhocTargetPosition(manager, targetValue);
+
       const directiveRepository = manager.getRepository(AdhocDirectiveEntity);
       const directive = await directiveRepository.save(
         directiveRepository.create({
@@ -4232,6 +4237,9 @@ export class WorkflowEngineService {
           { requireAllowAddSigner: false },
         );
         const targetValue = buildAdhocTargetValue(target);
+
+        await lockAdhocTargetPosition(manager, targetValue);
+
         const directiveRepository = manager.getRepository(AdhocDirectiveEntity);
         const directive = await directiveRepository.save(
           directiveRepository.create({
@@ -16481,6 +16489,32 @@ function parseAdhocWebhookHeaders(
     }
 
     throw new BadRequestException('webhookHeadersJson is not valid JSON');
+  }
+}
+
+/**
+ * Keeps the position an ad-hoc directive names from being deleted until the
+ * directive is saved, when `deletePosition` can see it.
+ */
+async function lockAdhocTargetPosition(
+  manager: EntityManager,
+  target: AdhocTargetValue,
+): Promise<void> {
+  if (target.kind !== AdhocTargetKindEnum.POSITION) {
+    return;
+  }
+
+  const position = isUUID(target.positionId, 'loose')
+    ? await manager.getRepository(PositionEntity).findOne({
+        lock: { mode: 'pessimistic_read' },
+        where: { id: target.positionId },
+      })
+    : null;
+
+  if (!position) {
+    throw new NotFoundException(
+      `Position ${target.positionId} was not found`,
+    );
   }
 }
 

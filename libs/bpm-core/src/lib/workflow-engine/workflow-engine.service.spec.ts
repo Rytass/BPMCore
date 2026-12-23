@@ -23304,6 +23304,36 @@ describe('WorkflowEngineService', () => {
     ).rejects.toThrow('does not allow ad-hoc signers');
   });
 
+  it('refuses an ad-hoc target position that was deleted', async (): Promise<void> => {
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      decisionTask: createTask({
+        nodeId: 'task_finance',
+        status: TaskStatusEnum.PENDING,
+        tokenId: 'token-1',
+      }),
+      decisionToken: createWorkflowToken({
+        currentNodeId: 'task_finance',
+        status: WorkflowTokenStatusEnum.WAITING,
+      }),
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processWorkflowSnapshot: createLinearUserTaskWorkflow({
+        allowAddSigner: true,
+      }),
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+    const positionId = '9e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
+
+    await expect(
+      fixture.service.requestAdhocCountersign({
+        requestedByMemberId: 'member-finance',
+        target: { kind: AdhocTargetKindEnum.POSITION, positionId },
+        taskId: 'task-1',
+      }),
+    ).rejects.toThrow(`Position ${positionId} was not found`);
+    expect(fixture.savedAdhocDirectives).toHaveLength(0);
+  });
+
   it('creates a blocking ad-hoc pre-approval task on the current node', async (): Promise<void> => {
     const fixture = createServiceFixture({
       currentVersionId: 'template-version-1',
