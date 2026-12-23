@@ -155,73 +155,56 @@ export class OrganizationService {
     options: OrganizationWriteOptions = {},
   ): Promise<OrgUnitEntity> {
     await this.assertOrgUnitCodeAvailable(input.code);
-    const id = randomUUID();
-    const parent = input.parentId
-      ? await this.getOrgUnitOrThrow(input.parentId)
-      : null;
-    const pathSegment = this.buildPathSegment(id);
-    const path = parent
-      ? `${parent.path}.${pathSegment}`
-      : `${ROOT_PATH_PREFIX}.${pathSegment}`;
-    const entity = this.orgUnitRepository.create({
-      code: input.code,
-      id,
-      metadata: parseMetadataJson(input.metadataJson),
-      name: input.name,
-      parentId: input.parentId ?? null,
-      path,
-      type: input.type,
-    });
 
-    return this.runWrite('createOrgUnit', options, (manager) =>
-      manager.getRepository(OrgUnitEntity).save(entity),
-    );
+    if (input.parentId) {
+      await this.getOrgUnitOrThrow(input.parentId);
+    }
+
+    const id = randomUUID();
+    const metadata = parseMetadataJson(input.metadataJson);
+
+    return this.runWrite('createOrgUnit', options, async (manager) => {
+      const repository = manager.getRepository(OrgUnitEntity);
+
+      await this.lockOrgUnitTree(manager);
+      await this.assertOrgUnitCodeAvailable(input.code, undefined, repository);
+
+      // Read under the lock: the parent may have been moved or deleted.
+      const parent = input.parentId
+        ? await this.getOrgUnitOrThrow(input.parentId, repository)
+        : null;
+
+      return repository.save(
+        repository.create({
+          code: input.code,
+          id,
+          metadata,
+          name: input.name,
+          parentId: input.parentId ?? null,
+          path: this.buildOrgUnitPath(id, parent),
+          type: input.type,
+        }),
+      );
+    });
   }
 
   async updateOrgUnit(
     input: UpdateOrgUnitInput,
     options: OrganizationWriteOptions = {},
   ): Promise<OrgUnitEntity> {
-    const existing = await this.getOrgUnitOrThrow(input.id);
-    const nextParentId =
-      input.parentId === undefined ? existing.parentId : input.parentId;
-    const parent = nextParentId
-      ? await this.getOrgUnitOrThrow(nextParentId)
-      : null;
-    const nextCode = input.code ?? existing.code;
-
-    if (nextParentId === existing.id) {
-      throw new BadRequestException('Org unit cannot be its own parent');
-    }
-
-    if (parent && parent.path.startsWith(`${existing.path}.`)) {
-      throw new BadRequestException(
-        'Org unit cannot be moved under its descendant',
-      );
-    }
-
-    await this.assertOrgUnitCodeAvailable(nextCode, existing.id);
-    const pathSegment = this.buildPathSegment(existing.id);
-    const path = parent
-      ? `${parent.path}.${pathSegment}`
-      : `${ROOT_PATH_PREFIX}.${pathSegment}`;
-    const previousPath = existing.path;
-
-    const next = this.orgUnitRepository.merge(existing, {
-      code: nextCode,
-      metadata: input.metadataJson
-        ? parseMetadataJson(input.metadataJson)
-        : existing.metadata,
-      name: input.name ?? existing.name,
-      parentId: nextParentId,
-      path,
-      type: input.type ?? existing.type,
-    });
+    // Refuses early, before the hook; what is written is read again below.
+    await this.readOrgUnitUpdate(input, this.orgUnitRepository);
 
     return this.runWrite(
       'updateOrgUnit',
       options,
       async (manager): Promise<OrgUnitEntity> => {
+        await this.lockOrgUnitTree(manager);
+
+        const { next, previousPath } = await this.readOrgUnitUpdate(
+          input,
+          manager.getRepository(OrgUnitEntity),
+        );
         const saved = await manager.getRepository(OrgUnitEntity).save(next);
 
         if (saved.path !== previousPath) {
@@ -253,6 +236,55 @@ export class OrganizationService {
     );
   }
 
+  /** The unit as `input` leaves it, from what `repository` reads now. */
+  private async readOrgUnitUpdate(
+    input: UpdateOrgUnitInput,
+    repository: Repository<OrgUnitEntity>,
+  ): Promise<{
+    readonly next: OrgUnitEntity;
+    readonly previousPath: string;
+  }> {
+    const existing = await this.getOrgUnitOrThrow(input.id, repository);
+    const nextParentId =
+      input.parentId === undefined ? existing.parentId : input.parentId;
+    const parent = nextParentId
+      ? await this.getOrgUnitOrThrow(nextParentId, repository)
+      : null;
+    const nextCode = input.code ?? existing.code;
+
+    if (nextParentId === existing.id) {
+      throw new BadRequestException('Org unit cannot be its own parent');
+    }
+
+    if (parent && parent.path.startsWith(`${existing.path}.`)) {
+      throw new BadRequestException(
+        'Org unit cannot be moved under its descendant',
+      );
+    }
+
+    await this.assertOrgUnitCodeAvailable(nextCode, existing.id, repository);
+
+    const previousPath = existing.path;
+
+    return {
+      next: repository.merge(existing, {
+        code: nextCode,
+        metadata: input.metadataJson
+          ? parseMetadataJson(input.metadataJson)
+          : existing.metadata,
+        name: input.name ?? existing.name,
+        parentId: nextParentId,
+        path: this.buildOrgUnitPath(existing.id, parent),
+        type: input.type ?? existing.type,
+      }),
+      previousPath,
+    };
+  }
+
+  private buildOrgUnitPath(id: string, parent: OrgUnitEntity | null): string {
+    return `${parent ? parent.path : ROOT_PATH_PREFIX}.${this.buildPathSegment(id)}`;
+  }
+
   async commitOrgUnitTreeDraft(
     input: CommitOrgUnitTreeDraftInput,
     options: OrganizationWriteOptions = {},
@@ -269,6 +301,9 @@ export class OrganizationService {
       async (manager): Promise<OrgUnitTreeCommitResultObject> => {
         const repository = manager.getRepository(OrgUnitEntity);
         const orgUnitIds = collectOrgUnitTreeDraftIds(input.moves);
+
+        await this.lockOrgUnitTree(manager);
+
         const orgUnits = await repository.find({
           where: { deletedAt: IsNull(), id: In(orgUnitIds) },
         });
@@ -303,6 +338,15 @@ export class OrganizationService {
             ? (orgUnitById.get(nextParentId) ?? null)
             : null;
           const previousPath = existing.path;
+
+          // Paths here already carry the moves before this one, so this also
+          // catches a cycle closed through units the draft does not move.
+          if (parent?.path.startsWith(`${previousPath}.`)) {
+            throw new BadRequestException(
+              'Org unit tree draft cannot create a cycle',
+            );
+          }
+
           const nextPath = parent
             ? `${parent.path}.${this.buildPathSegment(existing.id)}`
             : `${ROOT_PATH_PREFIX}.${this.buildPathSegment(existing.id)}`;
@@ -413,6 +457,11 @@ export class OrganizationService {
         ManagerResolutionEntity,
       );
       const today = this.toDateOnly(new Date());
+
+      // Whatever is counted below cannot grow until this transaction ends.
+      await this.lockOrgUnitTree(manager);
+      await this.lockOrgUnitOrThrow(manager, id, 'pessimistic_write');
+
       const childCount = await orgUnitRepository.count({
         where: { deletedAt: IsNull(), parentId: id },
       });
@@ -424,9 +473,11 @@ export class OrganizationService {
       }
 
       const openMemberships = await membershipRepository.find({
+        lock: { mode: 'pessimistic_write' },
         where: createOpenRowWhere<MembershipEntity>({ orgUnitId: id }, today),
       });
       const openManagerResolutions = await managerResolutionRepository.find({
+        lock: { mode: 'pessimistic_write' },
         where: createOpenRowWhere<ManagerResolutionEntity>(
           {
             scopeId: id,
@@ -455,13 +506,7 @@ export class OrganizationService {
           );
         }
 
-        const successor = await orgUnitRepository.findOne({
-          where: { deletedAt: IsNull(), id: successorId },
-        });
-
-        if (!successor) {
-          throw new NotFoundException(`Org unit ${successorId} was not found`);
-        }
+        await this.lockOrgUnitOrThrow(manager, successorId, 'pessimistic_read');
 
         const yesterday = shiftDateOnly(today, -1);
         // A member who already sits in the successor in the same position is
@@ -676,22 +721,33 @@ export class OrganizationService {
     options: OrganizationWriteOptions = {},
   ): Promise<PositionEntity> {
     const existing = await this.getPositionOrThrow(input.id);
-    const nextCode = input.code ?? existing.code;
 
-    await this.assertPositionCodeAvailable(nextCode, existing.id);
-
-    const next = this.positionRepository.merge(existing, {
-      code: nextCode,
-      level: input.level ?? existing.level,
-      metadata: input.metadataJson
-        ? parseMetadataJson(input.metadataJson)
-        : existing.metadata,
-      name: input.name ?? existing.name,
-    });
-
-    return this.runWrite('updatePosition', options, (manager) =>
-      manager.getRepository(PositionEntity).save(next),
+    await this.assertPositionCodeAvailable(
+      input.code ?? existing.code,
+      existing.id,
     );
+
+    const metadata = input.metadataJson
+      ? parseMetadataJson(input.metadataJson)
+      : null;
+
+    return this.runWrite('updatePosition', options, async (manager) => {
+      const repository = manager.getRepository(PositionEntity);
+      const current = await this.lockPositionOrThrow(
+        manager,
+        input.id,
+        'pessimistic_write',
+      );
+
+      return repository.save(
+        repository.merge(current, {
+          code: input.code ?? current.code,
+          level: input.level ?? current.level,
+          metadata: metadata ?? current.metadata,
+          name: input.name ?? current.name,
+        }),
+      );
+    });
   }
 
   /**
@@ -724,18 +780,65 @@ export class OrganizationService {
    * Locks a position row for the rest of the transaction. A write that points
    * a row at the position takes the shared lock and `deletePosition` the
    * exclusive one, so neither can slip between the other's check and write.
+   * Templates and ad-hoc directives name positions without taking it.
    */
   private async lockPositionOrThrow(
     manager: EntityManager,
     id: string,
     mode: 'pessimistic_read' | 'pessimistic_write',
-  ): Promise<void> {
+  ): Promise<PositionEntity> {
     const entity = await manager
       .getRepository(PositionEntity)
       .findOne({ lock: { mode }, where: { id } });
 
     if (!entity) {
       throw new NotFoundException(`Position ${id} was not found`);
+    }
+
+    return entity;
+  }
+
+  /**
+   * Runs the writes that shape the org unit tree one at a time. Each unit's
+   * path is built from its ancestors' paths, so locking only the rows a write
+   * touches would still let it build on a path another write is changing.
+   */
+  private async lockOrgUnitTree(manager: EntityManager): Promise<void> {
+    await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      'bpm-org-unit-tree',
+    ]);
+  }
+
+  /**
+   * The position lock's counterpart for an org unit: a write that puts a
+   * member or a manager rule under it takes the shared lock, `deleteOrgUnit`
+   * the exclusive one. A unit deleted in the meantime is not found.
+   */
+  private async lockOrgUnitOrThrow(
+    manager: EntityManager,
+    id: string,
+    mode: 'pessimistic_read' | 'pessimistic_write',
+  ): Promise<void> {
+    const entity = await manager
+      .getRepository(OrgUnitEntity)
+      .findOne({ lock: { mode }, where: { deletedAt: IsNull(), id } });
+
+    if (!entity) {
+      throw new NotFoundException(`Org unit ${id} was not found`);
+    }
+  }
+
+  private async lockManagerResolutionScope(
+    manager: EntityManager,
+    scopeType: ManagerResolutionScopeTypeEnum,
+    scopeId: string,
+  ): Promise<void> {
+    if (scopeType === ManagerResolutionScopeTypeEnum.ORG_UNIT) {
+      await this.lockOrgUnitOrThrow(manager, scopeId, 'pessimistic_read');
+    }
+
+    if (scopeType === ManagerResolutionScopeTypeEnum.POSITION) {
+      await this.lockPositionOrThrow(manager, scopeId, 'pessimistic_read');
     }
   }
 
@@ -930,6 +1033,12 @@ export class OrganizationService {
     return this.runWrite('createMembership', options, async (manager) => {
       const repository = manager.getRepository(MembershipEntity);
 
+      await this.lockOrgUnitOrThrow(
+        manager,
+        input.orgUnitId,
+        'pessimistic_read',
+      );
+
       if (input.positionId) {
         await this.lockPositionOrThrow(
           manager,
@@ -950,53 +1059,92 @@ export class OrganizationService {
     input: UpdateMembershipInput,
     options: OrganizationWriteOptions = {},
   ): Promise<MembershipEntity> {
-    const existing = await this.getMembershipOrThrow(input.id);
-    const nextMemberId = existing.memberId;
-    const nextOrgUnitId = input.orgUnitId ?? existing.orgUnitId;
-    const nextPositionId =
-      input.positionId === undefined ? existing.positionId : input.positionId;
-    const nextEffectiveFrom = input.effectiveFrom ?? existing.effectiveFrom;
-    const nextEffectiveTo =
-      input.effectiveTo === undefined
-        ? existing.effectiveTo
-        : input.effectiveTo;
-    const nextIsPrimary = input.isPrimary ?? existing.isPrimary;
+    const planned = this.readMembershipUpdate(
+      input,
+      await this.getMembershipOrThrow(input.id),
+    );
 
-    await this.assertMembershipReferences({
-      effectiveFrom: nextEffectiveFrom,
-      effectiveTo: nextEffectiveTo,
-      isPrimary: nextIsPrimary,
-      memberId: nextMemberId,
-      orgUnitId: nextOrgUnitId,
-      positionId: nextPositionId,
-    });
-    await this.assertMembershipDateRange(nextEffectiveFrom, nextEffectiveTo);
+    await this.assertMembershipReferences(planned);
+    await this.assertMembershipDateRange(
+      planned.effectiveFrom,
+      planned.effectiveTo,
+    );
 
     return this.runWrite('updateMembership', options, async (manager) => {
       const repository = manager.getRepository(MembershipEntity);
 
-      if (nextPositionId) {
+      await this.lockOrgUnitOrThrow(
+        manager,
+        planned.orgUnitId,
+        'pessimistic_read',
+      );
+
+      if (planned.positionId) {
         await this.lockPositionOrThrow(
           manager,
-          nextPositionId,
+          planned.positionId,
           'pessimistic_read',
         );
       }
 
-      if (nextIsPrimary) {
-        await this.clearPrimaryMemberships(manager, nextMemberId, existing.id);
+      const current = await repository.findOne({
+        lock: { mode: 'pessimistic_write' },
+        where: { id: input.id },
+      });
+
+      if (!current) {
+        throw new NotFoundException(`Membership ${input.id} was not found`);
       }
 
-      return repository.save(
-        repository.merge(existing, {
-          effectiveFrom: nextEffectiveFrom,
-          effectiveTo: nextEffectiveTo,
-          isPrimary: nextIsPrimary,
-          orgUnitId: nextOrgUnitId,
-          positionId: nextPositionId,
-        }),
+      const next = this.readMembershipUpdate(input, current);
+
+      if (
+        next.orgUnitId !== planned.orgUnitId ||
+        next.positionId !== planned.positionId
+      ) {
+        throw new ConflictException(
+          `Membership ${input.id} was moved by another request`,
+        );
+      }
+
+      await this.assertMembershipDateRange(
+        next.effectiveFrom,
+        next.effectiveTo,
       );
+
+      if (next.isPrimary) {
+        await this.clearPrimaryMemberships(manager, current.memberId, input.id);
+      }
+
+      return repository.save(repository.merge(current, next));
     });
+  }
+
+  /** The membership's values as `input` leaves them. */
+  private readMembershipUpdate(
+    input: UpdateMembershipInput,
+    existing: MembershipEntity,
+  ): Pick<
+    MembershipEntity,
+    | 'effectiveFrom'
+    | 'effectiveTo'
+    | 'isPrimary'
+    | 'memberId'
+    | 'orgUnitId'
+    | 'positionId'
+  > {
+    return {
+      effectiveFrom: input.effectiveFrom ?? existing.effectiveFrom,
+      effectiveTo:
+        input.effectiveTo === undefined
+          ? existing.effectiveTo
+          : input.effectiveTo,
+      isPrimary: input.isPrimary ?? existing.isPrimary,
+      memberId: existing.memberId,
+      orgUnitId: input.orgUnitId ?? existing.orgUnitId,
+      positionId:
+        input.positionId === undefined ? existing.positionId : input.positionId,
+    };
   }
 
   async deleteMembership(
@@ -1095,13 +1243,11 @@ export class OrganizationService {
       async (manager) => {
         const repository = manager.getRepository(ManagerResolutionEntity);
 
-        if (input.scopeType === ManagerResolutionScopeTypeEnum.POSITION) {
-          await this.lockPositionOrThrow(
-            manager,
-            input.scopeId,
-            'pessimistic_read',
-          );
-        }
+        await this.lockManagerResolutionScope(
+          manager,
+          input.scopeType,
+          input.scopeId,
+        );
 
         return repository.save(repository.create(input));
       },
@@ -1112,51 +1258,87 @@ export class OrganizationService {
     input: UpdateManagerResolutionInput,
     options: OrganizationWriteOptions = {},
   ): Promise<ManagerResolutionEntity> {
-    const existing = await this.getManagerResolutionOrThrow(input.id);
-    const nextScopeType = input.scopeType ?? existing.scopeType;
-    const nextScopeId = input.scopeId ?? existing.scopeId;
-    const nextManagerMemberId =
-      input.managerMemberId ?? existing.managerMemberId;
-    const nextEffectiveFrom = input.effectiveFrom ?? existing.effectiveFrom;
-    const nextEffectiveTo =
-      input.effectiveTo === undefined
-        ? existing.effectiveTo
-        : input.effectiveTo;
+    const planned = this.readManagerResolutionUpdate(
+      input,
+      await this.getManagerResolutionOrThrow(input.id),
+    );
 
-    await this.assertManagerResolutionReferences({
-      effectiveFrom: nextEffectiveFrom,
-      effectiveTo: nextEffectiveTo,
-      managerMemberId: nextManagerMemberId,
-      priority: input.priority ?? existing.priority,
-      scopeId: nextScopeId,
-      scopeType: nextScopeType,
-    });
-    await this.assertMembershipDateRange(nextEffectiveFrom, nextEffectiveTo);
-
-    const next = this.managerResolutionRepository.merge(existing, {
-      effectiveFrom: nextEffectiveFrom,
-      effectiveTo: nextEffectiveTo,
-      managerMemberId: nextManagerMemberId,
-      priority: input.priority ?? existing.priority,
-      scopeId: nextScopeId,
-      scopeType: nextScopeType,
-    });
+    await this.assertManagerResolutionReferences(planned);
+    await this.assertMembershipDateRange(
+      planned.effectiveFrom,
+      planned.effectiveTo,
+    );
 
     return this.runWrite(
       'updateManagerResolution',
       options,
       async (manager) => {
-        if (nextScopeType === ManagerResolutionScopeTypeEnum.POSITION) {
-          await this.lockPositionOrThrow(
-            manager,
-            nextScopeId,
-            'pessimistic_read',
+        const repository = manager.getRepository(ManagerResolutionEntity);
+
+        await this.lockManagerResolutionScope(
+          manager,
+          planned.scopeType,
+          planned.scopeId,
+        );
+
+        const current = await repository.findOne({
+          lock: { mode: 'pessimistic_write' },
+          where: { id: input.id },
+        });
+
+        if (!current) {
+          throw new NotFoundException(
+            `Manager resolution ${input.id} was not found`,
           );
         }
 
-        return manager.getRepository(ManagerResolutionEntity).save(next);
+        const next = this.readManagerResolutionUpdate(input, current);
+
+        if (
+          next.scopeId !== planned.scopeId ||
+          next.scopeType !== planned.scopeType
+        ) {
+          throw new ConflictException(
+            `Manager resolution ${input.id} was moved by another request`,
+          );
+        }
+
+        this.assertManagerIsNotScopedMember(next);
+
+        await this.assertMembershipDateRange(
+          next.effectiveFrom,
+          next.effectiveTo,
+        );
+
+        return repository.save(repository.merge(current, next));
       },
     );
+  }
+
+  /** The manager rule's values as `input` leaves them. */
+  private readManagerResolutionUpdate(
+    input: UpdateManagerResolutionInput,
+    existing: ManagerResolutionEntity,
+  ): Pick<
+    ManagerResolutionEntity,
+    | 'effectiveFrom'
+    | 'effectiveTo'
+    | 'managerMemberId'
+    | 'priority'
+    | 'scopeId'
+    | 'scopeType'
+  > {
+    return {
+      effectiveFrom: input.effectiveFrom ?? existing.effectiveFrom,
+      effectiveTo:
+        input.effectiveTo === undefined
+          ? existing.effectiveTo
+          : input.effectiveTo,
+      managerMemberId: input.managerMemberId ?? existing.managerMemberId,
+      priority: input.priority ?? existing.priority,
+      scopeId: input.scopeId ?? existing.scopeId,
+      scopeType: input.scopeType ?? existing.scopeType,
+    };
   }
 
   async deleteManagerResolution(
@@ -1378,8 +1560,11 @@ export class OrganizationService {
     assertOrgUnitTreeDraftHasNoCycles(moves);
   }
 
-  private async getOrgUnitOrThrow(id: string): Promise<OrgUnitEntity> {
-    const entity = await this.orgUnitRepository.findOne({
+  private async getOrgUnitOrThrow(
+    id: string,
+    repository: Repository<OrgUnitEntity> = this.orgUnitRepository,
+  ): Promise<OrgUnitEntity> {
+    const entity = await repository.findOne({
       where: { deletedAt: IsNull(), id },
     });
 
@@ -1403,8 +1588,9 @@ export class OrganizationService {
   private async assertOrgUnitCodeAvailable(
     code: string,
     exceptId?: string,
+    repository: Repository<OrgUnitEntity> = this.orgUnitRepository,
   ): Promise<void> {
-    const existing = await this.orgUnitRepository.findOne({
+    const existing = await repository.findOne({
       where: {
         code,
         deletedAt: IsNull(),
@@ -1443,15 +1629,26 @@ export class OrganizationService {
     }
   }
 
-  private async assertManagerResolutionReferences(
-    input: CreateManagerResolutionInput,
-  ): Promise<void> {
+  private assertManagerIsNotScopedMember({
+    managerMemberId,
+    scopeId,
+    scopeType,
+  }: Pick<
+    ManagerResolutionEntity,
+    'managerMemberId' | 'scopeId' | 'scopeType'
+  >): void {
     if (
-      input.scopeType === ManagerResolutionScopeTypeEnum.MEMBER &&
-      input.scopeId === input.managerMemberId
+      scopeType === ManagerResolutionScopeTypeEnum.MEMBER &&
+      scopeId === managerMemberId
     ) {
       throw new BadRequestException('Manager cannot be the scoped member');
     }
+  }
+
+  private async assertManagerResolutionReferences(
+    input: CreateManagerResolutionInput,
+  ): Promise<void> {
+    this.assertManagerIsNotScopedMember(input);
 
     if (input.scopeType === ManagerResolutionScopeTypeEnum.ORG_UNIT) {
       await this.getOrgUnitOrThrow(input.scopeId);

@@ -45,11 +45,11 @@ export interface BPMOrganizationWriteHookInput {
  *
  * `beforeWrite` is called once per operation, as the first thing in the
  * transaction and before anything is written. A whole org unit tree draft is
- * one operation. A check the service makes before the transaction (a code
- * already used, a row that is not found) refuses the call without reaching the
- * hook; a check it makes inside (`deleteOrgUnit`, `commitOrgUnitTreeDraft`,
- * and the re-check of a position being deleted or assigned) runs after the
- * hook, and its refusal rolls back what the hook wrote through `manager`. A draft with no moves writes nothing and calls no hook.
+ * one operation. A call the service refuses before the transaction (a code
+ * already used, a row that is not found) does not reach the hook. Most checks
+ * run again inside, after the hook, on what the rows hold by then; a refusal
+ * there rolls back what the hook wrote through `manager`. A draft with no
+ * moves writes nothing and calls no hook.
  *
  * A thrown error rolls the transaction back and reaches the caller unchanged.
  * There is no timeout, so keep it fast: the transaction stays open while it
