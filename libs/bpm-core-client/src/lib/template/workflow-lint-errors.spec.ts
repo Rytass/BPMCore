@@ -1012,8 +1012,8 @@ describe('readWorkflowLintMessage: excludeFormMembers', (): void => {
 
     expect(readWorkflowLintMessage(message, excluding)).toBe(
       [
-        '簽核節點「原部門主管」的「避開表單裡選的人」指定的欄位「subject」不是表單上的人員選擇欄位，請重新選擇。',
-        '簽核節點「原部門主管」的「避開表單裡選的人」指定了只存不顯示的欄位「subject」，請改選其他人員欄位。',
+        '簽核節點「原部門主管」的「表單中的人員不可簽核」指定的欄位「subject」不是表單上的人員選擇欄位，請重新選擇。',
+        '簽核節點「原部門主管」的「表單中的人員不可簽核」指定了只存不顯示的欄位「subject」，請改選其他人員欄位。',
       ].join('; '),
     );
   });
@@ -1042,7 +1042,7 @@ describe('readWorkflowLintMessage: excludeFormMembers', (): void => {
     } as unknown as WorkflowDefinition;
 
     expect(readWorkflowLintMessage(line, namedBySubject)).toBe(
-      '簽核節點「原部門主管」的「避開表單裡選的人」包含了指定簽核人的欄位，這一關每次都會沒有人可簽；請移除該欄位，或改由被避開的人的上一級主管簽。',
+      '簽核節點「原部門主管」的「表單中的人員不可簽核」包含簽核人的來源欄位，此關會無人可簽；請移除該欄位，或改由原簽核人的主管簽核。',
     );
     expect(readWorkflowLintMessage(line, namedBySubject, 'en')).toContain(
       'so nobody could ever sign it',
@@ -1056,15 +1056,15 @@ describe('readWorkflowLintMessage: excludeFormMembers', (): void => {
           WORKFLOW_LINT_MESSAGES.excludeFormMembersPathsRequired('userTask_2'),
           WORKFLOW_LINT_MESSAGES.excludeFormMembersIssue(
             'userTask_2',
-            '簽核節點的「避開表單裡選的人」需要指定表單的人員欄位。',
+            '簽核節點的「表單中的人員不可簽核」需要指定表單的人員欄位。',
           ),
         ].join('; '),
         excluding,
       ),
     ).toBe(
       [
-        '簽核節點「休假結餘」的「避開表單裡選的人」需要指定表單的人員欄位。',
-        '簽核節點「休假結餘」的「避開表單裡選的人」需要指定表單的人員欄位。',
+        '簽核節點「休假結餘」的「表單中的人員不可簽核」需要指定表單的人員欄位。',
+        '簽核節點「休假結餘」的「表單中的人員不可簽核」需要指定表單的人員欄位。',
       ].join('; '),
     );
   });

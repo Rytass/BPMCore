@@ -20,17 +20,17 @@ import {
 import { readWorkflowLintMessage } from '@rytass/bpm-core-client/template';
 import { readOrgManagerChainStartMode } from './approver-resolver-model';
 
-export const EXCLUDE_FORM_MEMBERS_LABEL = '避開表單裡選的人';
+export const EXCLUDE_FORM_MEMBERS_LABEL = '表單中的人員不可簽核';
 export const EXCLUDE_FORM_MEMBERS_DESCRIPTION =
-  '簽核人剛好是表單裡選的人時，改由其他人簽。欄位沒填就不避開任何人。';
-export const NO_EXCLUDABLE_MEMBER_FIELD_HINT = '表單還沒有人員選擇欄位';
+  '所選欄位中的人員不能簽這一關。';
+export const NO_EXCLUDABLE_MEMBER_FIELD_HINT = '表單沒有人員欄位';
 export const EXCLUDE_FORM_MEMBERS_MAY_BE_EMPTY_HINT =
-  '沒填或沒顯示時，這條規則不會生效';
+  '欄位沒填或未顯示時不限制';
 export const CONTINUATION_MANAGER_REFUSED_HINT =
-  '接續前一段主管鏈的關卡不能改由上一級主管簽，請改選其他處理方式';
+  '接續前一段主管鏈的關卡不適用，請改選其他選項';
 
-export const OWN_MANAGER_HINT =
-  '會照他自己的任職往上找主管；他若任職在自己管的單位底下，可能找到他的下屬';
+export const OWN_MANAGER_HINT = '依原簽核人的任職單位找主管，可能找到其下屬';
+export const CHAIN_SKIP_HINT = '由其他主管簽核，可能未達指定職等';
 
 export type ExcludeFormMembersWhenEmptyOption = Readonly<{
   id: ExcludeFormMembersWhenEmpty;
@@ -38,9 +38,9 @@ export type ExcludeFormMembersWhenEmptyOption = Readonly<{
 }>;
 
 const WHEN_EMPTY_OPTIONS: readonly ExcludeFormMembersWhenEmptyOption[] = [
-  { id: 'FAIL', name: '停下來報錯' },
-  { id: 'EXCLUDED_APPROVER_MANAGER', name: '改由被避開的人的上一級主管簽' },
-  { id: 'SKIP_NODE', name: '略過這一關' },
+  { id: 'FAIL', name: '停止流程並提示' },
+  { id: 'EXCLUDED_APPROVER_MANAGER', name: '改由原簽核人的主管簽核' },
+  { id: 'SKIP_NODE', name: '跳過此關' },
 ];
 
 export type ExcludeFormMembersFieldOption = Readonly<{
@@ -160,7 +160,24 @@ function readWhenEmptyProblem(
   );
 }
 
-/** What the 避開表單裡選的人 editor shows for a node with the setting on. */
+// What to watch out for in a choice that is allowed.
+function readWhenEmptyNotice(
+  resolver: ApproverResolver,
+  whenEmpty: ExcludeFormMembersWhenEmpty,
+): string | null {
+  if (
+    whenEmpty === 'EXCLUDED_APPROVER_MANAGER' &&
+    !picksDepartmentManager(resolver)
+  ) {
+    return OWN_MANAGER_HINT;
+  }
+
+  return whenEmpty === 'SKIP_NODE' && resolver.type === 'ORG_MANAGER_CHAIN'
+    ? CHAIN_SKIP_HINT
+    : null;
+}
+
+/** What the 表單中的人員不可簽核 editor shows for a node with the setting on. */
 export function readExcludeFormMembersState(
   definition: WorkflowDefinition,
   node: UserTaskNode,
@@ -211,10 +228,7 @@ export function readExcludeFormMembersState(
     ),
     whenEmptyHint:
       whenEmptyProblem ??
-      (config.whenEmpty === 'EXCLUDED_APPROVER_MANAGER' &&
-      !picksDepartmentManager(node.data.approverResolver)
-        ? OWN_MANAGER_HINT
-        : null),
+      readWhenEmptyNotice(node.data.approverResolver, config.whenEmpty),
     whenEmptyProblem,
   };
 }

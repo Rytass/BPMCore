@@ -127,10 +127,10 @@ describe('ExcludeFormMembersPanel', (): void => {
     const config = { formPaths: ['subject'], whenEmpty: 'FAIL' };
 
     render(nodeWith({ excludeFormMembers: config }), onChange);
-    expect(container.textContent).toContain('沒填或沒顯示時，這條規則不會生效');
+    expect(container.textContent).toContain('欄位沒填或未顯示時不限制');
 
     click('異動人員');
-    click('略過這一關');
+    click('跳過此關');
     act((): void => container.querySelector('input')?.click());
 
     expect(onChange.mock.calls).toEqual([

@@ -6228,7 +6228,7 @@ export function TemplateDesignerView({
       },
       {
         onEdit: (): void => setExceptionModal('formMembers'),
-        title: '表單裡選的人',
+        title: '表單中的人員',
         value: excludeFormMembers
           ? `不可簽核（${excludeFormMembers.formPaths.length} 個欄位）`
           : '可以簽核',
@@ -7556,7 +7556,7 @@ export function TemplateDesignerView({
                 ? INITIATOR_MANAGER_IS_NOT_START_MANAGER_HINT
                 : undefined
             }
-            label="排除後無人簽核時"
+            label="無人可簽時"
             name="excludeInitiatorWhenEmpty"
             required
           >
@@ -7657,7 +7657,7 @@ export function TemplateDesignerView({
                   ? INITIATOR_MANAGER_IS_NOT_START_MANAGER_HINT
                   : undefined
               }
-              label="排除後無人簽核時"
+              label="無人可簽時"
               name="excludeNodeActorsWhenEmpty"
               required
             >
@@ -7696,7 +7696,7 @@ export function TemplateDesignerView({
           showModalFooter
           showModalHeader
           size="regular"
-          title="表單裡選的人"
+          title="表單中的人員"
         >
           <div style={FORM_STACK_STYLE}>
             <ExcludeFormMembersPanel

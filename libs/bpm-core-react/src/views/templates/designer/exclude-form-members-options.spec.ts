@@ -8,6 +8,7 @@ import type {
 import { readChainContinuationSourceChoice } from './node-actor-resolver-options';
 import { readDesignerWorkflowIssue } from './designer-workflow-issue';
 import {
+  CHAIN_SKIP_HINT,
   CONTINUATION_MANAGER_REFUSED_HINT,
   EXCLUDE_FORM_MEMBERS_MAY_BE_EMPTY_HINT,
   NO_EXCLUDABLE_MEMBER_FIELD_HINT,
@@ -126,9 +127,9 @@ describe('readExcludeFormMembersState', (): void => {
       { id: 'delegate', name: '代理人' },
     ]);
     expect(state.whenEmptyOptions.map((option) => option.name)).toEqual([
-      '停下來報錯',
-      '改由被避開的人的上一級主管簽',
-      '略過這一關',
+      '停止流程並提示',
+      '改由原簽核人的主管簽核',
+      '跳過此關',
     ]);
     expect(state.fieldHints).toEqual([]);
     expect(state.problem).toBe(false);
@@ -242,6 +243,20 @@ describe('readExcludeFormMembersState', (): void => {
     ).toBeNull();
   });
 
+  it('warns that skipping on a manager chain may end below its level', (): void => {
+    const config: ExcludeFormMembersConfig = {
+      formPaths: ['subject'],
+      whenEmpty: 'SKIP_NODE',
+    };
+
+    expect(
+      stateOf(config, {
+        approverResolver: { minPositionLevel: 5, type: 'ORG_MANAGER_CHAIN' },
+      }).whenEmptyHint,
+    ).toBe(CHAIN_SKIP_HINT);
+    expect(stateOf(config).whenEmptyHint).toBeNull();
+  });
+
   it('refuses skipping a stage whose approver fills fields', (): void => {
     const state = stateOf(
       { formPaths: ['subject'], whenEmpty: 'SKIP_NODE' },
@@ -262,7 +277,7 @@ describe('excludeFormMembers designer checks', (): void => {
     });
 
     expect(readDesignerWorkflowIssue(lineOf(node))).toBe(
-      '簽核節點「關卡b」的「避開表單裡選的人」需要指定表單的人員欄位。',
+      '簽核節點「關卡b」的「表單中的人員不可簽核」需要指定表單的人員欄位。',
     );
   });
 
@@ -274,7 +289,7 @@ describe('excludeFormMembers designer checks', (): void => {
 
     expect(readDesignerWorkflowIssue(definition)).toBeNull();
     expect(readExcludeFormMembersPublishIssues(definition, SCHEMA)).toEqual([
-      '簽核節點「關卡b」的「避開表單裡選的人」指定的欄位「gone」不是表單上的人員選擇欄位，請重新選擇。',
+      '簽核節點「關卡b」的「表單中的人員不可簽核」指定的欄位「gone」不是表單上的人員選擇欄位，請重新選擇。',
     ]);
   });
 
@@ -290,7 +305,7 @@ describe('excludeFormMembers designer checks', (): void => {
     });
     const definition = lineOf(node);
     const problem =
-      '「避開表單裡選的人」包含了指定簽核人的欄位，這一關每次都會沒有人可簽；請移除該欄位，或改由被避開的人的上一級主管簽。';
+      '「表單中的人員不可簽核」包含簽核人的來源欄位，此關會無人可簽；請移除該欄位，或改由原簽核人的主管簽核。';
 
     expect(readDesignerWorkflowIssue(definition)).toBeNull();
     expect(readExcludeFormMembersPublishIssues(definition, SCHEMA)).toEqual([

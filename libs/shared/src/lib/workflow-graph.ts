@@ -1726,19 +1726,19 @@ export function readExcludeFormMembersShapeIssue(
     : [];
 
   if (formPaths.length === 0) {
-    return '簽核節點的「避開表單裡選的人」需要指定表單的人員欄位。';
+    return '簽核節點的「表單中的人員不可簽核」需要指定表單的人員欄位。';
   }
 
   if (
     formPaths.some((path) => typeof path !== 'string' || path.trim() === '') ||
     new Set(formPaths).size !== formPaths.length
   ) {
-    return '「避開表單裡選的人」所選的表單欄位不可重複，也不可留白。';
+    return '「表單中的人員不可簽核」所選的表單欄位不可重複，也不可留白。';
   }
 
   return EXCLUDE_FORM_MEMBERS_WHEN_EMPTY_VALUES.includes(config.whenEmpty)
     ? null
-    : '簽核節點的「避開表單裡選的人」需要指定沒有其他簽核人時的處理方式。';
+    : '簽核節點的「表單中的人員不可簽核」需要指定沒有其他簽核人時的處理方式。';
 }
 
 /**
@@ -1761,7 +1761,7 @@ export function readDefaultExcludeFormMembersWhenEmpty(
  * the very field that names its approver and does not hand over to a manager.
  */
 export const EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE =
-  '簽核節點的「避開表單裡選的人」包含了指定簽核人的欄位，這一關每次都會沒有人可簽；請移除該欄位，或改由被避開的人的上一級主管簽。';
+  '簽核節點的「表單中的人員不可簽核」包含簽核人的來源欄位，此關會無人可簽；請移除該欄位，或改由原簽核人的主管簽核。';
 
 /**
  * The designer-facing issues for a node's `excludeFormMembers` setting that
@@ -1801,7 +1801,7 @@ export function readExcludeFormMembersIssues(
     self?.type === 'userTask' &&
     readNodeFillGrantFieldKeys(self).size > 0
       ? [
-          `簽核節點 ${label} 有可由簽核人填寫的欄位，「避開表單裡選的人」不能選擇略過此節點。`,
+          `簽核節點 ${label} 有可由簽核人填寫的欄位，「表單中的人員不可簽核」不能選擇略過此節點。`,
         ]
       : []),
   ];
@@ -2585,7 +2585,7 @@ export function readChainContinuationSourceIssues(
       : []),
     ...(self.data.excludeFormMembers?.whenEmpty === 'EXCLUDED_APPROVER_MANAGER'
       ? [
-          `接續關卡 ${labelOf(nodeId)} 的「避開表單裡選的人」不能選擇改派給被排除簽核人的直屬主管，這會繞過前一段已簽到的職等。`,
+          `接續關卡 ${labelOf(nodeId)} 的「表單中的人員不可簽核」不能選擇改派給被排除簽核人的直屬主管，這會繞過前一段已簽到的職等。`,
         ]
       : []),
   ];

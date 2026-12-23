@@ -2105,7 +2105,7 @@ describe('TemplateService', () => {
         await expect(
           publish(['leaver'], namedBy(whenEmpty, ['leaver'])),
         ).rejects.toThrow(
-          `${path}: 簽核節點的「避開表單裡選的人」包含了指定簽核人的欄位`,
+          `${path}: 簽核節點的「表單中的人員不可簽核」包含簽核人的來源欄位`,
         );
       },
     );

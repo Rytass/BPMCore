@@ -22,7 +22,7 @@ export interface ExcludeFormMembersPanelProps {
   readonly schema: FormDefinitionSchema | null;
 }
 
-/** 避開表單裡選的人: the toggle, the member fields and the empty-stage rule. */
+/** 表單中的人員不可簽核: the toggle, the member fields and the empty-stage rule. */
 export function ExcludeFormMembersPanel({
   definition,
   node,
@@ -65,7 +65,7 @@ export function ExcludeFormMembersPanel({
                 ? state.fieldHints.join('；')
                 : undefined
             }
-            label="要迴避的人員欄位"
+            label="人員欄位"
             name="excludeFormMembersFormPaths"
             required
           >
@@ -80,13 +80,13 @@ export function ExcludeFormMembersPanel({
               }
               options={[...state.fieldOptions]}
               overflowStrategy="wrap"
-              placeholder="選擇人員選擇欄位"
+              placeholder="選擇人員欄位"
               value={[...state.selectedFields]}
             />
           </BPMFormField>
           <BPMFormField
             hintText={state.whenEmptyHint ?? undefined}
-            label="排除後無人簽核時"
+            label="無人可簽時"
             name="excludeFormMembersWhenEmpty"
             required
           >
