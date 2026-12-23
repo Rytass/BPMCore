@@ -71,6 +71,12 @@ overrides:
   'brace-expansion@5': '^5.0.9'
   'browserslist': '^4.28.7'
   'cross-spawn@7': '^7.1.0'
+  # GHSA-42h4-gpjh-8xhf (high, domutils <=4.0.2; fixed in 4.1.0). Every svgo
+  # release still asks for css-select 6 or older, which stays on domutils 3.
+  # css-select 7 is the first on domutils 4, and svgo calls only its `is`,
+  # `selectAll` and `selectOne`. Build tooling only (@nx/webpack -> cssnano ->
+  # svgo). Drop this once svgo itself moves to css-select 7 (svg/svgo#2349).
+  'css-select@6': '^7.0.0'
   'fast-uri': '^3.1.6'
   # One copy: `bpm-core`'s peer is `express: >=4.0.0`, so `autoInstallPeers`
   # resolved it to the newest 5.x beside the one @nestjs/platform-express
