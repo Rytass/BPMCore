@@ -38,6 +38,7 @@ const BUILT_IN_WIDTHS: Readonly<
   Record<InboxTaskBuiltInField, number | undefined>
 > = {
   arrivedAt: 180,
+  caseNumber: 120,
   caseTitle: undefined,
   initiatorName: 120,
   submittedAt: 180,
@@ -48,7 +49,6 @@ const BUILT_IN_WIDTHS: Readonly<
 const SCROLLING_CASE_TITLE_WIDTH = 240;
 
 const TASK_WIDTHS: Readonly<Record<InboxViewTaskColumnKey, number>> = {
-  caseNumber: 120,
   fill: 120,
   node: 180,
   sla: 180,
@@ -94,7 +94,6 @@ function readCell(
         (record: InboxPendingRow) => ReactElement | null
       >
     > = {
-      caseNumber: (record) => renderText(formatCaseNumber(record.instanceId)),
       fill: renderFillCell,
       node: (record) => renderText(record.nodeText),
       sla: renderSlaCell,
@@ -109,6 +108,13 @@ function readCell(
   // No renderer on the case title: a card only takes its title from plain text.
   if (key === 'caseTitle') {
     return { dataIndex: 'caseTitle' };
+  }
+
+  if (key === 'caseNumber') {
+    return {
+      render: (record: InboxPendingRow): ReactElement =>
+        renderText(formatCaseNumber(record.instanceId)),
+    };
   }
 
   return {

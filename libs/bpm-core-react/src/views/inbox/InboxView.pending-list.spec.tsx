@@ -504,7 +504,7 @@ describe('InboxView with pendingList', (): void => {
 
     await render({
       ...CONFIG,
-      columns: [...CONFIG.columns, { key: 'caseNumber', kind: 'task' }],
+      columns: [...CONFIG.columns, { key: 'caseNumber', kind: 'builtIn' }],
     });
 
     expect(cell('9c1e4b7a-task', '案件編號')).toBe('3f2a9c10');
@@ -577,6 +577,28 @@ describe('InboxView with pendingList', (): void => {
     await wait(1);
     expect(api.readInboxTaskPage.mock.calls).toEqual([
       [{ ...DEFAULT_REQUEST, filters: [{ contains: 'EX', field: 'docNo' }] }],
+    ]);
+  });
+
+  it('searches by the case number', async (): Promise<void> => {
+    await render({
+      ...CONFIG,
+      searchFields: [
+        { key: 'caseNumber', placeholder: '搜尋案件編號', type: 'TEXT' },
+      ],
+    });
+    api.readInboxTaskPage.mockClear();
+
+    await type('搜尋案件編號', '3f2a9c10');
+    await wait(400);
+
+    expect(api.readInboxTaskPage.mock.calls).toEqual([
+      [
+        {
+          ...DEFAULT_REQUEST,
+          filters: [{ contains: '3f2a9c10', field: 'caseNumber' }],
+        },
+      ],
     ]);
   });
 

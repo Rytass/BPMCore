@@ -41,8 +41,9 @@
 
 ### 1.2 欄位與規則
 
-內建欄位代號：`caseTitle`、`templateName`、`initiatorName`、`submittedAt`、`arrivedAt`。
+內建欄位代號：`caseNumber`、`caseTitle`、`templateName`、`initiatorName`、`submittedAt`、`arrivedAt`。
 
+- `caseNumber`（案件編號）比對完整的案件 id，畫面只顯示前 8 碼；打前 8 碼或貼完整 id 都找得到。宿主欄位不能再用這個代號，啟動時會報錯。
 - 文字欄用 `contains`（去頭尾空白、不分大小寫）；日期欄用 `from`／`to`（`YYYY-MM-DD`），時間依 `organizationTimeZone` 落在哪一天判斷，即 `from` 當天 00:00（含）到 `to` 隔天 00:00（不含）。
 - 不認得的欄位、型別不符、不存在的日期、區間顛倒 → 400。
 - 一次請求的大小：條件最多 20 個，欄位代號最長 200 字，`contains` 最長 500 字，`from`／`to` 最長 10 字，超過 → 400。`X | null` 型別的參數不會執行 DTO 上的 `MaxLength`，所以由解析函式檢查。
@@ -92,7 +93,7 @@
 
 - **沒給就完全照舊**：同樣的 `listInboxTasksPage` 加逐筆讀案件、同樣的畫面。新行為要 host 明確開啟，也不要求舊版伺服器有新查詢。
 - 有給時改用 client 的 `readInboxTaskPage`，不再逐筆讀案件。排序或篩選變動回第 1 頁；文字輸入停 400ms 才送出，輸入法組字中不計時，組字結束才開始；只有最後一次請求能寫入畫面。
-- 欄位分三種：`builtIn`（內建代號，有預設標題）、`host`（宿主代號，標題由使用端給）、`task`（案件編號、節點、狀態、補填、期限，來自任務本身，不能排序搜尋）。設定是純資料，不收 render 函式。
+- 欄位分三種：`builtIn`（內建代號，有預設標題）、`host`（宿主代號，標題由使用端給）、`task`（節點、狀態、補填、期限，來自任務本身，不能排序搜尋）。設定是純資料，不收 render 函式。
 - 排序點欄位標題（升冪、降冪、回預設）。有可排序的欄位沒有標題可點時（寬度小於 680px 的卡片，或該欄被收進展開列）另給下拉，與標題共用同一個排序狀態；都點得到時不顯示。卡片標題固定用案件標題，所以卡片的欄位順序把它排第一。
 - `overflow` 決定 680px 以上放不下時怎麼辦。預設 `collapse`：依 `priority` 收進展開列。`scroll`：給需要在常見桌機寬度看到全部欄位的使用端，不收合、沒有展開列，表格在自己裡面橫向捲動，操作欄固定在右邊，欄位可用 `fixed: 'start'` 固定在左邊。
   - `scroll` 直接用 Mezzanine `Table`，不經 `BPMResponsiveTable`：後者會收欄，而且每欄都有寬度時會拿掉第一欄的寬度。

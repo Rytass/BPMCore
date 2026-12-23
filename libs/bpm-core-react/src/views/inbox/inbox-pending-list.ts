@@ -34,8 +34,7 @@ interface InboxViewColumnLayout {
 }
 
 /** What the task itself knows; these cannot be sorted or searched. */
-export type InboxViewTaskColumnKey =
-  'caseNumber' | 'fill' | 'node' | 'sla' | 'status';
+export type InboxViewTaskColumnKey = 'fill' | 'node' | 'sla' | 'status';
 
 /** One column of the pending list, in display order. */
 export type InboxViewColumn = InboxViewColumnLayout &
@@ -112,6 +111,7 @@ export interface InboxSortOption {
 
 const BUILT_IN_TITLES: Readonly<Record<InboxTaskBuiltInField, string>> = {
   arrivedAt: '到關時間',
+  caseNumber: '案件編號',
   caseTitle: '案件',
   initiatorName: '發起人',
   submittedAt: '發起時間',
@@ -119,7 +119,6 @@ const BUILT_IN_TITLES: Readonly<Record<InboxTaskBuiltInField, string>> = {
 };
 
 const TASK_TITLES: Readonly<Record<InboxViewTaskColumnKey, string>> = {
-  caseNumber: '案件編號',
   fill: '補填',
   node: '節點',
   sla: 'SLA',

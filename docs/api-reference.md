@@ -464,7 +464,7 @@ The built-in columns of the `inboxTaskPage` query, in `libs/shared/src/lib/inbox
 
 | Name | Kind | Purpose |
 |---|---|---|
-| `INBOX_TASK_BUILT_IN_FIELDS` / `InboxTaskBuiltInField` | const / type | Field code to column type: `arrivedAt`, `submittedAt` (`DATE`), `caseTitle`, `initiatorName`, `templateName` (`TEXT`) |
+| `INBOX_TASK_BUILT_IN_FIELDS` / `InboxTaskBuiltInField` | const / type | Field code to column type: `arrivedAt`, `submittedAt` (`DATE`), `caseNumber`, `caseTitle`, `initiatorName`, `templateName` (`TEXT`). `caseNumber` is the whole instance id; a host column cannot take a key of this list |
 | `InboxTaskColumnType` | type | `'TEXT'` (searched with `contains`) or `'DATE'` (searched with `from` / `to`) |
 | `INBOX_HOST_COLUMN_LIMIT_ERROR_CODE` | const | `'BPM_INBOX_HOST_COLUMN_LIMIT_EXCEEDED'`, leads the message of the 400 for a host-column sort or search over too many rows |
 
@@ -2847,8 +2847,8 @@ Server route handler for the template-designer LLM assistant. The host wires it 
 | Type | Fields |
 |---|---|
 | `InboxViewPendingList` | `columns: readonly InboxViewColumn[]` (display order), `searchFields?: readonly InboxViewSearchField[]`, `defaultSort?: InboxTaskSort` (read on opening and on 清除條件; absent is newest first), `overflow?: 'collapse' \| 'scroll'` (from 680px up: `collapse`, the default, folds priority 2 and 3 columns into the expanded row; `scroll` shows every column at its width, scrolls sideways inside the table and pins the row actions at the right) |
-| `InboxViewColumn` | All: `priority?: 1 \| 2 \| 3` (not read with `overflow: 'scroll'`), `width?` (without one `caseTitle` takes what is left, or 240px with `scroll`), `fixed?: 'start'` (pinned at the left; read only with `scroll`). `{ kind: 'builtIn', key: InboxTaskBuiltInField, title?, sortable? }` (default titles 案件, 範本, 發起人, 發起時間, 到關時間), `{ kind: 'host', key, title, type?: InboxTaskColumnType, sortable? }`, or `{ kind: 'task', key: InboxViewTaskColumnKey, title? }` |
-| `InboxViewTaskColumnKey` | `'caseNumber' \| 'node' \| 'status' \| 'fill' \| 'sla'`. `caseNumber` (default title 案件編號) is the first 8 characters of the instance id, as on `ApprovalInstanceListPage`; the search bar cannot look it up |
+| `InboxViewColumn` | All: `priority?: 1 \| 2 \| 3` (not read with `overflow: 'scroll'`), `width?` (without one `caseTitle` takes what is left, or 240px with `scroll`), `fixed?: 'start'` (pinned at the left; read only with `scroll`). `{ kind: 'builtIn', key: InboxTaskBuiltInField, title?, sortable? }` (default titles 案件編號, 案件, 範本, 發起人, 發起時間, 到關時間), `{ kind: 'host', key, title, type?: InboxTaskColumnType, sortable? }`, or `{ kind: 'task', key: InboxViewTaskColumnKey, title? }`. `caseNumber` shows the first 8 characters of the instance id, as on `ApprovalInstanceListPage`; add it to `searchFields` to look a case up by it |
+| `InboxViewTaskColumnKey` | `'node' \| 'status' \| 'fill' \| 'sla'` |
 | `InboxViewSearchField` | `key` (built-in field code or host column key), `placeholder`, `type: InboxTaskColumnType` (`TEXT`: partial match; `DATE`: range of days) |
 | `InboxTaskSort` | Type re-export of `@rytass/bpm-core-client/workflow` |
 
