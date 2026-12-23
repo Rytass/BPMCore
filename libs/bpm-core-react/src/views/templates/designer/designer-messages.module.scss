@@ -1,0 +1,16 @@
+// InlineMessage keeps its text on one line and does not shrink, so a long
+// publish problem would widen the whole page on a tablet or phone.
+.messages {
+  :global(.mzn-inline-message__content-container) {
+    min-width: 0;
+  }
+
+  :global(.mzn-inline-message__icon) {
+    flex-shrink: 0;
+  }
+
+  :global(.mzn-inline-message__content) {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}

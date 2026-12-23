@@ -56,6 +56,7 @@ function createDataSourceWithWorkflowArtifacts({
   };
 
   return {
+    query: (): Promise<void> => Promise.resolve(),
     getRepository: (entity: { readonly name: string }): unknown => ({
       createQueryBuilder: (): unknown =>
         entity.name === 'AdhocDirectiveEntity'
@@ -64,6 +65,52 @@ function createDataSourceWithWorkflowArtifacts({
     }),
     hasMetadata: (): boolean => true,
   } as unknown as DataSource;
+}
+
+/**
+ * `dataSource` with a `manager.transaction` whose manager hands back the one
+ * stub repository the test writes to.
+ */
+function createDataSourceWritingTo(
+  repository: unknown,
+  dataSource: object = {},
+): DataSource {
+  return {
+    ...dataSource,
+    manager: {
+      transaction: (
+        runInTransaction: (manager: {
+          readonly getRepository: () => unknown;
+          readonly query: () => Promise<void>;
+        }) => Promise<unknown>,
+      ): Promise<unknown> =>
+        runInTransaction({
+          getRepository: () => repository,
+          query: (): Promise<void> => Promise.resolve(),
+        }),
+    },
+  } as unknown as DataSource;
+}
+
+/**
+ * `dataSource` with a manager, in and outside a transaction, that answers with
+ * the repository given for each organization entity and otherwise with the
+ * data source's own.
+ */
+function createDataSourceForPositionDelete(
+  dataSource: DataSource,
+  repositories: ReadonlyMap<unknown, unknown>,
+): DataSource {
+  const manager = {
+    query: (): Promise<void> => Promise.resolve(),
+    getRepository: (entity: typeof PositionEntity): unknown =>
+      repositories.get(entity) ?? dataSource.getRepository(entity),
+    transaction: (
+      runInTransaction: (transactionManager: unknown) => Promise<unknown>,
+    ): Promise<unknown> => runInTransaction(manager),
+  };
+
+  return { ...dataSource, manager } as unknown as DataSource;
 }
 
 /**
@@ -160,7 +207,7 @@ describe('OrganizationService', () => {
       }),
     } as unknown as Repository<OrgUnitEntity>;
     const service = new OrganizationService(
-      {} as DataSource,
+      createDataSourceWritingTo(orgUnitRepository),
       orgUnitRepository,
       {} as Repository<PositionEntity>,
       {} as Repository<MembershipEntity>,
@@ -407,6 +454,7 @@ describe('OrganizationService', () => {
     ];
     const orgUnitRepository = createOrgUnitTreeDraftRepository(orgUnits);
     const manager = {
+      query: (): Promise<void> => Promise.resolve(),
       getRepository: jest.fn(() => orgUnitRepository),
     };
     const transaction = jest.fn(
@@ -415,7 +463,7 @@ describe('OrganizationService', () => {
       ): Promise<unknown> => callback(manager),
     );
     const service = new OrganizationService(
-      { transaction } as unknown as DataSource,
+      { manager: { transaction } } as unknown as DataSource,
       {} as Repository<OrgUnitEntity>,
       {} as Repository<PositionEntity>,
       {} as Repository<MembershipEntity>,
@@ -456,6 +504,7 @@ describe('OrganizationService', () => {
     ];
     const orgUnitRepository = createOrgUnitTreeDraftRepository(orgUnits);
     const manager = {
+      query: (): Promise<void> => Promise.resolve(),
       getRepository: jest.fn(() => orgUnitRepository),
     };
     const transaction = jest.fn(
@@ -464,7 +513,7 @@ describe('OrganizationService', () => {
       ): Promise<unknown> => callback(manager),
     );
     const service = new OrganizationService(
-      { transaction } as unknown as DataSource,
+      { manager: { transaction } } as unknown as DataSource,
       {} as Repository<OrgUnitEntity>,
       {} as Repository<PositionEntity>,
       {} as Repository<MembershipEntity>,
@@ -498,6 +547,7 @@ describe('OrganizationService', () => {
     ];
     const orgUnitRepository = createOrgUnitTreeDraftRepository(orgUnits);
     const manager = {
+      query: (): Promise<void> => Promise.resolve(),
       getRepository: jest.fn(() => orgUnitRepository),
     };
     const transaction = jest.fn(
@@ -506,7 +556,7 @@ describe('OrganizationService', () => {
       ): Promise<unknown> => callback(manager),
     );
     const service = new OrganizationService(
-      { transaction } as unknown as DataSource,
+      { manager: { transaction } } as unknown as DataSource,
       {} as Repository<OrgUnitEntity>,
       {} as Repository<PositionEntity>,
       {} as Repository<MembershipEntity>,
@@ -563,6 +613,8 @@ describe('OrganizationService', () => {
           updatedAt: new Date(),
         };
       }),
+      // Also answers the org unit lock: the manager has one repository here.
+      findOne: jest.fn(() => Promise.resolve({ id: 'org-1' })),
       save: jest.fn((entity: MembershipEntity): Promise<MembershipEntity> => {
         return Promise.resolve(entity);
       }),
@@ -571,7 +623,7 @@ describe('OrganizationService', () => {
       ),
     } as unknown as Repository<MembershipEntity>;
     const service = new OrganizationService(
-      {} as DataSource,
+      createDataSourceWritingTo(membershipRepository),
       orgUnitRepository,
       {} as Repository<PositionEntity>,
       membershipRepository,
@@ -640,7 +692,7 @@ describe('OrganizationService', () => {
       }),
     } as unknown as Repository<MembershipEntity>;
     const service = new OrganizationService(
-      {} as DataSource,
+      createDataSourceWritingTo(membershipRepository),
       orgUnitRepository,
       {} as Repository<PositionEntity>,
       membershipRepository,
@@ -693,7 +745,7 @@ describe('OrganizationService', () => {
       ),
     } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      {} as DataSource,
+      createDataSourceWritingTo(managerResolutionRepository),
       {} as Repository<OrgUnitEntity>,
       {} as Repository<PositionEntity>,
       {} as Repository<MembershipEntity>,
@@ -843,22 +895,28 @@ describe('OrganizationService', () => {
     } as unknown as Repository<OrgUnitEntity>;
     const saved: OrgUnitEntity[] = [];
     const dataSource = {
-      transaction: jest.fn(
-        (
-          runInTransaction: (manager: {
-            readonly getRepository: () => unknown;
-          }) => Promise<OrgUnitEntity>,
-        ): Promise<OrgUnitEntity> =>
-          runInTransaction({
-            getRepository: () => ({
-              save: (entity: OrgUnitEntity): Promise<OrgUnitEntity> => {
-                saved.push(entity);
+      manager: {
+        transaction: jest.fn(
+          (
+            runInTransaction: (manager: {
+              readonly getRepository: () => unknown;
+              readonly query: () => Promise<void>;
+            }) => Promise<OrgUnitEntity>,
+          ): Promise<OrgUnitEntity> =>
+            runInTransaction({
+              query: (): Promise<void> => Promise.resolve(),
+              getRepository: () => ({
+                findOne: orgUnitRepository.findOne,
+                merge: orgUnitRepository.merge,
+                save: (entity: OrgUnitEntity): Promise<OrgUnitEntity> => {
+                  saved.push(entity);
 
-                return Promise.resolve(entity);
-              },
+                  return Promise.resolve(entity);
+                },
+              }),
             }),
-          }),
-      ),
+        ),
+      },
     } as unknown as DataSource;
     const service = new OrganizationService(
       dataSource,
@@ -914,28 +972,33 @@ describe('OrganizationService', () => {
       ),
     } as unknown as Repository<OrgUnitEntity>;
     const dataSource = {
-      transaction: jest.fn(
-        (
-          runInTransaction: (manager: {
-            readonly getRepository: () => unknown;
-          }) => Promise<OrgUnitEntity>,
-        ): Promise<OrgUnitEntity> =>
-          runInTransaction({
-            getRepository: () => ({
-              createQueryBuilder: () => ({
-                andWhere: jest.fn().mockReturnThis(),
-                getMany: jest.fn(() => Promise.resolve([])),
-                where: jest.fn().mockReturnThis(),
+      manager: {
+        transaction: jest.fn(
+          (
+            runInTransaction: (manager: {
+              readonly getRepository: () => unknown;
+              readonly query: () => Promise<void>;
+            }) => Promise<OrgUnitEntity>,
+          ): Promise<OrgUnitEntity> =>
+            runInTransaction({
+              query: (): Promise<void> => Promise.resolve(),
+              getRepository: () => ({
+                createQueryBuilder: () => ({
+                  andWhere: jest.fn().mockReturnThis(),
+                  getMany: jest.fn(() => Promise.resolve([])),
+                  where: jest.fn().mockReturnThis(),
+                }),
+                findOne: orgUnitRepository.findOne,
+                merge: (
+                  target: OrgUnitEntity,
+                  patch: Partial<OrgUnitEntity>,
+                ): OrgUnitEntity => ({ ...target, ...patch }),
+                save: (entity: OrgUnitEntity): Promise<OrgUnitEntity> =>
+                  Promise.resolve(entity),
               }),
-              merge: (
-                target: OrgUnitEntity,
-                patch: Partial<OrgUnitEntity>,
-              ): OrgUnitEntity => ({ ...target, ...patch }),
-              save: (entity: OrgUnitEntity): Promise<OrgUnitEntity> =>
-                Promise.resolve(entity),
             }),
-          }),
-      ),
+        ),
+      },
     } as unknown as DataSource;
     const service = new OrganizationService(
       dataSource,
@@ -969,7 +1032,14 @@ describe('OrganizationService', () => {
       count: jest.fn(() => Promise.resolve(0)),
     } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      createDataSourceWithoutWorkflowArtifacts(),
+      createDataSourceForPositionDelete(
+        createDataSourceWithoutWorkflowArtifacts(),
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, membershipRepository],
+          [ManagerResolutionEntity, managerResolutionRepository],
+        ]),
+      ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
       membershipRepository,
@@ -991,12 +1061,21 @@ describe('OrganizationService', () => {
     const membershipRepository = {
       count: jest.fn(() => Promise.resolve(2)),
     } as unknown as Repository<MembershipEntity>;
+    const managerResolutionRepository =
+      {} as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      createDataSourceWithoutWorkflowArtifacts(),
+      createDataSourceForPositionDelete(
+        createDataSourceWithoutWorkflowArtifacts(),
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, membershipRepository],
+          [ManagerResolutionEntity, managerResolutionRepository],
+        ]),
+      ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
       membershipRepository,
-      {} as Repository<ManagerResolutionEntity>,
+      managerResolutionRepository,
     );
 
     await expect(service.deletePosition('position-1')).rejects.toThrow(
@@ -1021,7 +1100,14 @@ describe('OrganizationService', () => {
       count: managerResolutionCount,
     } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      createDataSourceWithoutWorkflowArtifacts(),
+      createDataSourceForPositionDelete(
+        createDataSourceWithoutWorkflowArtifacts(),
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, membershipRepository],
+          [ManagerResolutionEntity, managerResolutionRepository],
+        ]),
+      ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
       membershipRepository,
@@ -1040,58 +1126,71 @@ describe('OrganizationService', () => {
     expect(positionDelete).not.toHaveBeenCalled();
   });
 
-  it('refuses to delete a position a live approval template routes through', async (): Promise<void> => {
-    const positionDelete = jest.fn(() => Promise.resolve({ affected: 1 }));
-    const positionRepository = {
-      delete: positionDelete,
-      findOne: jest.fn(() =>
-        Promise.resolve({ id: 'position-1' } as PositionEntity),
-      ),
-    } as unknown as Repository<PositionEntity>;
-    // No membership and no manager resolution: the two earlier guards let this
-    // through, which is exactly the gap a temporarily unstaffed position falls
-    // into. A template that routes approvals to it would be left pointing at a
-    // row that no longer exists.
-    const dataSource = createDataSourceWithWorkflowArtifacts({
-      versions: [
-        {
-          id: 'version-1',
-          templateId: 'template-1',
-          version: 3,
-          workflowDefinition: {
-            nodes: [
-              {
-                data: {
-                  approverResolver: {
-                    orgUnitId: 'org-1',
-                    positionId: 'position-1',
-                    type: 'ORG_UNIT_POSITION',
+  // A definition keeps an id as it was typed; the database's is lower case.
+  it.each(['position-1', 'POSITION-1'])(
+    'refuses to delete a position a live approval template routes through as %s',
+    async (positionId): Promise<void> => {
+      const positionDelete = jest.fn(() => Promise.resolve({ affected: 1 }));
+      const positionRepository = {
+        delete: positionDelete,
+        findOne: jest.fn(() =>
+          Promise.resolve({ id: 'position-1' } as PositionEntity),
+        ),
+      } as unknown as Repository<PositionEntity>;
+      // No membership and no manager resolution: the two earlier guards let this
+      // through, which is exactly the gap a temporarily unstaffed position falls
+      // into. A template that routes approvals to it would be left pointing at a
+      // row that no longer exists.
+      const dataSource = createDataSourceWithWorkflowArtifacts({
+        versions: [
+          {
+            id: 'version-1',
+            templateId: 'template-1',
+            version: 3,
+            workflowDefinition: {
+              nodes: [
+                {
+                  data: {
+                    approverResolver: {
+                      orgUnitId: 'org-1',
+                      positionId,
+                      type: 'ORG_UNIT_POSITION',
+                    },
                   },
+                  id: 'node-1',
                 },
-                id: 'node-1',
-              },
-            ],
+              ],
+            },
           },
-        },
-      ],
-    });
-    const service = new OrganizationService(
-      dataSource,
-      {} as Repository<OrgUnitEntity>,
-      positionRepository,
-      {
+        ],
+      });
+      const membershipRepository = {
         count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<MembershipEntity>,
-      {
+      } as unknown as Repository<MembershipEntity>;
+      const managerResolutionRepository = {
         count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<ManagerResolutionEntity>,
-    );
+      } as unknown as Repository<ManagerResolutionEntity>;
+      const service = new OrganizationService(
+        createDataSourceForPositionDelete(
+          dataSource,
+          new Map<unknown, unknown>([
+            [PositionEntity, positionRepository],
+            [MembershipEntity, membershipRepository],
+            [ManagerResolutionEntity, managerResolutionRepository],
+          ]),
+        ),
+        {} as Repository<OrgUnitEntity>,
+        positionRepository,
+        membershipRepository,
+        managerResolutionRepository,
+      );
 
-    await expect(service.deletePosition('position-1')).rejects.toThrow(
-      'template-1 v3',
-    );
-    expect(positionDelete).not.toHaveBeenCalled();
-  });
+      await expect(service.deletePosition('position-1')).rejects.toThrow(
+        'template-1 v3',
+      );
+      expect(positionDelete).not.toHaveBeenCalled();
+    },
+  );
 
   it('allows deleting a position no live approval template mentions', async (): Promise<void> => {
     const positionDelete = jest.fn(() => Promise.resolve({ affected: 1 }));
@@ -1123,16 +1222,25 @@ describe('OrganizationService', () => {
         },
       ],
     });
+    const membershipRepository = {
+      count: jest.fn(() => Promise.resolve(0)),
+    } as unknown as Repository<MembershipEntity>;
+    const managerResolutionRepository = {
+      count: jest.fn(() => Promise.resolve(0)),
+    } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      dataSource,
+      createDataSourceForPositionDelete(
+        dataSource,
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, membershipRepository],
+          [ManagerResolutionEntity, managerResolutionRepository],
+        ]),
+      ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
-      {
-        count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<MembershipEntity>,
-      {
-        count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<ManagerResolutionEntity>,
+      membershipRepository,
+      managerResolutionRepository,
     );
 
     await expect(service.deletePosition('position-1')).resolves.toBe(true);
@@ -1152,16 +1260,25 @@ describe('OrganizationService', () => {
     const dataSource = createDataSourceWithWorkflowArtifacts({
       pendingAdhocDirectiveCount: 2,
     });
+    const membershipRepository = {
+      count: jest.fn(() => Promise.resolve(0)),
+    } as unknown as Repository<MembershipEntity>;
+    const managerResolutionRepository = {
+      count: jest.fn(() => Promise.resolve(0)),
+    } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      dataSource,
+      createDataSourceForPositionDelete(
+        dataSource,
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, membershipRepository],
+          [ManagerResolutionEntity, managerResolutionRepository],
+        ]),
+      ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
-      {
-        count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<MembershipEntity>,
-      {
-        count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<ManagerResolutionEntity>,
+      membershipRepository,
+      managerResolutionRepository,
     );
 
     await expect(service.deletePosition('position-1')).rejects.toThrow(
@@ -1611,12 +1728,15 @@ describe('OrganizationService.deleteOrgUnit', () => {
       [ManagerResolutionEntity, createStoreRepository(managerRules)],
     ]);
     const manager = {
+      query: (): Promise<void> => Promise.resolve(),
       getRepository: (entity: unknown): unknown => repositories.get(entity),
     };
     const dataSource = {
-      transaction: (
-        callback: (value: typeof manager) => Promise<unknown>,
-      ): Promise<unknown> => callback(manager),
+      manager: {
+        transaction: (
+          callback: (value: typeof manager) => Promise<unknown>,
+        ): Promise<unknown> => callback(manager),
+      },
     } as unknown as DataSource;
     const service = new OrganizationService(
       dataSource,

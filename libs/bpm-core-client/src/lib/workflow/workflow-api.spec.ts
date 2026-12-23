@@ -3,7 +3,10 @@ import {
   FormFieldDefinition,
 } from '@rytass/bpm-core-shared/form';
 import { SIGNER_RECALL_ERROR_CODES } from '@rytass/bpm-core-shared/status';
-import { BPMGraphQLRequestError, readRequestErrorCode } from '../graphql-client';
+import {
+  BPMGraphQLRequestError,
+  readRequestErrorCode,
+} from '../graphql-client';
 import {
   adminCancelApprovalInstance,
   decideTask,
@@ -15,6 +18,7 @@ import {
   listFilterableFieldIssues,
   listInboxTasks,
   listInboxTasksPage,
+  readInboxTaskPage,
   listInactiveMembersWithOpenTasks,
   listMemberOpenTasks,
   listStuckApprovalInstancesPage,
@@ -31,6 +35,8 @@ import {
   submitApprovalInstance,
   isFormDataCaseTitle,
   readApprovalInstanceCaseTitle,
+  readApprovalInstanceTitles,
+  listLaunchableTemplates,
   readFormDataCaseTitle,
   retryWorkflowWebhookDelivery,
   listWorkflowWebhookDeliveries,
@@ -751,6 +757,72 @@ describe('@rytass/bpm-core-client/workflow', () => {
     });
   });
 
+  describe('reads by several ids', () => {
+    const originalFetch = global.fetch;
+
+    it('names many cases with one request per 100 distinct ids', async (): Promise<void> => {
+      const requests = mockRequests(() => ({ approvalInstancesByIds: [] }));
+
+      try {
+        await readApprovalInstanceTitles([]);
+        expect(requests).toHaveLength(0);
+
+        await readApprovalInstanceTitles([
+          ...Array.from({ length: 101 }, (_, index) => `instance-${index}`),
+          'instance-0',
+        ]);
+        expect(
+          requests.map(
+            (call) => (call.variables?.['ids'] as readonly string[]).length,
+          ),
+        ).toEqual([100, 1]);
+      } finally {
+        (global as { fetch: typeof fetch }).fetch = originalFetch;
+      }
+    });
+
+    it('reads the current versions of the launchable templates in one request', async (): Promise<void> => {
+      const template = { name: 'T', updatedAt: '2026-05-26T00:00:00.000Z' };
+      const requests = mockRequests(() => ({
+        approvalTemplateVersionsByIds: [
+          {
+            formDefinitionVersionId: 'fv-2',
+            id: 'tv-2',
+            status: 'PUBLISHED',
+            version: 4,
+          },
+          {
+            formDefinitionVersionId: null,
+            id: 'tv-1',
+            status: 'PUBLISHED',
+            version: 1,
+          },
+        ],
+        launchableApprovalTemplates: [
+          { ...template, currentVersionId: 'tv-1', id: 'template-1' },
+          { ...template, currentVersionId: 'tv-2', id: 'template-2' },
+          { ...template, currentVersionId: null, id: 'template-3' },
+        ],
+      }));
+
+      try {
+        expect(await listLaunchableTemplates()).toEqual([
+          {
+            ...template,
+            currentVersionId: 'tv-2',
+            formDefinitionVersionId: 'fv-2',
+            id: 'template-2',
+            version: 4,
+          },
+        ]);
+        expect(requests).toHaveLength(2);
+        expect(requests[1].variables).toEqual({ ids: ['tv-1', 'tv-2'] });
+      } finally {
+        (global as { fetch: typeof fetch }).fetch = originalFetch;
+      }
+    });
+  });
+
   describe('listInboxTasks', () => {
     it('passes assigneeMemberId as a variable and returns normalized tasks', async (): Promise<void> => {
       const harness = installFetchMock({
@@ -836,6 +908,91 @@ describe('@rytass/bpm-core-client/workflow', () => {
         });
         expect(result.totalCount).toBe(31);
         expect(result.tasks.map((task) => task.id)).toEqual(['task-1']);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    const INBOX_PAGE = {
+      hostColumnsUnavailable: true,
+      initiatorNamesUnavailable: false,
+      items: [
+        {
+          arrivedAt: '2026-05-26T00:00:00.000Z',
+          caseTitle: 'Expense EX-001',
+          hostColumns: [{ key: 'docNo', value: 'EX-001' }],
+          initiatorMemberId: 'member-alice',
+          initiatorName: 'Alice',
+          submittedAt: '2026-05-25T00:00:00.000Z',
+          task: TASK,
+          templateName: 'Expense',
+        },
+      ],
+      openCount: 9,
+      totalCount: 3,
+    };
+
+    it('asks for the inbox page with its sort and filters', async (): Promise<void> => {
+      const harness = installFetchMock({ inboxTaskPage: INBOX_PAGE });
+      try {
+        const result = await readInboxTaskPage({
+          filters: [
+            { contains: 'EX', field: 'docNo' },
+            { field: 'submittedAt', from: '2026-05-01', to: '2026-05-31' },
+          ],
+          page: 2,
+          pageSize: 10,
+          sort: { direction: 'DESC', field: 'arrivedAt' },
+        });
+        const request = harness.capture();
+        const query = request.query.replace(/\s+/gu, ' ');
+
+        expect(query).toContain('$sort: BPMInboxTaskSortInput');
+        expect(query).toContain('$filters: [BPMInboxTaskFilterInput!]');
+        expect(query).toContain(
+          'inboxTaskPage( page: $page pageSize: $pageSize sort: $sort filters: $filters )',
+        );
+        expect(query).toContain('hostColumns { key value }');
+        expect(query).toContain('openCount');
+        expect(query).toContain('hostColumnsUnavailable');
+        expect(query).toContain('initiatorNamesUnavailable');
+        expect(query).toContain('nodeLabel');
+        expect(request.variables).toEqual({
+          filters: [
+            { contains: 'EX', field: 'docNo' },
+            { field: 'submittedAt', from: '2026-05-01', to: '2026-05-31' },
+          ],
+          page: 2,
+          pageSize: 10,
+          sort: { direction: 'DESC', field: 'arrivedAt' },
+        });
+        expect(result).toMatchObject({
+          hostColumnsUnavailable: true,
+          openCount: 9,
+          totalCount: 3,
+        });
+        expect(result.items[0]?.task.id).toBe('task-1');
+        expect(result.items[0]?.hostColumns).toEqual([
+          { key: 'docNo', value: 'EX-001' },
+        ]);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('asks for the inbox page without a sort or filters when none are given', async (): Promise<void> => {
+      const harness = installFetchMock({
+        inboxTaskPage: { ...INBOX_PAGE, items: [] },
+      });
+      try {
+        await readInboxTaskPage({ page: 1, pageSize: 20 });
+
+        expect(harness.capture().variables).toEqual({
+          filters: null,
+          page: 1,
+          pageSize: 20,
+          sort: null,
+        });
       } finally {
         harness.restore();
       }
@@ -1016,7 +1173,9 @@ describe('@rytass/bpm-core-client/workflow', () => {
         const request = harness.capture();
 
         expect(request.query).toContain('query AdhocTargetCandidates');
-        expect(request.query).toContain('adhocTargetCandidates(taskId: $taskId');
+        expect(request.query).toContain(
+          'adhocTargetCandidates(taskId: $taskId',
+        );
         expect(request.query).toContain('truncated');
         expect(request.variables).toEqual({
           includeDescendants: true,
@@ -2061,7 +2220,9 @@ describe('@rytass/bpm-core-client/workflow', () => {
           unknown
         >;
 
-        expect(request.query).toContain('mutation SupplementInstanceAttachment');
+        expect(request.query).toContain(
+          'mutation SupplementInstanceAttachment',
+        );
         expect(request.query).toContain('source');
         expect(input).toMatchObject({
           contentBase64: 'aGVsbG8=',

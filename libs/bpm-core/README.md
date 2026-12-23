@@ -529,6 +529,14 @@ the organization, a membership or a manager rule, every task reassignment
 (`reassignTask`, `reassignMemberTasks`) and every webhook endpoint management
 operation stays administrator-only.
 
+`memberships` and `membershipCount` take an optional `searchText` that finds
+people by part of their name, email or member id, plus whatever the host's
+`BPMMemberResolver.search` returns for it (an employee number, for instance).
+Deactivated members are found by name, email or member id, so an
+administrator can clear their memberships; finding them by employee number
+needs a host `search` that returns deactivated members, or a name that holds
+the number.
+
 ### Who can read a case
 
 Reading a case (`approvalInstance`, and every read that opens one first: tasks,
@@ -1130,7 +1138,7 @@ Fallback types:
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NONE`     | No approver. The step raises a conflict error. An absent `fallback` behaves the same way.                                                                                                                                                       |
 | `DIRECT`   | A fixed `memberId`. If that member is the initiator, the step fails unless `allowInitiatorSelfApproval` is `true`.                                                                                                                              |
-| `POSITION` | The current holders of `positionId`, minus the initiator unless `allowInitiatorSelfApproval` is `true`. If nobody remains, the step raises a conflict error. Not released yet (it landed after `v0.16.2`); older engines reject it at run time. With `limitToInitiatorOrgUnitScope: true` (not yet released), a case submitted with `initiatorOrgUnitScopeIds` keeps only the holders whose membership in the position lies inside the scope. |
+| `POSITION` | The current holders of `positionId`, minus the initiator unless `allowInitiatorSelfApproval` is `true`. If nobody remains, the step raises a conflict error. Not released yet (it landed after `v0.16.2`); older engines reject it at run time. With `limitToInitiatorOrgUnitScope: true` (`v0.30.1`), a case submitted with `initiatorOrgUnitScopeIds` keeps only the holders whose membership in the position lies inside the scope. |
 
 ## Root Module Configuration
 
@@ -1184,6 +1192,7 @@ when the value needs a secret, because the factory runs after secrets are
 loaded. The twins are: `attachmentStorageProvider` / `attachmentStorage`,
 `businessCalendarProvider` / `businessCalendar`,
 `formDataSourceRegistryProvider` / `formDataSourceRegistry`,
+`inboxColumnProvider` / `inboxColumns`,
 `initiatorCustomFieldsResolverProvider` / `initiatorCustomFieldsResolver`,
 `memberResolverProvider` / `memberResolver`,
 `workflowReadPolicyProvider` / `workflowReadPolicy`,
@@ -1203,6 +1212,8 @@ factory runs.
 | `workflowServiceTaskDispatcherProvider`          | built-in `fetch` dispatcher             | Host provider for executable workflow `WEBHOOK` service tasks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `workflowWebhookRegistryProvider`                | Empty catalog                           | Host catalog of NOTIFY webhook endpoints (`BPMWorkflowWebhookRegistry`). Runtime twin: `workflowWebhookRegistry`. See "NOTIFY webhooks".                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `workflowReadPolicyProvider`                     | `undefined`                             | Optional. Provider for `BPM_WORKFLOW_READ_POLICY`: names the templates whose cases a reader's read-all role or permission does not open (`BPMWorkflowReadPolicy`). Runtime twin: `workflowReadPolicy`. See "Role and Permission Contract".                                                                                                                                                                                                                                                                                                                                         |
+| `inboxColumnProvider`                            | `undefined`                             | Optional. Provider for `BPM_INBOX_COLUMN_PROVIDER`: the host's own columns of `inboxTaskPage` (`BPMInboxColumnProvider`). Runtime twin: `inboxColumns`. See "Inbox page".                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `inboxColumnsTimeoutMs`                          | `5000`                                  | Runtime option. How long `inboxTaskPage` waits for the host's columns, and for applicant names; not a positive integer `setTimeout` accepts fails the boot.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `businessCalendarProvider`                       | Monday–Friday calendar                  | Host provider for `BPM_BUSINESS_CALENDAR`, used by `BUSINESS_DAY` SLAs. BPMCore ships no holiday data.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `formDataSourceRegistryProvider`                 | Empty catalog                           | Single host provider for versioned Select / AutoComplete / Radio / Checkbox DataSources.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `attachmentRoutePrefix`                          | `/attachments`                          | Drives both the BPM signed URL path and the Nest controller mount path for `AttachmentController`. Must be set at module wiring time (see "Attachment Storage" below).                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -1214,6 +1225,7 @@ factory runs.
 | `identityMemberMetadataCacheTtlMs`               | `300000`                                | Member metadata cache TTL.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `identityRegisterResolvers`                      | `true`                                  | Set to `false` when the host already publishes `member` / `members` / `memberCount` / `searchMembers` GraphQL queries. `IdentityService` stays available either way.                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `organizationTimeZone`                           | `Asia/Taipei`                           | IANA zone in which BPM reads "today" when it compares against the date-only `effectiveFrom` / `effectiveTo` of memberships and manager resolutions (manager chains, direct and org-unit managers, position levels, the initiator snapshot, SLA escalation, the "active only" organization views). Set `'UTC'` if your organization dates are kept in UTC. An unknown zone makes BPM fail at startup. Independent of `notificationSlaBusinessCalendarTimeZone`. Before this option the workflow engine read UTC while `OrganizationService` read `Asia/Taipei`; both now follow it. |
+| `organizationWriteHook`                          | `undefined`                             | Host hook run inside the transaction of every organization write, before anything is written; what it throws rolls the write back. See `BPMOrganizationWriteHook`.                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `notificationInAppEnabled`                       | `true`                                  | Enables in-app notification records.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `notificationEmailEnabled`                       | `auto`                                  | Enables email when SMTP settings are complete.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `notificationEmailSmtpHost`                      | `null`                                  | SMTP host.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -1268,11 +1280,14 @@ import { OrganizationModule, OrganizationService } from '@rytass/bpm-core-nestjs
 export class HostOrganizationModule {}
 ```
 
+Without `IdentityModule`, a membership search (`searchText`) matches the member
+id only.
+
 | Module               | Self-contained | Notes                                                                                                                                                                                                                               |
 | -------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OrganizationModule` | yes            | Org units, positions, memberships, manager resolution. Mounted alone, `deletePosition` skips its approval-template and ad-hoc-directive reference checks, logging a warning each time it does — those tables are not in the schema. |
 | `FormModule`         | yes            | Form definitions and versions.                                                                                                                                                                                                      |
-| `TemplateModule`     | yes            | Approval templates, versions, categories.                                                                                                                                                                                           |
+| `TemplateModule`     | yes            | Approval templates, versions, categories. Mounted alone, publishing skips the check that the positions a template names exist.                                                                                                      |
 | `ConditionModule`    | yes            | CEL lint and evaluation only.                                                                                                                                                                                                       |
 | `IdentityModule`     | no             | Takes an optional `memberResolverProvider` (defaults to `DefaultBPMMemberResolver`); use `IdentityModule.forRoot(...)`.                                                                                                             |
 | `AttachmentModule`   | no             | Needs storage and signed-URL options; use `AttachmentModule.forRoot(...)`.                                                                                                                                                          |
@@ -1838,8 +1853,9 @@ The rules that differ from the holder's own transfer:
 - It is not a decision. No `TaskDecision` and no signature are written. The
   delegation chain gets an `ADMIN_REASSIGN` step carrying `actorMemberId` and
   the typed `comment`, and the activity log records `TASK_REASSIGNED`.
-- The target is not run through delegation rules. The initiator / submitter
-  and `excludeNodeActors` exclusions and the ORG_MANAGER_CHAIN grade check still apply.
+- The target is not run through delegation rules. The initiator / submitter,
+  `excludeNodeActors` and `excludeFormMembers` exclusions and the
+  ORG_MANAGER_CHAIN grade check still apply.
 - The node's `allowTransfer` is not consulted. It governs what a holder may do
   with their own task; an administrator override exists for holders who are
   gone, and a node that forbids transfers must not strand its tasks on them.
@@ -1847,6 +1863,8 @@ The rules that differ from the holder's own transfer:
   (`SOURCE_NOT_ON_TASK`, `TARGET_SAME_AS_SOURCE`, `TARGET_ALREADY_ON_TASK`,
   `TARGET_ALREADY_DECIDED`, `TARGET_IS_INITIATOR`, `TARGET_IS_SUBMITTER`,
   `TARGET_IS_EXCLUDED_NODE_ACTOR` (the node's `excludeNodeActors` keeps the
+  target out),
+  `TARGET_IS_EXCLUDED_FORM_MEMBER` (the node's `excludeFormMembers` keeps the
   target out),
   `TARGET_GRADE_TOO_LOW`, `TASK_NOT_OPEN`, `INSTANCE_NOT_RUNNING`,
   `REASON_REQUIRED`, `UNEXPECTED_ERROR`). `UNEXPECTED_ERROR` is reported by
@@ -2010,6 +2028,7 @@ Importing `BPMRootModule` registers GraphQL resolvers for:
 - Workflow instances, tokens, tasks, task candidates, decisions, activity logs,
   submit/process/approve/return/cancel/resubmit operations.
 - Ad-hoc directives — see [Ad-hoc Directives](#ad-hoc-directives) below.
+- The inbox page (`inboxTaskPage`) — see [Inbox page](#inbox-page) below.
 - Signer recall (`recallTaskApproval` mutation, `recallableTaskId` query) — see
   [Signer Recall](#signer-recall); active only with `signerRecallEnabled`.
 - Delegation rule CRUD and transfer support.
@@ -2020,6 +2039,49 @@ Importing `BPMRootModule` registers GraphQL resolvers for:
 The schema is generated by NestJS GraphQL code-first decorators. Configure the
 host `GraphQLModule` with `autoSchemaFile` if you want NestJS to generate the
 schema at runtime.
+
+## Inbox page
+
+`inboxTaskPage` lists the signed-in member's open tasks, the set `inboxTasks`
+lists, searched and sorted over all of them before a page is cut. `inboxTasks`
+and `inboxTaskCount` are unchanged. Each row carries the task, the case title,
+template name, applicant, submitted time, arrival time and the host's columns;
+the field codes, the filter and sort rules and the error codes are in
+`docs/api-reference.md`.
+
+A host adds columns for data BPM does not hold:
+
+```ts
+@Injectable()
+class VendorColumns implements BPMInboxColumnProvider {
+  columns(): readonly BPMInboxColumn[] {
+    return [{ key: 'vendor', type: 'TEXT' }];
+  }
+
+  resolve(cases: readonly BPMInboxColumnCase[]): BPMInboxColumnValues {
+    return new Map(
+      cases.map((item) => [
+        item.instanceId,
+        { vendor: String(item.formData['vendor'] ?? '') },
+      ]),
+    );
+  }
+}
+
+BPMRootModule.forRoot({
+  inboxColumnProvider: {
+    provide: BPM_INBOX_COLUMN_PROVIDER,
+    useClass: VendorColumns,
+  },
+});
+```
+
+`resolve` receives only cases the viewer has an open task on. It is asked about
+the page alone, unless the request sorts or searches by a host column; then
+about every case the built-in filters leave, and such a request is refused above
+2000 rows. A provider that fails or is slow never takes the list away: only a
+sort or a search on its columns answers 503. Applicant names are waited for
+just as long and treated the same way.
 
 ## Ad-hoc Directives
 

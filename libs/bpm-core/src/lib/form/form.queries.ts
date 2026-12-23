@@ -75,6 +75,19 @@ export class FormQueries {
     return this.formService.listFormDefinitionVersions(formDefinitionId);
   }
 
+  @Query(() => [FormDefinitionVersionEntity], {
+    description:
+      'Every version of these forms, newest first, up to 100 forms. An unknown form is left out.',
+  })
+  async formDefinitionVersionsByDefinitionIds(
+    @Args('formDefinitionIds', { type: () => [String] })
+    formDefinitionIds: readonly string[],
+  ): Promise<readonly FormDefinitionVersionEntity[]> {
+    return this.formService.listFormDefinitionVersionsByDefinitionIds(
+      formDefinitionIds,
+    );
+  }
+
   @Query(() => FormDefinitionVersionEntity)
   async formDefinitionVersion(
     @Args('id', { type: () => String }) id: string,

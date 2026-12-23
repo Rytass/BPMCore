@@ -5,8 +5,10 @@ import {
   readNodeFillGrantFieldKeys,
   readFormFieldPathTopLevelKey,
   UNKNOWN_EXPRESSION_DIALECT_LINT_MESSAGE,
+  readReferencedPositionIds,
 } from '@rytass/bpm-core-shared';
 import type {
+  ExcludeFormMembersConfig,
   WorkflowDefinition,
   WorkflowEdge,
   WorkflowNode,
@@ -15,6 +17,8 @@ import {
   APPLICANT_FIELD_CONDITION_RULES,
   APPROVER_FILLED_FORM_RULES,
   ApproverFilledFormRule,
+  EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE,
+  readExcludeFormMembersIssues,
   WORKFLOW_EXPRESSION_LABELS,
   WORKFLOW_LINT_MESSAGES,
   WORKFLOW_NODE_TYPE_LABELS,
@@ -36,6 +40,10 @@ interface WorkflowLintCopy {
   readonly approverFilledFieldFormRule: (
     fieldKey: string,
     ruleLabel: string,
+  ) => string;
+  readonly approverFilledFieldNotifiedEarly: (
+    name: string,
+    fieldKey: string,
   ) => string;
   readonly approverFilledFieldReadEarly: (
     location: string,
@@ -63,6 +71,19 @@ interface WorkflowLintCopy {
   readonly blankNodeLabel: (typeLabel: string) => string;
   readonly cycle: (name: string) => string;
   readonly endEventMissing: string;
+  readonly excludeFormMembersApproverSource: (name: string) => string;
+  readonly excludeFormMembersFieldHidden: (
+    name: string,
+    fieldKey: string,
+  ) => string;
+  readonly excludeFormMembersFieldNotMember: (
+    name: string,
+    fieldKey: string,
+  ) => string;
+  readonly excludeFormMembersIssue: (name: string, issue: string) => string;
+  readonly excludeFormMembersPathsInvalid: (name: string) => string;
+  readonly excludeFormMembersPathsRequired: (name: string) => string;
+  readonly excludeFormMembersWhenEmptyInvalid: (name: string) => string;
   readonly exclusiveSplitDefaultEdge: (name: string) => string;
   readonly exclusiveSplitOutgoingEdges: (name: string) => string;
   /**
@@ -96,6 +117,7 @@ interface WorkflowLintCopy {
   readonly startEventCount: string;
   readonly unknownExpressionDialect: string;
   readonly unknownNodeType: string;
+  readonly nodePositionMissing: (name: string) => string;
   readonly unreachableNode: (name: string) => string;
 }
 
@@ -150,6 +172,8 @@ const WORKFLOW_LINT_COPY: Readonly<
       `The field "${fieldKey}" is filled in by an approver, so it cannot be an attachment (附件) field.`,
     approverFilledFieldFormRule: (fieldKey, ruleLabel): string =>
       `The field "${fieldKey}" is filled in by an approver, so the form cannot set ${ruleLabel} on it.`,
+    approverFilledFieldNotifiedEarly: (name, fieldKey): string =>
+      `The notify node "${name}" reads its recipients from the field "${fieldKey}" before an approver fills it in, so it would notify nobody, or whoever was picked in an earlier round. Move the notify node to after the approval node that fills it in.`,
     approverFilledFieldReadEarly: (location, fieldKey): string =>
       `${location} reads the field "${fieldKey}" before an approver fills it in, when it is still empty, so the flow would get stuck. Move this condition to after the approval node that fills it in.`,
     approverFilledFormRuleLabels: {
@@ -185,6 +209,19 @@ const WORKFLOW_LINT_COPY: Readonly<
     cycle: (name): string =>
       `The connections around "${name}" form a loop, so the flow would keep coming back. Remove the connection that closes the loop.`,
     endEventMissing: 'The flow needs at least one "End" (結束) node.',
+    excludeFormMembersApproverSource: (name): string =>
+      `The approval node "${name}" keeps out the field that names its approver under "People in the form cannot approve" (表單中的人員不可簽核), so nobody could ever sign it. Remove that field, or hand the node to the avoided person's manager.`,
+    excludeFormMembersFieldHidden: (name, fieldKey): string =>
+      `The approval node "${name}" keeps out the people in the field "${fieldKey}", which is "Store only, not shown" (只存不顯示). Pick another member field.`,
+    excludeFormMembersFieldNotMember: (name, fieldKey): string =>
+      `The approval node "${name}" keeps out the people in the field "${fieldKey}", which is not a member picker (人員選擇) field of the form. Pick the field again.`,
+    excludeFormMembersIssue: (name, issue): string => `"${name}": ${issue}`,
+    excludeFormMembersPathsInvalid: (name): string =>
+      `The fields picked under "People in the form cannot approve" (表單中的人員不可簽核) on the approval node "${name}" must not be repeated or blank.`,
+    excludeFormMembersPathsRequired: (name): string =>
+      `"People in the form cannot approve" (表單中的人員不可簽核) on the approval node "${name}" needs at least one member field.`,
+    excludeFormMembersWhenEmptyInvalid: (name): string =>
+      `"People in the form cannot approve" (表單中的人員不可簽核) on the approval node "${name}" needs a choice for when nobody is left to sign.`,
     exclusiveSplitDefaultEdge: (name): string =>
       `One outgoing connection of the condition split "${name}" must have "Otherwise take this path" (其他情況走這條) turned on, so the flow has somewhere to go when no condition matches.`,
     exclusiveSplitOutgoingEdges: (name): string =>
@@ -297,6 +334,8 @@ const WORKFLOW_LINT_COPY: Readonly<
     unknownExpressionDialect:
       'The flow names an expression dialect this version does not know. Use cel-legacy or cel-v2.',
     unknownNodeType: 'Unknown type',
+    nodePositionMissing: (name): string =>
+      `A position chosen on "${name}" has been deleted. Choose another one.`,
     unreachableNode: (name): string =>
       `"${name}" cannot be reached from "Start" (開始), so the flow never gets there. Make sure a chain of connections leads to it from "Start".`,
   },
@@ -307,6 +346,8 @@ const WORKFLOW_LINT_COPY: Readonly<
       `欄位「${fieldKey}」由簽核人補填，不能是「附件」欄位。`,
     approverFilledFieldFormRule: (fieldKey, ruleLabel): string =>
       `欄位「${fieldKey}」由簽核人補填，表單不能設定${ruleLabel}。`,
+    approverFilledFieldNotifiedEarly: (name, fieldKey): string =>
+      `知會節點「${name}」的通知對象欄位「${fieldKey}」由簽核人補填，但節點排在補填之前，會通知不到人，或通知到上一輪填的人。請把知會節點移到補填那關之後。`,
     approverFilledFieldReadEarly: (location, fieldKey): string =>
       `${location}在簽核人補填「${fieldKey}」之前就讀取它，這時欄位還是空的，流程會卡住。請把這個條件改到補填那關之後。`,
     approverFilledFormRuleLabels: {
@@ -342,6 +383,27 @@ const WORKFLOW_LINT_COPY: Readonly<
     cycle: (name): string =>
       `節點「${name}」所在的連線繞成了迴圈，流程會一直繞回來。請移除造成迴圈的那條連線。`,
     endEventMissing: '流程至少要有一個「結束」節點。',
+    excludeFormMembersApproverSource: (name): string =>
+      `簽核節點「${name}」的「表單中的人員不可簽核」包含簽核人的來源欄位，此關會無人可簽；請移除該欄位，或改由原簽核人的主管簽核。`,
+    excludeFormMembersFieldHidden: (name, fieldKey): string =>
+      `簽核節點「${name}」的「表單中的人員不可簽核」指定了只存不顯示的欄位「${fieldKey}」，請改選其他人員欄位。`,
+    excludeFormMembersFieldNotMember: (name, fieldKey): string =>
+      `簽核節點「${name}」的「表單中的人員不可簽核」指定的欄位「${fieldKey}」不是表單上的人員選擇欄位，請重新選擇。`,
+    excludeFormMembersIssue: (name, issue): string => {
+      if (issue.includes(`「${name}」`)) {
+        return issue;
+      }
+
+      return issue.startsWith('簽核節點的')
+        ? `簽核節點「${name}」的${issue.slice('簽核節點的'.length)}`
+        : `簽核節點「${name}」：${issue}`;
+    },
+    excludeFormMembersPathsInvalid: (name): string =>
+      `簽核節點「${name}」的「表單中的人員不可簽核」所選的表單欄位不可重複，也不可留白。`,
+    excludeFormMembersPathsRequired: (name): string =>
+      `簽核節點「${name}」的「表單中的人員不可簽核」需要指定表單的人員欄位。`,
+    excludeFormMembersWhenEmptyInvalid: (name): string =>
+      `簽核節點「${name}」的「表單中的人員不可簽核」需要指定沒有其他簽核人時的處理方式。`,
     exclusiveSplitDefaultEdge: (name): string =>
       `條件分流「${name}」的輸出連線中，要有一條開啟「其他情況走這條」，其他條件都不符合時流程才有路可走。`,
     exclusiveSplitOutgoingEdges: (name): string =>
@@ -443,6 +505,8 @@ const WORKFLOW_LINT_COPY: Readonly<
     unknownExpressionDialect:
       '流程指定了這個版本不認得的運算式方言，請改為 cel-legacy 或 cel-v2。',
     unknownNodeType: '未知類型',
+    nodePositionMissing: (name): string =>
+      `節點「${name}」指定的職位已被刪除，請重新選擇。`,
     unreachableNode: (name): string =>
       `從「開始」走不到節點「${name}」，流程永遠不會到這一關。請確認從「開始」一路都有連線接到它。`,
   },
@@ -846,7 +910,7 @@ function readWorkflowLintTranslations(
   );
   const nodeTranslations = indexedNodes.flatMap(
     ([node, index]): readonly Translation[] =>
-      readNodeTranslations(node, index, copy),
+      readNodeTranslations(node, index, definition, copy),
   );
   const readableEdges = edges.filter(isReadableEdge);
   const edgeTranslations = readableEdges.flatMap(
@@ -992,6 +1056,17 @@ function readApproverFilledReadEarlyTranslations(
           ],
         ),
       ),
+      // A notify node does not stall on an empty field, so it has its own line.
+      ...nodes.map((node): Translation => [
+        WORKFLOW_LINT_MESSAGES.approverFilledFieldReadEarly(
+          WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsFormPath(node.id),
+          fieldKey,
+        ),
+        copy.approverFilledFieldNotifiedEarly(
+          readNodeName(node, copy),
+          fieldKey,
+        ),
+      ]),
       ...edges.flatMap((edge): readonly Translation[] => {
         const source = nodesById.get(edge.source);
 
@@ -1221,6 +1296,7 @@ function readNotifyWebhookExpressionLocations(
 function readNodeTranslations(
   node: WorkflowNode,
   index: number,
+  definition: WorkflowDefinition | null | undefined,
   copy: WorkflowLintCopy,
 ): readonly Translation[] {
   const name = readNodeName(node, copy);
@@ -1244,6 +1320,10 @@ function readNodeTranslations(
       WORKFLOW_LINT_MESSAGES.parallelJoinIncomingEdges(node.id),
       copy.parallelJoinIncomingEdges(name),
     ],
+    ...[...readReferencedPositionIds(node)].map((positionId): Translation => [
+      WORKFLOW_LINT_MESSAGES.nodePositionMissing(node.id, positionId),
+      copy.nodePositionMissing(name),
+    ]),
     [
       WORKFLOW_LINT_MESSAGES.unreachableNode(node.id),
       copy.unreachableNode(name),
@@ -1251,6 +1331,73 @@ function readNodeTranslations(
     [WORKFLOW_LINT_MESSAGES.noPathToEnd(node.id), copy.noPathToEnd(name)],
     [WORKFLOW_LINT_MESSAGES.cycle(node.id), copy.cycle(name)],
     ...readFieldAccessTranslations(node, name, copy),
+    ...readExcludeFormMembersTranslations(node, name, definition, copy),
+  ];
+}
+
+/**
+ * The `excludeFormMembers` lines: the save-time shape lines, the publish-time
+ * field lines (one per picked field) and the graph rules shared with the
+ * designer, whose sentences are already Chinese but sit behind a node path.
+ */
+function readExcludeFormMembersTranslations(
+  node: WorkflowNode,
+  name: string,
+  definition: WorkflowDefinition | null | undefined,
+  copy: WorkflowLintCopy,
+): readonly Translation[] {
+  const data: unknown = node.data;
+  const config: unknown = isRecord(data) ? data['excludeFormMembers'] : null;
+
+  if (node.type !== 'userTask' || !definition || !isRecord(config)) {
+    return [];
+  }
+
+  const formPaths: readonly unknown[] = Array.isArray(config['formPaths'])
+    ? config['formPaths']
+    : [];
+
+  return [
+    [
+      WORKFLOW_LINT_MESSAGES.excludeFormMembersPathsRequired(node.id),
+      copy.excludeFormMembersPathsRequired(name),
+    ],
+    [
+      WORKFLOW_LINT_MESSAGES.excludeFormMembersPathsInvalid(node.id),
+      copy.excludeFormMembersPathsInvalid(name),
+    ],
+    [
+      WORKFLOW_LINT_MESSAGES.excludeFormMembersWhenEmptyInvalid(node.id),
+      copy.excludeFormMembersWhenEmptyInvalid(name),
+    ],
+    ...formPaths
+      .filter((formPath): formPath is string => typeof formPath === 'string')
+      .flatMap((formPath): readonly Translation[] => [
+        [
+          WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldNotMember(
+            node.id,
+            formPath,
+          ),
+          copy.excludeFormMembersFieldNotMember(name, formPath),
+        ],
+        [
+          WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldHidden(
+            node.id,
+            formPath,
+          ),
+          copy.excludeFormMembersFieldHidden(name, formPath),
+        ],
+      ]),
+    ...readExcludeFormMembersIssues(
+      definition,
+      node.id,
+      config as unknown as ExcludeFormMembersConfig,
+    ).map((issue): Translation => [
+      WORKFLOW_LINT_MESSAGES.excludeFormMembersIssue(node.id, issue),
+      issue === EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE
+        ? copy.excludeFormMembersApproverSource(name)
+        : copy.excludeFormMembersIssue(name, issue),
+    ]),
   ];
 }
 

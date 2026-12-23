@@ -572,7 +572,7 @@ async function verifyAdminAndWorkspaceRoutes(page: Page): Promise<void> {
   await page.goto('/search');
   await expect(page.getByRole('heading', { name: '案件搜尋' })).toBeVisible();
   await page
-    .getByPlaceholder('關鍵字：搜尋案件、發起人、模板或狀態')
+    .getByPlaceholder('搜尋案件主旨、案件編號或發起人編號')
     .fill('供應商請款');
   await expect(page.getByRole('table')).toBeVisible();
   await expect(page.getByRole('row').nth(1)).toBeVisible();
@@ -1218,8 +1218,9 @@ async function verifyTemplateCategoryCrud(
   await page
     .getByRole('row')
     .filter({ hasText: updatedCategoryName })
-    .getByRole('button', { name: '停用' })
+    .getByRole('button', { name: '更多' })
     .click();
+  await page.getByRole('option', { name: '停用' }).click();
   await expect(
     page
       .getByRole('row')
@@ -1230,8 +1231,9 @@ async function verifyTemplateCategoryCrud(
   await page
     .getByRole('row')
     .filter({ hasText: updatedCategoryName })
-    .getByRole('button', { name: '刪除' })
+    .getByRole('button', { name: '更多' })
     .click();
+  await page.getByRole('option', { name: '刪除' }).click();
   await expect(page.getByRole('heading', { name: '刪除分類' })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: '刪除' }).click();
   // The dialog stays open until the mutation settles; while it is open the

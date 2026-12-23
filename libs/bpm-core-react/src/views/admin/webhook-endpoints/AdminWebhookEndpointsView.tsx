@@ -740,6 +740,7 @@ function EndpointDraftModal({
             {...(editing ? { readonly: true as const } : {})}
             inputProps={{ autoComplete: 'off', inputMode: 'numeric' }}
             onChange={text('version')}
+            placeholder="例如 1"
             value={draft.version}
             variant="base"
           />
@@ -756,6 +757,7 @@ function EndpointDraftModal({
         <BPMFormField label="說明" name="endpointDescription">
           <Textarea
             onChange={text('description')}
+            placeholder="選填"
             rows={2}
             value={draft.description}
           />
@@ -790,6 +792,7 @@ function EndpointDraftModal({
           <Input
             inputProps={{ autoComplete: 'off', inputMode: 'numeric' }}
             onChange={text('timeoutMs')}
+            placeholder="預設 10000"
             value={draft.timeoutMs}
             variant="base"
           />

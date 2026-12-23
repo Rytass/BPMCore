@@ -18,6 +18,7 @@ import {
   Not,
   Repository,
 } from 'typeorm';
+import { readBatchLookupIds } from '../batch-lookup-ids';
 import { FormDefinitionEntity } from './form-definition.entity';
 import { FormDefinitionVersionEntity } from './form-definition-version.entity';
 import {
@@ -83,7 +84,9 @@ export class FormService {
     schemas: ReturnType<typeof parseAndValidateFormSchemas>,
   ): Promise<FormDefinitionEntity> {
     const definitionRepository = manager.getRepository(FormDefinitionEntity);
-    const versionRepository = manager.getRepository(FormDefinitionVersionEntity);
+    const versionRepository = manager.getRepository(
+      FormDefinitionVersionEntity,
+    );
     const definition = await definitionRepository.save(
       definitionRepository.create({
         createdByMemberId: input.createdByMemberId,
@@ -172,6 +175,32 @@ export class FormService {
       order: { version: 'DESC' },
       where: { formDefinitionId },
     });
+  }
+
+  /**
+   * Every version of several forms, newest first; unknown and deleted forms
+   * are left out, as {@link listFormDefinitionVersions} answers 404 for them.
+   */
+  async listFormDefinitionVersionsByDefinitionIds(
+    formDefinitionIds: readonly string[],
+  ): Promise<readonly FormDefinitionVersionEntity[]> {
+    const lookupIds = readBatchLookupIds(formDefinitionIds);
+
+    if (!lookupIds.length) {
+      return [];
+    }
+
+    const definitions = await this.formDefinitionRepository.find({
+      select: { id: true },
+      where: { deletedAt: IsNull(), id: In([...lookupIds]) },
+    });
+
+    return definitions.length
+      ? this.formDefinitionVersionRepository.find({
+          order: { version: 'DESC' },
+          where: { formDefinitionId: In(definitions.map(({ id }) => id)) },
+        })
+      : [];
   }
 
   async getFormDefinitionVersion(
@@ -342,7 +371,9 @@ export class FormService {
     publishedByMemberId?: string,
   ): Promise<FormDefinitionVersionEntity> {
     const definitionRepository = manager.getRepository(FormDefinitionEntity);
-    const versionRepository = manager.getRepository(FormDefinitionVersionEntity);
+    const versionRepository = manager.getRepository(
+      FormDefinitionVersionEntity,
+    );
     const definition = await definitionRepository.findOne({
       where: { deletedAt: IsNull(), id: version.formDefinitionId },
     });

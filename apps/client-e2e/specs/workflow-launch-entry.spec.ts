@@ -69,11 +69,20 @@ async function mockLaunchEntryGraphQl(page: Page): Promise<void> {
     }
 
     if (payload.query.includes('query LaunchTemplateVersions')) {
+      const ids = (payload.variables?.['ids'] ?? []) as readonly unknown[];
+
       await fulfillGraphQl(route, {
-        approvalTemplateVersions: readTemplateVersions(
-          readTemplateId(payload.variables),
-        ),
+        // Only what was asked for: a client sending the wrong ids gets nothing.
+        approvalTemplateVersionsByIds: [
+          ...readTemplateVersions(LAUNCHABLE_TEMPLATE_ID),
+          ...readTemplateVersions(DRAFT_TEMPLATE_ID),
+        ].filter(({ id }): boolean => ids.includes(id)),
       });
+      return;
+    }
+
+    if (payload.query.includes('query InitiatorOrgUnitScopeOptions')) {
+      await fulfillGraphQl(route, { initiatorOrgUnitScopeOptions: [] });
       return;
     }
 
@@ -147,16 +156,6 @@ function readTemplateVersions(
       version: 1,
     },
   ];
-}
-
-function readTemplateId(
-  variables: Readonly<Record<string, unknown>> | undefined,
-): string {
-  if (!variables || typeof variables.templateId !== 'string') {
-    throw new Error('LaunchTemplateVersions variables are invalid');
-  }
-
-  return variables.templateId;
 }
 
 function readGraphQlPayload(route: Route): GraphQlPayload {

@@ -150,6 +150,16 @@ export class TemplateQueries {
     return this.templateService.listApprovalTemplateVersions(templateId);
   }
 
+  @Query(() => [ApprovalTemplateVersionEntity], {
+    description:
+      'The template versions behind these ids, up to 100. An unknown id is left out.',
+  })
+  async approvalTemplateVersionsByIds(
+    @Args('ids', { type: () => [String] }) ids: readonly string[],
+  ): Promise<readonly ApprovalTemplateVersionEntity[]> {
+    return this.templateService.listApprovalTemplateVersionsByIds(ids);
+  }
+
   @Query(() => ApprovalTemplateVersionEntity)
   async approvalTemplateVersion(
     @Args('id', { type: () => String }) id: string,

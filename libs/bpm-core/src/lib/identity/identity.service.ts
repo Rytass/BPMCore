@@ -44,10 +44,11 @@ const paginateMembers = (
 };
 
 /**
- * BPM's own match of a member against a search text, for when the host's
- * search is not asked: case-insensitive, on the name, email and member id.
+ * BPM's own match of a member against a search text, used where the host's
+ * search is not asked or is not the only source of matches: case-insensitive,
+ * on the name, email and member id.
  */
-function matchesMemberSearchText(
+export function matchesMemberSearchText(
   metadata: MemberMetadata,
   searchText: string,
 ): boolean {
@@ -222,6 +223,54 @@ export class IdentityService {
     const members = await this.searchAllMembers(searchText);
 
     return members.length;
+  }
+
+  /**
+   * Of `memberIds`, the ones an administrator's search for `searchText`
+   * finds: those whose name, email or member id contains it
+   * (case-insensitive), plus those the host's search returns for it, which
+   * may match on what BPM cannot see (an employee number). A cap on the
+   * host's search only means fewer of those extra matches. Unlike
+   * {@link searchMembersWithin}, nobody is left out for being deactivated or
+   * not offered by the picker (though the host's search may leave them out),
+   * and an id the directory no longer resolves is still matched on the id
+   * itself. `members` is what {@link resolveMembers} answers for
+   * `memberIds`, so searches over the same people can share one lookup.
+   * Keeps the order of `memberIds`.
+   */
+  async filterMemberIdsBySearch(
+    memberIds: readonly string[],
+    members: readonly MemberMetadata[],
+    searchText: string,
+  ): Promise<readonly string[]> {
+    if (!memberIds.length) {
+      return [];
+    }
+
+    const hostMatches = await this.searchMembers(searchText);
+    const metadataByMemberId = new Map(
+      members.map((member): readonly [string, MemberMetadata] => [
+        member.memberId,
+        member,
+      ]),
+    );
+    const hostMatchIds = new Set(
+      hostMatches.map((member): string => member.memberId),
+    );
+
+    return memberIds.filter(
+      (memberId): boolean =>
+        hostMatchIds.has(memberId) ||
+        matchesMemberSearchText(
+          metadataByMemberId.get(memberId) ?? {
+            customFields: {},
+            email: '',
+            memberId,
+            name: '',
+          },
+          searchText,
+        ),
+    );
   }
 
   async searchMembers(

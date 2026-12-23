@@ -296,3 +296,26 @@ describe('readFormFieldReferences', () => {
     ).toEqual([]);
   });
 });
+
+describe('readFormFieldReferences — excludeFormMembers', () => {
+  it('reports the field a stage keeps out of its approvers', () => {
+    const references = readFormFieldReferences('applicant', {
+      workflowDefinition: definition([
+        userTask('a', {
+          excludeFormMembers: {
+            formPaths: ['applicant', 'other'],
+            whenEmpty: 'FAIL',
+          },
+        }),
+      ]),
+    });
+
+    expect(references).toEqual([
+      {
+        description: '節點「簽核 a」：不可簽核的人員取自這個欄位',
+        kind: 'APPROVER_RESOLVER',
+        nodeId: 'a',
+      },
+    ]);
+  });
+});

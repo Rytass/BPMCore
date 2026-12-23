@@ -208,7 +208,8 @@ for (const width of VIEWPORTS) {
       test.skip(templateId === null, 'no template to open');
 
       await openAndSettle(page, `/templates/${templateId}/designer?tab=basics`);
-      await page.getByText('簽核流程', { exact: true }).first().click();
+      // The tab also carries a count when the flow has problems to fix.
+      await page.getByRole('button', { name: /^簽核流程( \d+)?$/u }).click();
       await page.locator('.react-flow').waitFor();
       await waitForStableLayout(page);
 

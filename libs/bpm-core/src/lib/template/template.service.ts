@@ -1,3 +1,4 @@
+import { isUUID } from 'class-validator';
 import {
   BadRequestException,
   ConflictException,
@@ -18,6 +19,7 @@ import {
   readNodeFillGrantFieldKeys,
   readReachableWorkflowNodeIds,
   readTopLevelFieldKey,
+  readReferencedPositionIds,
 } from '@rytass/bpm-core-shared';
 import {
   FormDefinitionSchema,
@@ -36,6 +38,7 @@ import {
 import {
   ExcludeNodeActorsIssueOptions,
   readChainContinuationSourceIssues,
+  readExcludeFormMembersIssues,
   readExcludeNodeActorsIssues,
   readNodeActorSourceIssues,
   readSingleApproverSourceIssues,
@@ -52,6 +55,7 @@ import {
   Raw,
   Repository,
 } from 'typeorm';
+import { readBatchLookupIds } from '../batch-lookup-ids';
 import { PositionEntity } from '../organization/position.entity';
 import { ConditionService } from '../condition/condition.service';
 import {
@@ -192,9 +196,6 @@ interface PublishedVersionResult {
   readonly template: ApprovalTemplateEntity;
   readonly version: ApprovalTemplateVersionEntity;
 }
-
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class TemplateService {
@@ -864,6 +865,19 @@ export class TemplateService {
     });
   }
 
+  /** The versions behind `ids`, in no particular order; unknown ids are left out. */
+  async listApprovalTemplateVersionsByIds(
+    ids: readonly string[],
+  ): Promise<readonly ApprovalTemplateVersionEntity[]> {
+    const lookupIds = readBatchLookupIds(ids);
+
+    return lookupIds.length
+      ? this.templateVersionRepository.find({
+          where: { id: In([...lookupIds]) },
+        })
+      : [];
+  }
+
   async getApprovalTemplateVersion(
     id: string,
   ): Promise<ApprovalTemplateVersionEntity> {
@@ -1086,9 +1100,12 @@ export class TemplateService {
         );
       }
 
+      // Locks the positions too, so none is deleted before the commit makes
+      // the reference visible to `deletePosition`.
       const formSchema = await this.validatePublishableVersion(
         lockedVersion,
         txManager,
+        true,
       );
 
       await this.publishBoundDraftFormVersion(
@@ -1384,6 +1401,7 @@ export class TemplateService {
   private async validatePublishableVersion(
     version: ApprovalTemplateVersionEntity,
     manager?: EntityManager,
+    lockPositions = false,
   ): Promise<FormDefinitionSchema> {
     if (!version.formDefinitionVersionId) {
       throw new BadRequestException(
@@ -1458,6 +1476,12 @@ export class TemplateService {
             this.rootOptions?.excludeNodeActorsAllowSkippableStages === true,
         })
       : [];
+    const excludeFormMembersErrors = workflowResult.valid
+      ? lintWorkflowExcludeFormMembers(
+          version.workflowDefinition,
+          formVersion.schema,
+        )
+      : [];
     const chainContinuationErrors = workflowResult.valid
       ? lintWorkflowChainContinuations(version.workflowDefinition)
       : [];
@@ -1473,10 +1497,11 @@ export class TemplateService {
       version.workflowDefinition,
       formVersion.schema,
     );
-    const supplementPositionErrors = workflowResult.valid
-      ? await this.lintSupplementAttachmentPositions(
+    const positionErrors = workflowResult.valid
+      ? await this.lintPositionReferences(
           version.workflowDefinition,
           manager,
+          lockPositions,
         )
       : [];
     // The switch reads organisations out of 誰可以發起; without any it would
@@ -1499,11 +1524,12 @@ export class TemplateService {
       ...orgUnitReferenceErrors,
       ...nodeActorSourceErrors,
       ...excludeNodeActorsErrors,
+      ...excludeFormMembersErrors,
       ...chainContinuationErrors,
       ...approverFilledFieldErrors,
       ...approverFilledReadErrors,
       ...webhookErrors,
-      ...supplementPositionErrors,
+      ...positionErrors,
     ];
 
     if (errors.length) {
@@ -1513,38 +1539,66 @@ export class TemplateService {
     return formVersion.schema;
   }
 
-  /** ADR 29 §2.1: every position the supplement policy names exists. */
-  private async lintSupplementAttachmentPositions(
+  /**
+   * Every position the definition names exists: a node's approver, fallback or
+   * recipients, and the supplement policy (ADR 29 §2.1). `lock` keeps the ones
+   * found from being deleted until the transaction ends; it needs `manager`.
+   * `TemplateModule` mounted on its own has no positions to check against.
+   */
+  private async lintPositionReferences(
     definition: WorkflowDefinition,
-    manager?: EntityManager,
+    manager: EntityManager = this.templateRepository.manager,
+    lock = false,
   ): Promise<readonly string[]> {
-    const positionIds = [
-      ...new Set(definition.supplementAttachments?.positionIds ?? []),
-    ];
+    const { connection } = this.templateRepository.manager;
 
-    if (positionIds.length === 0) {
+    if (
+      readReferencedPositionIds(definition).size === 0 ||
+      !connection.hasMetadata(PositionEntity)
+    ) {
       return [];
     }
 
+    const nodeReferences = definition.nodes.map(
+      (node) => [node.id, [...readReferencedPositionIds(node)]] as const,
+    );
+    const supplementPositionIds = [
+      ...new Set(definition.supplementAttachments?.positionIds ?? []),
+    ];
     // An id that is not a UUID cannot name a row, and the column would reject
     // it in the query.
-    const lookupIds = positionIds.filter((id): boolean =>
-      UUID_PATTERN.test(id),
-    );
-    const found =
-      lookupIds.length === 0
-        ? []
-        : await (manager ?? this.templateRepository.manager)
-            .getRepository(PositionEntity)
-            .find({ select: { id: true }, where: { id: In(lookupIds) } });
+    const lookupIds = [
+      ...new Set([
+        ...nodeReferences.flatMap(([, ids]) => ids),
+        ...supplementPositionIds,
+      ]),
+    ].filter((id): boolean => isUUID(id, 'loose'));
+    const found = lookupIds.length
+      ? await manager.getRepository(PositionEntity).find({
+          order: { id: 'ASC' },
+          select: { id: true },
+          where: { id: In(lookupIds) },
+          ...(lock ? { lock: { mode: 'pessimistic_read' as const } } : {}),
+        })
+      : [];
     const foundIds = new Set(found.map((position): string => position.id));
+    const isMissing = (id: string): boolean => !foundIds.has(id.toLowerCase());
 
-    return positionIds
-      .filter((id): boolean => !foundIds.has(id))
-      .map(
-        (id): string =>
-          `workflow.supplementAttachments.positionIds: position ${id} was not found`,
-      );
+    return [
+      ...nodeReferences.flatMap(([nodeId, ids]): readonly string[] =>
+        ids
+          .filter(isMissing)
+          .map((id): string =>
+            WORKFLOW_LINT_MESSAGES.nodePositionMissing(nodeId, id),
+          ),
+      ),
+      ...supplementPositionIds
+        .filter(isMissing)
+        .map(
+          (id): string =>
+            `workflow.supplementAttachments.positionIds: position ${id} was not found`,
+        ),
+    ];
   }
 
   /** The cel-legacy publish lint, unchanged (docs/24 §1). */
@@ -2115,6 +2169,11 @@ function lintWorkflowTableReferences(
  * hide it and not a store-only `hidden` field. `FORM_MEMBER_MANAGER` looks one
  * person's manager up, so its field must not be `multiple` either; so does an
  * `ORG_MANAGER_CHAIN` whose `startFrom` is a `FORM_MEMBER`.
+ *
+ * A NOTIFY `DYNAMIC_FORM` recipient is the one reference that may name an
+ * optional field: left blank, the engine notifies nobody and moves on. It must
+ * still be a field nothing can hide, because a hidden field keeps the value it
+ * was submitted with and would notify a person the filler no longer sees.
  */
 function lintWorkflowMemberReferences(
   definition: WorkflowDefinition,
@@ -2137,6 +2196,7 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.approverResolver.formPath,
             label: `workflow.nodes.${node.id}.approverResolver.formPath`,
+            mayBeBlank: false,
             single: node.data.approverResolver.type === 'FORM_MEMBER_MANAGER',
           },
         ];
@@ -2153,13 +2213,15 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.approverResolver.startFrom.formPath,
             label: `workflow.nodes.${node.id}.approverResolver.startFrom.formPath`,
+            mayBeBlank: false,
             single: true,
           },
         ];
       }
 
       // A notify node reads the form pick the same way: DYNAMIC_FORM notifies
-      // everyone picked, FORM_MEMBER_MANAGER one person's manager.
+      // everyone picked (nobody when the field is blank), FORM_MEMBER_MANAGER
+      // one person's manager.
       if (
         node.type === 'serviceTask' &&
         node.data.action?.type === 'NOTIFY' &&
@@ -2170,6 +2232,7 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.action.recipients.formPath,
             label: `workflow.nodes.${node.id}.action.recipients.formPath`,
+            mayBeBlank: node.data.action.recipients.type === 'DYNAMIC_FORM',
             single: node.data.action.recipients.type === 'FORM_MEMBER_MANAGER',
           },
         ];
@@ -2177,7 +2240,7 @@ function lintWorkflowMemberReferences(
 
       return [];
     })
-    .flatMap(({ formPath, label, single }) => {
+    .flatMap(({ formPath, label, mayBeBlank, single }) => {
       // A blank path is reported by the workflow definition lint already.
       if (typeof formPath !== 'string' || formPath.trim() === '') {
         return [];
@@ -2195,6 +2258,14 @@ function lintWorkflowMemberReferences(
         return [
           `${label} must reference a single-person member field, not a multiple one: ${formPath}`,
         ];
+      }
+
+      if (mayBeBlank) {
+        return isFieldNeverHidden(field)
+          ? []
+          : [
+              `${label} must reference a member field that no visibility rule or hidden flag can hide: ${formPath}`,
+            ];
       }
 
       return isMemberFieldAlwaysFilled(field)
@@ -2381,6 +2452,67 @@ function lintWorkflowExcludeNodeActors(
 }
 
 /**
+ * The publish checks behind `excludeFormMembers`: the graph rules shared with
+ * the designer, and that every path names a top-level member field of the
+ * bound form (single or multiple) that stores what was picked.
+ *
+ * Unlike a field an approver resolver reads, this one may be optional or shown
+ * only under a condition: an empty field just excludes nobody, while a
+ * resolver with no value leaves the stage with no approver.
+ */
+function lintWorkflowExcludeFormMembers(
+  definition: WorkflowDefinition,
+  schema: FormDefinitionSchema | null,
+): readonly string[] {
+  const memberFields = new Map(
+    (schema?.fields ?? [])
+      .filter(isMemberFieldDefinition)
+      .map((field) => [field.fieldKey, field]),
+  );
+
+  return definition.nodes.flatMap((node): readonly string[] => {
+    if (node.type !== 'userTask' || !node.data.excludeFormMembers) {
+      return [];
+    }
+
+    const fieldErrors = node.data.excludeFormMembers.formPaths.flatMap(
+      (formPath): readonly string[] => {
+        const field = memberFields.get(formPath);
+
+        if (!field) {
+          return [
+            WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldNotMember(
+              node.id,
+              formPath,
+            ),
+          ];
+        }
+
+        return field.hidden === true
+          ? [
+              WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldHidden(
+                node.id,
+                formPath,
+              ),
+            ]
+          : [];
+      },
+    );
+
+    return [
+      ...readExcludeFormMembersIssues(
+        definition,
+        node.id,
+        node.data.excludeFormMembers,
+      ).map((issue) =>
+        WORKFLOW_LINT_MESSAGES.excludeFormMembersIssue(node.id, issue),
+      ),
+      ...fieldErrors,
+    ];
+  });
+}
+
+/**
  * The graph checks behind a manager chain that continues an earlier chain
  * (`startFrom: CHAIN_CONTINUATION`, shared with the designer): the earlier
  * stage exists, is a plain manager chain on every path to this node, and this
@@ -2421,7 +2553,8 @@ function lintWorkflowChainContinuations(
  *   source, so it is early when the source is in `R`. A node expression is
  *   evaluated on arrival, before the task is created, so it is early when the
  *   node is in `R` or `F` (the filling node's own `entryCondition` and
- *   EXPRESSION resolver run before the fill-in).
+ *   EXPRESSION resolver run before the fill-in). The member field a NOTIFY node
+ *   takes its recipients from is read on arrival too.
  *
  * Deliberately conservative: the graph cannot tell "parallel, all branches
  * run, AND join waits" from "exclusive, one branch runs", so a read after a
@@ -2488,14 +2621,40 @@ function lintApproverFilledFieldReads(
           fieldReader.readsField(expression, fieldKey),
       )
       .map(({ label }) => label);
+    const notifyFormPathLabels = definition.nodes
+      .filter(
+        (node) =>
+          nodeIdsReadingEarly.has(node.id) &&
+          readNotifyFormPathFieldKey(node) === fieldKey,
+      )
+      .map((node) =>
+        WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsFormPath(node.id),
+      );
     const edgeLabels = definition.edges
       .filter((edge) => earlyNodeIds.has(edge.source))
       .flatMap((edge) => readEdgeFieldReadLabels(edge, fieldKey, fieldReader));
 
-    return [...nodeLabels, ...edgeLabels].map((label) =>
-      WORKFLOW_LINT_MESSAGES.approverFilledFieldReadEarly(label, fieldKey),
+    return [...nodeLabels, ...notifyFormPathLabels, ...edgeLabels].map(
+      (label) =>
+        WORKFLOW_LINT_MESSAGES.approverFilledFieldReadEarly(label, fieldKey),
     );
   });
+}
+
+// The form field a NOTIFY node takes its recipients from. Reading one that is
+// filled in later throws nothing, the field is just blank; but a returned case
+// keeps the filled value, so the second round would notify the person picked in
+// the first round before the filling node confirms them.
+function readNotifyFormPathFieldKey(node: WorkflowNode): string | null {
+  // A draft is not shape-checked, see `readNotifyRecipientsExpressions`.
+  const action: ServiceAction | undefined =
+    node.type === 'serviceTask' ? node.data?.action : undefined;
+  const recipients: ApproverResolver | undefined =
+    action?.type === 'NOTIFY' ? action.recipients : undefined;
+  const formPath: unknown =
+    recipients?.type === 'DYNAMIC_FORM' ? recipients.formPath : undefined;
+
+  return typeof formPath === 'string' ? readTopLevelFieldKey(formPath) : null;
 }
 
 function hasEntryCondition(node: UserTaskNode): boolean {
@@ -2562,11 +2721,11 @@ function readNotifyRecipientsExpressions(
 // Used for member and org_unit fields alike: a field an approver resolver reads
 // must be one the submit validation guarantees a value for.
 function isMemberFieldAlwaysFilled(field: FormFieldDefinition): boolean {
-  return (
-    field.required === true &&
-    field.hidden !== true &&
-    !field.visibleWhen?.trim()
-  );
+  return field.required === true && isFieldNeverHidden(field);
+}
+
+function isFieldNeverHidden(field: FormFieldDefinition): boolean {
+  return field.hidden !== true && !field.visibleWhen?.trim();
 }
 
 function readEdgeConditionExpressions(

@@ -8,7 +8,7 @@ import { resolveMemberProfiles } from '@rytass/bpm-core-client/workflow';
 import { readMemberProfilesForTimeline } from './container-helpers';
 
 jest.mock('@rytass/bpm-core-client/workflow', () => ({
-  listTaskDecisions: jest.fn(),
+  listTaskDecisionsByTaskIds: jest.fn(),
   resolveMemberProfiles: jest.fn(),
 }));
 

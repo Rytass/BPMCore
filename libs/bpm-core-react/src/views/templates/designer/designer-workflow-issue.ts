@@ -12,6 +12,7 @@ import {
   readExcludeNodeActorsShapeIssue,
   readNotifyServiceTaskIssue,
 } from '@rytass/bpm-core-shared/workflow-graph';
+import { readDesignerExcludeFormMembersShapeIssue } from './exclude-form-members-options';
 
 /**
  * `true` for an exclusive-gateway outgoing edge that has neither a condition
@@ -109,6 +110,8 @@ export function readDesignerWorkflowIssue(
           : null,
       )
       .find((issue): issue is string => issue !== null) ?? null;
+  const excludeFormMembersShapeIssue =
+    readDesignerExcludeFormMembersShapeIssue(definition);
   // Shared with the backend lint and the AI toolset so a webhook-only or a
   // runtime-resolved (position, org unit, manager) NOTIFY node is judged the
   // same everywhere (ADR 18 P0).
@@ -146,6 +149,10 @@ export function readDesignerWorkflowIssue(
 
   if (excludeNodeActorsShapeIssue) {
     return excludeNodeActorsShapeIssue;
+  }
+
+  if (excludeFormMembersShapeIssue) {
+    return excludeFormMembersShapeIssue;
   }
 
   if (notifyNodeIssue) {

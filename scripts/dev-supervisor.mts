@@ -356,7 +356,9 @@ const LOG_SIZE_CHECK_INTERVAL_BYTES = 64 * 1024;
 // alongside the control-channel functions further down) because
 // setupControlServer() is invoked from the top-level init flow below, before
 // the rest of the file's control-channel section would otherwise run.
-const CONTROL_SOCKET_PATH = join(LOG_ROOT, 'control.sock');
+// Relative to the repo root, where pnpm runs both scripts: a socket path is
+// capped at about 104 bytes, which an absolute one exceeds in a deep worktree.
+const CONTROL_SOCKET_PATH = join('tmp', 'dev-supervisor', 'control.sock');
 const CONTROL_LOG_PATH = join(LOG_ROOT, 'control.log');
 const CONTROL_SOCKET_PATH_MAX_BYTES = 100;
 const CONTROL_DEFAULT_RESTART_TIMEOUT_MS = 60_000;

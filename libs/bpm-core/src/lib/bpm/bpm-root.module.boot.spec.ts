@@ -1,10 +1,11 @@
-import { Global, Module } from '@nestjs/common';
+import { DynamicModule, Global, Module } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
-import { getDataSourceToken } from '@nestjs/typeorm';
+import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
 import { ATTACHMENT_STORAGE } from '../attachment/attachment-storage.token';
 import { AttachmentSupplementEligibilityService } from '../attachment/attachment-supplement-eligibility.service';
 import { AttachmentService } from '../attachment/attachment.service';
+import { BPMAuthModule } from '../bpm-auth/bpm-auth.module';
 import { InstanceEventWriter } from '../instance-event/instance-event.writer';
 import { BPM_BUSINESS_CALENDAR } from '../calendar/business-calendar.token';
 import { BPM_FORM_DATA_SOURCE_REGISTRY } from '../form-data-source/form-data-source.types';
@@ -19,6 +20,7 @@ import {
   BPMExpressionFunctionRegistry,
 } from '../expression-function/expression-function.types';
 import { DefaultBPMMemberResolver } from '../identity/default-member-resolver';
+import { MemberMetadataCacheEntity } from '../identity/member-metadata-cache.entity';
 import {
   BPM_MEMBER_RESOLVER,
   BPMMemberResolver,
@@ -28,8 +30,12 @@ import {
   BPMInstanceEventObserver,
 } from '../instance-event/instance-event.token';
 import { InstanceEventService } from '../instance-event/instance-event.service';
+import { MembershipEntity } from '../organization/membership.entity';
+import { OrganizationModule } from '../organization/organization.module';
+import { BPMOrganizationWriteHook } from '../organization/organization-write-hook';
 import { OrganizationService } from '../organization/organization.service';
 import { SignatureQueries } from '../signature/signature.queries';
+import { BPMRootOptionsModule } from './bpm-root-options';
 import { BPMRootModule } from './bpm-root.module';
 import { TemplateService } from '../template/template.service';
 import {
@@ -135,6 +141,48 @@ describe('BPMRootModule bootstrap', (): void => {
     }
   });
 
+  it('lets the organization service reach the identity service for a membership search', async (): Promise<void> => {
+    const count = jest.fn(async (): Promise<number> => 1);
+    const memberResolver: BPMMemberResolver = {
+      resolve: jest.fn(),
+      resolveMany: async () =>
+        new Map([
+          [
+            'member-1',
+            {
+              customFields: {},
+              email: '',
+              memberId: 'member-1',
+              name: 'Alice',
+            },
+          ],
+        ]),
+    };
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        FakeDataSourceModule,
+        BPMRootModule.forRoot({ memberResolver }),
+      ],
+    })
+      .overrideProvider(getRepositoryToken(MembershipEntity))
+      .useValue({ count, find: async () => [{ memberId: 'member-1' }] })
+      .overrideProvider(getRepositoryToken(MemberMetadataCacheEntity))
+      .useValue({ find: async () => [], save: async () => undefined })
+      .compile();
+
+    try {
+      // The name is only known through the identity service: without it the
+      // search matches the member id alone and counts nothing.
+      await expect(
+        moduleRef
+          .get(OrganizationService, { strict: false })
+          .countMemberships({ searchText: 'alice' }),
+      ).resolves.toBe(1);
+    } finally {
+      await moduleRef.close();
+    }
+  });
+
   it('instantiates the whole BPM graph from an async factory resolved once', async (): Promise<void> => {
     const memberResolver: BPMMemberResolver = {
       resolve: jest.fn(),
@@ -198,6 +246,55 @@ describe('BPMRootModule bootstrap', (): void => {
       await moduleRef.close();
     }
   });
+
+  const writeHook: BPMOrganizationWriteHook = {
+    beforeWrite: (): Promise<void> => Promise.resolve(),
+  };
+
+  it.each([
+    [
+      'forRoot',
+      (): ReturnType<typeof BPMRootModule.forRoot> =>
+        BPMRootModule.forRoot({ organizationWriteHook: writeHook }),
+    ],
+    [
+      'forRootAsync',
+      (): ReturnType<typeof BPMRootModule.forRootAsync> =>
+        BPMRootModule.forRootAsync({
+          useFactory: () => ({ organizationWriteHook: writeHook }),
+        }),
+    ],
+    [
+      'OrganizationModule on its own',
+      (): DynamicModule => ({
+        imports: [
+          // The sign-in layer its resolver guards need, hook or no hook.
+          BPMAuthModule.forRoot(),
+          BPMRootOptionsModule.forRoot({ organizationWriteHook: writeHook }),
+          OrganizationModule,
+        ],
+        module: class SingleDomainHostModule {},
+      }),
+    ],
+  ])(
+    'hands the organization write hook to the organization service (%s)',
+    async (_case: string, createModule): Promise<void> => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [FakeDataSourceModule, createModule()],
+      }).compile();
+
+      try {
+        expect(
+          Reflect.get(
+            moduleRef.get(OrganizationService, { strict: false }),
+            'writeHook',
+          ),
+        ).toBe(writeHook);
+      } finally {
+        await moduleRef.close();
+      }
+    },
+  );
 
   it('fails at startup when forRoot is given an unknown organization time zone', (): void => {
     expect(() =>

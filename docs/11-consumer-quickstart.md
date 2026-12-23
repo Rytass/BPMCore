@@ -709,6 +709,15 @@ BPMRootModule.forRoot({ initiatorRecallEnabled: true }); // 預設 false
 - 被拒時，依 `extensions.originalError.code` 對照自己的文案；碼的常數可從 shared 套件的 `status` subpath import
   （`INITIATOR_RECALL_ERROR_CODES`）。開關關著時 `canRecallApprovalInstance` 回 `false`，直接呼叫 `recallApprovalInstance` 會得到 `INITIATOR_RECALL_DISABLED`。
 
+### 2i. 組織資料寫入掛勾（選用）
+
+```typescript
+BPMRootModule.forRoot({ organizationWriteHook: hostOrganizationWriteHook }); // 實作 BPMOrganizationWriteHook
+```
+
+- 組織資料每次寫入時，`beforeWrite` 會在同一個交易裡、任何寫入之前被呼叫一次；丟錯就整筆回滾。
+- 用途、呼叫時機與限制見 `docs/10-bpm-embedding-auth.md` 的「組織資料寫入掛勾」。
+
 ## B. Next.js / React 前端
 
 ### 1. 安裝
@@ -793,6 +802,42 @@ token 就能換色，不需要改元件。
 >   transpilePackages: ['@rytass/bpm-core-react'],
 > };
 > ```
+
+### 1b. 自己寫 `instances/new` 頁的宿主：讀 `copyFrom`
+
+案件詳情頁的「複製再發起」會連到發起頁並帶 `?templateId=…&copyFrom=…`。直接
+`export { default, metadata } from '@rytass/bpm-core-react/pages/instances/new'`
+的宿主不用做任何事；自己寫這一頁的宿主要多讀 `copyFrom`，否則按下去只會開出
+空白表單：
+
+```tsx
+// app/instances/new/page.tsx
+import type { ReactElement } from 'react';
+import { InstanceNewView } from '@rytass/bpm-core-react/views/instances/new';
+
+export default async function Page({
+  searchParams,
+}: {
+  readonly searchParams: Promise<{
+    readonly copyFrom?: string;
+    readonly templateId?: string;
+  }>;
+}): Promise<ReactElement> {
+  const { copyFrom, templateId } = await searchParams;
+
+  return (
+    <InstanceNewView
+      copyFromInstanceId={copyFrom ?? null}
+      templateId={templateId ?? null}
+    />
+  );
+}
+```
+
+按鈕的連結來自 `BPMRoutes` 的選用方法 `caseCopy`。預設實作接在同一份路由的
+`caseNew(templateId)` 後面，所以展開 `createDefaultBPMRoutes()` 再覆寫
+`caseNew` 的宿主不用另外處理；整份路由自己寫、沒有提供 `caseCopy` 的宿主不會
+出現按鈕。
 
 ### 2. 環境變數（`.env.local`）
 

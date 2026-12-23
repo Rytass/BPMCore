@@ -379,7 +379,7 @@ export function readExcludeNodeActorStageChoice(
  * The graph problems of every node with 不可與前關同一人, naming the node:
  * the checks the backend publish lint runs (`readExcludeNodeActorsIssues`),
  * for the designer to show before publish. The shape of the setting (no stage
- * chosen, no 排除後無人簽核時) is left to `readExcludeNodeActorsShapeIssue`,
+ * chosen, no 無人可簽時) is left to `readExcludeNodeActorsShapeIssue`,
  * which blocks saving. `allowSkippableStages` mirrors the host's
  * `excludeNodeActorsAllowSkippableStages`, as in
  * {@link readExcludeNodeActorStageChoice}.
@@ -426,7 +426,12 @@ function readContinuationProbe(
         return node;
       }
 
-      const { excludeInitiator, excludeNodeActors, ...rest } = node.data;
+      const {
+        excludeFormMembers,
+        excludeInitiator,
+        excludeNodeActors,
+        ...rest
+      } = node.data;
 
       return {
         ...node,
@@ -444,6 +449,10 @@ function readContinuationProbe(
           ...(excludeNodeActors &&
           excludeNodeActors.whenEmpty !== 'INITIATOR_MANAGER'
             ? { excludeNodeActors }
+            : {}),
+          ...(excludeFormMembers &&
+          excludeFormMembers.whenEmpty !== 'EXCLUDED_APPROVER_MANAGER'
+            ? { excludeFormMembers }
             : {}),
         },
       };

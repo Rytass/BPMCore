@@ -236,6 +236,20 @@ export class WorkflowEngineQueries {
     );
   }
 
+  @Query(() => [ApprovalInstanceEntity], {
+    description:
+      'The cases behind these ids that the signed-in member may open, up to 100 ids. A case they may not open, or an unknown id, is left out.',
+  })
+  async approvalInstancesByIds(
+    @Args('ids', { type: () => [String] }) ids: readonly string[],
+    @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
+  ): Promise<readonly ApprovalInstanceEntity[]> {
+    return this.workflowEngineService.listApprovalInstancesByIds(
+      ids,
+      currentAuthContext,
+    );
+  }
+
   @Query(() => [WorkflowTokenEntity])
   async workflowTokens(
     @Args('instanceId', { type: () => String }) instanceId: string,
@@ -488,6 +502,20 @@ export class WorkflowEngineQueries {
   ): Promise<readonly TaskDecisionEntity[]> {
     return this.workflowEngineService.listTaskDecisions(
       taskId,
+      currentAuthContext,
+    );
+  }
+
+  @Query(() => [TaskDecisionEntity], {
+    description:
+      'The decisions of these tasks, oldest first, up to 100 task ids. A task of a case the signed-in member may not open is left out.',
+  })
+  async taskDecisionsByTaskIds(
+    @Args('taskIds', { type: () => [String] }) taskIds: readonly string[],
+    @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
+  ): Promise<readonly TaskDecisionEntity[]> {
+    return this.workflowEngineService.listTaskDecisionsByTaskIds(
+      taskIds,
       currentAuthContext,
     );
   }

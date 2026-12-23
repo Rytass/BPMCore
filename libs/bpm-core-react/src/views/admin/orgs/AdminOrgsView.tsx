@@ -97,6 +97,8 @@ const INITIAL_ORG_TREE_EDITOR_STATE: OrgUnitTreeDraftEditorState = {
 };
 
 const DEFAULT_MANAGER_PRIORITY = 100;
+// How long the typing pauses before the memberships are searched.
+const MEMBERSHIP_SEARCH_DELAY_MS = 300;
 
 type OrgUnitRow = Readonly<
   Record<string, unknown> &
@@ -281,6 +283,9 @@ export function AdminOrgsView(): ReactElement {
   const [membershipPageSize, setMembershipPageSize] = useState(10);
   const [membershipPositionFilter, setMembershipPositionFilter] =
     useState<PositionOption | null>(null);
+  // What is typed, and what the list is searched by once the typing pauses.
+  const [membershipSearchInput, setMembershipSearchInput] = useState('');
+  const [membershipSearchText, setMembershipSearchText] = useState('');
   const [membershipTotalCount, setMembershipTotalCount] = useState(0);
   const [orgModal, setOrgModal] = useState<OrgModalState | null>(null);
   const [orgUnitPage, setOrgUnitPage] = useState(1);
@@ -367,7 +372,28 @@ export function AdminOrgsView(): ReactElement {
   const visibleDeleteConfirmation =
     deleteConfirmation ?? lastDeleteConfirmation;
 
+  useEffect((): (() => void) | undefined => {
+    const searchText = membershipSearchInput.trim();
+
+    if (searchText === membershipSearchText) {
+      return undefined;
+    }
+
+    const timer = setTimeout((): void => {
+      setMembershipPage(1);
+      setMembershipSearchText(searchText);
+    }, MEMBERSHIP_SEARCH_DELAY_MS);
+
+    return (): void => clearTimeout(timer);
+  }, [membershipSearchInput, membershipSearchText]);
+
+  // Only the newest read may land: an earlier one can answer after it.
+  const refreshSequence = useRef(0);
+
   const refreshOrganization = useCallback(async (): Promise<void> => {
+    const sequence = refreshSequence.current + 1;
+
+    refreshSequence.current = sequence;
     setLoading(true);
     setError(null);
 
@@ -385,6 +411,7 @@ export function AdminOrgsView(): ReactElement {
         membershipPage,
         membershipPageSize,
         membershipPositionId: membershipPositionFilter?.id ?? null,
+        membershipSearchText,
         orgUnitPage,
         orgUnitPageSize,
         orgUnitSearchText,
@@ -400,6 +427,10 @@ export function AdminOrgsView(): ReactElement {
       );
       const profiles = await resolveMembers(memberIds);
 
+      if (sequence !== refreshSequence.current) {
+        return;
+      }
+
       setMemberProfiles(profiles);
       setOrgUnits(dashboard.orgUnits);
       setOrgUnitTotalCount(dashboard.orgUnitCount);
@@ -412,9 +443,13 @@ export function AdminOrgsView(): ReactElement {
       setManagerTotalCount(dashboard.managerResolutionCount);
       setVisibleManagerResolutions(dashboard.filteredManagerResolutions);
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      if (sequence === refreshSequence.current) {
+        setError(readErrorMessage(requestError));
+      }
     } finally {
-      setLoading(false);
+      if (sequence === refreshSequence.current) {
+        setLoading(false);
+      }
     }
   }, [
     managerActiveFilter,
@@ -426,6 +461,7 @@ export function AdminOrgsView(): ReactElement {
     membershipPage,
     membershipPageSize,
     membershipPositionFilter,
+    membershipSearchText,
     orgUnitPage,
     orgUnitPageSize,
     orgUnitSearchText,
@@ -831,6 +867,7 @@ export function AdminOrgsView(): ReactElement {
                 setMembershipPageSize(pageSize);
               }}
               onPositionFilterChange={updateMembershipPositionFilter}
+              onSearchTextChange={setMembershipSearchInput}
               orgUnitFilter={membershipOrgUnitFilter}
               orgUnits={orgUnits}
               page={membershipPage}
@@ -838,6 +875,7 @@ export function AdminOrgsView(): ReactElement {
               positionFilter={membershipPositionFilter}
               positions={positions}
               rows={membershipRows}
+              searchText={membershipSearchInput}
               statusFilter={membershipActiveFilter}
               total={membershipTotalCount}
             />
@@ -1375,6 +1413,7 @@ function MembershipPanel({
   onPageChange,
   onPageSizeChange,
   onPositionFilterChange,
+  onSearchTextChange,
   orgUnitFilter,
   orgUnits,
   page,
@@ -1382,6 +1421,7 @@ function MembershipPanel({
   positionFilter,
   positions,
   rows,
+  searchText,
   statusFilter,
   total,
 }: {
@@ -1394,6 +1434,7 @@ function MembershipPanel({
   readonly onPageChange: (page: number) => void;
   readonly onPageSizeChange: (pageSize: number) => void;
   readonly onPositionFilterChange: (value: PositionOption | null) => void;
+  readonly onSearchTextChange: (value: string) => void;
   readonly orgUnitFilter: OrgUnitOption | null;
   readonly orgUnits: readonly OrgUnitRecord[];
   readonly page: number;
@@ -1401,6 +1442,7 @@ function MembershipPanel({
   readonly positionFilter: PositionOption | null;
   readonly positions: readonly PositionRecord[];
   readonly rows: readonly MembershipRow[];
+  readonly searchText: string;
   readonly statusFilter: ActiveFilterOption | null;
   readonly total: number;
 }): ReactElement {
@@ -1467,6 +1509,25 @@ function MembershipPanel({
             <FormField
               fullWidth
               layout={FormFieldLayout.VERTICAL}
+              name="membershipSearchText"
+            >
+              <Input
+                clearable
+                fullWidth
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  onSearchTextChange(event.target.value)
+                }
+                placeholder="搜尋姓名或工號"
+                size="sub"
+                value={searchText}
+                variant="base"
+              />
+            </FormField>
+          </Filter>
+          <Filter span={2}>
+            <FormField
+              fullWidth
+              layout={FormFieldLayout.VERTICAL}
               name="membershipOrgUnitFilter"
             >
               {/* The org units and positions are all loaded already, so the
@@ -1492,7 +1553,7 @@ function MembershipPanel({
               />
             </FormField>
           </Filter>
-          <Filter span={2}>
+          <Filter span={1}>
             <FormField
               fullWidth
               layout={FormFieldLayout.VERTICAL}
@@ -1519,7 +1580,7 @@ function MembershipPanel({
               />
             </FormField>
           </Filter>
-          <Filter span={2}>
+          <Filter span={1}>
             <FormField
               fullWidth
               layout={FormFieldLayout.VERTICAL}

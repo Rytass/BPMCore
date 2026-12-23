@@ -12,7 +12,8 @@ export type MemberFieldOption = Readonly<{
    * Set when the field can be empty at submit time (optional, hidden by a
    * visibility rule, or a store-only hidden field); the node would then find no
    * approver, so publishing refuses it. Still selectable, so the stored choice
-   * stays visible until the form or the node is fixed.
+   * stays visible until the form or the node is fixed. A notify node may read
+   * an optional field, so there it only says that a blank one notifies nobody.
    */
   warning?: string;
 }>;
@@ -46,6 +47,9 @@ const HIDDEN_FIELD_WARNING = '此欄位可能被條件隱藏';
 const STORE_ONLY_FIELD_WARNING = '此欄位為隱藏欄位，申請人無法填寫';
 const UNPUBLISHABLE_SUFFIX =
   '，空白時此關會找不到人員，發佈時會被拒絕；請在表單設計將它設為必填且不隱藏';
+const NOTIFY_OPTIONAL_FIELD_HINT = '此欄位非必填，空白時不會通知任何人';
+const NOTIFY_UNPUBLISHABLE_SUFFIX =
+  '，發佈時會被拒絕；請在表單設計將它設為不隱藏';
 const ORG_UNPUBLISHABLE_SUFFIX =
   '，空白時此關會找不到組織主管，發佈時會被拒絕；請在表單設計將它設為必填且不隱藏';
 
@@ -68,9 +72,29 @@ function readMemberFieldNameSuffix(field: FormFieldDefinition): string {
   }${field.hidden ? '（隱藏欄位）' : ''}`;
 }
 
-function readMemberFieldOption(field: FormFieldDefinition): MemberFieldOption {
-  const warning = readMemberFieldWarning(field);
+/**
+ * A notify node takes a blank field as nobody to notify, so an optional field
+ * is fine there; one that can be hidden is still refused at publish.
+ */
+function readNotifyMemberFieldWarning(
+  field: FormFieldDefinition,
+): string | undefined {
+  const hiddenWarnings = [
+    ...(field.visibleWhen?.trim() ? [HIDDEN_FIELD_WARNING] : []),
+    ...(field.hidden ? [STORE_ONLY_FIELD_WARNING] : []),
+  ];
 
+  if (hiddenWarnings.length > 0) {
+    return `${hiddenWarnings.join('、')}${NOTIFY_UNPUBLISHABLE_SUFFIX}`;
+  }
+
+  return field.required ? undefined : NOTIFY_OPTIONAL_FIELD_HINT;
+}
+
+function readMemberFieldOption(
+  field: FormFieldDefinition,
+  warning: string | undefined,
+): MemberFieldOption {
   return {
     id: field.fieldKey,
     name: `${field.label} (${field.fieldKey})${readMemberFieldNameSuffix(field)}`,
@@ -84,7 +108,20 @@ export function readMemberFieldOptions(
 ): readonly MemberFieldOption[] {
   return (schema?.fields ?? [])
     .filter(isMemberFieldDefinition)
-    .map(readMemberFieldOption);
+    .map((field) =>
+      readMemberFieldOption(field, readMemberFieldWarning(field)),
+    );
+}
+
+/** The same fields for a notify node's 依表單欄位指定, with its own warnings. */
+export function readNotifyMemberFieldOptions(
+  schema: FormDefinitionSchema | null,
+): readonly MemberFieldOption[] {
+  return (schema?.fields ?? [])
+    .filter(isMemberFieldDefinition)
+    .map((field) =>
+      readMemberFieldOption(field, readNotifyMemberFieldWarning(field)),
+    );
 }
 
 function readFieldChoice(
@@ -135,6 +172,17 @@ export function readDynamicFormFieldChoice(
   });
 }
 
+/** The member-field picker for a notify node's 知會對象 = 欄位裡的人. */
+export function readNotifyFormFieldChoice(
+  schema: FormDefinitionSchema | null,
+  formPath: string,
+): DynamicFormFieldChoice {
+  return readFieldChoice(readNotifyMemberFieldOptions(schema), formPath, {
+    empty: NO_MEMBER_FIELD_HINT,
+    stale: STALE_FIELD_HINT,
+  });
+}
+
 /**
  * Member fields a manager can be looked up from: one person per submission,
  * so a multi-select member field is not offered (SPEC 5.2). Same warnings as
@@ -146,7 +194,9 @@ export function readSingleMemberFieldOptions(
   return (schema?.fields ?? [])
     .filter(isMemberFieldDefinition)
     .filter((field) => !field.multiple)
-    .map(readMemberFieldOption);
+    .map((field) =>
+      readMemberFieldOption(field, readMemberFieldWarning(field)),
+    );
 }
 
 /** The field picker for 簽核人 = 直屬／第二層／第三層主管 of a form person. */

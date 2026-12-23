@@ -8,9 +8,12 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { UnknownElementException } from '@nestjs/core/errors/exceptions/unknown-element.exception.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   DataSource,
+  EntityManager,
   FindOptionsWhere,
   ILike,
   In,
@@ -21,9 +24,18 @@ import {
   Repository,
 } from 'typeorm';
 import {
+  type MemberMetadata,
+  readReferencedPositionIds,
+} from '@rytass/bpm-core-shared';
+import type { BPMAuthContext } from '../bpm-auth';
+import {
   BPM_ROOT_OPTIONS,
   BPMRootRuntimeOptions,
 } from '../bpm/bpm-root-options';
+import {
+  IdentityService,
+  matchesMemberSearchText,
+} from '../identity/identity.service';
 import { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
 import { ApprovalTemplateVersionStatusEnum } from '../template/template.enums';
 import { AdhocDirectiveEntity } from '../workflow-engine/adhoc-directive.entity';
@@ -63,8 +75,27 @@ import {
   formatDateOnlyInTimeZone,
   resolveBPMOrganizationTimeZone,
 } from './organization-time-zone';
+import type {
+  BPMOrganizationWriteHook,
+  BPMOrganizationWriteOperation,
+} from './organization-write-hook';
 
 const ROOT_PATH_PREFIX = 'org';
+
+/** What narrows the memberships of a list or a count, besides a search. */
+interface MembershipFilter {
+  readonly activeOnly: boolean;
+  readonly date: string;
+  readonly memberId?: string | null;
+  readonly orgUnitId?: string | null;
+  readonly positionId?: string | null;
+}
+
+/** Who a membership search looks among, and their directory records. */
+interface MembershipSearchCandidates {
+  readonly memberIds: readonly string[];
+  readonly members: readonly MemberMetadata[];
+}
 
 /**
  * Upper bound for a single paginated page. Callers that need the complete list
@@ -84,6 +115,17 @@ const UUID_PATTERN =
 const paginationLogger = new Logger('OrganizationPagination');
 const positionDeletionLogger = new Logger('OrganizationPositionDeletion');
 
+/** What a membership holds once an update is applied. */
+type PlannedMembership = Pick<
+  MembershipEntity,
+  | 'effectiveFrom'
+  | 'effectiveTo'
+  | 'isPrimary'
+  | 'memberId'
+  | 'orgUnitId'
+  | 'positionId'
+>;
+
 @Injectable()
 export class OrganizationService {
   constructor(
@@ -99,76 +141,84 @@ export class OrganizationService {
     @Optional()
     @Inject(BPM_ROOT_OPTIONS)
     rootOptions?: BPMRootRuntimeOptions,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {
     this.organizationTimeZone = resolveBPMOrganizationTimeZone(
       rootOptions?.organizationTimeZone,
     );
+    this.writeHook = rootOptions?.organizationWriteHook ?? null;
   }
 
   private readonly organizationTimeZone: string;
+  private readonly writeHook: BPMOrganizationWriteHook | null;
 
-  async createOrgUnit(input: CreateOrgUnitInput): Promise<OrgUnitEntity> {
+  /** Membership searches still running, by their filters and search text. */
+  private readonly membershipSearches = new Map<
+    string,
+    Promise<readonly string[]>
+  >();
+
+  /** Reads of who a search looks among still running, by the filters alone. */
+  private readonly membershipCandidateReads = new Map<
+    string,
+    Promise<MembershipSearchCandidates>
+  >();
+
+  async createOrgUnit(
+    input: CreateOrgUnitInput,
+    options: OrganizationWriteOptions = {},
+  ): Promise<OrgUnitEntity> {
     await this.assertOrgUnitCodeAvailable(input.code);
-    const id = randomUUID();
-    const parent = input.parentId
-      ? await this.getOrgUnitOrThrow(input.parentId)
-      : null;
-    const pathSegment = this.buildPathSegment(id);
-    const path = parent
-      ? `${parent.path}.${pathSegment}`
-      : `${ROOT_PATH_PREFIX}.${pathSegment}`;
-    const entity = this.orgUnitRepository.create({
-      code: input.code,
-      id,
-      metadata: parseMetadataJson(input.metadataJson),
-      name: input.name,
-      parentId: input.parentId ?? null,
-      path,
-      type: input.type,
-    });
 
-    return this.orgUnitRepository.save(entity);
+    if (input.parentId) {
+      await this.getOrgUnitOrThrow(input.parentId);
+    }
+
+    const id = randomUUID();
+    const metadata = parseMetadataJson(input.metadataJson);
+
+    return this.runWrite('createOrgUnit', options, async (manager) => {
+      const repository = manager.getRepository(OrgUnitEntity);
+
+      await this.lockOrgUnitTree(manager);
+      await this.assertOrgUnitCodeAvailable(input.code, undefined, repository);
+
+      // Read under the lock: the parent may have been moved or deleted.
+      const parent = input.parentId
+        ? await this.getOrgUnitOrThrow(input.parentId, repository)
+        : null;
+
+      return repository.save(
+        repository.create({
+          code: input.code,
+          id,
+          metadata,
+          name: input.name,
+          parentId: input.parentId ?? null,
+          path: this.buildOrgUnitPath(id, parent),
+          type: input.type,
+        }),
+      );
+    });
   }
 
-  async updateOrgUnit(input: UpdateOrgUnitInput): Promise<OrgUnitEntity> {
-    const existing = await this.getOrgUnitOrThrow(input.id);
-    const nextParentId =
-      input.parentId === undefined ? existing.parentId : input.parentId;
-    const parent = nextParentId
-      ? await this.getOrgUnitOrThrow(nextParentId)
-      : null;
-    const nextCode = input.code ?? existing.code;
+  async updateOrgUnit(
+    input: UpdateOrgUnitInput,
+    options: OrganizationWriteOptions = {},
+  ): Promise<OrgUnitEntity> {
+    // Refuses early, before the hook; what is written is read again below.
+    await this.readOrgUnitUpdate(input, this.orgUnitRepository);
 
-    if (nextParentId === existing.id) {
-      throw new BadRequestException('Org unit cannot be its own parent');
-    }
-
-    if (parent && parent.path.startsWith(`${existing.path}.`)) {
-      throw new BadRequestException(
-        'Org unit cannot be moved under its descendant',
-      );
-    }
-
-    await this.assertOrgUnitCodeAvailable(nextCode, existing.id);
-    const pathSegment = this.buildPathSegment(existing.id);
-    const path = parent
-      ? `${parent.path}.${pathSegment}`
-      : `${ROOT_PATH_PREFIX}.${pathSegment}`;
-    const previousPath = existing.path;
-
-    const next = this.orgUnitRepository.merge(existing, {
-      code: nextCode,
-      metadata: input.metadataJson
-        ? parseMetadataJson(input.metadataJson)
-        : existing.metadata,
-      name: input.name ?? existing.name,
-      parentId: nextParentId,
-      path,
-      type: input.type ?? existing.type,
-    });
-
-    return this.dataSource.transaction(
+    return this.runWrite(
+      'updateOrgUnit',
+      options,
       async (manager): Promise<OrgUnitEntity> => {
+        await this.lockOrgUnitTree(manager);
+
+        const { next, previousPath } = await this.readOrgUnitUpdate(
+          input,
+          manager.getRepository(OrgUnitEntity),
+        );
         const saved = await manager.getRepository(OrgUnitEntity).save(next);
 
         if (saved.path !== previousPath) {
@@ -200,8 +250,58 @@ export class OrganizationService {
     );
   }
 
+  /** The unit as `input` leaves it, from what `repository` reads now. */
+  private async readOrgUnitUpdate(
+    input: UpdateOrgUnitInput,
+    repository: Repository<OrgUnitEntity>,
+  ): Promise<{
+    readonly next: OrgUnitEntity;
+    readonly previousPath: string;
+  }> {
+    const existing = await this.getOrgUnitOrThrow(input.id, repository);
+    const nextParentId =
+      input.parentId === undefined ? existing.parentId : input.parentId;
+    const parent = nextParentId
+      ? await this.getOrgUnitOrThrow(nextParentId, repository)
+      : null;
+    const nextCode = input.code ?? existing.code;
+
+    if (nextParentId === existing.id) {
+      throw new BadRequestException('Org unit cannot be its own parent');
+    }
+
+    if (parent && parent.path.startsWith(`${existing.path}.`)) {
+      throw new BadRequestException(
+        'Org unit cannot be moved under its descendant',
+      );
+    }
+
+    await this.assertOrgUnitCodeAvailable(nextCode, existing.id, repository);
+
+    const previousPath = existing.path;
+
+    return {
+      next: repository.merge(existing, {
+        code: nextCode,
+        metadata: input.metadataJson
+          ? parseMetadataJson(input.metadataJson)
+          : existing.metadata,
+        name: input.name ?? existing.name,
+        parentId: nextParentId,
+        path: this.buildOrgUnitPath(existing.id, parent),
+        type: input.type ?? existing.type,
+      }),
+      previousPath,
+    };
+  }
+
+  private buildOrgUnitPath(id: string, parent: OrgUnitEntity | null): string {
+    return `${parent ? parent.path : ROOT_PATH_PREFIX}.${this.buildPathSegment(id)}`;
+  }
+
   async commitOrgUnitTreeDraft(
     input: CommitOrgUnitTreeDraftInput,
+    options: OrganizationWriteOptions = {},
   ): Promise<OrgUnitTreeCommitResultObject> {
     if (!input.moves.length) {
       return { orgUnits: [] };
@@ -209,10 +309,15 @@ export class OrganizationService {
 
     this.assertUniqueOrgUnitTreeMoves(input.moves);
 
-    return this.dataSource.transaction(
+    return this.runWrite(
+      'commitOrgUnitTreeDraft',
+      options,
       async (manager): Promise<OrgUnitTreeCommitResultObject> => {
         const repository = manager.getRepository(OrgUnitEntity);
         const orgUnitIds = collectOrgUnitTreeDraftIds(input.moves);
+
+        await this.lockOrgUnitTree(manager);
+
         const orgUnits = await repository.find({
           where: { deletedAt: IsNull(), id: In(orgUnitIds) },
         });
@@ -247,6 +352,15 @@ export class OrganizationService {
             ? (orgUnitById.get(nextParentId) ?? null)
             : null;
           const previousPath = existing.path;
+
+          // Paths here already carry the moves before this one, so this also
+          // catches a cycle closed through units the draft does not move.
+          if (parent?.path.startsWith(`${previousPath}.`)) {
+            throw new BadRequestException(
+              'Org unit tree draft cannot create a cycle',
+            );
+          }
+
           const nextPath = parent
             ? `${parent.path}.${this.buildPathSegment(existing.id)}`
             : `${ROOT_PATH_PREFIX}.${this.buildPathSegment(existing.id)}`;
@@ -346,17 +460,22 @@ export class OrganizationService {
    */
   async deleteOrgUnit(
     id: string,
-    { transferToOrgUnitId }: DeleteOrgUnitOptions = {},
+    { authContext, transferToOrgUnitId }: DeleteOrgUnitOptions = {},
   ): Promise<boolean> {
     await this.getOrgUnitOrThrow(id);
 
-    return this.dataSource.transaction(async (manager): Promise<boolean> => {
+    const write = async (manager: EntityManager): Promise<boolean> => {
       const orgUnitRepository = manager.getRepository(OrgUnitEntity);
       const membershipRepository = manager.getRepository(MembershipEntity);
       const managerResolutionRepository = manager.getRepository(
         ManagerResolutionEntity,
       );
       const today = this.toDateOnly(new Date());
+
+      // Whatever is counted below cannot grow until this transaction ends.
+      await this.lockOrgUnitTree(manager);
+      await this.lockOrgUnitOrThrow(manager, id, 'pessimistic_write');
+
       const childCount = await orgUnitRepository.count({
         where: { deletedAt: IsNull(), parentId: id },
       });
@@ -367,10 +486,44 @@ export class OrganizationService {
         );
       }
 
+      const successorId = transferToOrgUnitId?.trim() || null;
+
+      if (successorId) {
+        if (successorId === id) {
+          throw new BadRequestException(
+            'An org unit cannot be its own successor',
+          );
+        }
+
+        // Exclusive: nobody may join the successor between the read of its
+        // members below and the rows moved into it.
+        await this.lockOrgUnitOrThrow(
+          manager,
+          successorId,
+          'pessimistic_write',
+        );
+      }
+
+      const openMembershipWhere = createOpenRowWhere<MembershipEntity>(
+        { orgUnitId: id },
+        today,
+      );
+
+      // Before the rows, as the membership writes do. No one can join this
+      // unit any more, so the members read here cover every row locked next.
+      await this.lockPrimaryMemberships(
+        manager,
+        (await membershipRepository.find({ where: openMembershipWhere })).map(
+          (membership) => membership.memberId,
+        ),
+      );
+
       const openMemberships = await membershipRepository.find({
-        where: createOpenRowWhere<MembershipEntity>({ orgUnitId: id }, today),
+        lock: { mode: 'pessimistic_write' },
+        where: openMembershipWhere,
       });
       const openManagerResolutions = await managerResolutionRepository.find({
+        lock: { mode: 'pessimistic_write' },
         where: createOpenRowWhere<ManagerResolutionEntity>(
           {
             scopeId: id,
@@ -379,7 +532,6 @@ export class OrganizationService {
           today,
         ),
       });
-      const successorId = transferToOrgUnitId?.trim() || null;
 
       if (
         !successorId &&
@@ -393,20 +545,6 @@ export class OrganizationService {
       }
 
       if (successorId) {
-        if (successorId === id) {
-          throw new BadRequestException(
-            'An org unit cannot be its own successor',
-          );
-        }
-
-        const successor = await orgUnitRepository.findOne({
-          where: { deletedAt: IsNull(), id: successorId },
-        });
-
-        if (!successor) {
-          throw new NotFoundException(`Org unit ${successorId} was not found`);
-        }
-
         const yesterday = shiftDateOnly(today, -1);
         // A member who already sits in the successor in the same position is
         // not given a second, overlapping row there (and would collide with
@@ -497,7 +635,9 @@ export class OrganizationService {
       await orgUnitRepository.softDelete(id);
 
       return true;
-    });
+    };
+
+    return this.runWrite('deleteOrgUnit', { authContext }, write);
   }
 
   async getOrgUnit(id: string): Promise<OrgUnitEntity> {
@@ -595,35 +735,71 @@ export class OrganizationService {
     });
   }
 
-  async createPosition(input: CreatePositionInput): Promise<PositionEntity> {
+  async createPosition(
+    input: CreatePositionInput,
+    options: OrganizationWriteOptions = {},
+  ): Promise<PositionEntity> {
     await this.assertPositionCodeAvailable(input.code);
 
-    return this.positionRepository.save(
-      this.positionRepository.create({
-        code: input.code,
-        level: input.level,
-        metadata: parseMetadataJson(input.metadataJson),
-        name: input.name,
-      }),
-    );
-  }
-
-  async updatePosition(input: UpdatePositionInput): Promise<PositionEntity> {
-    const existing = await this.getPositionOrThrow(input.id);
-    const nextCode = input.code ?? existing.code;
-
-    await this.assertPositionCodeAvailable(nextCode, existing.id);
-
-    const next = this.positionRepository.merge(existing, {
-      code: nextCode,
-      level: input.level ?? existing.level,
-      metadata: input.metadataJson
-        ? parseMetadataJson(input.metadataJson)
-        : existing.metadata,
-      name: input.name ?? existing.name,
+    const entity = this.positionRepository.create({
+      code: input.code,
+      level: input.level,
+      metadata: parseMetadataJson(input.metadataJson),
+      name: input.name,
     });
 
-    return this.positionRepository.save(next);
+    return this.runWrite('createPosition', options, async (manager) => {
+      const repository = manager.getRepository(PositionEntity);
+
+      await this.lockPositionCodes(manager);
+      await this.assertPositionCodeAvailable(input.code, undefined, repository);
+
+      return repository.save(entity);
+    });
+  }
+
+  async updatePosition(
+    input: UpdatePositionInput,
+    options: OrganizationWriteOptions = {},
+  ): Promise<PositionEntity> {
+    const existing = await this.getPositionOrThrow(input.id);
+
+    await this.assertPositionCodeAvailable(
+      input.code ?? existing.code,
+      existing.id,
+    );
+
+    const metadata = input.metadataJson
+      ? parseMetadataJson(input.metadataJson)
+      : null;
+
+    return this.runWrite('updatePosition', options, async (manager) => {
+      const repository = manager.getRepository(PositionEntity);
+
+      if (input.code) {
+        await this.lockPositionCodes(manager);
+        await this.assertPositionCodeAvailable(
+          input.code,
+          input.id,
+          repository,
+        );
+      }
+
+      const current = await this.lockPositionOrThrow(
+        manager,
+        input.id,
+        'pessimistic_write',
+      );
+
+      return repository.save(
+        repository.merge(current, {
+          code: input.code ?? current.code,
+          level: input.level ?? current.level,
+          metadata: metadata ?? current.metadata,
+          name: input.name ?? current.name,
+        }),
+      );
+    });
   }
 
   /**
@@ -634,12 +810,153 @@ export class OrganizationService {
    * are therefore the only thing standing between a mistyped position and
    * memberships or manager resolutions left pointing at a row that is gone.
    */
-  async deletePosition(id: string): Promise<boolean> {
-    await this.getPositionOrThrow(id);
+  async deletePosition(
+    id: string,
+    options: OrganizationWriteOptions = {},
+  ): Promise<boolean> {
+    // The row's own spelling of its id: the references checked below are text,
+    // so an id sent in upper case would match none of them.
+    const { id: positionId } = await this.getPositionOrThrow(id);
 
-    const membershipCount = await this.membershipRepository.count({
-      where: { positionId: id },
+    await this.assertPositionUnreferenced(this.dataSource.manager, positionId);
+
+    await this.runWrite('deletePosition', options, async (manager) => {
+      // Checked again under the lock: a membership or manager rule naming this
+      // position may have been committed since the check above.
+      await this.lockPositionOrThrow(manager, positionId, 'pessimistic_write');
+      await this.assertPositionUnreferenced(manager, positionId);
+      await manager.getRepository(PositionEntity).delete(positionId);
     });
+
+    return true;
+  }
+
+  /**
+   * Locks a position row for the rest of the transaction. A write that points
+   * a row at the position takes the shared lock and `deletePosition` the
+   * exclusive one, so neither can slip between the other's check and write.
+   * Publishing a template and recording an ad-hoc directive take the shared
+   * lock too. Saving a template draft does not; publishing it checks again.
+   */
+  private async lockPositionOrThrow(
+    manager: EntityManager,
+    id: string,
+    mode: 'pessimistic_read' | 'pessimistic_write',
+  ): Promise<PositionEntity> {
+    const entity = await manager
+      .getRepository(PositionEntity)
+      .findOne({ lock: { mode }, where: { id } });
+
+    if (!entity) {
+      throw new NotFoundException(`Position ${id} was not found`);
+    }
+
+    return entity;
+  }
+
+  /**
+   * Runs the writes that shape the org unit tree one at a time. Each unit's
+   * path is built from its ancestors' paths, so locking only the rows a write
+   * touches would still let it build on a path another write is changing.
+   */
+  private async lockOrgUnitTree(manager: EntityManager): Promise<void> {
+    await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      'bpm-org-unit-tree',
+    ]);
+  }
+
+  /**
+   * The position lock's counterpart for an org unit: a write that puts a
+   * member or a manager rule under it takes the shared lock, `deleteOrgUnit`
+   * the exclusive one. A unit deleted in the meantime is not found.
+   */
+  private async lockOrgUnitOrThrow(
+    manager: EntityManager,
+    id: string,
+    mode: 'pessimistic_read' | 'pessimistic_write',
+  ): Promise<void> {
+    const entity = await manager
+      .getRepository(OrgUnitEntity)
+      .findOne({ lock: { mode }, where: { deletedAt: IsNull(), id } });
+
+    if (!entity) {
+      throw new NotFoundException(`Org unit ${id} was not found`);
+    }
+  }
+
+  /**
+   * Runs `lockTarget`, which fails with 404 when the target was deleted. When
+   * the row was moved off that target first, the caller's own read is what is
+   * out of date, so it is told so (409) instead.
+   */
+  private async refuseMovedTarget(
+    lockTarget: () => Promise<void>,
+    isMoved: () => Promise<boolean>,
+    message: string,
+  ): Promise<void> {
+    try {
+      await lockTarget();
+    } catch (error: unknown) {
+      if (error instanceof NotFoundException && (await isMoved())) {
+        throw new ConflictException(message);
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * Runs the writes that decide a member's primary membership one at a time;
+   * two inserts have no common row to lock. Every member is locked in one
+   * order, after the org unit and position rows and before membership rows.
+   */
+  private async lockPrimaryMemberships(
+    manager: EntityManager,
+    memberIds: readonly string[],
+  ): Promise<void> {
+    if (!memberIds.length) {
+      return;
+    }
+
+    await manager.query(
+      `SELECT pg_advisory_xact_lock(hashtext('bpm-primary-membership'), "key")
+       FROM (
+         SELECT DISTINCT hashtext("member_id") AS "key"
+         FROM unnest($1::text[]) AS "member_id"
+         ORDER BY "key"
+       ) AS "member_keys"`,
+      [[...new Set(memberIds)]],
+    );
+  }
+
+  /** Runs the writes that set a position code one at a time. */
+  private async lockPositionCodes(manager: EntityManager): Promise<void> {
+    await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      'bpm-position-code',
+    ]);
+  }
+
+  private async lockManagerResolutionScope(
+    manager: EntityManager,
+    scopeType: ManagerResolutionScopeTypeEnum,
+    scopeId: string,
+  ): Promise<void> {
+    if (scopeType === ManagerResolutionScopeTypeEnum.ORG_UNIT) {
+      await this.lockOrgUnitOrThrow(manager, scopeId, 'pessimistic_read');
+    }
+
+    if (scopeType === ManagerResolutionScopeTypeEnum.POSITION) {
+      await this.lockPositionOrThrow(manager, scopeId, 'pessimistic_read');
+    }
+  }
+
+  private async assertPositionUnreferenced(
+    manager: EntityManager,
+    id: string,
+  ): Promise<void> {
+    const membershipCount = await manager
+      .getRepository(MembershipEntity)
+      .count({ where: { positionId: id } });
 
     if (membershipCount > 0) {
       throw new BadRequestException(
@@ -647,14 +964,14 @@ export class OrganizationService {
       );
     }
 
-    const managerResolutionCount = await this.managerResolutionRepository.count(
-      {
+    const managerResolutionCount = await manager
+      .getRepository(ManagerResolutionEntity)
+      .count({
         where: {
           scopeId: id,
           scopeType: ManagerResolutionScopeTypeEnum.POSITION,
         },
-      },
-    );
+      });
 
     if (managerResolutionCount > 0) {
       throw new BadRequestException(
@@ -662,12 +979,8 @@ export class OrganizationService {
       );
     }
 
-    await this.assertPositionUnreferencedByTemplates(id);
-    await this.assertPositionUnreferencedByAdhocDirectives(id);
-
-    await this.positionRepository.delete(id);
-
-    return true;
+    await this.assertPositionUnreferencedByTemplates(manager, id);
+    await this.assertPositionUnreferencedByAdhocDirectives(manager, id);
   }
 
   /**
@@ -692,6 +1005,7 @@ export class OrganizationService {
    * `ARCHIVED` versions are excluded: nothing new runs on them.
    */
   private async assertPositionUnreferencedByTemplates(
+    manager: EntityManager,
     id: string,
   ): Promise<void> {
     // `OrganizationModule` can be mounted on its own (see the package README,
@@ -709,9 +1023,9 @@ export class OrganizationService {
 
     // The `LIKE` is a cheap pre-filter, not the decision: a uuid that appears
     // structurally must also appear textually, so it can only over-select.
-    // `referencesPositionId` below is what actually decides, which keeps a
+    // `readReferencedPositionIds` below is what actually decides, which keeps a
     // stray match on some unrelated field from blocking a delete.
-    const versions = await this.dataSource
+    const versions = await manager
       .getRepository(ApprovalTemplateVersionEntity)
       .createQueryBuilder('version')
       .select([
@@ -723,12 +1037,14 @@ export class OrganizationService {
       .where('version.status != :archived', {
         archived: ApprovalTemplateVersionStatusEnum.ARCHIVED,
       })
-      .andWhere('version.workflow_definition::text LIKE :needle', {
-        needle: `%${id}%`,
+      .andWhere('lower(version.workflow_definition::text) LIKE :needle', {
+        needle: `%${id.toLowerCase()}%`,
       })
       .getMany();
     const referencing = versions.filter((version): boolean =>
-      referencesPositionId(version.workflowDefinition, id),
+      [...readReferencedPositionIds(version.workflowDefinition)].some(
+        (positionId) => positionId.toLowerCase() === id.toLowerCase(),
+      ),
     );
 
     if (referencing.length) {
@@ -756,6 +1072,7 @@ export class OrganizationService {
    * so the `positionId` can be read straight out of the `jsonb` in SQL.
    */
   private async assertPositionUnreferencedByAdhocDirectives(
+    manager: EntityManager,
     id: string,
   ): Promise<void> {
     if (!this.dataSource.hasMetadata(AdhocDirectiveEntity)) {
@@ -766,7 +1083,7 @@ export class OrganizationService {
       return;
     }
 
-    const pendingCount = await this.dataSource
+    const pendingCount = await manager
       .getRepository(AdhocDirectiveEntity)
       .createQueryBuilder('directive')
       .where('directive.status = :status', {
@@ -775,9 +1092,12 @@ export class OrganizationService {
       .andWhere('directive.target_kind = :targetKind', {
         targetKind: AdhocTargetKindEnum.POSITION,
       })
-      .andWhere("directive.target_value ->> 'positionId' = :positionId", {
-        positionId: id,
-      })
+      .andWhere(
+        "lower(directive.target_value ->> 'positionId') = :positionId",
+        {
+          positionId: id.toLowerCase(),
+        },
+      )
       .getCount();
 
     if (pendingCount > 0) {
@@ -815,6 +1135,7 @@ export class OrganizationService {
 
   async createMembership(
     input: CreateMembershipInput,
+    options: OrganizationWriteOptions = {},
   ): Promise<MembershipEntity> {
     await this.assertMembershipReferences(input);
     await this.assertMembershipDateRange(
@@ -822,58 +1143,141 @@ export class OrganizationService {
       input.effectiveTo,
     );
 
-    if (input.isPrimary) {
-      await this.clearPrimaryMemberships(input.memberId);
-    }
+    return this.runWrite('createMembership', options, async (manager) => {
+      const repository = manager.getRepository(MembershipEntity);
 
-    return this.membershipRepository.save(
-      this.membershipRepository.create(input),
-    );
+      await this.lockOrgUnitOrThrow(
+        manager,
+        input.orgUnitId,
+        'pessimistic_read',
+      );
+
+      if (input.positionId) {
+        await this.lockPositionOrThrow(
+          manager,
+          input.positionId,
+          'pessimistic_read',
+        );
+      }
+
+      if (input.isPrimary) {
+        await this.lockPrimaryMemberships(manager, [input.memberId]);
+        await this.clearPrimaryMemberships(manager, input.memberId);
+      }
+
+      return repository.save(repository.create(input));
+    });
   }
 
   async updateMembership(
     input: UpdateMembershipInput,
+    options: OrganizationWriteOptions = {},
   ): Promise<MembershipEntity> {
-    const existing = await this.getMembershipOrThrow(input.id);
-    const nextMemberId = existing.memberId;
-    const nextOrgUnitId = input.orgUnitId ?? existing.orgUnitId;
-    const nextPositionId =
-      input.positionId === undefined ? existing.positionId : input.positionId;
-    const nextEffectiveFrom = input.effectiveFrom ?? existing.effectiveFrom;
-    const nextEffectiveTo =
-      input.effectiveTo === undefined
-        ? existing.effectiveTo
-        : input.effectiveTo;
-    const nextIsPrimary = input.isPrimary ?? existing.isPrimary;
+    const planned = this.readMembershipUpdate(
+      input,
+      await this.getMembershipOrThrow(input.id),
+    );
 
-    await this.assertMembershipReferences({
-      effectiveFrom: nextEffectiveFrom,
-      effectiveTo: nextEffectiveTo,
-      isPrimary: nextIsPrimary,
-      memberId: nextMemberId,
-      orgUnitId: nextOrgUnitId,
-      positionId: nextPositionId,
+    await this.assertMembershipReferences(planned);
+    await this.assertMembershipDateRange(
+      planned.effectiveFrom,
+      planned.effectiveTo,
+    );
+
+    return this.runWrite('updateMembership', options, async (manager) => {
+      const repository = manager.getRepository(MembershipEntity);
+
+      const isMoved = (next: PlannedMembership): boolean =>
+        next.orgUnitId !== planned.orgUnitId ||
+        next.positionId !== planned.positionId;
+
+      await this.refuseMovedTarget(
+        async (): Promise<void> => {
+          await this.lockOrgUnitOrThrow(
+            manager,
+            planned.orgUnitId,
+            'pessimistic_read',
+          );
+
+          if (planned.positionId) {
+            await this.lockPositionOrThrow(
+              manager,
+              planned.positionId,
+              'pessimistic_read',
+            );
+          }
+        },
+        async (): Promise<boolean> => {
+          const moved = await repository.findOne({ where: { id: input.id } });
+
+          return (
+            moved !== null && isMoved(this.readMembershipUpdate(input, moved))
+          );
+        },
+        `Membership ${input.id} was moved by another request`,
+      );
+
+      // Taken even when this write leaves `isPrimary` alone: the row may have
+      // become the primary one by the time it is read below.
+      await this.lockPrimaryMemberships(manager, [planned.memberId]);
+
+      const current = await repository.findOne({
+        lock: { mode: 'pessimistic_write' },
+        where: { id: input.id },
+      });
+
+      if (!current) {
+        throw new NotFoundException(`Membership ${input.id} was not found`);
+      }
+
+      const next = this.readMembershipUpdate(input, current);
+
+      if (isMoved(next)) {
+        throw new ConflictException(
+          `Membership ${input.id} was moved by another request`,
+        );
+      }
+
+      await this.assertMembershipDateRange(
+        next.effectiveFrom,
+        next.effectiveTo,
+      );
+
+      if (next.isPrimary) {
+        await this.clearPrimaryMemberships(manager, current.memberId, input.id);
+      }
+
+      return repository.save(repository.merge(current, next));
     });
-    await this.assertMembershipDateRange(nextEffectiveFrom, nextEffectiveTo);
-
-    if (nextIsPrimary) {
-      await this.clearPrimaryMemberships(nextMemberId, existing.id);
-    }
-
-    const next = this.membershipRepository.merge(existing, {
-      effectiveFrom: nextEffectiveFrom,
-      effectiveTo: nextEffectiveTo,
-      isPrimary: nextIsPrimary,
-      orgUnitId: nextOrgUnitId,
-      positionId: nextPositionId,
-    });
-
-    return this.membershipRepository.save(next);
   }
 
-  async deleteMembership(id: string): Promise<boolean> {
+  /** The membership's values as `input` leaves them. */
+  private readMembershipUpdate(
+    input: UpdateMembershipInput,
+    existing: MembershipEntity,
+  ): PlannedMembership {
+    return {
+      effectiveFrom: input.effectiveFrom ?? existing.effectiveFrom,
+      effectiveTo:
+        input.effectiveTo === undefined
+          ? existing.effectiveTo
+          : input.effectiveTo,
+      isPrimary: input.isPrimary ?? existing.isPrimary,
+      memberId: existing.memberId,
+      orgUnitId: input.orgUnitId ?? existing.orgUnitId,
+      positionId:
+        input.positionId === undefined ? existing.positionId : input.positionId,
+    };
+  }
+
+  async deleteMembership(
+    id: string,
+    options: OrganizationWriteOptions = {},
+  ): Promise<boolean> {
     await this.getMembershipOrThrow(id);
-    await this.membershipRepository.delete(id);
+    await this.runWrite('deleteMembership', options, (manager) =>
+      manager.getRepository(MembershipEntity).delete(id),
+    );
 
     return true;
   }
@@ -885,6 +1289,7 @@ export class OrganizationService {
     page,
     pageSize,
     positionId,
+    searchText,
   }: {
     readonly activeOnly?: boolean;
     readonly memberId?: string | null;
@@ -892,19 +1297,25 @@ export class OrganizationService {
     readonly page?: number | null;
     readonly pageSize?: number | null;
     readonly positionId?: string | null;
+    readonly searchText?: string | null;
   } = {}): Promise<readonly MembershipEntity[]> {
-    const date = this.toDateOnly(new Date());
+    const filter: MembershipFilter = {
+      activeOnly,
+      date: this.toDateOnly(new Date()),
+      memberId,
+      orgUnitId,
+      positionId,
+    };
+    const memberIds = await this.findSearchedMemberIds(filter, searchText);
+
+    if (memberIds && !memberIds.length) {
+      return [];
+    }
 
     return this.membershipRepository.find({
       ...createPaginationFindOptions({ page, pageSize }),
       order: { memberId: 'ASC', isPrimary: 'DESC', effectiveFrom: 'DESC' },
-      where: createMembershipWhere({
-        activeOnly,
-        date,
-        memberId,
-        orgUnitId,
-        positionId,
-      }),
+      where: createMembershipWhere({ ...filter, memberIds }),
     });
   }
 
@@ -913,27 +1324,35 @@ export class OrganizationService {
     memberId,
     orgUnitId,
     positionId,
+    searchText,
   }: {
     readonly activeOnly?: boolean;
     readonly memberId?: string | null;
     readonly orgUnitId?: string | null;
     readonly positionId?: string | null;
+    readonly searchText?: string | null;
   } = {}): Promise<number> {
-    const date = this.toDateOnly(new Date());
+    const filter: MembershipFilter = {
+      activeOnly,
+      date: this.toDateOnly(new Date()),
+      memberId,
+      orgUnitId,
+      positionId,
+    };
+    const memberIds = await this.findSearchedMemberIds(filter, searchText);
+
+    if (memberIds && !memberIds.length) {
+      return 0;
+    }
 
     return this.membershipRepository.count({
-      where: createMembershipWhere({
-        activeOnly,
-        date,
-        memberId,
-        orgUnitId,
-        positionId,
-      }),
+      where: createMembershipWhere({ ...filter, memberIds }),
     });
   }
 
   async createManagerResolution(
     input: CreateManagerResolutionInput,
+    options: OrganizationWriteOptions = {},
   ): Promise<ManagerResolutionEntity> {
     await this.assertManagerResolutionReferences(input);
     await this.assertMembershipDateRange(
@@ -941,50 +1360,133 @@ export class OrganizationService {
       input.effectiveTo,
     );
 
-    return this.managerResolutionRepository.save(
-      this.managerResolutionRepository.create(input),
+    return this.runWrite(
+      'createManagerResolution',
+      options,
+      async (manager) => {
+        const repository = manager.getRepository(ManagerResolutionEntity);
+
+        await this.lockManagerResolutionScope(
+          manager,
+          input.scopeType,
+          input.scopeId,
+        );
+
+        return repository.save(repository.create(input));
+      },
     );
   }
 
   async updateManagerResolution(
     input: UpdateManagerResolutionInput,
+    options: OrganizationWriteOptions = {},
   ): Promise<ManagerResolutionEntity> {
-    const existing = await this.getManagerResolutionOrThrow(input.id);
-    const nextScopeType = input.scopeType ?? existing.scopeType;
-    const nextScopeId = input.scopeId ?? existing.scopeId;
-    const nextManagerMemberId =
-      input.managerMemberId ?? existing.managerMemberId;
-    const nextEffectiveFrom = input.effectiveFrom ?? existing.effectiveFrom;
-    const nextEffectiveTo =
-      input.effectiveTo === undefined
-        ? existing.effectiveTo
-        : input.effectiveTo;
+    const planned = this.readManagerResolutionUpdate(
+      input,
+      await this.getManagerResolutionOrThrow(input.id),
+    );
 
-    await this.assertManagerResolutionReferences({
-      effectiveFrom: nextEffectiveFrom,
-      effectiveTo: nextEffectiveTo,
-      managerMemberId: nextManagerMemberId,
-      priority: input.priority ?? existing.priority,
-      scopeId: nextScopeId,
-      scopeType: nextScopeType,
-    });
-    await this.assertMembershipDateRange(nextEffectiveFrom, nextEffectiveTo);
+    await this.assertManagerResolutionReferences(planned);
+    await this.assertMembershipDateRange(
+      planned.effectiveFrom,
+      planned.effectiveTo,
+    );
 
-    const next = this.managerResolutionRepository.merge(existing, {
-      effectiveFrom: nextEffectiveFrom,
-      effectiveTo: nextEffectiveTo,
-      managerMemberId: nextManagerMemberId,
-      priority: input.priority ?? existing.priority,
-      scopeId: nextScopeId,
-      scopeType: nextScopeType,
-    });
+    return this.runWrite(
+      'updateManagerResolution',
+      options,
+      async (manager) => {
+        const repository = manager.getRepository(ManagerResolutionEntity);
 
-    return this.managerResolutionRepository.save(next);
+        const isMoved = (
+          next: Pick<ManagerResolutionEntity, 'scopeId' | 'scopeType'>,
+        ): boolean =>
+          next.scopeId !== planned.scopeId ||
+          next.scopeType !== planned.scopeType;
+
+        await this.refuseMovedTarget(
+          (): Promise<void> =>
+            this.lockManagerResolutionScope(
+              manager,
+              planned.scopeType,
+              planned.scopeId,
+            ),
+          async (): Promise<boolean> => {
+            const moved = await repository.findOne({ where: { id: input.id } });
+
+            return (
+              moved !== null &&
+              isMoved(this.readManagerResolutionUpdate(input, moved))
+            );
+          },
+          `Manager resolution ${input.id} was moved by another request`,
+        );
+
+        const current = await repository.findOne({
+          lock: { mode: 'pessimistic_write' },
+          where: { id: input.id },
+        });
+
+        if (!current) {
+          throw new NotFoundException(
+            `Manager resolution ${input.id} was not found`,
+          );
+        }
+
+        const next = this.readManagerResolutionUpdate(input, current);
+
+        if (isMoved(next)) {
+          throw new ConflictException(
+            `Manager resolution ${input.id} was moved by another request`,
+          );
+        }
+
+        this.assertManagerIsNotScopedMember(next);
+
+        await this.assertMembershipDateRange(
+          next.effectiveFrom,
+          next.effectiveTo,
+        );
+
+        return repository.save(repository.merge(current, next));
+      },
+    );
   }
 
-  async deleteManagerResolution(id: string): Promise<boolean> {
+  /** The manager rule's values as `input` leaves them. */
+  private readManagerResolutionUpdate(
+    input: UpdateManagerResolutionInput,
+    existing: ManagerResolutionEntity,
+  ): Pick<
+    ManagerResolutionEntity,
+    | 'effectiveFrom'
+    | 'effectiveTo'
+    | 'managerMemberId'
+    | 'priority'
+    | 'scopeId'
+    | 'scopeType'
+  > {
+    return {
+      effectiveFrom: input.effectiveFrom ?? existing.effectiveFrom,
+      effectiveTo:
+        input.effectiveTo === undefined
+          ? existing.effectiveTo
+          : input.effectiveTo,
+      managerMemberId: input.managerMemberId ?? existing.managerMemberId,
+      priority: input.priority ?? existing.priority,
+      scopeId: input.scopeId ?? existing.scopeId,
+      scopeType: input.scopeType ?? existing.scopeType,
+    };
+  }
+
+  async deleteManagerResolution(
+    id: string,
+    options: OrganizationWriteOptions = {},
+  ): Promise<boolean> {
     await this.getManagerResolutionOrThrow(id);
-    await this.managerResolutionRepository.delete(id);
+    await this.runWrite('deleteManagerResolution', options, (manager) =>
+      manager.getRepository(ManagerResolutionEntity).delete(id),
+    );
 
     return true;
   }
@@ -1107,6 +1609,28 @@ export class OrganizationService {
     return active[0]?.managerMemberId ?? null;
   }
 
+  /**
+   * The one way this service writes: a transaction in which the host's write
+   * hook, if any, runs before `write`. `write` must go through the `manager`
+   * it is given.
+   *
+   * Opened on `dataSource.manager`, not with `dataSource.transaction`: a host's
+   * `typeorm-transactional` replaces the latter with one on another connection
+   * while repositories stay on the outer transaction, so the hook and the write
+   * would end up on different connections.
+   */
+  private async runWrite<T>(
+    operation: BPMOrganizationWriteOperation,
+    { authContext = null }: OrganizationWriteOptions,
+    write: (manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    return this.dataSource.manager.transaction(async (manager): Promise<T> => {
+      await this.writeHook?.beforeWrite({ authContext, manager, operation });
+
+      return write(manager);
+    });
+  }
+
   private assertUniqueOrgUnitTreeMoves(
     moves: readonly CommitOrgUnitTreeDraftMoveInput[],
   ): void {
@@ -1174,8 +1698,11 @@ export class OrganizationService {
     assertOrgUnitTreeDraftHasNoCycles(moves);
   }
 
-  private async getOrgUnitOrThrow(id: string): Promise<OrgUnitEntity> {
-    const entity = await this.orgUnitRepository.findOne({
+  private async getOrgUnitOrThrow(
+    id: string,
+    repository: Repository<OrgUnitEntity> = this.orgUnitRepository,
+  ): Promise<OrgUnitEntity> {
+    const entity = await repository.findOne({
       where: { deletedAt: IsNull(), id },
     });
 
@@ -1199,8 +1726,9 @@ export class OrganizationService {
   private async assertOrgUnitCodeAvailable(
     code: string,
     exceptId?: string,
+    repository: Repository<OrgUnitEntity> = this.orgUnitRepository,
   ): Promise<void> {
-    const existing = await this.orgUnitRepository.findOne({
+    const existing = await repository.findOne({
       where: {
         code,
         deletedAt: IsNull(),
@@ -1216,8 +1744,9 @@ export class OrganizationService {
   private async assertPositionCodeAvailable(
     code: string,
     exceptId?: string,
+    repository: Repository<PositionEntity> = this.positionRepository,
   ): Promise<void> {
-    const existing = await this.positionRepository.findOne({
+    const existing = await repository.findOne({
       where: {
         code,
         ...(exceptId ? { id: Not(exceptId) } : {}),
@@ -1239,15 +1768,26 @@ export class OrganizationService {
     }
   }
 
-  private async assertManagerResolutionReferences(
-    input: CreateManagerResolutionInput,
-  ): Promise<void> {
+  private assertManagerIsNotScopedMember({
+    managerMemberId,
+    scopeId,
+    scopeType,
+  }: Pick<
+    ManagerResolutionEntity,
+    'managerMemberId' | 'scopeId' | 'scopeType'
+  >): void {
     if (
-      input.scopeType === ManagerResolutionScopeTypeEnum.MEMBER &&
-      input.scopeId === input.managerMemberId
+      scopeType === ManagerResolutionScopeTypeEnum.MEMBER &&
+      scopeId === managerMemberId
     ) {
       throw new BadRequestException('Manager cannot be the scoped member');
     }
+  }
+
+  private async assertManagerResolutionReferences(
+    input: CreateManagerResolutionInput,
+  ): Promise<void> {
+    this.assertManagerIsNotScopedMember(input);
 
     if (input.scopeType === ManagerResolutionScopeTypeEnum.ORG_UNIT) {
       await this.getOrgUnitOrThrow(input.scopeId);
@@ -1270,10 +1810,11 @@ export class OrganizationService {
   }
 
   private async clearPrimaryMemberships(
+    manager: EntityManager,
     memberId: string,
     exceptId?: string,
   ): Promise<void> {
-    await this.membershipRepository.update(
+    await manager.getRepository(MembershipEntity).update(
       {
         isPrimary: true,
         memberId,
@@ -1281,6 +1822,118 @@ export class OrganizationService {
       },
       { isPrimary: false },
     );
+  }
+
+  /**
+   * The members whose memberships `searchText` keeps, among those holding a
+   * membership that passes `filter`; `null` when there is no search, which
+   * reads nothing.
+   *
+   * The `memberships` and `membershipCount` fields of one request run side by
+   * side, and a new search text can arrive before the last one has answered.
+   * So a running search is shared by its text, and the lookup of the members
+   * under the same filters is shared whatever the text: two lookups resolving
+   * the same uncached members at once would both insert the cache rows.
+   */
+  private async findSearchedMemberIds(
+    filter: MembershipFilter,
+    searchText: string | null | undefined,
+  ): Promise<readonly string[] | null> {
+    const trimmedSearchText = searchText?.trim();
+
+    if (!trimmedSearchText) {
+      return null;
+    }
+
+    const filterKey = [
+      filter.activeOnly,
+      filter.date,
+      filter.memberId ?? null,
+      filter.orgUnitId ?? null,
+      filter.positionId ?? null,
+    ];
+
+    return shareWhileRunning(
+      this.membershipSearches,
+      JSON.stringify([...filterKey, trimmedSearchText]),
+      async (): Promise<readonly string[]> =>
+        this.matchSearchCandidates(
+          await shareWhileRunning(
+            this.membershipCandidateReads,
+            JSON.stringify(filterKey),
+            (): Promise<MembershipSearchCandidates> =>
+              this.readSearchCandidates(filter),
+          ),
+          trimmedSearchText,
+        ),
+    );
+  }
+
+  /**
+   * The members holding a membership that passes `filter`, with what the
+   * directory knows of them.
+   */
+  private async readSearchCandidates(
+    filter: MembershipFilter,
+  ): Promise<MembershipSearchCandidates> {
+    const memberships = await this.membershipRepository.find({
+      order: { memberId: 'ASC' },
+      select: { id: true, memberId: true },
+      where: createMembershipWhere(filter),
+    });
+    const memberIds = [
+      ...new Set(memberships.map((membership): string => membership.memberId)),
+    ];
+    const members =
+      (await this.readIdentityService()?.resolveMembers(memberIds)) ?? [];
+
+    return { memberIds, members };
+  }
+
+  private async matchSearchCandidates(
+    { memberIds, members }: MembershipSearchCandidates,
+    searchText: string,
+  ): Promise<readonly string[]> {
+    const identityService = this.readIdentityService();
+
+    if (identityService) {
+      return identityService.filterMemberIdsBySearch(
+        memberIds,
+        members,
+        searchText,
+      );
+    }
+
+    return memberIds.filter((memberId): boolean =>
+      matchesMemberSearchText(
+        { customFields: {}, email: '', memberId, name: '' },
+        searchText,
+      ),
+    );
+  }
+
+  /**
+   * Looked up at call time rather than injected: `IdentityModule` is a dynamic
+   * module the root configures with the host's options, so this module cannot
+   * import it (same as `WorkflowEngineQueries.readIdentityService`). `null`
+   * when `OrganizationModule` is mounted without it.
+   */
+  private readIdentityService(): IdentityService | null {
+    if (!this.moduleRef) {
+      return null;
+    }
+
+    try {
+      return this.moduleRef.get(IdentityService, { strict: false });
+    } catch (error) {
+      // Only "not registered" means no identity module; anything else is a
+      // real failure and must not pass for a search by member id alone.
+      if (error instanceof UnknownElementException) {
+        return null;
+      }
+
+      throw error;
+    }
   }
 
   private async getMembershipOrThrow(id: string): Promise<MembershipEntity> {
@@ -1475,7 +2128,15 @@ function createPositionWhere({
   return [{ code: ILike(searchPattern) }, { name: ILike(searchPattern) }];
 }
 
-export interface DeleteOrgUnitOptions {
+export interface OrganizationWriteOptions {
+  /**
+   * The caller, handed to `BPMRootRuntimeOptions.organizationWriteHook` as it
+   * is. The service does not read it and checks no permission with it.
+   */
+  readonly authContext?: BPMAuthContext | null;
+}
+
+export interface DeleteOrgUnitOptions extends OrganizationWriteOptions {
   /**
    * The live org unit that takes over the retired unit's open memberships.
    * Required when any remain; see `OrganizationService.deleteOrgUnit`.
@@ -1507,21 +2168,44 @@ function shiftDateOnly(date: string, days: number): string {
     .slice(0, 10);
 }
 
+/**
+ * The promise already running under `key`, or a new one from `start`, which
+ * is forgotten once it settles, so the next call reads afresh.
+ */
+function shareWhileRunning<TValue>(
+  running: Map<string, Promise<TValue>>,
+  key: string,
+  start: () => Promise<TValue>,
+): Promise<TValue> {
+  const current = running.get(key);
+
+  if (current) {
+    return current;
+  }
+
+  const started = start().finally((): void => {
+    running.delete(key);
+  });
+
+  running.set(key, started);
+
+  return started;
+}
+
+/** `memberIds`, when given, replaces `memberId`: a search result within it. */
 function createMembershipWhere({
   activeOnly,
   date,
   memberId,
+  memberIds,
   orgUnitId,
   positionId,
-}: {
-  readonly activeOnly: boolean;
-  readonly date: string;
-  readonly memberId?: string | null;
-  readonly orgUnitId?: string | null;
-  readonly positionId?: string | null;
+}: MembershipFilter & {
+  readonly memberIds?: readonly string[] | null;
 }): FindOptionsWhere<MembershipEntity> | FindOptionsWhere<MembershipEntity>[] {
   const baseWhere: FindOptionsWhere<MembershipEntity> = {
     ...(memberId ? { memberId } : {}),
+    ...(memberIds ? { memberId: In([...memberIds]) } : {}),
     ...(orgUnitId ? { orgUnitId } : {}),
     ...(positionId ? { positionId } : {}),
   };
@@ -1712,40 +2396,6 @@ function calculateOrgUnitTreeDraftMoveDepth(
   }
 
   return depth;
-}
-
-/**
- * Whether any object anywhere in a workflow definition carries this
- * `positionId`.
- *
- * Deliberately a structural walk rather than a read of
- * `nodes[].data.approverResolver`: `positionId` also appears in a node's
- * notification recipients, and a new node or resolver shape would silently
- * escape a field-by-field reader — which is exactly the kind of miss that
- * leaves a live template pointing at a deleted position.
- *
- * It recognizes the key name `positionId` and nothing else. A future shape
- * that names the field differently — `positionIds: string[]`, say — passes
- * straight through, so extend this walk in the same change that adds one.
- */
-function referencesPositionId(value: unknown, positionId: string): boolean {
-  if (Array.isArray(value)) {
-    return value.some((item): boolean =>
-      referencesPositionId(item, positionId),
-    );
-  }
-
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-
-  const entries = Object.entries(value);
-
-  return entries.some(
-    ([key, entryValue]): boolean =>
-      (key === 'positionId' && entryValue === positionId) ||
-      referencesPositionId(entryValue, positionId),
-  );
 }
 
 function compareOrgUnitPath(left: OrgUnitEntity, right: OrgUnitEntity): number {

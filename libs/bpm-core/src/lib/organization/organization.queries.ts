@@ -76,12 +76,15 @@ export class OrganizationQueries {
     positionId?: string,
     @Args('activeOnly', { nullable: true, type: () => Boolean })
     activeOnly?: boolean | null,
+    @Args('searchText', { nullable: true, type: () => String })
+    searchText?: string | null,
   ): Promise<number> {
     return this.organizationService.countMemberships({
       activeOnly: activeOnly ?? false,
       memberId,
       orgUnitId,
       positionId,
+      searchText,
     });
   }
 

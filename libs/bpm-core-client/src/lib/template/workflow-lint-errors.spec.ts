@@ -1,5 +1,6 @@
 import type { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
 import {
+  EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE,
   WORKFLOW_EXPRESSION_LABELS,
   WORKFLOW_LINT_MESSAGES,
 } from '@rytass/bpm-core-shared/workflow-graph';
@@ -129,6 +130,30 @@ describe('readWorkflowLintMessage', (): void => {
         '知會節點「通知財務」不能往下接連線（知會只負責通知，流程不會從它繼續）。請刪除從它拉出的連線。',
       ].join('; '),
     );
+  });
+
+  it('asks for another position when the one a node names was deleted', (): void => {
+    const withPosition = {
+      ...definition,
+      nodes: definition.nodes.map((node) =>
+        node.id === 'userTask_1'
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                approverResolver: { positionId: 'gone', type: 'POSITION' },
+              },
+            }
+          : node,
+      ),
+    } as unknown as WorkflowDefinition;
+
+    expect(
+      readWorkflowLintMessage(
+        WORKFLOW_LINT_MESSAGES.nodePositionMissing('userTask_1', 'gone'),
+        withPosition,
+      ),
+    ).toMatch(/^節點「.+」指定的職位已被刪除，請重新選擇。$/u);
   });
 
   it('translates the reachability, cycle and start/end lines', (): void => {
@@ -881,6 +906,11 @@ describe('readWorkflowLintMessage: reads before an approver fills a field in', (
       '知會節點「通知會計」的通知對象運算式在簽核人補填「invoiceKind」之前就讀取它，這時欄位還是空的，流程會卡住。請把這個條件改到補填那關之後。',
       'The recipients expression of the notify node "通知會計" reads the field "invoiceKind" before an approver fills it in, when it is still empty, so the flow would get stuck. Move this condition to after the approval node that fills it in.',
     ],
+    [
+      early('workflow.nodes.serviceTask_notify.action.recipients.formPath'),
+      '知會節點「通知會計」的通知對象欄位「invoiceKind」由簽核人補填，但節點排在補填之前，會通知不到人，或通知到上一輪填的人。請把知會節點移到補填那關之後。',
+      'The notify node "通知會計" reads its recipients from the field "invoiceKind" before an approver fills it in, so it would notify nobody, or whoever was picked in an earlier round. Move the notify node to after the approval node that fills it in.',
+    ],
   ];
 
   it.each(cases)('writes %s in Chinese', (backend, zhTw): void => {
@@ -902,6 +932,9 @@ describe('readWorkflowLintMessage: reads before an approver fills a field in', (
       WORKFLOW_EXPRESSION_LABELS.nodeActionPayload('serviceTask_hook'),
       WORKFLOW_EXPRESSION_LABELS.nodeActionValue('serviceTask_set'),
       WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsExpression(
+        'serviceTask_notify',
+      ),
+      WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsFormPath(
         'serviceTask_notify',
       ),
     ].map((label) =>
@@ -968,5 +1001,103 @@ describe('readWorkflowLintMessage: reads before an approver fills a field in', (
     } as unknown as WorkflowDefinition;
 
     expect(readWorkflowLintMessage(line, badDraft)).toBe(line);
+  });
+});
+
+describe('readWorkflowLintMessage: excludeFormMembers', (): void => {
+  const excluding = {
+    edges: [],
+    meta: { schemaVersion: 1 },
+    nodes: [
+      {
+        data: {
+          excludeFormMembers: { formPaths: ['subject'], whenEmpty: 'FAIL' },
+          label: '原部門主管',
+        },
+        id: 'userTask_1',
+        position: { x: 0, y: 0 },
+        type: 'userTask',
+      },
+      {
+        data: {
+          excludeFormMembers: { formPaths: [], whenEmpty: 'FAIL' },
+          label: '休假結餘',
+        },
+        id: 'userTask_2',
+        position: { x: 0, y: 0 },
+        type: 'userTask',
+      },
+    ],
+  } as unknown as WorkflowDefinition;
+
+  it('names the stage and the field in the publish lines', (): void => {
+    const message = [
+      WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldNotMember(
+        'userTask_1',
+        'subject',
+      ),
+      WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldHidden(
+        'userTask_1',
+        'subject',
+      ),
+    ].join('; ');
+
+    expect(readWorkflowLintMessage(message, excluding)).toBe(
+      [
+        '簽核節點「原部門主管」的「表單中的人員不可簽核」指定的欄位「subject」不是表單上的人員選擇欄位，請重新選擇。',
+        '簽核節點「原部門主管」的「表單中的人員不可簽核」指定了只存不顯示的欄位「subject」，請改選其他人員欄位。',
+      ].join('; '),
+    );
+  });
+
+  it('translates the approver source line in both languages', (): void => {
+    const line = WORKFLOW_LINT_MESSAGES.excludeFormMembersIssue(
+      'userTask_1',
+      EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE,
+    );
+    const namedBySubject = {
+      ...excluding,
+      nodes: excluding.nodes.map((node) =>
+        node.id === 'userTask_1'
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                approverResolver: {
+                  formPath: 'subject',
+                  type: 'DYNAMIC_FORM',
+                },
+              },
+            }
+          : node,
+      ),
+    } as unknown as WorkflowDefinition;
+
+    expect(readWorkflowLintMessage(line, namedBySubject)).toBe(
+      '簽核節點「原部門主管」的「表單中的人員不可簽核」包含簽核人的來源欄位，此關會無人可簽；請移除該欄位，或改由原簽核人的主管簽核。',
+    );
+    expect(readWorkflowLintMessage(line, namedBySubject, 'en')).toContain(
+      'so nobody could ever sign it',
+    );
+  });
+
+  it('translates the save-time shape line and the shared issue', (): void => {
+    expect(
+      readWorkflowLintMessage(
+        [
+          WORKFLOW_LINT_MESSAGES.excludeFormMembersPathsRequired('userTask_2'),
+          WORKFLOW_LINT_MESSAGES.excludeFormMembersIssue(
+            'userTask_2',
+            '簽核節點的「表單中的人員不可簽核」需要指定表單的人員欄位。',
+          ),
+        ].join('; '),
+        excluding,
+      ),
+    ).toBe(
+      [
+        '簽核節點「休假結餘」的「表單中的人員不可簽核」需要指定表單的人員欄位。',
+        '簽核節點「休假結餘」的「表單中的人員不可簽核」需要指定表單的人員欄位。',
+      ].join('; '),
+    );
   });
 });

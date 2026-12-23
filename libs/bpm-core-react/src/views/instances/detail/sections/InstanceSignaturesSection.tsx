@@ -1,9 +1,11 @@
 'use client';
 
-import { BPMResponsiveTable } from '../../../../lib/responsive';
+import {
+  type BPMResponsiveColumn,
+  BPMResponsiveTable,
+} from '../../../../lib/responsive';
 import { CSSProperties, ReactElement, useMemo } from 'react';
 import { Typography } from '@mezzanine-ui/react';
-import type { TableColumn } from '@mezzanine-ui/core/table';
 import {
   SignatureRecord,
   SignatureVerificationRecord,
@@ -46,23 +48,31 @@ export function InstanceSignaturesSection({
   );
 
   const signatureColumns = useMemo(
-    (): TableColumn<SignatureRow>[] => [
+    (): BPMResponsiveColumn<SignatureRow>[] => [
       {
         dataIndex: 'signerMemberId',
         key: 'signerMemberId',
         title: '簽章者',
         width: 160,
       },
-      { dataIndex: 'algorithm', key: 'algorithm', title: '演算法', width: 150 },
+      {
+        dataIndex: 'algorithm',
+        key: 'algorithm',
+        priority: 3,
+        title: '演算法',
+        width: 150,
+      },
       {
         dataIndex: 'keyVersion',
         key: 'keyVersion',
+        priority: 3,
         title: 'Key 版本',
         width: 100,
       },
       {
         dataIndex: 'hashLabel',
         key: 'hashLabel',
+        priority: 2,
         title: 'Payload Hash',
         width: 180,
       },

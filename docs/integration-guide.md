@@ -221,7 +221,8 @@ If BPM lives under a sub-path (`/operations/approval/*`,
 `/workspace/bpm/*`, etc.), wrap your tree in `<BPMRoutesProvider>` and
 override every internal cross-link. See the same-titled section in
 `libs/bpm-core-react/README.md` for the full recipe — the contract has
-**19 entries** and `createDefaultBPMRoutes()` is the source of truth
+**20 entries** plus the optional `caseCopy` (the 複製再發起 link; the default
+follows `caseNew`), and `createDefaultBPMRoutes()` is the source of truth
 for the route shape.
 
 ---

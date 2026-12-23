@@ -10,6 +10,7 @@ import {
   readFormOrgUnitFieldChoice,
   readFormOrgUnitManagerSummary,
   readMemberFieldOptions,
+  readNotifyFormFieldChoice,
   readOrgUnitFieldOptions,
   readSingleMemberFieldOptions,
 } from './dynamic-form-resolver-options';
@@ -219,6 +220,26 @@ describe('readSingleMemberFieldOptions', () => {
     expect(
       readMemberFieldOptions(schemaWithOrgUnits).map((option) => option.id),
     ).toEqual(['owner', 'reviewers']);
+  });
+});
+
+describe('readNotifyFormFieldChoice', () => {
+  it('says a blank optional field notifies nobody, and still refuses one that can be hidden', () => {
+    const problemOf = (formPath: string): string | null =>
+      readNotifyFormFieldChoice(schemaWithRiskyMemberFields, formPath).problem;
+
+    expect(problemOf('optional')).toBe('此欄位非必填，空白時不會通知任何人');
+    expect(problemOf('hidden')).toBe(
+      '此欄位可能被條件隱藏，發佈時會被拒絕；請在表單設計將它設為不隱藏',
+    );
+    expect(problemOf('both')).toBe(problemOf('hidden'));
+    expect(problemOf('owner')).toBeNull();
+  });
+
+  it('keeps a stale field visible with a warning, like the approver picker', () => {
+    expect(readNotifyFormFieldChoice(schema, 'reason')).toEqual(
+      readDynamicFormFieldChoice(schema, 'reason'),
+    );
   });
 });
 

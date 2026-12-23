@@ -236,6 +236,19 @@ async function mockInboxSlaGraphQl(page: Page): Promise<void> {
       return;
     }
 
+    if (query.includes('query ApprovalInstanceTitles')) {
+      await fulfillGraphQl(route, {
+        approvalInstancesByIds: [
+          {
+            caseTitle: '申請事由：W9 SLA 測試',
+            id: INSTANCE_ID,
+            state: 'RUNNING',
+          },
+        ],
+      });
+      return;
+    }
+
     if (query.includes('query ApprovalInstance')) {
       await fulfillGraphQl(route, {
         activityLogs: [],

@@ -218,6 +218,52 @@ function MyLoginPage() {
 
 For SPA / Remix / Tanstack Router hosts, supply a `RouterAdapter` that bridges your router primitives.
 
+### Columns, search and sorting on the inbox
+
+`InboxView` shows the pending tasks newest first. Give it `pendingList` to choose the columns of that tab, add a search bar and let people sort, for example to reach the tasks that have waited longest. It needs a server with the `inboxTaskPage` query. Columns of `kind: 'host'` are the ones the server's `BPMInboxColumnProvider` declares (see the `@rytass/bpm-core-nestjs-module` README).
+
+```tsx
+'use client';
+import {
+  InboxView,
+  type InboxViewPendingList,
+} from '@rytass/bpm-core-react/views/inbox';
+
+const PENDING_LIST: InboxViewPendingList = {
+  columns: [
+    { kind: 'host', key: 'referenceNo', title: 'No.', sortable: true },
+    { kind: 'builtIn', key: 'templateName', sortable: true },
+    { kind: 'host', key: 'customerName', title: 'Customer', sortable: true },
+    { kind: 'builtIn', key: 'arrivedAt', sortable: true },
+    { kind: 'builtIn', key: 'initiatorName', sortable: true, priority: 2 },
+    { kind: 'host', key: 'dueDate', title: 'Due', type: 'DATE', priority: 2 },
+    { kind: 'task', key: 'status', priority: 2 },
+    { kind: 'builtIn', key: 'caseTitle', priority: 3 },
+    { kind: 'task', key: 'node', priority: 3 },
+  ],
+  defaultSort: { field: 'arrivedAt', direction: 'ASC' },
+  searchFields: [
+    { key: 'referenceNo', type: 'TEXT', placeholder: 'No.' },
+    { key: 'initiatorName', type: 'TEXT', placeholder: 'Applicant' },
+    { key: 'submittedAt', type: 'DATE', placeholder: 'Submitted' },
+  ],
+};
+
+export default function InboxPage() {
+  return <InboxView pendingList={PENDING_LIST} />;
+}
+```
+
+- Pass `pendingList` from the first render: `defaultSort` is read only then, so a list that arrives later opens without it.
+- Name a built-in column in `defaultSort`, not a host one. While the server cannot read the host's columns it refuses a sort by them, and the list would not open.
+- A click on a sortable header goes ascending, descending, then back to `defaultSort`. Below 680px the list is cards, titled by the case title, and a dropdown sorts.
+- From 680px up, priority 2 and 3 columns move into the expanded row when they do not fit. While a sortable column is there, the dropdown is shown too; it and the headers change the same sort.
+- `overflow: 'scroll'` keeps every column on the table instead: each has its own width (`caseTitle` 240px unless given), the table scrolls sideways without widening the page, the row actions stay at the right, and `priority` is not read. Add `fixed: 'start'` to the first columns to keep them in view. Below 680px the list is still cards.
+- Text typed through an input method is searched after the composition ends.
+- The `type` of a search field must be the type of that column on the server: `TEXT` is a partial match, `DATE` a range of whole days.
+- The tab badge counts every open task, searched or not.
+- Without `pendingList` the view reads and draws what it did before.
+
 ### Ad-hoc directives on the instance detail page
 
 The instance detail view ships UI for the four instance-scoped ad-hoc
@@ -274,12 +320,52 @@ and notifications already sent cannot be called back, with an optional
 The recall is written to the timeline as 「簽核者取回重辦」, with the reason
 under 「取回原因」. No extra wiring is needed in the host.
 
+### Copying a case (複製再發起)
+
+The applicant of a case, in any state, sees **複製再發起** on its detail page
+while its template can still be launched. It opens the launch page with
+`?templateId=…&copyFrom=…`: the form of the version published now, filled
+from that case. Nothing is created until the applicant submits.
+
+Values are matched by `fieldKey` and copied only when the field kept its type
+and single / multiple shape. A cell left blank in the old case stays blank;
+only a table column added since takes its default. Not copied:
+
+- attachments (they belong to the old case);
+- fields and table columns an approver fills, in the old case's version or in
+  the one published now;
+- `readonly` / `hidden` fields;
+- fields the old case did not show (`visibleWhen`);
+- options the form no longer offers;
+- data-source values bound (`FIELD`) to a `readonly` or `hidden` field, which
+  could otherwise sit in a locked control.
+
+A notice on the launch page names what has to be uploaded or filled in again,
+and the fields that had a value and are no longer in the form.
+
+The `pages/instances/new` shim reads `copyFrom` itself. A host with its own
+launch page passes it on:
+
+```tsx
+<InstanceNewView
+  copyFromInstanceId={searchParams.copyFrom ?? null}
+  templateId={searchParams.templateId ?? null}
+/>
+```
+
+The link comes from the optional `BPMRoutes.caseCopy`. The default adds
+`copyFrom` to your own `caseNew(templateId)`, so spreading
+`createDefaultBPMRoutes()` is enough (and if you wrap every entry in a function
+that adds a prefix, the link gets the prefix too); a `BPMRoutes` written out in full shows
+no button until it provides `caseCopy`.
+
 ### Mounting BPM under a non-root URL prefix
 
 If your host already owns the `/` namespace (an ERP, an existing
 admin console, etc.), wrap the BPM tree in `<BPMRoutesProvider>` and
 override every internal cross-link to a prefixed path. The full
-`BPMRoutes` contract has **19 entries** — overriding only some leaves
+`BPMRoutes` contract has **20 entries** plus the optional `caseCopy` (which
+follows `caseNew`, so it needs no override) — overriding only some leaves
 the rest pointing at the unprefixed defaults, which usually 404s on
 your host. Use a small factory to keep the override exhaustive:
 

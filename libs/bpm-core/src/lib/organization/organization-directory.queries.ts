@@ -74,6 +74,8 @@ export class OrganizationDirectoryQueries {
     positionId?: string,
     @Args('activeOnly', { nullable: true, type: () => Boolean })
     activeOnly?: boolean | null,
+    @Args('searchText', { nullable: true, type: () => String })
+    searchText?: string | null,
   ): Promise<readonly MembershipEntity[]> {
     return this.organizationService.listMemberships({
       activeOnly: activeOnly ?? false,
@@ -82,6 +84,7 @@ export class OrganizationDirectoryQueries {
       page,
       pageSize,
       positionId,
+      searchText,
     });
   }
 }

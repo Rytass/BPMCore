@@ -185,9 +185,10 @@ test.describe('approver-filled fields (real backend)', () => {
     await expect(requester.getByText(/本關需要你補填/)).toHaveCount(0);
 
     await admin.goto(`/instances/${instanceId}`);
+    // Only the required field is counted; the table is optional.
     await expect(
       admin.getByText(
-        '本關需要你補填 2 個欄位，按「同意」時會一起送出並納入簽章。',
+        '本關需要你補填 1 個欄位，按「同意」時會一起送出並納入簽章。',
       ),
     ).toBeVisible();
     await expect(admin.getByText('本關補填').first()).toBeVisible();

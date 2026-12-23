@@ -596,13 +596,11 @@ test.describe('M1 W3 template designer', () => {
     // blank, and the quorum inputs stay hidden until they apply.
     await openInspectorTab(page, '通過方式');
     await expect(
-      page.getByRole('radio', { checked: true, name: /一人同意即通過/u }),
+      page.getByRole('radio', { checked: true, name: '任一人同意' }),
     ).toBeVisible();
     await expect(page.getByText('門檻計算方式')).toHaveCount(0);
 
-    await page
-      .getByRole('radio', { name: '全部同意才通過' })
-      .check({ force: true });
+    await page.getByRole('radio', { name: '全部同意' }).check({ force: true });
 
     await saveDraftNow(page);
     await expect.poll((): boolean => savedData !== null).toBe(true);
@@ -797,7 +795,7 @@ test.describe('M1 W3 template designer', () => {
 
     await openInspectorTab(page, '通過方式');
     await expect(
-      page.getByRole('radio', { checked: true, name: /依序逐一簽核/u }),
+      page.getByRole('radio', { checked: true, name: '依序簽核' }),
     ).toBeVisible();
     await openInspectorTab(page, '簽核人');
   });
@@ -825,7 +823,7 @@ test.describe('M1 W3 template designer', () => {
 
     await openInspectorTab(page, '通過方式');
     await expect(
-      page.getByRole('radio', { checked: true, name: /全部同意才通過/u }),
+      page.getByRole('radio', { checked: true, name: '全部同意' }),
     ).toBeVisible();
     await openInspectorTab(page, '簽核人');
 
@@ -848,7 +846,7 @@ test.describe('M1 W3 template designer', () => {
 
     await openInspectorTab(page, '通過方式');
     await expect(
-      page.getByRole('radio', { checked: true, name: /全部同意才通過/u }),
+      page.getByRole('radio', { checked: true, name: '全部同意' }),
     ).toBeVisible();
     await openInspectorTab(page, '簽核人');
 
@@ -907,7 +905,7 @@ test.describe('M1 W3 template designer', () => {
 
     await openInspectorTab(page, '通過方式');
     await expect(
-      page.getByRole('radio', { checked: true, name: /一人同意即通過/u }),
+      page.getByRole('radio', { checked: true, name: '任一人同意' }),
     ).toBeVisible();
     await openInspectorTab(page, '簽核人');
 
@@ -1056,9 +1054,7 @@ test.describe('M1 W3 template designer', () => {
     await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
     await addStage(page, '簽核關卡');
 
-    await pickApproverSource(page, '依表單欄位指定');
-    await expect(page.getByText('簽核人取自申請人送出表單時')).toBeVisible();
-
+    await pickApproverSource(page, '表單欄位指定');
     await page.getByRole('combobox', { name: '選擇人員選擇欄位' }).click();
 
     // Only member fields are offered, and the risky ones say why.
@@ -1285,7 +1281,7 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '組織主管：財務部 · FIN-TW' })
       .click();
 
-    await pickApproverSource(page, '指定職位');
+    await pickApproverSource(page, '全公司職位');
     await page.getByRole('combobox', { name: '選擇職位' }).click();
     await page
       .locator('[role="option"]')
@@ -1313,7 +1309,7 @@ test.describe('M1 W3 template designer', () => {
       .filter({ hasText: '職位：部門主管 · DEPARTMENT_HEAD' })
       .click();
 
-    await pickApproverSource(page, '組織特定職位');
+    await pickApproverSource(page, '組織內職位');
     await page.getByRole('combobox', { exact: true, name: '選擇組織' }).click();
     await clickDropdownOption(page, '財務部 · FIN-TW');
     await page.getByRole('combobox', { name: '選擇職位' }).click();
@@ -1350,7 +1346,11 @@ test.describe('M1 W3 template designer', () => {
     await expect(
       page.getByRole('combobox', { name: '財務部 · FIN-TW' }),
     ).toBeVisible();
-    await page.getByRole('combobox', { exact: true, name: '選擇職位' }).click();
+    // Two pickers read 選擇職位; the policy's own is the required one.
+    await page
+      .getByRole('combobox', { exact: true, name: '選擇職位' })
+      .and(page.locator('[required]'))
+      .click();
     await clickDropdownOption(page, '部門主管 · DEPARTMENT_HEAD');
     await expect(
       page.getByRole('combobox', { name: '部門主管 · DEPARTMENT_HEAD' }),
@@ -1539,7 +1539,7 @@ async function mockTemplateGraphQl(
 
     if (query.includes('query FormVersions')) {
       await fulfillGraphQl(route, {
-        formDefinitionVersions: [
+        formDefinitionVersionsByDefinitionIds: [
           {
             formDefinitionId: FORM_ID,
             id: FORM_VERSION_ID,
@@ -2277,9 +2277,25 @@ async function addStage(page: Page, name: string): Promise<void> {
   await page.getByRole('option', { name }).click();
 }
 
-// The approver source is one radio list in the 簽核人 tab.
+// The 簽核人 tab splits the approver sources into three groups; the radios
+// under the group switch are the sources of the group shown.
+const APPROVER_SOURCE_GROUPS: Readonly<Record<string, string>> = {
+  表單欄位指定: '申請內容',
+  指定會員: '指定對象',
+  指定組織主管: '組織關係',
+  全公司職位: '指定對象',
+  組織內職位: '指定對象',
+};
+
 async function pickApproverSource(page: Page, name: string): Promise<void> {
-  await page.getByRole('radio', { name }).check({ force: true });
+  await page
+    .getByRole('radiogroup', { name: '簽核人來源分類' })
+    .getByRole('radio', { name: APPROVER_SOURCE_GROUPS[name] })
+    .check({ force: true });
+  await page
+    .getByRole('radiogroup', { exact: true, name: '簽核人來源' })
+    .getByRole('radio', { name })
+    .check({ force: true });
 }
 
 // The five tabs of an approval stage's panel: 簽核人, 通過方式, 退回與權限, 時效, 進階.
