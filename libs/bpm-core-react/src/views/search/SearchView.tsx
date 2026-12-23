@@ -14,7 +14,7 @@ export function SearchView(): ReactElement {
     <ApprovalInstanceListPage
       defaultState={null}
       emptyMessage="沒有符合的案件"
-      searchPlaceholder="關鍵字：搜尋案件、發起人、模板或狀態"
+      searchPlaceholder="搜尋案件主旨、案件編號或發起人編號"
       title="案件搜尋"
       view="ALL"
     />

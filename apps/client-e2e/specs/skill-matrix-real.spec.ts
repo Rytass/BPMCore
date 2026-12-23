@@ -572,7 +572,7 @@ async function verifyAdminAndWorkspaceRoutes(page: Page): Promise<void> {
   await page.goto('/search');
   await expect(page.getByRole('heading', { name: '案件搜尋' })).toBeVisible();
   await page
-    .getByPlaceholder('關鍵字：搜尋案件、發起人、模板或狀態')
+    .getByPlaceholder('搜尋案件主旨、案件編號或發起人編號')
     .fill('供應商請款');
   await expect(page.getByRole('table')).toBeVisible();
   await expect(page.getByRole('row').nth(1)).toBeVisible();
