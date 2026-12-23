@@ -270,7 +270,7 @@ BPMRootModule.forRoot({ organizationWriteHook });
 - 每次操作呼叫一次（整棵樹存檔也算一次；沒有任何搬移的草稿不寫入，也不呼叫），時間點是交易一開始、任何寫入之前。
   `operation` 是 `OrganizationService` 的方法名。
 - 交易開始前的檢查（代碼重複、找不到資料等）擋下的呼叫不會到掛勾。`deleteOrgUnit` 與 `commitOrgUnitTreeDraft`
-  有些檢查在交易內、掛勾之後；被它們擋下時，掛勾經 `manager` 寫的東西一起回滾。
+  有些檢查在交易內、掛勾之後，刪除職位與指派職位（任職、主管規則）也會在交易內鎖住職位再檢查一次；被它們擋下時，掛勾經 `manager` 寫的東西一起回滾。
 - 掛勾丟錯：交易回滾，錯誤原樣往外丟。沒有逾時，掛勾執行期間交易一直開著，請保持快速。
 - 掛勾裡只能用傳進來的 `manager`。用自己的 repository 或 DataSource 會另佔一條連線，寫的東西不會跟著回滾。
 - 掛勾不要自己吞掉 SQL 錯誤：PostgreSQL 的交易在 SQL 出錯後就作廢，後面的寫入會丟另一個錯。

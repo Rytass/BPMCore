@@ -306,7 +306,11 @@ function createFakeDatabase(): FakeDatabase {
   // Like a real DataSource, `transaction` and `manager.transaction` do the same.
   const dataSource = {
     hasMetadata: (): boolean => false,
-    manager: { transaction },
+    manager: {
+      getRepository: (entity: unknown): unknown =>
+        createRepository(entity, null),
+      transaction,
+    },
     transaction,
   } as unknown as DataSource;
 
@@ -643,6 +647,98 @@ describe('organization write hook', (): void => {
       expect(hookedResult).toEqual(plainResult);
       expect(hooked.snapshot()).toEqual(plain.snapshot());
       expect(plain.snapshot()).not.toEqual(before);
+    },
+  );
+
+  // The hook runs between the check before the transaction and the write, so
+  // what it changes here stands for a commit by another request in that gap.
+  it.each([
+    [
+      MembershipEntity,
+      {
+        ...membership('m-late', 'member-3', 'ops', false),
+        positionId: 'spare',
+      },
+      'Position with memberships cannot be deleted',
+    ],
+    [
+      ManagerResolutionEntity,
+      managerRule('r-late', ManagerResolutionScopeTypeEnum.POSITION, 'spare'),
+      'Position with manager resolutions cannot be deleted',
+    ],
+  ])(
+    'deletePosition refuses when a %p appears after its first check',
+    async (entity, row, message): Promise<void> => {
+      const database = createFakeDatabase();
+      const service = createService(database, {
+        beforeWrite: async ({ manager }): Promise<void> => {
+          await manager.getRepository(entity).save(row);
+        },
+      });
+
+      await expect(service.deletePosition('spare')).rejects.toThrow(message);
+      expect(
+        database
+          .read(PositionEntity)
+          .some((position) => position.id === 'spare'),
+      ).toBe(true);
+    },
+  );
+
+  it.each<readonly [string, WriteCall]>([
+    [
+      'createMembership',
+      (service) =>
+        service.createMembership({
+          effectiveFrom: '2026-02-01',
+          effectiveTo: null,
+          isPrimary: true,
+          memberId: 'member-1',
+          orgUnitId: 'ap',
+          positionId: 'spare',
+        }),
+    ],
+    [
+      'updateMembership',
+      (service) =>
+        service.updateMembership({ id: 'm-second', positionId: 'spare' }),
+    ],
+    [
+      'createManagerResolution',
+      (service) =>
+        service.createManagerResolution({
+          effectiveFrom: '2026-02-01',
+          effectiveTo: null,
+          managerMemberId: 'manager-2',
+          priority: 1,
+          scopeId: 'spare',
+          scopeType: ManagerResolutionScopeTypeEnum.POSITION,
+        }),
+    ],
+    [
+      'updateManagerResolution',
+      (service) =>
+        service.updateManagerResolution({
+          id: 'r-member',
+          scopeId: 'spare',
+          scopeType: ManagerResolutionScopeTypeEnum.POSITION,
+        }),
+    ],
+  ])(
+    '%s refuses a position deleted after its first check',
+    async (_operation, write): Promise<void> => {
+      const database = createFakeDatabase();
+      const before = database.snapshot();
+      const service = createService(database, {
+        beforeWrite: async ({ manager }): Promise<void> => {
+          await manager.getRepository(PositionEntity).delete('spare');
+        },
+      });
+
+      await expect(write(service)).rejects.toThrow(
+        'Position spare was not found',
+      );
+      expect(database.snapshot()).toEqual(before);
     },
   );
 

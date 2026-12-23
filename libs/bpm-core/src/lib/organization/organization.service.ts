@@ -707,10 +707,45 @@ export class OrganizationService {
     options: OrganizationWriteOptions = {},
   ): Promise<boolean> {
     await this.getPositionOrThrow(id);
+    await this.assertPositionUnreferenced(this.dataSource.manager, id);
 
-    const membershipCount = await this.membershipRepository.count({
-      where: { positionId: id },
+    await this.runWrite('deletePosition', options, async (manager) => {
+      // Checked again under the lock: a membership or manager rule naming this
+      // position may have been committed since the check above.
+      await this.lockPositionOrThrow(manager, id, 'pessimistic_write');
+      await this.assertPositionUnreferenced(manager, id);
+      await manager.getRepository(PositionEntity).delete(id);
     });
+
+    return true;
+  }
+
+  /**
+   * Locks a position row for the rest of the transaction. A write that points
+   * a row at the position takes the shared lock and `deletePosition` the
+   * exclusive one, so neither can slip between the other's check and write.
+   */
+  private async lockPositionOrThrow(
+    manager: EntityManager,
+    id: string,
+    mode: 'pessimistic_read' | 'pessimistic_write',
+  ): Promise<void> {
+    const entity = await manager
+      .getRepository(PositionEntity)
+      .findOne({ lock: { mode }, where: { id } });
+
+    if (!entity) {
+      throw new NotFoundException(`Position ${id} was not found`);
+    }
+  }
+
+  private async assertPositionUnreferenced(
+    manager: EntityManager,
+    id: string,
+  ): Promise<void> {
+    const membershipCount = await manager
+      .getRepository(MembershipEntity)
+      .count({ where: { positionId: id } });
 
     if (membershipCount > 0) {
       throw new BadRequestException(
@@ -718,14 +753,14 @@ export class OrganizationService {
       );
     }
 
-    const managerResolutionCount = await this.managerResolutionRepository.count(
-      {
+    const managerResolutionCount = await manager
+      .getRepository(ManagerResolutionEntity)
+      .count({
         where: {
           scopeId: id,
           scopeType: ManagerResolutionScopeTypeEnum.POSITION,
         },
-      },
-    );
+      });
 
     if (managerResolutionCount > 0) {
       throw new BadRequestException(
@@ -733,14 +768,8 @@ export class OrganizationService {
       );
     }
 
-    await this.assertPositionUnreferencedByTemplates(id);
-    await this.assertPositionUnreferencedByAdhocDirectives(id);
-
-    await this.runWrite('deletePosition', options, (manager) =>
-      manager.getRepository(PositionEntity).delete(id),
-    );
-
-    return true;
+    await this.assertPositionUnreferencedByTemplates(manager, id);
+    await this.assertPositionUnreferencedByAdhocDirectives(manager, id);
   }
 
   /**
@@ -765,6 +794,7 @@ export class OrganizationService {
    * `ARCHIVED` versions are excluded: nothing new runs on them.
    */
   private async assertPositionUnreferencedByTemplates(
+    manager: EntityManager,
     id: string,
   ): Promise<void> {
     // `OrganizationModule` can be mounted on its own (see the package README,
@@ -784,7 +814,7 @@ export class OrganizationService {
     // structurally must also appear textually, so it can only over-select.
     // `referencesPositionId` below is what actually decides, which keeps a
     // stray match on some unrelated field from blocking a delete.
-    const versions = await this.dataSource
+    const versions = await manager
       .getRepository(ApprovalTemplateVersionEntity)
       .createQueryBuilder('version')
       .select([
@@ -829,6 +859,7 @@ export class OrganizationService {
    * so the `positionId` can be read straight out of the `jsonb` in SQL.
    */
   private async assertPositionUnreferencedByAdhocDirectives(
+    manager: EntityManager,
     id: string,
   ): Promise<void> {
     if (!this.dataSource.hasMetadata(AdhocDirectiveEntity)) {
@@ -839,7 +870,7 @@ export class OrganizationService {
       return;
     }
 
-    const pendingCount = await this.dataSource
+    const pendingCount = await manager
       .getRepository(AdhocDirectiveEntity)
       .createQueryBuilder('directive')
       .where('directive.status = :status', {
@@ -899,6 +930,14 @@ export class OrganizationService {
     return this.runWrite('createMembership', options, async (manager) => {
       const repository = manager.getRepository(MembershipEntity);
 
+      if (input.positionId) {
+        await this.lockPositionOrThrow(
+          manager,
+          input.positionId,
+          'pessimistic_read',
+        );
+      }
+
       if (input.isPrimary) {
         await this.clearPrimaryMemberships(manager, input.memberId);
       }
@@ -935,6 +974,14 @@ export class OrganizationService {
 
     return this.runWrite('updateMembership', options, async (manager) => {
       const repository = manager.getRepository(MembershipEntity);
+
+      if (nextPositionId) {
+        await this.lockPositionOrThrow(
+          manager,
+          nextPositionId,
+          'pessimistic_read',
+        );
+      }
 
       if (nextIsPrimary) {
         await this.clearPrimaryMemberships(manager, nextMemberId, existing.id);
@@ -1042,11 +1089,23 @@ export class OrganizationService {
       input.effectiveTo,
     );
 
-    return this.runWrite('createManagerResolution', options, (manager) => {
-      const repository = manager.getRepository(ManagerResolutionEntity);
+    return this.runWrite(
+      'createManagerResolution',
+      options,
+      async (manager) => {
+        const repository = manager.getRepository(ManagerResolutionEntity);
 
-      return repository.save(repository.create(input));
-    });
+        if (input.scopeType === ManagerResolutionScopeTypeEnum.POSITION) {
+          await this.lockPositionOrThrow(
+            manager,
+            input.scopeId,
+            'pessimistic_read',
+          );
+        }
+
+        return repository.save(repository.create(input));
+      },
+    );
   }
 
   async updateManagerResolution(
@@ -1083,8 +1142,20 @@ export class OrganizationService {
       scopeType: nextScopeType,
     });
 
-    return this.runWrite('updateManagerResolution', options, (manager) =>
-      manager.getRepository(ManagerResolutionEntity).save(next),
+    return this.runWrite(
+      'updateManagerResolution',
+      options,
+      async (manager) => {
+        if (nextScopeType === ManagerResolutionScopeTypeEnum.POSITION) {
+          await this.lockPositionOrThrow(
+            manager,
+            nextScopeId,
+            'pessimistic_read',
+          );
+        }
+
+        return manager.getRepository(ManagerResolutionEntity).save(next);
+      },
     );
   }
 

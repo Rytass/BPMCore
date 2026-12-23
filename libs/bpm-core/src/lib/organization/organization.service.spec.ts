@@ -88,6 +88,26 @@ function createDataSourceWritingTo(
 }
 
 /**
+ * `dataSource` with a manager, in and outside a transaction, that answers with
+ * the repository given for each organization entity and otherwise with the
+ * data source's own.
+ */
+function createDataSourceForPositionDelete(
+  dataSource: DataSource,
+  repositories: ReadonlyMap<unknown, unknown>,
+): DataSource {
+  const manager = {
+    getRepository: (entity: typeof PositionEntity): unknown =>
+      repositories.get(entity) ?? dataSource.getRepository(entity),
+    transaction: (
+      runInTransaction: (transactionManager: unknown) => Promise<unknown>,
+    ): Promise<unknown> => runInTransaction(manager),
+  };
+
+  return { ...dataSource, manager } as unknown as DataSource;
+}
+
+/**
  * Compile-time half of the BPM-1 fix. The runtime tests below prove the service
  * honours the three states; nothing but this stops someone changing
  * `parentId?` back to `parentId!`, which would again force every caller into
@@ -994,9 +1014,13 @@ describe('OrganizationService', () => {
       count: jest.fn(() => Promise.resolve(0)),
     } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      createDataSourceWritingTo(
-        positionRepository,
+      createDataSourceForPositionDelete(
         createDataSourceWithoutWorkflowArtifacts(),
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, membershipRepository],
+          [ManagerResolutionEntity, managerResolutionRepository],
+        ]),
       ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
@@ -1019,12 +1043,21 @@ describe('OrganizationService', () => {
     const membershipRepository = {
       count: jest.fn(() => Promise.resolve(2)),
     } as unknown as Repository<MembershipEntity>;
+    const managerResolutionRepository =
+      {} as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      createDataSourceWithoutWorkflowArtifacts(),
+      createDataSourceForPositionDelete(
+        createDataSourceWithoutWorkflowArtifacts(),
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, membershipRepository],
+          [ManagerResolutionEntity, managerResolutionRepository],
+        ]),
+      ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
       membershipRepository,
-      {} as Repository<ManagerResolutionEntity>,
+      managerResolutionRepository,
     );
 
     await expect(service.deletePosition('position-1')).rejects.toThrow(
@@ -1049,7 +1082,14 @@ describe('OrganizationService', () => {
       count: managerResolutionCount,
     } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      createDataSourceWithoutWorkflowArtifacts(),
+      createDataSourceForPositionDelete(
+        createDataSourceWithoutWorkflowArtifacts(),
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, membershipRepository],
+          [ManagerResolutionEntity, managerResolutionRepository],
+        ]),
+      ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
       membershipRepository,
@@ -1103,16 +1143,25 @@ describe('OrganizationService', () => {
         },
       ],
     });
+    const membershipRepository = {
+      count: jest.fn(() => Promise.resolve(0)),
+    } as unknown as Repository<MembershipEntity>;
+    const managerResolutionRepository = {
+      count: jest.fn(() => Promise.resolve(0)),
+    } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      dataSource,
+      createDataSourceForPositionDelete(
+        dataSource,
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, membershipRepository],
+          [ManagerResolutionEntity, managerResolutionRepository],
+        ]),
+      ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
-      {
-        count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<MembershipEntity>,
-      {
-        count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<ManagerResolutionEntity>,
+      membershipRepository,
+      managerResolutionRepository,
     );
 
     await expect(service.deletePosition('position-1')).rejects.toThrow(
@@ -1151,16 +1200,25 @@ describe('OrganizationService', () => {
         },
       ],
     });
+    const membershipRepository = {
+      count: jest.fn(() => Promise.resolve(0)),
+    } as unknown as Repository<MembershipEntity>;
+    const managerResolutionRepository = {
+      count: jest.fn(() => Promise.resolve(0)),
+    } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      createDataSourceWritingTo(positionRepository, dataSource),
+      createDataSourceForPositionDelete(
+        dataSource,
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, membershipRepository],
+          [ManagerResolutionEntity, managerResolutionRepository],
+        ]),
+      ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
-      {
-        count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<MembershipEntity>,
-      {
-        count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<ManagerResolutionEntity>,
+      membershipRepository,
+      managerResolutionRepository,
     );
 
     await expect(service.deletePosition('position-1')).resolves.toBe(true);
@@ -1180,16 +1238,25 @@ describe('OrganizationService', () => {
     const dataSource = createDataSourceWithWorkflowArtifacts({
       pendingAdhocDirectiveCount: 2,
     });
+    const membershipRepository = {
+      count: jest.fn(() => Promise.resolve(0)),
+    } as unknown as Repository<MembershipEntity>;
+    const managerResolutionRepository = {
+      count: jest.fn(() => Promise.resolve(0)),
+    } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      dataSource,
+      createDataSourceForPositionDelete(
+        dataSource,
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, membershipRepository],
+          [ManagerResolutionEntity, managerResolutionRepository],
+        ]),
+      ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
-      {
-        count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<MembershipEntity>,
-      {
-        count: jest.fn(() => Promise.resolve(0)),
-      } as unknown as Repository<ManagerResolutionEntity>,
+      membershipRepository,
+      managerResolutionRepository,
     );
 
     await expect(service.deletePosition('position-1')).rejects.toThrow(
