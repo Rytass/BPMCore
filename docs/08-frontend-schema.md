@@ -234,7 +234,7 @@ designer 不會產生 `P1DT4H` 這種日與時混用的值——`BUSINESS_DAY` �
 ```ts
 type ApproverResolver =
   | { readonly memberIds: readonly string[]; readonly type: 'DIRECT' }
-  // limitToInitiatorOrgUnitScope（未發佈，#238）：true 時只取職位歸屬落在案件送件歸屬範圍內的持有人
+  // limitToInitiatorOrgUnitScope（v0.30.1，#238）：true 時只取職位歸屬落在案件送件歸屬範圍內的持有人
   | {
       readonly limitToInitiatorOrgUnitScope?: boolean;
       readonly positionId: string;
@@ -321,7 +321,7 @@ type ApproverResolverFallback =
   // 未發佈（v0.16.2 之後）：該職位目前所有有效成員都成為候選人
   | {
       readonly allowInitiatorSelfApproval?: boolean;
-      // 未發佈（#238）：同 POSITION 來源，只取送件歸屬範圍內的持有人
+      // v0.30.1（#238）：同 POSITION 來源，只取送件歸屬範圍內的持有人
       readonly limitToInitiatorOrgUnitScope?: boolean;
       readonly positionId: string;
       readonly type: 'POSITION';

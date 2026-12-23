@@ -1,3 +1,20 @@
+## 0.30.1 (2026-12-22)
+
+### 🚀 Features
+
+- **workflow-engine:** let a POSITION stage keep to the submission scope ([aa5246b0](https://github.com/Rytass/BPMCore/commit/aa5246b0))
+
+### 🩹 Fixes
+
+- **designer:** keep the submission scope limit in step with the host and the assistant ([b3036ecc](https://github.com/Rytass/BPMCore/commit/b3036ecc))
+- **designer:** shorten the stage exception setting names ([bcd7823c](https://github.com/Rytass/BPMCore/commit/bcd7823c))
+- **workflow-engine:** refuse a scope-limited POSITION stage on a case without a scope ([1a333197](https://github.com/Rytass/BPMCore/commit/1a333197))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Luca
+
 ## 0.30.0 (2026-12-18)
 
 ### 🩹 Fixes
