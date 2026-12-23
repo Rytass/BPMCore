@@ -56,6 +56,7 @@ function createDataSourceWithWorkflowArtifacts({
   };
 
   return {
+    query: (): Promise<void> => Promise.resolve(),
     getRepository: (entity: { readonly name: string }): unknown => ({
       createQueryBuilder: (): unknown =>
         entity.name === 'AdhocDirectiveEntity'
@@ -80,9 +81,13 @@ function createDataSourceWritingTo(
       transaction: (
         runInTransaction: (manager: {
           readonly getRepository: () => unknown;
+          readonly query: () => Promise<void>;
         }) => Promise<unknown>,
       ): Promise<unknown> =>
-        runInTransaction({ getRepository: () => repository }),
+        runInTransaction({
+          getRepository: () => repository,
+          query: (): Promise<void> => Promise.resolve(),
+        }),
     },
   } as unknown as DataSource;
 }
@@ -97,6 +102,7 @@ function createDataSourceForPositionDelete(
   repositories: ReadonlyMap<unknown, unknown>,
 ): DataSource {
   const manager = {
+    query: (): Promise<void> => Promise.resolve(),
     getRepository: (entity: typeof PositionEntity): unknown =>
       repositories.get(entity) ?? dataSource.getRepository(entity),
     transaction: (
@@ -448,6 +454,7 @@ describe('OrganizationService', () => {
     ];
     const orgUnitRepository = createOrgUnitTreeDraftRepository(orgUnits);
     const manager = {
+      query: (): Promise<void> => Promise.resolve(),
       getRepository: jest.fn(() => orgUnitRepository),
     };
     const transaction = jest.fn(
@@ -497,6 +504,7 @@ describe('OrganizationService', () => {
     ];
     const orgUnitRepository = createOrgUnitTreeDraftRepository(orgUnits);
     const manager = {
+      query: (): Promise<void> => Promise.resolve(),
       getRepository: jest.fn(() => orgUnitRepository),
     };
     const transaction = jest.fn(
@@ -539,6 +547,7 @@ describe('OrganizationService', () => {
     ];
     const orgUnitRepository = createOrgUnitTreeDraftRepository(orgUnits);
     const manager = {
+      query: (): Promise<void> => Promise.resolve(),
       getRepository: jest.fn(() => orgUnitRepository),
     };
     const transaction = jest.fn(
@@ -891,11 +900,14 @@ describe('OrganizationService', () => {
           (
             runInTransaction: (manager: {
               readonly getRepository: () => unknown;
+              readonly query: () => Promise<void>;
             }) => Promise<OrgUnitEntity>,
           ): Promise<OrgUnitEntity> =>
             runInTransaction({
+              query: (): Promise<void> => Promise.resolve(),
               getRepository: () => ({
                 findOne: orgUnitRepository.findOne,
+                merge: orgUnitRepository.merge,
                 save: (entity: OrgUnitEntity): Promise<OrgUnitEntity> => {
                   saved.push(entity);
 
@@ -965,9 +977,11 @@ describe('OrganizationService', () => {
           (
             runInTransaction: (manager: {
               readonly getRepository: () => unknown;
+              readonly query: () => Promise<void>;
             }) => Promise<OrgUnitEntity>,
           ): Promise<OrgUnitEntity> =>
             runInTransaction({
+              query: (): Promise<void> => Promise.resolve(),
               getRepository: () => ({
                 createQueryBuilder: () => ({
                   andWhere: jest.fn().mockReturnThis(),
@@ -1710,6 +1724,7 @@ describe('OrganizationService.deleteOrgUnit', () => {
       [ManagerResolutionEntity, createStoreRepository(managerRules)],
     ]);
     const manager = {
+      query: (): Promise<void> => Promise.resolve(),
       getRepository: (entity: unknown): unknown => repositories.get(entity),
     };
     const dataSource = {
