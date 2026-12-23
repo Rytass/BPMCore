@@ -814,15 +814,18 @@ export class OrganizationService {
     id: string,
     options: OrganizationWriteOptions = {},
   ): Promise<boolean> {
-    await this.getPositionOrThrow(id);
-    await this.assertPositionUnreferenced(this.dataSource.manager, id);
+    // The row's own spelling of its id: the references checked below are text,
+    // so an id sent in upper case would match none of them.
+    const { id: positionId } = await this.getPositionOrThrow(id);
+
+    await this.assertPositionUnreferenced(this.dataSource.manager, positionId);
 
     await this.runWrite('deletePosition', options, async (manager) => {
       // Checked again under the lock: a membership or manager rule naming this
       // position may have been committed since the check above.
-      await this.lockPositionOrThrow(manager, id, 'pessimistic_write');
-      await this.assertPositionUnreferenced(manager, id);
-      await manager.getRepository(PositionEntity).delete(id);
+      await this.lockPositionOrThrow(manager, positionId, 'pessimistic_write');
+      await this.assertPositionUnreferenced(manager, positionId);
+      await manager.getRepository(PositionEntity).delete(positionId);
     });
 
     return true;
@@ -1034,12 +1037,14 @@ export class OrganizationService {
       .where('version.status != :archived', {
         archived: ApprovalTemplateVersionStatusEnum.ARCHIVED,
       })
-      .andWhere('version.workflow_definition::text LIKE :needle', {
-        needle: `%${id}%`,
+      .andWhere('lower(version.workflow_definition::text) LIKE :needle', {
+        needle: `%${id.toLowerCase()}%`,
       })
       .getMany();
     const referencing = versions.filter((version): boolean =>
-      readReferencedPositionIds(version.workflowDefinition).has(id),
+      [...readReferencedPositionIds(version.workflowDefinition)].some(
+        (positionId) => positionId.toLowerCase() === id.toLowerCase(),
+      ),
     );
 
     if (referencing.length) {
@@ -1087,9 +1092,12 @@ export class OrganizationService {
       .andWhere('directive.target_kind = :targetKind', {
         targetKind: AdhocTargetKindEnum.POSITION,
       })
-      .andWhere("directive.target_value ->> 'positionId' = :positionId", {
-        positionId: id,
-      })
+      .andWhere(
+        "lower(directive.target_value ->> 'positionId') = :positionId",
+        {
+          positionId: id.toLowerCase(),
+        },
+      )
       .getCount();
 
     if (pendingCount > 0) {

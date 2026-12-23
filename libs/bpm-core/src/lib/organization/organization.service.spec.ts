@@ -1126,67 +1126,71 @@ describe('OrganizationService', () => {
     expect(positionDelete).not.toHaveBeenCalled();
   });
 
-  it('refuses to delete a position a live approval template routes through', async (): Promise<void> => {
-    const positionDelete = jest.fn(() => Promise.resolve({ affected: 1 }));
-    const positionRepository = {
-      delete: positionDelete,
-      findOne: jest.fn(() =>
-        Promise.resolve({ id: 'position-1' } as PositionEntity),
-      ),
-    } as unknown as Repository<PositionEntity>;
-    // No membership and no manager resolution: the two earlier guards let this
-    // through, which is exactly the gap a temporarily unstaffed position falls
-    // into. A template that routes approvals to it would be left pointing at a
-    // row that no longer exists.
-    const dataSource = createDataSourceWithWorkflowArtifacts({
-      versions: [
-        {
-          id: 'version-1',
-          templateId: 'template-1',
-          version: 3,
-          workflowDefinition: {
-            nodes: [
-              {
-                data: {
-                  approverResolver: {
-                    orgUnitId: 'org-1',
-                    positionId: 'position-1',
-                    type: 'ORG_UNIT_POSITION',
+  // A definition keeps an id as it was typed; the database's is lower case.
+  it.each(['position-1', 'POSITION-1'])(
+    'refuses to delete a position a live approval template routes through as %s',
+    async (positionId): Promise<void> => {
+      const positionDelete = jest.fn(() => Promise.resolve({ affected: 1 }));
+      const positionRepository = {
+        delete: positionDelete,
+        findOne: jest.fn(() =>
+          Promise.resolve({ id: 'position-1' } as PositionEntity),
+        ),
+      } as unknown as Repository<PositionEntity>;
+      // No membership and no manager resolution: the two earlier guards let this
+      // through, which is exactly the gap a temporarily unstaffed position falls
+      // into. A template that routes approvals to it would be left pointing at a
+      // row that no longer exists.
+      const dataSource = createDataSourceWithWorkflowArtifacts({
+        versions: [
+          {
+            id: 'version-1',
+            templateId: 'template-1',
+            version: 3,
+            workflowDefinition: {
+              nodes: [
+                {
+                  data: {
+                    approverResolver: {
+                      orgUnitId: 'org-1',
+                      positionId,
+                      type: 'ORG_UNIT_POSITION',
+                    },
                   },
+                  id: 'node-1',
                 },
-                id: 'node-1',
-              },
-            ],
+              ],
+            },
           },
-        },
-      ],
-    });
-    const membershipRepository = {
-      count: jest.fn(() => Promise.resolve(0)),
-    } as unknown as Repository<MembershipEntity>;
-    const managerResolutionRepository = {
-      count: jest.fn(() => Promise.resolve(0)),
-    } as unknown as Repository<ManagerResolutionEntity>;
-    const service = new OrganizationService(
-      createDataSourceForPositionDelete(
-        dataSource,
-        new Map<unknown, unknown>([
-          [PositionEntity, positionRepository],
-          [MembershipEntity, membershipRepository],
-          [ManagerResolutionEntity, managerResolutionRepository],
-        ]),
-      ),
-      {} as Repository<OrgUnitEntity>,
-      positionRepository,
-      membershipRepository,
-      managerResolutionRepository,
-    );
+        ],
+      });
+      const membershipRepository = {
+        count: jest.fn(() => Promise.resolve(0)),
+      } as unknown as Repository<MembershipEntity>;
+      const managerResolutionRepository = {
+        count: jest.fn(() => Promise.resolve(0)),
+      } as unknown as Repository<ManagerResolutionEntity>;
+      const service = new OrganizationService(
+        createDataSourceForPositionDelete(
+          dataSource,
+          new Map<unknown, unknown>([
+            [PositionEntity, positionRepository],
+            [MembershipEntity, membershipRepository],
+            [ManagerResolutionEntity, managerResolutionRepository],
+          ]),
+        ),
+        {} as Repository<OrgUnitEntity>,
+        positionRepository,
+        membershipRepository,
+        managerResolutionRepository,
+      );
 
-    await expect(service.deletePosition('position-1')).rejects.toThrow(
-      'template-1 v3',
-    );
-    expect(positionDelete).not.toHaveBeenCalled();
-  });
+      await expect(service.deletePosition('position-1')).rejects.toThrow(
+        'template-1 v3',
+      );
+      expect(positionDelete).not.toHaveBeenCalled();
+    },
+  );
 
   it('allows deleting a position no live approval template mentions', async (): Promise<void> => {
     const positionDelete = jest.fn(() => Promise.resolve({ affected: 1 }));
