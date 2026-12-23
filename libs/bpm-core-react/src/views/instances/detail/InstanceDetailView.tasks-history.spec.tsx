@@ -387,6 +387,25 @@ describe('InstanceDetailView 任務與歷程', () => {
     expect(folded()).toBe(false);
   });
 
+  it.each(['同意', '轉派'])(
+    'closes the %s window when the page moves to another case',
+    async (button): Promise<void> => {
+      await renderPage();
+      await press(button);
+
+      expect(container.querySelector('[data-modal]')).not.toBeNull();
+
+      api.readApprovalInstance.mockImplementation(
+        () => new Promise((): void => undefined),
+      );
+      await act(async (): Promise<void> => {
+        root.render(<InstanceDetailView instanceId="instance-b" />);
+      });
+
+      expect(container.querySelector('[data-modal]')).toBeNull();
+    },
+  );
+
   it('draws every section once, in order', async (): Promise<void> => {
     await renderPage();
 

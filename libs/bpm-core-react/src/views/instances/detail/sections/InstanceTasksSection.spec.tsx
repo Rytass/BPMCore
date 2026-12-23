@@ -1,8 +1,10 @@
+import { Message } from '@mezzanine-ui/react';
 import { act, createRef, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { BPMGraphQLRequestError } from '@rytass/bpm-core-client';
 import { searchOrgUnitOptions } from '@rytass/bpm-core-client/organization';
 import {
+  cancelAdhocDirective,
   decideTask,
   listAdhocTargetCandidates,
   requestAdhocCountersign,
@@ -12,6 +14,7 @@ import {
   searchMembers,
   type AdhocTargetCandidateListRecord,
   type ActivityLogRecord,
+  type AdhocDirectiveRecord,
   type ApprovalInstanceRecord,
   type TaskRecord,
 } from '@rytass/bpm-core-client/workflow';
@@ -236,6 +239,7 @@ jest.mock('@mezzanine-ui/react', () => {
     Description,
     FormField,
     InlineMessage,
+    Message: { error: jest.fn(), warning: jest.fn() },
     Modal,
     Select,
     Table,
@@ -2124,5 +2128,267 @@ describe('InstanceTasksSection task already dealt with', () => {
         ?.textContent,
     ).toBe('100 元');
     expect(modal('簽核意見')?.textContent).toContain(NOTICE);
+  });
+});
+
+describe('InstanceTasksSection answers that arrive after the case was left', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let ref: React.RefObject<InstanceTasksSectionHandle | null>;
+  let deciding: boolean;
+  const onChanged = jest.fn();
+  const onFillApproveError = jest.fn(() => true);
+
+  interface Deferred {
+    readonly promise: Promise<never>;
+    readonly reject: (reason: unknown) => void;
+    readonly resolve: () => void;
+  }
+
+  function deferred(): Deferred {
+    let reject: Deferred['reject'] = (): void => undefined;
+    let resolve: Deferred['resolve'] = (): void => undefined;
+    const promise = new Promise<never>((onResolve, onReject): void => {
+      reject = onReject;
+      resolve = (): void => onResolve(undefined as never);
+    });
+
+    return { promise, reject, resolve };
+  }
+
+  const caseOf = (id: string): ApprovalInstanceRecord =>
+    ({
+      id,
+      title: `${id} 的標題`,
+      workflowSnapshot: {
+        edges: [],
+        meta: { schemaVersion: 1 },
+        nodes: [
+          {
+            data: {
+              allowAddSigner: true,
+              allowReject: true,
+              label: '主管',
+              returnBehavior: { allowReturn: false },
+            },
+            id: 'band-0',
+            position: { x: 0, y: 0 },
+            type: 'userTask',
+          },
+        ],
+      },
+    }) as unknown as ApprovalInstanceRecord;
+
+  async function show(id: string): Promise<void> {
+    await act(async (): Promise<void> => {
+      root.render(
+        <InstanceTasksSection
+          adhocDirectives={[
+            {
+              createdByMemberId: 'member-001',
+              id: `directive-${id}`,
+              status: 'PENDING',
+              targetValueJson: '{}',
+            } as unknown as AdhocDirectiveRecord,
+          ]}
+          currentMemberId="member-001"
+          fill={{
+            expectedFormDataFingerprint: 'fp-1',
+            formData: {},
+            summary: [],
+          }}
+          instance={caseOf(id)}
+          memberProfilesById={new Map()}
+          onChanged={onChanged}
+          onDecidingChange={(value): void => {
+            deciding = value;
+          }}
+          onFillApproveError={onFillApproveError}
+          ref={ref}
+          tasks={[task({ id: `task-${id}`, instanceId: id })]}
+        />,
+      );
+    });
+  }
+
+  async function click(selector: string): Promise<void> {
+    await act(async (): Promise<void> => {
+      container.querySelector<HTMLButtonElement>(selector)?.click();
+    });
+  }
+
+  async function approve(): Promise<void> {
+    await act(async (): Promise<void> => ref.current?.handleApprove());
+    await click('[data-modal-confirm="簽核意見"]');
+  }
+
+  async function addSigner(): Promise<void> {
+    await act(async (): Promise<void> => {
+      ref.current?.openAdhocModal('COUNTERSIGN');
+    });
+    await click(
+      '[data-autocomplete="adhoc-member-search"] [data-option="m-a"]',
+    );
+  }
+
+  const modal = (title: string): HTMLElement | null =>
+    container.querySelector<HTMLElement>(`[data-modal="${title}"]`);
+  const confirmDisabled = (title: string): boolean | undefined =>
+    container.querySelector<HTMLButtonElement>(
+      `[data-modal-confirm="${title}"]`,
+    )?.disabled;
+
+  beforeEach((): void => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    ref = createRef<InstanceTasksSectionHandle>();
+    deciding = false;
+    jest.clearAllMocks();
+    jest.mocked(decideTask).mockReset();
+    jest.mocked(requestAdhocCountersign).mockReset();
+    jest.mocked(cancelAdhocDirective).mockReset();
+    jest.mocked(searchMembers).mockReset();
+    jest
+      .mocked(searchMembers)
+      .mockResolvedValue([
+        { memberId: 'm-a', name: '成員甲' },
+      ] as unknown as Awaited<ReturnType<typeof searchMembers>>);
+  });
+
+  afterEach((): void => {
+    act((): void => root.unmount());
+    container.remove();
+  });
+
+  it.each([
+    {
+      failure: new BPMGraphQLRequestError('gone', [], 'TASK_NOT_PENDING'),
+      name: 'a task already dealt with',
+      reason: '這筆待辦已經處理過了',
+    },
+    {
+      failure: new Error('server is down'),
+      name: 'an error',
+      reason: 'server is down',
+    },
+    {
+      failure: new Error('Form data has changed since it was read'),
+      name: 'a fill conflict',
+      reason: 'Form data has changed since it was read',
+    },
+  ])(
+    'keeps $name from the case left off the next one, and says so',
+    async ({ failure, reason }): Promise<void> => {
+      const late = deferred();
+
+      jest.mocked(decideTask).mockImplementation(() => late.promise);
+      await show('a');
+      await approve();
+      await show('b');
+      await act(async (): Promise<void> => ref.current?.handleApprove());
+      await act(async (): Promise<void> => late.reject(failure));
+
+      expect(confirmDisabled('簽核意見')).toBe(false);
+      expect(container.textContent).not.toContain(reason);
+      expect(onFillApproveError).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+      expect(Message.error).toHaveBeenCalledWith(
+        `「a 的標題」的簽核沒有完成：${reason}`,
+      );
+    },
+  );
+
+  it('leaves the next case its own open window when the decision goes through late', async (): Promise<void> => {
+    const late = deferred();
+
+    jest.mocked(decideTask).mockImplementation(() => late.promise);
+    await show('a');
+    await approve();
+    await show('b');
+    await act(async (): Promise<void> => ref.current?.handleApprove());
+    await act(async (): Promise<void> => late.resolve());
+
+    expect(modal('簽核意見')).not.toBeNull();
+    expect(Message.error).not.toHaveBeenCalled();
+  });
+
+  it.each(['resolves', 'fails'] as const)(
+    'stays busy with its own decision when the one left %s',
+    async (outcome): Promise<void> => {
+      const late = deferred();
+      const own = deferred();
+
+      jest
+        .mocked(decideTask)
+        .mockImplementationOnce(() => late.promise)
+        .mockImplementationOnce(() => own.promise);
+      await show('a');
+      await approve();
+      await show('b');
+
+      expect(deciding).toBe(false);
+
+      await approve();
+      await act(async (): Promise<void> =>
+        outcome === 'resolves'
+          ? late.resolve()
+          : late.reject(new Error('down')),
+      );
+
+      expect(decideTask).toHaveBeenCalledTimes(2);
+      expect(deciding).toBe(true);
+    },
+  );
+
+  it.each([
+    { name: 'goes through', settle: (late: Deferred): void => late.resolve() },
+    {
+      name: 'is refused as stale',
+      settle: (late: Deferred): void =>
+        late.reject(new BPMGraphQLRequestError('gone', [], 'TASK_NOT_PENDING')),
+    },
+    {
+      name: 'fails',
+      settle: (late: Deferred): void => late.reject(new Error('down')),
+    },
+  ])(
+    'neither closes nor locks the next case signer window when the one left $name',
+    async ({ name, settle }): Promise<void> => {
+      const late = deferred();
+
+      jest
+        .mocked(requestAdhocCountersign)
+        .mockImplementation(() => late.promise);
+      await show('a');
+      await addSigner();
+      await click('[data-modal-confirm="臨時會簽"]');
+      await show('b');
+      await addSigner();
+      await act(async (): Promise<void> => settle(late));
+
+      expect(confirmDisabled('臨時會簽')).toBe(false);
+      expect(container.querySelector('[data-chip="m-a"]')).not.toBeNull();
+      expect(container.textContent).not.toContain('down');
+      expect(onChanged).not.toHaveBeenCalled();
+      expect(Message.error).toHaveBeenCalledTimes(
+        name === 'goes through' ? 0 : 1,
+      );
+    },
+  );
+
+  it('keeps a failed signer withdrawal of the case left off the next one', async (): Promise<void> => {
+    const late = deferred();
+
+    jest.mocked(cancelAdhocDirective).mockImplementation(() => late.promise);
+    await show('a');
+    await click('[data-button="撤回"]');
+    await show('b');
+    await act(async (): Promise<void> => late.reject(new Error('down')));
+
+    expect(container.textContent).not.toContain('down');
+    expect(Message.error).toHaveBeenCalledWith(
+      '「a 的標題」的撤回加簽沒有完成：down',
+    );
   });
 });

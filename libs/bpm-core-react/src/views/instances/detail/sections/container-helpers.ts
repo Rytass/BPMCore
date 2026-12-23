@@ -9,6 +9,7 @@ import {
   ApprovalInstanceRecord,
   AttachmentRecord,
   MemberProfileRecord,
+  SignatureRecord,
   TaskDecisionRecord,
   TaskRecord,
   listTaskDecisionsByTaskIds,
@@ -77,6 +78,31 @@ export async function readMemberProfilesForTimeline({
 
   try {
     return await resolveMemberProfiles(memberIds);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The profiles of signers the timeline did not name (a delegate's signature,
+ * older data). The signatures are read alongside the timeline's names, so
+ * these are looked up after both are in.
+ */
+export async function readMissingSignerProfiles(
+  signatures: readonly Pick<SignatureRecord, 'signerMemberId'>[],
+  knownProfiles: readonly MemberProfileRecord[],
+): Promise<readonly MemberProfileRecord[]> {
+  const knownIds = new Set(knownProfiles.map((profile) => profile.memberId));
+  const missingIds = [
+    ...new Set(signatures.map((signature) => signature.signerMemberId)),
+  ].filter((memberId) => isPresentText(memberId) && !knownIds.has(memberId));
+
+  if (missingIds.length === 0) {
+    return [];
+  }
+
+  try {
+    return await resolveMemberProfiles(missingIds);
   } catch {
     return [];
   }

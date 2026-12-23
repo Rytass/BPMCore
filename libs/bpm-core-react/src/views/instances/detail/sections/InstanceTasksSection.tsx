@@ -21,6 +21,7 @@ import {
   DescriptionContent,
   InlineMessage,
   Input,
+  Message,
   Modal,
   Select,
   Table,
@@ -370,6 +371,8 @@ export const InstanceTasksSection = forwardRef<
     null,
   );
   const staleDecisionRef = useRef(false);
+  // Goes up each time the section moves to another case.
+  const caseGenerationRef = useRef(0);
   const decisionWindowRef = useRef<DecisionWindow | null>(null);
 
   function bindDecisionWindow(): void {
@@ -719,7 +722,7 @@ export const InstanceTasksSection = forwardRef<
         width: 100,
       },
     ],
-    [adhocSubmitting, currentMemberId],
+    [adhocSubmitting, currentMemberId, instance, onChanged],
   );
 
   // Kept up to date only while the page is still on the window's task.
@@ -759,6 +762,31 @@ export const InstanceTasksSection = forwardRef<
     return true;
   }
 
+  /**
+   * Taken when a request is sent: whether the section has since moved to
+   * another case, whose windows and busy state the answer must not touch.
+   */
+  function watchCaseLeft(): () => boolean {
+    const generation = caseGenerationRef.current;
+
+    return (): boolean => caseGenerationRef.current !== generation;
+  }
+
+  // Said page-wide, naming the case: silence would read as having gone through.
+  function reportUnfinished(
+    caseTitle: string,
+    action: string,
+    requestError: unknown,
+  ): void {
+    Message.error(
+      `「${caseTitle}」的${action}沒有完成：${
+        isStaleTaskError(requestError)
+          ? STALE_TASK_MESSAGE
+          : readErrorMessage(requestError)
+      }`,
+    );
+  }
+
   async function handleDecision({
     action,
     comment,
@@ -794,6 +822,8 @@ export const InstanceTasksSection = forwardRef<
             formData: fill.formData,
           }
         : null;
+    const isCaseLeft = watchCaseLeft();
+    const caseTitle = instance?.title ?? '';
 
     try {
       await decideTask({
@@ -805,6 +835,11 @@ export const InstanceTasksSection = forwardRef<
         taskId: currentTask.id,
         transferToMemberId,
       });
+
+      if (isCaseLeft()) {
+        return false;
+      }
+
       setRejectReasonModalOpen(false);
       setReturnModalOpen(false);
       setTransferModalOpen(false);
@@ -815,6 +850,12 @@ export const InstanceTasksSection = forwardRef<
       setReturnTargetNodeId(null);
       setRejectReasonError(null);
     } catch (requestError: unknown) {
+      if (isCaseLeft()) {
+        reportUnfinished(caseTitle, '簽核', requestError);
+
+        return false;
+      }
+
       if (isStaleTaskError(requestError)) {
         await showStaleDecision();
 
@@ -845,12 +886,17 @@ export const InstanceTasksSection = forwardRef<
     try {
       await onChanged();
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      if (!isCaseLeft()) {
+        setError(readErrorMessage(requestError));
+      }
     } finally {
-      setDeciding(false);
+      if (!isCaseLeft()) {
+        setDeciding(false);
+      }
     }
 
-    return true;
+    // False once the case was left: the window now open is not this one's.
+    return !isCaseLeft();
   }
 
   /** Locks the open window, says why in Chinese, and reloads the case. */
@@ -868,14 +914,54 @@ export const InstanceTasksSection = forwardRef<
     });
     setError(message);
 
+    const isCaseLeft = watchCaseLeft();
+
     try {
       await onChanged();
     } catch {
       // The notice stays: it matters more than why the reload failed.
     } finally {
-      setDeciding(false);
+      if (!isCaseLeft()) {
+        setDeciding(false);
+      }
     }
   }
+
+  // A window, and what was typed into it, belong to the case they were opened
+  // on; the host moving to another case leaves them behind.
+  const windowsCaseIdRef = useRef(instance?.id);
+
+  useEffect((): void => {
+    const previousCaseId = windowsCaseIdRef.current;
+
+    windowsCaseIdRef.current = instance?.id;
+
+    if (previousCaseId === undefined || previousCaseId === instance?.id) {
+      return;
+    }
+
+    // What the previous case still has in flight no longer holds this one.
+    caseGenerationRef.current += 1;
+    setDeciding(false);
+    setAdhocSubmitting(false);
+
+    decisionWindowRef.current = null;
+    releaseStaleDecision();
+    setShownError(null);
+    setApproveModalOpen(false);
+    setApproveComment('');
+    setRejectReasonModalOpen(false);
+    setRejectReason('');
+    setRejectReasonError(null);
+    setReturnModalOpen(false);
+    setReturnComment('');
+    setReturnTargetNodeId(null);
+    setTransferModalOpen(false);
+    setTransferComment('');
+    setTransferMember(null);
+    setAdhocModalOpen(false);
+    resetAdhocModalState();
+  }, [instance?.id]);
 
   function openApproveModal(): void {
     if (!currentMemberId || !currentTask) {
@@ -1311,6 +1397,10 @@ export const InstanceTasksSection = forwardRef<
     setAdhocSubmitting(true);
     setError(null);
 
+    const isCaseLeft = watchCaseLeft();
+    const caseTitle = instance?.title ?? '';
+    let sent = false;
+
     try {
       if (adhocMode === 'COUNTERSIGN') {
         await requestAdhocCountersign({
@@ -1337,17 +1427,33 @@ export const InstanceTasksSection = forwardRef<
         });
       }
 
+      sent = true;
+
+      if (isCaseLeft()) {
+        return;
+      }
+
       setAdhocModalOpen(false);
       resetAdhocModalState();
       await onChanged();
     } catch (requestError: unknown) {
-      if (isStaleTaskError(requestError)) {
+      if (isCaseLeft()) {
+        if (!sent) {
+          reportUnfinished(
+            caseTitle,
+            isNotifyMode ? '知會設定' : '加簽',
+            requestError,
+          );
+        }
+      } else if (isStaleTaskError(requestError)) {
         await showStaleDecision();
       } else {
         setError(readErrorMessage(requestError));
       }
     } finally {
-      setAdhocSubmitting(false);
+      if (!isCaseLeft()) {
+        setAdhocSubmitting(false);
+      }
     }
   }
 
@@ -1355,13 +1461,24 @@ export const InstanceTasksSection = forwardRef<
     setAdhocSubmitting(true);
     setError(null);
 
+    const isCaseLeft = watchCaseLeft();
+    const caseTitle = instance?.title ?? '';
+    let sent = false;
+
     try {
       await cancelAdhocDirective(directiveId);
+      sent = true;
       await onChanged();
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      if (!isCaseLeft()) {
+        setError(readErrorMessage(requestError));
+      } else if (!sent) {
+        reportUnfinished(caseTitle, '撤回加簽', requestError);
+      }
     } finally {
-      setAdhocSubmitting(false);
+      if (!isCaseLeft()) {
+        setAdhocSubmitting(false);
+      }
     }
   }
 
