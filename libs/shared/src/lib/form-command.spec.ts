@@ -1214,6 +1214,60 @@ describe('applyFormCommand date rules and noOverlap', () => {
     expect(field(state, 'to')).not.toHaveProperty('after');
   });
 
+  it('sets, refuses and clears the row list of a table', () => {
+    const set = run(withTable(), {
+      key: 'rows',
+      patch: {
+        props: { masterDetail: { summaryColumnKeys: ['day', 'who'] } },
+      },
+      type: 'updateField',
+    });
+
+    expect(field(set, 'rows')).toMatchObject({
+      masterDetail: { summaryColumnKeys: ['day', 'who'] },
+    });
+
+    const cleared = run(set, {
+      key: 'rows',
+      patch: { props: { masterDetail: null } },
+      type: 'updateField',
+    });
+
+    expect(field(cleared, 'rows')).not.toHaveProperty('masterDetail');
+  });
+
+  it.each([
+    ['an empty list', { summaryColumnKeys: [] }, '至少一欄'],
+    ['a missing column', { summaryColumnKeys: ['zzz'] }, 'zzz'],
+    ['a repeated column', { summaryColumnKeys: ['who', 'who'] }, '重複'],
+  ])('refuses a row list with %s', (_name, masterDetail, message) => {
+    expect(
+      applyFormCommand(withTable(), {
+        key: 'rows',
+        patch: { props: { masterDetail } },
+        type: 'updateField',
+      }).error,
+    ).toContain(message);
+  });
+
+  it('lists a column added in the same update', () => {
+    const next = run(withTable(), {
+      key: 'rows',
+      patch: {
+        columns: [
+          { key: 'who', label: '申請人', type: 'text' },
+          { key: 'memo', label: '備註', type: 'text' },
+        ],
+        props: { masterDetail: { summaryColumnKeys: ['memo'] } },
+      },
+      type: 'updateField',
+    });
+
+    expect(field(next, 'rows')).toMatchObject({
+      masterDetail: { summaryColumnKeys: ['memo'] },
+    });
+  });
+
   it('keeps noOverlap in step when the table columns are replaced', () => {
     const set = run(withTable(), {
       key: 'rows',

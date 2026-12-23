@@ -1114,7 +1114,8 @@ describe('FormBuilderView field settings', () => {
       clickButton(harness.container, '新增欄');
       expect(readColumnKeys(harness.readSchema())).toEqual(['name', 'text_2']);
 
-      typeIntoTableCell(harness.container, 'label', 1, '數量');
+      openTableRow(harness.container, 1);
+      typeIntoExpandedSetting(harness.container, 1, 'columnLabel', '數量');
       expect(readColumns(harness.readSchema())[1]).toMatchObject({
         label: '數量',
       });
@@ -1210,7 +1211,7 @@ describe('FormBuilderView field settings', () => {
     );
 
     try {
-      selectTableCellOption(harness.container, 'type', 0, 'text');
+      selectColumnType(harness.container, 0, 'text');
       // Held until confirmed, because this column has settings to lose.
       expect(readColumns(harness.readSchema())[0]).toMatchObject({
         type: 'number',
@@ -1318,7 +1319,7 @@ describe('FormBuilderView field settings', () => {
         readExpandedSettingInput(harness.container, 0, 'columnFieldKey')?.value,
       ).toBe('name');
 
-      selectTableCellOption(harness.container, 'type', 1, 'number');
+      selectColumnType(harness.container, 1, 'number');
       confirmModal(harness.container);
 
       // The settings moved to the row whose type changed, not the one that
@@ -1542,7 +1543,7 @@ describe('FormBuilderView field settings', () => {
     const harness = await mountBuilder(createSchema([createTableField()]));
 
     try {
-      selectTableCellOption(harness.container, 'type', 0, 'number');
+      selectColumnType(harness.container, 0, 'number');
 
       expect(harness.container.querySelector('[data-mock-modal]')).toBeNull();
       expect(readColumns(harness.readSchema())[0]).toMatchObject({
@@ -1559,7 +1560,7 @@ describe('FormBuilderView field settings', () => {
     );
 
     try {
-      selectTableCellOption(harness.container, 'type', 0, 'text');
+      selectColumnType(harness.container, 0, 'text');
 
       expect(harness.container.textContent).toContain(
         '「數量」改為文字後，這一欄的預設值、數值範圍會被捨棄。',
@@ -1775,6 +1776,42 @@ describe('FormBuilderView field settings', () => {
       expect(readColumns(harness.readSchema())[0]).toMatchObject({
         label: '第二欄',
       });
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('switches a table to a list with details and back', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([createTableFieldWithSelectColumn()]),
+    );
+    const pick = (fieldName: string, optionId: string): void =>
+      act((): void => {
+        (
+          harness.container.querySelector(
+            `[data-mock-form-field="${fieldName}"] [data-mock-select-option="${optionId}"]`,
+          ) as HTMLButtonElement
+        ).click();
+      });
+
+    try {
+      expect(
+        harness.container.querySelector(
+          '[data-mock-form-field="fieldTableSummaryColumns"]',
+        ),
+      ).toBeNull();
+
+      pick('fieldTableDisplay', 'list');
+
+      expect(readField(harness.readSchema(), 'items').masterDetail).toEqual({
+        summaryColumnKeys: ['name', 'costCenter'],
+      });
+
+      pick('fieldTableDisplay', 'grid');
+
+      expect(readField(harness.readSchema(), 'items')).not.toHaveProperty(
+        'masterDetail',
+      );
     } finally {
       await unmount(harness);
     }
@@ -2438,7 +2475,7 @@ describe('FormBuilderView date rules', () => {
     );
 
     try {
-      selectTableCellOption(harness.container, 'type', 1, 'text');
+      selectColumnType(harness.container, 1, 'text');
       expect(harness.container.textContent).toContain(
         '「開始日期時間」改為文字後，這一欄的各列時間不可重疊的設定會被捨棄。',
       );
@@ -2449,7 +2486,7 @@ describe('FormBuilderView date rules', () => {
       // The end column's `after` named the start column, now text.
       expect(readColumns(harness.readSchema())[2]).not.toHaveProperty('after');
 
-      selectTableCellOption(harness.container, 'type', 2, 'text');
+      selectColumnType(harness.container, 2, 'text');
       expect(harness.container.textContent).toContain(
         '「結束日期時間」改為文字後，這一欄的日期限制會被捨棄。',
       );
@@ -2763,18 +2800,29 @@ function readTableAction(
   );
 }
 
-function selectTableCellOption(
+function openTableRow(container: HTMLElement, rowIndex: number): void {
+  if (
+    !container.querySelector(
+      `[data-mock-table-row="${rowIndex}"] [data-mock-table-expanded]`,
+    )
+  ) {
+    expandTableRow(container, rowIndex);
+  }
+}
+
+function selectColumnType(
   container: HTMLElement,
-  cellKey: string,
   rowIndex: number,
   optionId: string,
 ): void {
+  openTableRow(container, rowIndex);
+
   const option = container.querySelector(
-    `[data-mock-table-row="${rowIndex}"] [data-mock-table-cell="${cellKey}"] [data-mock-select-option="${optionId}"]`,
+    `[data-mock-table-row="${rowIndex}"] [data-mock-table-expanded] [data-mock-form-field="columnType"] [data-mock-select-option="${optionId}"]`,
   ) as HTMLButtonElement | null;
 
   if (!option) {
-    throw new Error(`Option ${optionId} in cell ${cellKey} is missing.`);
+    throw new Error(`Type ${optionId} of column ${rowIndex} is missing.`);
   }
 
   act((): void => {

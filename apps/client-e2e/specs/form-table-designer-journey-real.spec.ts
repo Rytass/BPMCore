@@ -67,21 +67,34 @@ async function pickOption(page: Page, name: string): Promise<void> {
   await option.click();
 }
 
+/** A row only names its column; every setting is in the row it opens. */
+async function openColumn(page: Page, index: number): Promise<void> {
+  const row = columnRow(page, index);
+  const settings = row.locator('xpath=following-sibling::tr[1]').locator('.mzn-form-field');
+
+  if ((await settings.count()) === 0) {
+    await row.locator('td').first().locator('i, button').first().click();
+  }
+
+  await expect(settings.first()).toBeVisible();
+}
+
 async function setColumnTitle(
   page: Page,
   index: number,
   title: string,
 ): Promise<void> {
-  await columnRow(page, index).locator('td').nth(2).locator('input').fill(title);
+  await openColumn(page, index);
+  await settingField(page, '標題').locator('input').fill(title);
 }
 
-/** Changing a column's type also opens that column's settings. */
 async function setColumnType(
   page: Page,
   index: number,
   type: string,
 ): Promise<void> {
-  await openSelect(columnRow(page, index).locator('td').nth(3));
+  await openColumn(page, index);
+  await openSelect(settingField(page, '型別'));
   await pickOption(page, type);
 }
 
