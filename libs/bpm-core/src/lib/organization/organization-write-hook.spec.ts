@@ -1,7 +1,12 @@
 import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BadRequestException, ExecutionContext, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ExecutionContext,
+  Logger,
+} from '@nestjs/common';
 import { DataSource, FindOperator, Repository } from 'typeorm';
 import { BPMAuthContext } from '../bpm-auth';
 import { ManagerResolutionEntity } from './manager-resolution.entity';
@@ -985,6 +990,50 @@ describe('organization write hook', (): void => {
     await expect(
       service.updateMembership({ id: 'm-second', isPrimary: true }),
     ).rejects.toThrow('was moved by another request');
+  });
+
+  it('answers 409 when the row was moved off a unit that was then deleted', async (): Promise<void> => {
+    const database = createFakeDatabase();
+    const service = createService(database, {
+      beforeWrite: async ({ manager }): Promise<void> => {
+        const membership = await manager
+          .getRepository(MembershipEntity)
+          .findOne({ where: { id: 'm-second' } });
+
+        await manager
+          .getRepository(MembershipEntity)
+          .update({ id: 'm-second' }, { orgUnitId: 'ap' });
+        await manager
+          .getRepository(OrgUnitEntity)
+          .softDelete(membership?.orgUnitId ?? '');
+      },
+    });
+
+    await expect(
+      service.updateMembership({ id: 'm-second', isPrimary: true }),
+    ).rejects.toThrow(
+      new ConflictException('Membership m-second was moved by another request'),
+    );
+  });
+
+  it('refuses a position code taken after the first check', async (): Promise<void> => {
+    const database = createFakeDatabase();
+    const service = createService(database, {
+      beforeWrite: async ({ manager }): Promise<void> => {
+        await manager
+          .getRepository(PositionEntity)
+          .update({ id: 'spare' }, { code: 'TAKEN' });
+      },
+    });
+
+    await expect(
+      service.createPosition({
+        code: 'TAKEN',
+        level: 1,
+        metadataJson: '{}',
+        name: 'New',
+      }),
+    ).rejects.toThrow('Position code TAKEN is already used');
   });
 
   it('calls no hook for a tree draft with no moves', async (): Promise<void> => {

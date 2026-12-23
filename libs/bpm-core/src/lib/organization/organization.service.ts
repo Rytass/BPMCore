@@ -23,7 +23,10 @@ import {
   Not,
   Repository,
 } from 'typeorm';
-import { MemberMetadata } from '@rytass/bpm-core-shared';
+import {
+  type MemberMetadata,
+  readReferencedPositionIds,
+} from '@rytass/bpm-core-shared';
 import type { BPMAuthContext } from '../bpm-auth';
 import {
   BPM_ROOT_OPTIONS,
@@ -111,6 +114,17 @@ const UUID_PATTERN =
 
 const paginationLogger = new Logger('OrganizationPagination');
 const positionDeletionLogger = new Logger('OrganizationPositionDeletion');
+
+/** What a membership holds once an update is applied. */
+type PlannedMembership = Pick<
+  MembershipEntity,
+  | 'effectiveFrom'
+  | 'effectiveTo'
+  | 'isPrimary'
+  | 'memberId'
+  | 'orgUnitId'
+  | 'positionId'
+>;
 
 @Injectable()
 export class OrganizationService {
@@ -472,9 +486,41 @@ export class OrganizationService {
         );
       }
 
+      const successorId = transferToOrgUnitId?.trim() || null;
+
+      if (successorId) {
+        if (successorId === id) {
+          throw new BadRequestException(
+            'An org unit cannot be its own successor',
+          );
+        }
+
+        // Exclusive: nobody may join the successor between the read of its
+        // members below and the rows moved into it.
+        await this.lockOrgUnitOrThrow(
+          manager,
+          successorId,
+          'pessimistic_write',
+        );
+      }
+
+      const openMembershipWhere = createOpenRowWhere<MembershipEntity>(
+        { orgUnitId: id },
+        today,
+      );
+
+      // Before the rows, as the membership writes do. No one can join this
+      // unit any more, so the members read here cover every row locked next.
+      await this.lockPrimaryMemberships(
+        manager,
+        (await membershipRepository.find({ where: openMembershipWhere })).map(
+          (membership) => membership.memberId,
+        ),
+      );
+
       const openMemberships = await membershipRepository.find({
         lock: { mode: 'pessimistic_write' },
-        where: createOpenRowWhere<MembershipEntity>({ orgUnitId: id }, today),
+        where: openMembershipWhere,
       });
       const openManagerResolutions = await managerResolutionRepository.find({
         lock: { mode: 'pessimistic_write' },
@@ -486,7 +532,6 @@ export class OrganizationService {
           today,
         ),
       });
-      const successorId = transferToOrgUnitId?.trim() || null;
 
       if (
         !successorId &&
@@ -500,14 +545,6 @@ export class OrganizationService {
       }
 
       if (successorId) {
-        if (successorId === id) {
-          throw new BadRequestException(
-            'An org unit cannot be its own successor',
-          );
-        }
-
-        await this.lockOrgUnitOrThrow(manager, successorId, 'pessimistic_read');
-
         const yesterday = shiftDateOnly(today, -1);
         // A member who already sits in the successor in the same position is
         // not given a second, overlapping row there (and would collide with
@@ -711,9 +748,14 @@ export class OrganizationService {
       name: input.name,
     });
 
-    return this.runWrite('createPosition', options, (manager) =>
-      manager.getRepository(PositionEntity).save(entity),
-    );
+    return this.runWrite('createPosition', options, async (manager) => {
+      const repository = manager.getRepository(PositionEntity);
+
+      await this.lockPositionCodes(manager);
+      await this.assertPositionCodeAvailable(input.code, undefined, repository);
+
+      return repository.save(entity);
+    });
   }
 
   async updatePosition(
@@ -733,6 +775,16 @@ export class OrganizationService {
 
     return this.runWrite('updatePosition', options, async (manager) => {
       const repository = manager.getRepository(PositionEntity);
+
+      if (input.code) {
+        await this.lockPositionCodes(manager);
+        await this.assertPositionCodeAvailable(
+          input.code,
+          input.id,
+          repository,
+        );
+      }
+
       const current = await this.lockPositionOrThrow(
         manager,
         input.id,
@@ -762,15 +814,18 @@ export class OrganizationService {
     id: string,
     options: OrganizationWriteOptions = {},
   ): Promise<boolean> {
-    await this.getPositionOrThrow(id);
-    await this.assertPositionUnreferenced(this.dataSource.manager, id);
+    // The row's own spelling of its id: the references checked below are text,
+    // so an id sent in upper case would match none of them.
+    const { id: positionId } = await this.getPositionOrThrow(id);
+
+    await this.assertPositionUnreferenced(this.dataSource.manager, positionId);
 
     await this.runWrite('deletePosition', options, async (manager) => {
       // Checked again under the lock: a membership or manager rule naming this
       // position may have been committed since the check above.
-      await this.lockPositionOrThrow(manager, id, 'pessimistic_write');
-      await this.assertPositionUnreferenced(manager, id);
-      await manager.getRepository(PositionEntity).delete(id);
+      await this.lockPositionOrThrow(manager, positionId, 'pessimistic_write');
+      await this.assertPositionUnreferenced(manager, positionId);
+      await manager.getRepository(PositionEntity).delete(positionId);
     });
 
     return true;
@@ -780,7 +835,8 @@ export class OrganizationService {
    * Locks a position row for the rest of the transaction. A write that points
    * a row at the position takes the shared lock and `deletePosition` the
    * exclusive one, so neither can slip between the other's check and write.
-   * Templates and ad-hoc directives name positions without taking it.
+   * Publishing a template and recording an ad-hoc directive take the shared
+   * lock too. Saving a template draft does not; publishing it checks again.
    */
   private async lockPositionOrThrow(
     manager: EntityManager,
@@ -826,6 +882,58 @@ export class OrganizationService {
     if (!entity) {
       throw new NotFoundException(`Org unit ${id} was not found`);
     }
+  }
+
+  /**
+   * Runs `lockTarget`, which fails with 404 when the target was deleted. When
+   * the row was moved off that target first, the caller's own read is what is
+   * out of date, so it is told so (409) instead.
+   */
+  private async refuseMovedTarget(
+    lockTarget: () => Promise<void>,
+    isMoved: () => Promise<boolean>,
+    message: string,
+  ): Promise<void> {
+    try {
+      await lockTarget();
+    } catch (error: unknown) {
+      if (error instanceof NotFoundException && (await isMoved())) {
+        throw new ConflictException(message);
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * Runs the writes that decide a member's primary membership one at a time;
+   * two inserts have no common row to lock. Every member is locked in one
+   * order, after the org unit and position rows and before membership rows.
+   */
+  private async lockPrimaryMemberships(
+    manager: EntityManager,
+    memberIds: readonly string[],
+  ): Promise<void> {
+    if (!memberIds.length) {
+      return;
+    }
+
+    await manager.query(
+      `SELECT pg_advisory_xact_lock(hashtext('bpm-primary-membership'), "key")
+       FROM (
+         SELECT DISTINCT hashtext("member_id") AS "key"
+         FROM unnest($1::text[]) AS "member_id"
+         ORDER BY "key"
+       ) AS "member_keys"`,
+      [[...new Set(memberIds)]],
+    );
+  }
+
+  /** Runs the writes that set a position code one at a time. */
+  private async lockPositionCodes(manager: EntityManager): Promise<void> {
+    await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      'bpm-position-code',
+    ]);
   }
 
   private async lockManagerResolutionScope(
@@ -915,7 +1023,7 @@ export class OrganizationService {
 
     // The `LIKE` is a cheap pre-filter, not the decision: a uuid that appears
     // structurally must also appear textually, so it can only over-select.
-    // `referencesPositionId` below is what actually decides, which keeps a
+    // `readReferencedPositionIds` below is what actually decides, which keeps a
     // stray match on some unrelated field from blocking a delete.
     const versions = await manager
       .getRepository(ApprovalTemplateVersionEntity)
@@ -929,12 +1037,14 @@ export class OrganizationService {
       .where('version.status != :archived', {
         archived: ApprovalTemplateVersionStatusEnum.ARCHIVED,
       })
-      .andWhere('version.workflow_definition::text LIKE :needle', {
-        needle: `%${id}%`,
+      .andWhere('lower(version.workflow_definition::text) LIKE :needle', {
+        needle: `%${id.toLowerCase()}%`,
       })
       .getMany();
     const referencing = versions.filter((version): boolean =>
-      referencesPositionId(version.workflowDefinition, id),
+      [...readReferencedPositionIds(version.workflowDefinition)].some(
+        (positionId) => positionId.toLowerCase() === id.toLowerCase(),
+      ),
     );
 
     if (referencing.length) {
@@ -982,9 +1092,12 @@ export class OrganizationService {
       .andWhere('directive.target_kind = :targetKind', {
         targetKind: AdhocTargetKindEnum.POSITION,
       })
-      .andWhere("directive.target_value ->> 'positionId' = :positionId", {
-        positionId: id,
-      })
+      .andWhere(
+        "lower(directive.target_value ->> 'positionId') = :positionId",
+        {
+          positionId: id.toLowerCase(),
+        },
+      )
       .getCount();
 
     if (pendingCount > 0) {
@@ -1048,6 +1161,7 @@ export class OrganizationService {
       }
 
       if (input.isPrimary) {
+        await this.lockPrimaryMemberships(manager, [input.memberId]);
         await this.clearPrimaryMemberships(manager, input.memberId);
       }
 
@@ -1073,19 +1187,39 @@ export class OrganizationService {
     return this.runWrite('updateMembership', options, async (manager) => {
       const repository = manager.getRepository(MembershipEntity);
 
-      await this.lockOrgUnitOrThrow(
-        manager,
-        planned.orgUnitId,
-        'pessimistic_read',
+      const isMoved = (next: PlannedMembership): boolean =>
+        next.orgUnitId !== planned.orgUnitId ||
+        next.positionId !== planned.positionId;
+
+      await this.refuseMovedTarget(
+        async (): Promise<void> => {
+          await this.lockOrgUnitOrThrow(
+            manager,
+            planned.orgUnitId,
+            'pessimistic_read',
+          );
+
+          if (planned.positionId) {
+            await this.lockPositionOrThrow(
+              manager,
+              planned.positionId,
+              'pessimistic_read',
+            );
+          }
+        },
+        async (): Promise<boolean> => {
+          const moved = await repository.findOne({ where: { id: input.id } });
+
+          return (
+            moved !== null && isMoved(this.readMembershipUpdate(input, moved))
+          );
+        },
+        `Membership ${input.id} was moved by another request`,
       );
 
-      if (planned.positionId) {
-        await this.lockPositionOrThrow(
-          manager,
-          planned.positionId,
-          'pessimistic_read',
-        );
-      }
+      // Taken even when this write leaves `isPrimary` alone: the row may have
+      // become the primary one by the time it is read below.
+      await this.lockPrimaryMemberships(manager, [planned.memberId]);
 
       const current = await repository.findOne({
         lock: { mode: 'pessimistic_write' },
@@ -1098,10 +1232,7 @@ export class OrganizationService {
 
       const next = this.readMembershipUpdate(input, current);
 
-      if (
-        next.orgUnitId !== planned.orgUnitId ||
-        next.positionId !== planned.positionId
-      ) {
+      if (isMoved(next)) {
         throw new ConflictException(
           `Membership ${input.id} was moved by another request`,
         );
@@ -1124,15 +1255,7 @@ export class OrganizationService {
   private readMembershipUpdate(
     input: UpdateMembershipInput,
     existing: MembershipEntity,
-  ): Pick<
-    MembershipEntity,
-    | 'effectiveFrom'
-    | 'effectiveTo'
-    | 'isPrimary'
-    | 'memberId'
-    | 'orgUnitId'
-    | 'positionId'
-  > {
+  ): PlannedMembership {
     return {
       effectiveFrom: input.effectiveFrom ?? existing.effectiveFrom,
       effectiveTo:
@@ -1275,10 +1398,28 @@ export class OrganizationService {
       async (manager) => {
         const repository = manager.getRepository(ManagerResolutionEntity);
 
-        await this.lockManagerResolutionScope(
-          manager,
-          planned.scopeType,
-          planned.scopeId,
+        const isMoved = (
+          next: Pick<ManagerResolutionEntity, 'scopeId' | 'scopeType'>,
+        ): boolean =>
+          next.scopeId !== planned.scopeId ||
+          next.scopeType !== planned.scopeType;
+
+        await this.refuseMovedTarget(
+          (): Promise<void> =>
+            this.lockManagerResolutionScope(
+              manager,
+              planned.scopeType,
+              planned.scopeId,
+            ),
+          async (): Promise<boolean> => {
+            const moved = await repository.findOne({ where: { id: input.id } });
+
+            return (
+              moved !== null &&
+              isMoved(this.readManagerResolutionUpdate(input, moved))
+            );
+          },
+          `Manager resolution ${input.id} was moved by another request`,
         );
 
         const current = await repository.findOne({
@@ -1294,10 +1435,7 @@ export class OrganizationService {
 
         const next = this.readManagerResolutionUpdate(input, current);
 
-        if (
-          next.scopeId !== planned.scopeId ||
-          next.scopeType !== planned.scopeType
-        ) {
+        if (isMoved(next)) {
           throw new ConflictException(
             `Manager resolution ${input.id} was moved by another request`,
           );
@@ -1606,8 +1744,9 @@ export class OrganizationService {
   private async assertPositionCodeAvailable(
     code: string,
     exceptId?: string,
+    repository: Repository<PositionEntity> = this.positionRepository,
   ): Promise<void> {
-    const existing = await this.positionRepository.findOne({
+    const existing = await repository.findOne({
       where: {
         code,
         ...(exceptId ? { id: Not(exceptId) } : {}),
@@ -2257,40 +2396,6 @@ function calculateOrgUnitTreeDraftMoveDepth(
   }
 
   return depth;
-}
-
-/**
- * Whether any object anywhere in a workflow definition carries this
- * `positionId`.
- *
- * Deliberately a structural walk rather than a read of
- * `nodes[].data.approverResolver`: `positionId` also appears in a node's
- * notification recipients, and a new node or resolver shape would silently
- * escape a field-by-field reader — which is exactly the kind of miss that
- * leaves a live template pointing at a deleted position.
- *
- * It recognizes the key name `positionId` and nothing else. A future shape
- * that names the field differently — `positionIds: string[]`, say — passes
- * straight through, so extend this walk in the same change that adds one.
- */
-function referencesPositionId(value: unknown, positionId: string): boolean {
-  if (Array.isArray(value)) {
-    return value.some((item): boolean =>
-      referencesPositionId(item, positionId),
-    );
-  }
-
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-
-  const entries = Object.entries(value);
-
-  return entries.some(
-    ([key, entryValue]): boolean =>
-      (key === 'positionId' && entryValue === positionId) ||
-      referencesPositionId(entryValue, positionId),
-  );
 }
 
 function compareOrgUnitPath(left: OrgUnitEntity, right: OrgUnitEntity): number {

@@ -132,6 +132,30 @@ describe('readWorkflowLintMessage', (): void => {
     );
   });
 
+  it('asks for another position when the one a node names was deleted', (): void => {
+    const withPosition = {
+      ...definition,
+      nodes: definition.nodes.map((node) =>
+        node.id === 'userTask_1'
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                approverResolver: { positionId: 'gone', type: 'POSITION' },
+              },
+            }
+          : node,
+      ),
+    } as unknown as WorkflowDefinition;
+
+    expect(
+      readWorkflowLintMessage(
+        WORKFLOW_LINT_MESSAGES.nodePositionMissing('userTask_1', 'gone'),
+        withPosition,
+      ),
+    ).toMatch(/^節點「.+」指定的職位已被刪除，請重新選擇。$/u);
+  });
+
   it('translates the reachability, cycle and start/end lines', (): void => {
     expect(
       readWorkflowLintMessage(
