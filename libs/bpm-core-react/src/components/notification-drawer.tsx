@@ -622,7 +622,7 @@ export function NotificationDrawer(): ReactElement | null {
 }
 
 function toSeverity(type: NotificationType): NotificationSeverity {
-  if (type === 'SLA_OVERDUE') return 'error';
+  if (type === 'SLA_OVERDUE' || type === 'INSTANCE_REJECTED') return 'error';
   if (type === 'SLA_WARNING') return 'warning';
   if (type === 'INSTANCE_COMPLETED') return 'success';
   return 'info';

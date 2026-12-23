@@ -1603,7 +1603,8 @@ async function checkInstanceCompletion(instanceId) {
 核准完成時（`completeInstanceIfNoOpenRuntimeState`，state = `APPROVED`）會更新 instance 的 state 與 `completedAt`，
 並建立 `INSTANCE_COMPLETED` 站內通知給申請人（`createInstanceCompletedNotification`）。
 
-- 只有**核准完成**送出 `INSTANCE_COMPLETED`。拒絕（REJECTED）、取消（CANCELLED）、逾期終止（EXPIRED）都不送。
+- 只有**核准完成**送出 `INSTANCE_COMPLETED`。拒絕（REJECTED）改送 `INSTANCE_REJECTED`（`createInstanceRejectedNotification`），
+  簽核者拒絕與流程走到拒絕的結束節點都算；申請人自己按拒絕時不送。取消（CANCELLED）、逾期終止（EXPIRED）都不送。
 - 結案的 ad-hoc 結案通知（`COMPLETION_NOTIFY`，見 `docs/13` §5.2）則對四種終態都會派發。
 - 通知的站內文案在有代送人時會註明「由 X 代為送出」（見 §4.4）。
 
