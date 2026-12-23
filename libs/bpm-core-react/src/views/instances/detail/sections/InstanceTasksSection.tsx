@@ -4,6 +4,7 @@ import {
   ChangeEvent,
   CSSProperties,
   forwardRef,
+  Fragment,
   ReactElement,
   useEffect,
   useImperativeHandle,
@@ -47,6 +48,7 @@ import {
 import { readFormDataIssues, readRequestErrorCode } from '@rytass/bpm-core-client';
 import { searchOrgUnitOptions } from '@rytass/bpm-core-client/organization';
 import type { FormDataIssue } from '@rytass/bpm-core-shared/form';
+import { TASK_ACTION_ERROR_CODES } from '@rytass/bpm-core-shared/status';
 import { formatDateTime } from '../../../../lib/format-date-time';
 import {
   BPMResponsiveTable,
@@ -113,6 +115,51 @@ const SECTION_TABLE_STYLE: CSSProperties = {
 const SECTION_SUBHEADING_STYLE: CSSProperties = {
   marginTop: 24,
 };
+
+const STALE_TABLE_ROW_STYLE: CSSProperties = {
+  display: 'grid',
+  gap: 4,
+};
+
+const STALE_TASK_MESSAGE = '這筆待辦已經處理過了';
+// Only the page noticed: the case may have been withdrawn or the task moved to
+// somebody else, so this does not say the task was dealt with.
+const CHANGED_TASK_MESSAGE = '這筆待辦的狀態已經變了';
+const STALE_TASK_WINDOW_NOTE =
+  '，這次沒有送出。填過的內容還在，需要的話請先複製，再關閉視窗。';
+
+const STALE_TASK_CODES: readonly string[] = Object.values(
+  TASK_ACTION_ERROR_CODES,
+);
+
+/**
+ * What an open decision window showed when the server said the task was
+ * already dealt with. The reload that follows takes these off the current
+ * task, so the window keeps its own copy.
+ */
+interface StaleDecision {
+  readonly fillSummary: readonly FillSummaryItem[];
+  readonly message: string;
+  readonly returnTarget: Readonly<{ id: string; name: string }> | null;
+}
+
+/**
+ * The task an open decision window was opened for, with what it last showed of
+ * that task. A reload for any reason can move the page to another task, and
+ * takes the filled values with it.
+ */
+interface DecisionWindow {
+  readonly fillSummary: readonly FillSummaryItem[];
+  readonly returnTarget: Readonly<{ id: string; name: string }> | null;
+  readonly taskId: string | null;
+}
+
+/** The server refused because the task was already dealt with. */
+function isStaleTaskError(requestError: unknown): boolean {
+  const code = readRequestErrorCode(requestError);
+
+  return code !== null && STALE_TASK_CODES.includes(code);
+}
 
 function applyFullWidthTextareaHost(element: HTMLDivElement | null): void {
   if (!element) {
@@ -304,6 +351,28 @@ export const InstanceTasksSection = forwardRef<
 ): ReactElement {
   const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set until the refused window closes. The reload may give this member the
+  // next stage's task, and the old window must not be able to sign that one.
+  // The ref is for a confirm that arrives before the buttons re-render.
+  const [staleDecision, setStaleDecision] = useState<StaleDecision | null>(
+    null,
+  );
+  const staleDecisionRef = useRef(false);
+  const decisionWindowRef = useRef<DecisionWindow | null>(null);
+
+  function bindDecisionWindow(): void {
+    releaseStaleDecision();
+    decisionWindowRef.current = {
+      fillSummary: [],
+      returnTarget: null,
+      taskId: currentTask?.id ?? null,
+    };
+  }
+
+  function releaseStaleDecision(): void {
+    staleDecisionRef.current = false;
+    setStaleDecision(null);
+  }
 
   useEffect((): void => {
     onDecidingChange?.(deciding);
@@ -631,6 +700,43 @@ export const InstanceTasksSection = forwardRef<
     [adhocSubmitting, currentMemberId],
   );
 
+  // Kept up to date only while the page is still on the window's task.
+  useEffect((): void => {
+    const openWindow = decisionWindowRef.current;
+
+    if (openWindow && openWindow.taskId === currentTask?.id) {
+      decisionWindowRef.current = {
+        ...openWindow,
+        fillSummary: fill?.summary.length
+          ? fill.summary
+          : openWindow.fillSummary,
+        returnTarget: selectedReturnTargetOption,
+      };
+    }
+  });
+
+  const windowTaskChanged = (): boolean =>
+    decisionWindowRef.current !== null &&
+    decisionWindowRef.current.taskId !== (currentTask?.id ?? null);
+
+  /**
+   * Whether the page has moved off the task the open window was opened for.
+   * Nothing is sent then: the window is locked like one the server refused.
+   */
+  function refuseChangedTask(): boolean {
+    if (staleDecisionRef.current) {
+      return true;
+    }
+
+    if (!windowTaskChanged()) {
+      return false;
+    }
+
+    void showStaleDecision(CHANGED_TASK_MESSAGE);
+
+    return true;
+  }
+
   async function handleDecision({
     action,
     comment,
@@ -642,7 +748,7 @@ export const InstanceTasksSection = forwardRef<
     returnToNodeId?: string | null;
     transferToMemberId?: string | null;
   }>): Promise<boolean> {
-    if (!currentMemberId || !currentTask) {
+    if (!currentMemberId || !currentTask || refuseChangedTask()) {
       return false;
     }
 
@@ -687,6 +793,12 @@ export const InstanceTasksSection = forwardRef<
       setReturnTargetNodeId(null);
       setRejectReasonError(null);
     } catch (requestError: unknown) {
+      if (isStaleTaskError(requestError)) {
+        await showStaleDecision();
+
+        return false;
+      }
+
       setDeciding(false);
 
       if (
@@ -719,6 +831,30 @@ export const InstanceTasksSection = forwardRef<
     return true;
   }
 
+  /** Locks the open window, says why in Chinese, and reloads the case. */
+  async function showStaleDecision(
+    message: string = STALE_TASK_MESSAGE,
+  ): Promise<void> {
+    staleDecisionRef.current = true;
+    // Keeps the window open until the reload is back, so that its end cannot
+    // release the buttons of a later window.
+    setDeciding(true);
+    setStaleDecision({
+      fillSummary: decisionWindowRef.current?.fillSummary ?? [],
+      message,
+      returnTarget: decisionWindowRef.current?.returnTarget ?? null,
+    });
+    setError(message);
+
+    try {
+      await onChanged();
+    } catch {
+      // The notice stays: it matters more than why the reload failed.
+    } finally {
+      setDeciding(false);
+    }
+  }
+
   function openApproveModal(): void {
     if (!currentMemberId || !currentTask) {
       return;
@@ -727,6 +863,7 @@ export const InstanceTasksSection = forwardRef<
     // The comment is cleared on close and on success, not here, so one typed
     // before a fill conflict survives the reload and the second approve.
     setError(null);
+    bindDecisionWindow();
     setApproveModalOpen(true);
   }
 
@@ -735,12 +872,13 @@ export const InstanceTasksSection = forwardRef<
       return;
     }
 
+    releaseStaleDecision();
     setApproveModalOpen(false);
     setApproveComment('');
   }
 
   async function handleApproveConfirm(): Promise<void> {
-    if (deciding) {
+    if (deciding || refuseChangedTask()) {
       return;
     }
 
@@ -768,6 +906,7 @@ export const InstanceTasksSection = forwardRef<
 
     setRejectReason('');
     setRejectReasonError(null);
+    bindDecisionWindow();
     setRejectReasonModalOpen(true);
   }
 
@@ -776,6 +915,7 @@ export const InstanceTasksSection = forwardRef<
       return;
     }
 
+    releaseStaleDecision();
     setRejectReasonModalOpen(false);
     setRejectReason('');
     setRejectReasonError(null);
@@ -784,6 +924,7 @@ export const InstanceTasksSection = forwardRef<
   function openReturnModal(): void {
     setReturnComment('');
     setReturnTargetNodeId(returnTargetOptions[0]?.id ?? null);
+    bindDecisionWindow();
     setReturnModalOpen(true);
   }
 
@@ -792,6 +933,7 @@ export const InstanceTasksSection = forwardRef<
       return;
     }
 
+    releaseStaleDecision();
     setReturnModalOpen(false);
     setReturnComment('');
     setReturnTargetNodeId(null);
@@ -804,6 +946,7 @@ export const InstanceTasksSection = forwardRef<
 
     setTransferComment('');
     setTransferMember(null);
+    bindDecisionWindow();
     setTransferModalOpen(true);
     void handleSearchTransferMembers('');
   }
@@ -813,6 +956,7 @@ export const InstanceTasksSection = forwardRef<
       return;
     }
 
+    releaseStaleDecision();
     setTransferModalOpen(false);
     setTransferComment('');
     setTransferMember(null);
@@ -839,7 +983,7 @@ export const InstanceTasksSection = forwardRef<
   }
 
   async function handleRejectConfirm(): Promise<void> {
-    if (!canRejectCurrentTask) {
+    if (refuseChangedTask() || !canRejectCurrentTask) {
       return;
     }
 
@@ -856,7 +1000,7 @@ export const InstanceTasksSection = forwardRef<
   }
 
   async function handleTransferConfirm(): Promise<void> {
-    if (!canTransferCurrentTask) {
+    if (refuseChangedTask() || !canTransferCurrentTask) {
       return;
     }
 
@@ -874,6 +1018,10 @@ export const InstanceTasksSection = forwardRef<
   }
 
   async function handleReturnConfirm(): Promise<void> {
+    if (refuseChangedTask()) {
+      return;
+    }
+
     await handleDecision({
       action: 'RETURNED',
       comment: trimmedReturnComment || null,
@@ -911,15 +1059,17 @@ export const InstanceTasksSection = forwardRef<
   function openAdhocModal(mode: AdhocActionMode): void {
     setAdhocMode(mode);
     resetAdhocModalState();
+    bindDecisionWindow();
     setAdhocModalOpen(true);
     void handleSearchAdhocMembers('');
   }
 
   function closeAdhocModal(): void {
-    if (adhocSubmitting) {
+    if (adhocSubmitting || deciding) {
       return;
     }
 
+    releaseStaleDecision();
     setAdhocModalOpen(false);
     resetAdhocModalState();
   }
@@ -987,7 +1137,7 @@ export const InstanceTasksSection = forwardRef<
   }
 
   async function handleSearchAdhocPositions(searchText: string): Promise<void> {
-    if (!currentTask) {
+    if (!currentTask || staleDecisionRef.current) {
       return;
     }
 
@@ -1013,7 +1163,13 @@ export const InstanceTasksSection = forwardRef<
         );
       }
     } catch (requestError: unknown) {
-      if (adhocPositionSearchRef.current === requestId) {
+      if (adhocPositionSearchRef.current !== requestId) {
+        return;
+      }
+
+      if (isStaleTaskError(requestError)) {
+        await showStaleDecision();
+      } else {
         setAdhocLookupNotice(
           readAdhocBulkAddNotice({
             lookupKind: 'POSITION',
@@ -1030,7 +1186,12 @@ export const InstanceTasksSection = forwardRef<
 
   /** Adds everyone the picked org unit or position holds, in the current lookup mode. */
   async function handleAddAdhocMembersFromLookup(): Promise<void> {
-    if (!currentTask || adhocLookupMode === 'NAME' || adhocLookupLoading) {
+    if (
+      !currentTask ||
+      adhocLookupMode === 'NAME' ||
+      adhocLookupLoading ||
+      staleDecisionRef.current
+    ) {
       return;
     }
 
@@ -1081,7 +1242,13 @@ export const InstanceTasksSection = forwardRef<
         }),
       );
     } catch (requestError: unknown) {
-      if (adhocLookupRequestRef.current === requestId) {
+      if (adhocLookupRequestRef.current !== requestId) {
+        return;
+      }
+
+      if (isStaleTaskError(requestError)) {
+        await showStaleDecision();
+      } else {
         setAdhocLookupNotice(
           readAdhocBulkAddNotice({
             lookupKind,
@@ -1097,7 +1264,7 @@ export const InstanceTasksSection = forwardRef<
   }
 
   async function handleAdhocConfirm(): Promise<void> {
-    if (!currentTask || adhocLookupLoading) {
+    if (refuseChangedTask() || !currentTask || adhocLookupLoading) {
       return;
     }
 
@@ -1152,7 +1319,11 @@ export const InstanceTasksSection = forwardRef<
       resetAdhocModalState();
       await onChanged();
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      if (isStaleTaskError(requestError)) {
+        await showStaleDecision();
+      } else {
+        setError(readErrorMessage(requestError));
+      }
     } finally {
       setAdhocSubmitting(false);
     }
@@ -1237,6 +1408,42 @@ export const InstanceTasksSection = forwardRef<
       (option) => option.id === adhocTargetKind,
     ) ?? ADHOC_NOTIFY_TARGET_OPTIONS[0];
 
+  const staleNotice = staleDecision ? (
+    <Typography color="text-error" role="alert" variant="body">
+      {staleDecision.message}
+      {STALE_TASK_WINDOW_NOTE}
+    </Typography>
+  ) : null;
+  // Every window carries the refused snapshot, table rows and all: the reload
+  // has cleared the form those values were typed into.
+  const staleFillSnapshot = staleDecision?.fillSummary.length ? (
+    <div style={REJECT_REASON_FORM_STYLE}>
+      <Typography variant="body">補填欄位</Typography>
+      {staleDecision.fillSummary.map((item) => (
+        <Fragment key={item.fieldKey}>
+          <Description title={item.label}>
+            <DescriptionContent>{item.text}</DescriptionContent>
+          </Description>
+          {item.rows?.map((cells, rowIndex) => (
+            <div key={rowIndex} style={STALE_TABLE_ROW_STYLE}>
+              <Typography variant="body">
+                {`${item.label}第 ${rowIndex + 1} 列`}
+              </Typography>
+              {cells.map((cell) => (
+                <Description key={cell.columnKey} title={cell.label}>
+                  <DescriptionContent>{cell.text}</DescriptionContent>
+                </Description>
+              ))}
+            </div>
+          ))}
+        </Fragment>
+      ))}
+    </div>
+  ) : null;
+  const shownReturnTarget = staleDecision
+    ? staleDecision.returnTarget
+    : selectedReturnTargetOption;
+
   return (
     <>
       <Typography component="h2" variant="h3">
@@ -1273,7 +1480,9 @@ export const InstanceTasksSection = forwardRef<
       <Modal
         cancelText="取消"
         confirmButtonProps={{
-          disabled: approveCommentMissing,
+          disabled:
+            staleDecision !== null ||
+            (approveCommentMissing && !windowTaskChanged()),
         }}
         confirmText="送出同意"
         loading={deciding}
@@ -1287,12 +1496,15 @@ export const InstanceTasksSection = forwardRef<
         size="regular"
         title="簽核意見"
       >
-        {error ? (
-          <Typography color="text-error" role="alert" variant="body">
-            {error}
-          </Typography>
-        ) : null}
-        {fill !== null && fill.summary.length > 0 ? (
+        {staleNotice ??
+          (error ? (
+            <Typography color="text-error" role="alert" variant="body">
+              {error}
+            </Typography>
+          ) : null)}
+        {staleDecision ? (
+          staleFillSnapshot
+        ) : fill !== null && fill.summary.length > 0 ? (
           <div style={REJECT_REASON_FORM_STYLE}>
             <Typography variant="body">補填欄位</Typography>
             {fill.summary.map((item) => (
@@ -1332,7 +1544,7 @@ export const InstanceTasksSection = forwardRef<
       <Modal
         cancelText="取消"
         confirmButtonProps={{
-          disabled: !trimmedRejectReason,
+          disabled: !trimmedRejectReason || staleDecision !== null,
           variant: 'destructive-primary',
         }}
         confirmText="送出拒絕"
@@ -1349,6 +1561,8 @@ export const InstanceTasksSection = forwardRef<
         title="拒絕原因"
       >
         <div style={REJECT_REASON_FORM_STYLE}>
+          {staleNotice}
+          {staleFillSnapshot}
           <BPMFormField label="拒絕原因" name="rejectReason" required>
             <Textarea
               autoFocus
@@ -1377,7 +1591,7 @@ export const InstanceTasksSection = forwardRef<
       <Modal
         cancelText="取消"
         confirmButtonProps={{
-          disabled: !transferMember,
+          disabled: !transferMember || staleDecision !== null,
         }}
         confirmText="送出轉派"
         loading={deciding}
@@ -1392,6 +1606,8 @@ export const InstanceTasksSection = forwardRef<
         title="轉派簽核"
       >
         <div style={MODAL_FORM_STYLE}>
+          {staleNotice}
+          {staleFillSnapshot}
           <BPMFormField label="轉派對象" name="transferToMemberId" required>
             <AutoComplete
               asyncData
@@ -1447,8 +1663,10 @@ export const InstanceTasksSection = forwardRef<
         cancelText="取消"
         confirmButtonProps={{
           disabled:
-            !selectedReturnTargetOption ||
-            (returnCommentRequired && !trimmedReturnComment),
+            staleDecision !== null ||
+            (!windowTaskChanged() &&
+              (!selectedReturnTargetOption ||
+                (returnCommentRequired && !trimmedReturnComment))),
         }}
         confirmText="送出退回"
         loading={deciding}
@@ -1463,6 +1681,8 @@ export const InstanceTasksSection = forwardRef<
         title="退回簽核"
       >
         <div style={MODAL_FORM_STYLE}>
+          {staleNotice}
+          {staleFillSnapshot}
           <BPMFormField label="退回節點" name="returnTargetNodeId" required>
             <Select
               clearable={false}
@@ -1472,7 +1692,7 @@ export const InstanceTasksSection = forwardRef<
               }
               options={[...returnTargetOptions]}
               placeholder="選擇退回節點"
-              value={selectedReturnTargetOption}
+              value={shownReturnTarget}
             />
           </BPMFormField>
           <BPMFormField
@@ -1503,7 +1723,7 @@ export const InstanceTasksSection = forwardRef<
       <Modal
         cancelText="取消"
         confirmButtonProps={{
-          disabled: adhocConfirmDisabled,
+          disabled: adhocConfirmDisabled || staleDecision !== null,
         }}
         confirmText="送出"
         loading={adhocSubmitting}
@@ -1519,6 +1739,8 @@ export const InstanceTasksSection = forwardRef<
         title={ADHOC_MODE_LABELS[adhocMode]}
       >
         <div style={MODAL_FORM_STYLE}>
+          {staleNotice}
+          {staleFillSnapshot}
           {isAdhocNotifyMode ? (
             <BPMFormField label="通知時機" name="adhocNotifyMode" required>
               <Select

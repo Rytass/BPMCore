@@ -88,3 +88,20 @@ export const INITIATOR_RECALL_ERROR_CODES = {
 
 export type InitiatorRecallErrorCode =
   (typeof INITIATOR_RECALL_ERROR_CODES)[keyof typeof INITIATOR_RECALL_ERROR_CODES];
+
+/**
+ * Why a task can no longer be acted on by the request that asked: it is not
+ * open any more, or this member already decided it. The server refuses with a
+ * `ConflictException` shaped like a refused recall (`{ code, error:
+ * 'Conflict', message, statusCode: 409 }`), so over GraphQL `code` is in
+ * `extensions.originalError`. A client that reads one of these should reload
+ * the case. Defined here so the server and the React package read the same
+ * list.
+ */
+export const TASK_ACTION_ERROR_CODES = {
+  NOT_PENDING: 'TASK_NOT_PENDING',
+  ALREADY_DECIDED: 'TASK_ALREADY_DECIDED_BY_MEMBER',
+} as const;
+
+export type TaskActionErrorCode =
+  (typeof TASK_ACTION_ERROR_CODES)[keyof typeof TASK_ACTION_ERROR_CODES];

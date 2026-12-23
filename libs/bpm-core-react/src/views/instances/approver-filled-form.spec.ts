@@ -719,7 +719,21 @@ describe('approver-filled form helpers', () => {
           note: '',
         }),
       ).toEqual([
-        { fieldKey: 'financeItems', label: '財務明細', text: '2 列，金額合計 1,500' },
+        {
+          fieldKey: 'financeItems',
+          label: '財務明細',
+          rows: [
+            [
+              { columnKey: 'name', label: '品項', text: 'a' },
+              { columnKey: 'amount', label: '金額', text: '1200' },
+            ],
+            [
+              { columnKey: 'name', label: '品項', text: 'b' },
+              { columnKey: 'amount', label: '金額', text: '300' },
+            ],
+          ],
+          text: '2 列，金額合計 1,500',
+        },
         { fieldKey: 'note', label: '備註', text: '未填寫' },
       ]);
     });
@@ -1009,6 +1023,7 @@ describe('approver-filled form helpers', () => {
           {
             fieldKey: 'financeItems',
             label: '財務明細',
+            rows: [[{ columnKey: 'amount', label: '金額', text: '1200' }]],
             text: '1 列，金額合計 1,200',
           },
         ]);

@@ -75,7 +75,13 @@ export class WorkflowEngineMutations {
     return true;
   }
 
-  @Mutation(() => TaskDecisionEntity)
+  @Mutation(() => TaskDecisionEntity, {
+    description:
+      'Decides a task as the signed-in member. A task that is no longer open '
+      + 'is refused with 409 `TASK_NOT_PENDING`, and one this member already '
+      + 'decided with 409 `TASK_ALREADY_DECIDED_BY_MEMBER` '
+      + '(`extensions.originalError.code`); reload the case on either.',
+  })
   async decideTask(
     @Args('input') input: DecideTaskInput,
     @BPMCurrentMemberId() currentMemberId: string,

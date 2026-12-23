@@ -670,6 +670,33 @@ describe('canMemberActOnTask', () => {
     expect(canMemberActOnTask(parallel, 'bob')).toBe(true);
   });
 
+  // A countersign or any-of task keeps running after its first decision, and
+  // the server writes that first decider into `assigneeMemberId`.
+  it('stops offering a task to the candidate who already signed it', () => {
+    const countersign = task({ openCandidateMemberIds: ['bob'] });
+
+    expect(canMemberActOnTask(countersign, 'alice')).toBe(false);
+    expect(canMemberActOnTask(countersign, 'bob')).toBe(true);
+  });
+
+  it.each([
+    ['single signer', { candidateMemberIds: ['alice'], openCandidateMemberIds: ['alice'] }],
+    ['any-of signer', { assigneeMemberId: null, openCandidateMemberIds: ['alice', 'bob'] }],
+    ['transferee', { candidateMemberIds: ['alice'], openCandidateMemberIds: ['alice'] }],
+    ['assignee of a task without candidate rows', { candidateMemberIds: [], openCandidateMemberIds: [] }],
+    ['ad-hoc signer', { isAdhoc: true, openCandidateMemberIds: ['alice', 'bob'] }],
+    ['direct assignee outside the candidates', { candidateMemberIds: ['bob'], openCandidateMemberIds: ['bob'] }],
+    ['assignee on an older server', { openCandidateMemberIds: undefined, candidateMemberIds: ['bob'] }],
+  ] as const)('keeps offering the task to the %s', (_, overrides) => {
+    expect(
+      canMemberActOnTask(task(overrides as Partial<TaskRecord>), 'alice'),
+    ).toBe(true);
+  });
+
+  it('keeps the previous rule when the server sends no open list', () => {
+    expect(canMemberActOnTask(task({}), 'alice')).toBe(true);
+  });
+
   it('falls back to candidateMemberIds when the server sends no open list', () => {
     expect(canMemberActOnTask(task({ assigneeMemberId: null }), 'bob')).toBe(
       true,
