@@ -5,6 +5,7 @@ import {
   readNodeFillGrantFieldKeys,
   readFormFieldPathTopLevelKey,
   UNKNOWN_EXPRESSION_DIALECT_LINT_MESSAGE,
+  readReferencedPositionIds,
 } from '@rytass/bpm-core-shared';
 import type {
   ExcludeFormMembersConfig,
@@ -112,6 +113,7 @@ interface WorkflowLintCopy {
   readonly startEventCount: string;
   readonly unknownExpressionDialect: string;
   readonly unknownNodeType: string;
+  readonly nodePositionMissing: (name: string) => string;
   readonly unreachableNode: (name: string) => string;
 }
 
@@ -329,6 +331,8 @@ const WORKFLOW_LINT_COPY: Readonly<
     unknownExpressionDialect:
       'The flow names an expression dialect this version does not know. Use cel-legacy or cel-v2.',
     unknownNodeType: 'Unknown type',
+    nodePositionMissing: (name): string =>
+      `A position chosen on "${name}" has been deleted. Choose another one.`,
     unreachableNode: (name): string =>
       `"${name}" cannot be reached from "Start" (開始), so the flow never gets there. Make sure a chain of connections leads to it from "Start".`,
   },
@@ -498,6 +502,8 @@ const WORKFLOW_LINT_COPY: Readonly<
     unknownExpressionDialect:
       '流程指定了這個版本不認得的運算式方言，請改為 cel-legacy 或 cel-v2。',
     unknownNodeType: '未知類型',
+    nodePositionMissing: (name): string =>
+      `節點「${name}」指定的職位已被刪除，請重新選擇。`,
     unreachableNode: (name): string =>
       `從「開始」走不到節點「${name}」，流程永遠不會到這一關。請確認從「開始」一路都有連線接到它。`,
   },
@@ -1304,6 +1310,10 @@ function readNodeTranslations(
       WORKFLOW_LINT_MESSAGES.parallelJoinIncomingEdges(node.id),
       copy.parallelJoinIncomingEdges(name),
     ],
+    ...[...readReferencedPositionIds(node)].map((positionId): Translation => [
+      WORKFLOW_LINT_MESSAGES.nodePositionMissing(node.id, positionId),
+      copy.nodePositionMissing(name),
+    ]),
     [
       WORKFLOW_LINT_MESSAGES.unreachableNode(node.id),
       copy.unreachableNode(name),

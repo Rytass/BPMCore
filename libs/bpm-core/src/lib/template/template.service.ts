@@ -1,3 +1,4 @@
+import { isUUID } from 'class-validator';
 import {
   BadRequestException,
   ConflictException,
@@ -18,6 +19,7 @@ import {
   readNodeFillGrantFieldKeys,
   readReachableWorkflowNodeIds,
   readTopLevelFieldKey,
+  readReferencedPositionIds,
 } from '@rytass/bpm-core-shared';
 import {
   FormDefinitionSchema,
@@ -194,9 +196,6 @@ interface PublishedVersionResult {
   readonly template: ApprovalTemplateEntity;
   readonly version: ApprovalTemplateVersionEntity;
 }
-
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class TemplateService {
@@ -1101,9 +1100,12 @@ export class TemplateService {
         );
       }
 
+      // Locks the positions too, so none is deleted before the commit makes
+      // the reference visible to `deletePosition`.
       const formSchema = await this.validatePublishableVersion(
         lockedVersion,
         txManager,
+        true,
       );
 
       await this.publishBoundDraftFormVersion(
@@ -1399,6 +1401,7 @@ export class TemplateService {
   private async validatePublishableVersion(
     version: ApprovalTemplateVersionEntity,
     manager?: EntityManager,
+    lockPositions = false,
   ): Promise<FormDefinitionSchema> {
     if (!version.formDefinitionVersionId) {
       throw new BadRequestException(
@@ -1494,10 +1497,11 @@ export class TemplateService {
       version.workflowDefinition,
       formVersion.schema,
     );
-    const supplementPositionErrors = workflowResult.valid
-      ? await this.lintSupplementAttachmentPositions(
+    const positionErrors = workflowResult.valid
+      ? await this.lintPositionReferences(
           version.workflowDefinition,
           manager,
+          lockPositions,
         )
       : [];
     // The switch reads organisations out of 誰可以發起; without any it would
@@ -1525,7 +1529,7 @@ export class TemplateService {
       ...approverFilledFieldErrors,
       ...approverFilledReadErrors,
       ...webhookErrors,
-      ...supplementPositionErrors,
+      ...positionErrors,
     ];
 
     if (errors.length) {
@@ -1535,38 +1539,66 @@ export class TemplateService {
     return formVersion.schema;
   }
 
-  /** ADR 29 §2.1: every position the supplement policy names exists. */
-  private async lintSupplementAttachmentPositions(
+  /**
+   * Every position the definition names exists: a node's approver, fallback or
+   * recipients, and the supplement policy (ADR 29 §2.1). `lock` keeps the ones
+   * found from being deleted until the transaction ends; it needs `manager`.
+   * `TemplateModule` mounted on its own has no positions to check against.
+   */
+  private async lintPositionReferences(
     definition: WorkflowDefinition,
-    manager?: EntityManager,
+    manager: EntityManager = this.templateRepository.manager,
+    lock = false,
   ): Promise<readonly string[]> {
-    const positionIds = [
-      ...new Set(definition.supplementAttachments?.positionIds ?? []),
-    ];
+    const { connection } = this.templateRepository.manager;
 
-    if (positionIds.length === 0) {
+    if (
+      readReferencedPositionIds(definition).size === 0 ||
+      !connection.hasMetadata(PositionEntity)
+    ) {
       return [];
     }
 
+    const nodeReferences = definition.nodes.map(
+      (node) => [node.id, [...readReferencedPositionIds(node)]] as const,
+    );
+    const supplementPositionIds = [
+      ...new Set(definition.supplementAttachments?.positionIds ?? []),
+    ];
     // An id that is not a UUID cannot name a row, and the column would reject
     // it in the query.
-    const lookupIds = positionIds.filter((id): boolean =>
-      UUID_PATTERN.test(id),
-    );
-    const found =
-      lookupIds.length === 0
-        ? []
-        : await (manager ?? this.templateRepository.manager)
-            .getRepository(PositionEntity)
-            .find({ select: { id: true }, where: { id: In(lookupIds) } });
+    const lookupIds = [
+      ...new Set([
+        ...nodeReferences.flatMap(([, ids]) => ids),
+        ...supplementPositionIds,
+      ]),
+    ].filter((id): boolean => isUUID(id, 'loose'));
+    const found = lookupIds.length
+      ? await manager.getRepository(PositionEntity).find({
+          order: { id: 'ASC' },
+          select: { id: true },
+          where: { id: In(lookupIds) },
+          ...(lock ? { lock: { mode: 'pessimistic_read' as const } } : {}),
+        })
+      : [];
     const foundIds = new Set(found.map((position): string => position.id));
+    const isMissing = (id: string): boolean => !foundIds.has(id.toLowerCase());
 
-    return positionIds
-      .filter((id): boolean => !foundIds.has(id))
-      .map(
-        (id): string =>
-          `workflow.supplementAttachments.positionIds: position ${id} was not found`,
-      );
+    return [
+      ...nodeReferences.flatMap(([nodeId, ids]): readonly string[] =>
+        ids
+          .filter(isMissing)
+          .map((id): string =>
+            WORKFLOW_LINT_MESSAGES.nodePositionMissing(nodeId, id),
+          ),
+      ),
+      ...supplementPositionIds
+        .filter(isMissing)
+        .map(
+          (id): string =>
+            `workflow.supplementAttachments.positionIds: position ${id} was not found`,
+        ),
+    ];
   }
 
   /** The cel-legacy publish lint, unchanged (docs/24 §1). */

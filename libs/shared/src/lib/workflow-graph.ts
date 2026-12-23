@@ -213,6 +213,8 @@ export const WORKFLOW_LINT_MESSAGES = Object.freeze({
     `workflow.nodes.${nodeId} fills in column ${sourceColumnKey} of formData.${fieldKey}, and the data-source column ${dependentColumnKey} reads it, so the same node must also fill in ${dependentColumnKey}`,
   blankNodeLabel: (index: number): string =>
     `workflow.nodes[${index}].data.label must be a non-empty string`,
+  nodePositionMissing: (nodeId: string, positionId: string): string =>
+    `workflow.nodes.${nodeId}: position ${positionId} was not found`,
   cycle: (nodeId: string): string =>
     `workflow contains a cycle involving node ${nodeId}`,
   endEventMissing: (): string =>

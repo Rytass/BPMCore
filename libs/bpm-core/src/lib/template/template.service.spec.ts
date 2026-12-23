@@ -721,8 +721,8 @@ describe('TemplateService', () => {
       });
       const saved: ApprovalTemplateEntity[] = [];
       const templateRepository = {
-        findOne: jest.fn(
-          (): Promise<ApprovalTemplateEntity> => Promise.resolve(existing),
+        findOne: jest.fn((): Promise<ApprovalTemplateEntity> =>
+          Promise.resolve(existing),
         ),
         merge: jest.fn(
           (
@@ -2580,6 +2580,54 @@ describe('TemplateService', () => {
           `workflow.supplementAttachments.positionIds: position ${MISSING} was not found; workflow.supplementAttachments.positionIds: position not-a-uuid was not found`,
         );
       });
+    });
+
+    it('refuses a stage whose position was deleted', async (): Promise<void> => {
+      const KNOWN = '8e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
+      const MISSING = '9e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
+      const withApprover = (
+        positionId: string,
+        hasPositionTable = true,
+      ): TemplateService => {
+        const workflow = createFieldAccessWorkflow([[]]);
+
+        return createTableConditionPublishService({
+          hasPositionTable,
+          knownPositionIds: [KNOWN],
+          schema: fillSchema,
+          workflowDefinition: {
+            ...workflow,
+            nodes: workflow.nodes.map((node) =>
+              node.type === 'userTask'
+                ? {
+                    ...node,
+                    data: {
+                      ...node.data,
+                      approverResolver: { positionId, type: 'POSITION' },
+                    },
+                  }
+                : node,
+            ),
+          },
+        });
+      };
+
+      await expect(
+        withApprover(KNOWN).publishApprovalTemplateVersion(
+          'template-version-1',
+        ),
+      ).resolves.toMatchObject({ id: 'template-version-1' });
+      // `TemplateModule` on its own has no positions to check against.
+      await expect(
+        withApprover(MISSING, false).publishApprovalTemplateVersion(
+          'template-version-1',
+        ),
+      ).resolves.toMatchObject({ id: 'template-version-1' });
+      await expect(publishError(withApprover(MISSING))).resolves.toMatch(
+        new RegExp(
+          `^workflow\\.nodes\\.\\S+: position ${MISSING} was not found$`,
+        ),
+      );
     });
 
     it('publishes an approver-filled table that has a data-source column when the whole table is filled', async (): Promise<void> => {
@@ -4738,6 +4786,7 @@ function createTableConditionPublishService({
   conditionOperator,
   conditionValue,
   initiatorPolicyCel = null,
+  hasPositionTable = true,
   knownPositionIds = [],
   rootOptions,
   schema = TABLE_FORM_SCHEMA as FormDefinitionSchema,
@@ -4748,6 +4797,7 @@ function createTableConditionPublishService({
   readonly conditionOperator?: string;
   readonly conditionValue?: string;
   readonly initiatorPolicyCel?: string | null;
+  readonly hasPositionTable?: boolean;
   readonly knownPositionIds?: readonly string[];
   readonly rootOptions?: BPMRootRuntimeOptions;
   readonly schema?: FormDefinitionSchema;
@@ -4879,6 +4929,7 @@ function createTableConditionPublishService({
   return new TemplateService(
     {
       manager: {
+        connection: { hasMetadata: (): boolean => hasPositionTable },
         getRepository: manager.getRepository.bind(manager),
         transaction: jest.fn(
           <TResult>(
