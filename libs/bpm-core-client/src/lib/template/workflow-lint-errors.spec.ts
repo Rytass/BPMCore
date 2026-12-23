@@ -884,8 +884,8 @@ describe('readWorkflowLintMessage: reads before an approver fills a field in', (
     ],
     [
       early('workflow.nodes.serviceTask_notify.action.recipients.formPath'),
-      '知會節點「通知會計」的通知對象欄位在簽核人補填「invoiceKind」之前就讀取它，這時欄位還是空的，流程會卡住。請把這個條件改到補填那關之後。',
-      'The recipients field of the notify node "通知會計" reads the field "invoiceKind" before an approver fills it in, when it is still empty, so the flow would get stuck. Move this condition to after the approval node that fills it in.',
+      '知會節點「通知會計」的通知對象欄位「invoiceKind」由簽核人補填，但節點排在補填之前，會通知不到人，或通知到上一輪填的人。請把知會節點移到補填那關之後。',
+      'The notify node "通知會計" reads its recipients from the field "invoiceKind" before an approver fills it in, so it would notify nobody, or whoever was picked in an earlier round. Move the notify node to after the approval node that fills it in.',
     ],
   ];
 
