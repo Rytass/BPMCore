@@ -1,7 +1,7 @@
 import { DynamicModule, Global, Module } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
-import { getDataSourceToken } from '@nestjs/typeorm';
+import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
 import { ATTACHMENT_STORAGE } from '../attachment/attachment-storage.token';
 import { AttachmentSupplementEligibilityService } from '../attachment/attachment-supplement-eligibility.service';
 import { AttachmentService } from '../attachment/attachment.service';
@@ -20,6 +20,7 @@ import {
   BPMExpressionFunctionRegistry,
 } from '../expression-function/expression-function.types';
 import { DefaultBPMMemberResolver } from '../identity/default-member-resolver';
+import { MemberMetadataCacheEntity } from '../identity/member-metadata-cache.entity';
 import {
   BPM_MEMBER_RESOLVER,
   BPMMemberResolver,
@@ -29,6 +30,7 @@ import {
   BPMInstanceEventObserver,
 } from '../instance-event/instance-event.token';
 import { InstanceEventService } from '../instance-event/instance-event.service';
+import { MembershipEntity } from '../organization/membership.entity';
 import { OrganizationModule } from '../organization/organization.module';
 import { BPMOrganizationWriteHook } from '../organization/organization-write-hook';
 import { OrganizationService } from '../organization/organization.service';
@@ -134,6 +136,48 @@ describe('BPMRootModule bootstrap', (): void => {
         AttachmentSupplementEligibilityService,
       );
       expect(service.instanceEventWriter).toBeInstanceOf(InstanceEventWriter);
+    } finally {
+      await moduleRef.close();
+    }
+  });
+
+  it('lets the organization service reach the identity service for a membership search', async (): Promise<void> => {
+    const count = jest.fn(async (): Promise<number> => 1);
+    const memberResolver: BPMMemberResolver = {
+      resolve: jest.fn(),
+      resolveMany: async () =>
+        new Map([
+          [
+            'member-1',
+            {
+              customFields: {},
+              email: '',
+              memberId: 'member-1',
+              name: 'Alice',
+            },
+          ],
+        ]),
+    };
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        FakeDataSourceModule,
+        BPMRootModule.forRoot({ memberResolver }),
+      ],
+    })
+      .overrideProvider(getRepositoryToken(MembershipEntity))
+      .useValue({ count, find: async () => [{ memberId: 'member-1' }] })
+      .overrideProvider(getRepositoryToken(MemberMetadataCacheEntity))
+      .useValue({ find: async () => [], save: async () => undefined })
+      .compile();
+
+    try {
+      // The name is only known through the identity service: without it the
+      // search matches the member id alone and counts nothing.
+      await expect(
+        moduleRef
+          .get(OrganizationService, { strict: false })
+          .countMemberships({ searchText: 'alice' }),
+      ).resolves.toBe(1);
     } finally {
       await moduleRef.close();
     }

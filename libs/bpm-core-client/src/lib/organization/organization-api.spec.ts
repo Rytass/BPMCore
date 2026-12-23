@@ -1,6 +1,7 @@
 import {
   createOrgUnit,
   deleteOrgUnit,
+  readOrganizationDashboard,
   readOrgUnitRetirementImpact,
   resolveOrgUnitOptions,
   searchOrgUnitOptions,
@@ -44,6 +45,46 @@ function installFetchMock<TData>(payload: TData): {
 }
 
 describe('@rytass/bpm-core-client/organization', () => {
+  describe('readOrganizationDashboard', () => {
+    it.each([undefined, null, '', '   '])(
+      'leaves the membership search out of the query for %p',
+      async (membershipSearchText): Promise<void> => {
+        const harness = installFetchMock({});
+        try {
+          await readOrganizationDashboard({ membershipSearchText });
+          const request = harness.capture();
+
+          expect(request.query).not.toContain('$membershipSearchText');
+          expect(request.variables).not.toHaveProperty('membershipSearchText');
+        } finally {
+          harness.restore();
+        }
+      },
+    );
+
+    it('narrows the membership list and its count by the search text', async (): Promise<void> => {
+      const harness = installFetchMock({});
+      try {
+        await readOrganizationDashboard({ membershipSearchText: ' Alice ' });
+        const request = harness.capture();
+
+        expect(request.query).toContain('$membershipSearchText: String');
+        expect(
+          request.query.match(/searchText: \$membershipSearchText/g),
+        ).toHaveLength(2);
+        expect(request.query).toMatch(
+          /filteredMemberships: memberships\([^)]*searchText: \$membershipSearchText\s*\)/,
+        );
+        expect(request.query).toMatch(
+          /membershipCount\([^)]*searchText: \$membershipSearchText\s*\)/,
+        );
+        expect(request.variables?.['membershipSearchText']).toBe('Alice');
+      } finally {
+        harness.restore();
+      }
+    });
+  });
+
   describe('createOrgUnit', () => {
     it('forwards the input under the GraphQL "input" variable', async (): Promise<void> => {
       const input = {

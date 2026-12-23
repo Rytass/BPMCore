@@ -8,6 +8,8 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { UnknownElementException } from '@nestjs/core/errors/exceptions/unknown-element.exception.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   DataSource,
@@ -21,11 +23,16 @@ import {
   Not,
   Repository,
 } from 'typeorm';
+import { MemberMetadata } from '@rytass/bpm-core-shared';
 import type { BPMAuthContext } from '../bpm-auth';
 import {
   BPM_ROOT_OPTIONS,
   BPMRootRuntimeOptions,
 } from '../bpm/bpm-root-options';
+import {
+  IdentityService,
+  matchesMemberSearchText,
+} from '../identity/identity.service';
 import { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
 import { ApprovalTemplateVersionStatusEnum } from '../template/template.enums';
 import { AdhocDirectiveEntity } from '../workflow-engine/adhoc-directive.entity';
@@ -72,6 +79,21 @@ import type {
 
 const ROOT_PATH_PREFIX = 'org';
 
+/** What narrows the memberships of a list or a count, besides a search. */
+interface MembershipFilter {
+  readonly activeOnly: boolean;
+  readonly date: string;
+  readonly memberId?: string | null;
+  readonly orgUnitId?: string | null;
+  readonly positionId?: string | null;
+}
+
+/** Who a membership search looks among, and their directory records. */
+interface MembershipSearchCandidates {
+  readonly memberIds: readonly string[];
+  readonly members: readonly MemberMetadata[];
+}
+
 /**
  * Upper bound for a single paginated page. Callers that need the complete list
  * (org tree, id->name mapping, dropdowns) must instead opt in explicitly via
@@ -105,6 +127,7 @@ export class OrganizationService {
     @Optional()
     @Inject(BPM_ROOT_OPTIONS)
     rootOptions?: BPMRootRuntimeOptions,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {
     this.organizationTimeZone = resolveBPMOrganizationTimeZone(
       rootOptions?.organizationTimeZone,
@@ -114,6 +137,18 @@ export class OrganizationService {
 
   private readonly organizationTimeZone: string;
   private readonly writeHook: BPMOrganizationWriteHook | null;
+
+  /** Membership searches still running, by their filters and search text. */
+  private readonly membershipSearches = new Map<
+    string,
+    Promise<readonly string[]>
+  >();
+
+  /** Reads of who a search looks among still running, by the filters alone. */
+  private readonly membershipCandidateReads = new Map<
+    string,
+    Promise<MembershipSearchCandidates>
+  >();
 
   async createOrgUnit(
     input: CreateOrgUnitInput,
@@ -936,6 +971,7 @@ export class OrganizationService {
     page,
     pageSize,
     positionId,
+    searchText,
   }: {
     readonly activeOnly?: boolean;
     readonly memberId?: string | null;
@@ -943,19 +979,25 @@ export class OrganizationService {
     readonly page?: number | null;
     readonly pageSize?: number | null;
     readonly positionId?: string | null;
+    readonly searchText?: string | null;
   } = {}): Promise<readonly MembershipEntity[]> {
-    const date = this.toDateOnly(new Date());
+    const filter: MembershipFilter = {
+      activeOnly,
+      date: this.toDateOnly(new Date()),
+      memberId,
+      orgUnitId,
+      positionId,
+    };
+    const memberIds = await this.findSearchedMemberIds(filter, searchText);
+
+    if (memberIds && !memberIds.length) {
+      return [];
+    }
 
     return this.membershipRepository.find({
       ...createPaginationFindOptions({ page, pageSize }),
       order: { memberId: 'ASC', isPrimary: 'DESC', effectiveFrom: 'DESC' },
-      where: createMembershipWhere({
-        activeOnly,
-        date,
-        memberId,
-        orgUnitId,
-        positionId,
-      }),
+      where: createMembershipWhere({ ...filter, memberIds }),
     });
   }
 
@@ -964,22 +1006,29 @@ export class OrganizationService {
     memberId,
     orgUnitId,
     positionId,
+    searchText,
   }: {
     readonly activeOnly?: boolean;
     readonly memberId?: string | null;
     readonly orgUnitId?: string | null;
     readonly positionId?: string | null;
+    readonly searchText?: string | null;
   } = {}): Promise<number> {
-    const date = this.toDateOnly(new Date());
+    const filter: MembershipFilter = {
+      activeOnly,
+      date: this.toDateOnly(new Date()),
+      memberId,
+      orgUnitId,
+      positionId,
+    };
+    const memberIds = await this.findSearchedMemberIds(filter, searchText);
+
+    if (memberIds && !memberIds.length) {
+      return 0;
+    }
 
     return this.membershipRepository.count({
-      where: createMembershipWhere({
-        activeOnly,
-        date,
-        memberId,
-        orgUnitId,
-        positionId,
-      }),
+      where: createMembershipWhere({ ...filter, memberIds }),
     });
   }
 
@@ -1368,6 +1417,118 @@ export class OrganizationService {
     );
   }
 
+  /**
+   * The members whose memberships `searchText` keeps, among those holding a
+   * membership that passes `filter`; `null` when there is no search, which
+   * reads nothing.
+   *
+   * The `memberships` and `membershipCount` fields of one request run side by
+   * side, and a new search text can arrive before the last one has answered.
+   * So a running search is shared by its text, and the lookup of the members
+   * under the same filters is shared whatever the text: two lookups resolving
+   * the same uncached members at once would both insert the cache rows.
+   */
+  private async findSearchedMemberIds(
+    filter: MembershipFilter,
+    searchText: string | null | undefined,
+  ): Promise<readonly string[] | null> {
+    const trimmedSearchText = searchText?.trim();
+
+    if (!trimmedSearchText) {
+      return null;
+    }
+
+    const filterKey = [
+      filter.activeOnly,
+      filter.date,
+      filter.memberId ?? null,
+      filter.orgUnitId ?? null,
+      filter.positionId ?? null,
+    ];
+
+    return shareWhileRunning(
+      this.membershipSearches,
+      JSON.stringify([...filterKey, trimmedSearchText]),
+      async (): Promise<readonly string[]> =>
+        this.matchSearchCandidates(
+          await shareWhileRunning(
+            this.membershipCandidateReads,
+            JSON.stringify(filterKey),
+            (): Promise<MembershipSearchCandidates> =>
+              this.readSearchCandidates(filter),
+          ),
+          trimmedSearchText,
+        ),
+    );
+  }
+
+  /**
+   * The members holding a membership that passes `filter`, with what the
+   * directory knows of them.
+   */
+  private async readSearchCandidates(
+    filter: MembershipFilter,
+  ): Promise<MembershipSearchCandidates> {
+    const memberships = await this.membershipRepository.find({
+      order: { memberId: 'ASC' },
+      select: { id: true, memberId: true },
+      where: createMembershipWhere(filter),
+    });
+    const memberIds = [
+      ...new Set(memberships.map((membership): string => membership.memberId)),
+    ];
+    const members =
+      (await this.readIdentityService()?.resolveMembers(memberIds)) ?? [];
+
+    return { memberIds, members };
+  }
+
+  private async matchSearchCandidates(
+    { memberIds, members }: MembershipSearchCandidates,
+    searchText: string,
+  ): Promise<readonly string[]> {
+    const identityService = this.readIdentityService();
+
+    if (identityService) {
+      return identityService.filterMemberIdsBySearch(
+        memberIds,
+        members,
+        searchText,
+      );
+    }
+
+    return memberIds.filter((memberId): boolean =>
+      matchesMemberSearchText(
+        { customFields: {}, email: '', memberId, name: '' },
+        searchText,
+      ),
+    );
+  }
+
+  /**
+   * Looked up at call time rather than injected: `IdentityModule` is a dynamic
+   * module the root configures with the host's options, so this module cannot
+   * import it (same as `WorkflowEngineQueries.readIdentityService`). `null`
+   * when `OrganizationModule` is mounted without it.
+   */
+  private readIdentityService(): IdentityService | null {
+    if (!this.moduleRef) {
+      return null;
+    }
+
+    try {
+      return this.moduleRef.get(IdentityService, { strict: false });
+    } catch (error) {
+      // Only "not registered" means no identity module; anything else is a
+      // real failure and must not pass for a search by member id alone.
+      if (error instanceof UnknownElementException) {
+        return null;
+      }
+
+      throw error;
+    }
+  }
+
   private async getMembershipOrThrow(id: string): Promise<MembershipEntity> {
     const entity = await this.membershipRepository.findOne({ where: { id } });
 
@@ -1600,21 +1761,44 @@ function shiftDateOnly(date: string, days: number): string {
     .slice(0, 10);
 }
 
+/**
+ * The promise already running under `key`, or a new one from `start`, which
+ * is forgotten once it settles, so the next call reads afresh.
+ */
+function shareWhileRunning<TValue>(
+  running: Map<string, Promise<TValue>>,
+  key: string,
+  start: () => Promise<TValue>,
+): Promise<TValue> {
+  const current = running.get(key);
+
+  if (current) {
+    return current;
+  }
+
+  const started = start().finally((): void => {
+    running.delete(key);
+  });
+
+  running.set(key, started);
+
+  return started;
+}
+
+/** `memberIds`, when given, replaces `memberId`: a search result within it. */
 function createMembershipWhere({
   activeOnly,
   date,
   memberId,
+  memberIds,
   orgUnitId,
   positionId,
-}: {
-  readonly activeOnly: boolean;
-  readonly date: string;
-  readonly memberId?: string | null;
-  readonly orgUnitId?: string | null;
-  readonly positionId?: string | null;
+}: MembershipFilter & {
+  readonly memberIds?: readonly string[] | null;
 }): FindOptionsWhere<MembershipEntity> | FindOptionsWhere<MembershipEntity>[] {
   const baseWhere: FindOptionsWhere<MembershipEntity> = {
     ...(memberId ? { memberId } : {}),
+    ...(memberIds ? { memberId: In([...memberIds]) } : {}),
     ...(orgUnitId ? { orgUnitId } : {}),
     ...(positionId ? { positionId } : {}),
   };

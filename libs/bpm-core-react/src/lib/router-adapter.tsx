@@ -1,11 +1,7 @@
 'use client';
 
-import {
-  createContext,
-  useContext,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
+import { useContext, type ReactElement, type ReactNode } from 'react';
+import { RouterAdapterContext } from './router-adapter-context';
 
 /**
  * Framework-agnostic router contract every BPM view consumes.
@@ -31,8 +27,6 @@ export interface RouterAdapter {
    */
   searchParams?(): URLSearchParams;
 }
-
-const RouterAdapterContext = createContext<RouterAdapter | null>(null);
 
 export interface RouterAdapterProviderProps {
   readonly value: RouterAdapter;
