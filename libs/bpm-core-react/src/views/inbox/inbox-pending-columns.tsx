@@ -6,6 +6,7 @@ import type {
   InboxTaskSort,
 } from '@rytass/bpm-core-client/workflow';
 import type { InboxTaskBuiltInField } from '@rytass/bpm-core-shared';
+import { formatCaseNumber } from '../../lib/format-case-number';
 import { formatDateTime } from '../../lib/format-date-time';
 import type { BPMResponsiveColumn } from '../../lib/responsive';
 import {
@@ -47,6 +48,7 @@ const BUILT_IN_WIDTHS: Readonly<
 const SCROLLING_CASE_TITLE_WIDTH = 240;
 
 const TASK_WIDTHS: Readonly<Record<InboxViewTaskColumnKey, number>> = {
+  caseNumber: 120,
   fill: 120,
   node: 180,
   sla: 180,
@@ -92,6 +94,7 @@ function readCell(
         (record: InboxPendingRow) => ReactElement | null
       >
     > = {
+      caseNumber: (record) => renderText(formatCaseNumber(record.instanceId)),
       fill: renderFillCell,
       node: (record) => renderText(record.nodeText),
       sla: renderSlaCell,
