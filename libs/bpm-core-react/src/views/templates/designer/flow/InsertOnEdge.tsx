@@ -11,9 +11,10 @@ import {
   type EdgeProps,
 } from '@xyflow/react';
 import { Button, Dropdown } from '@mezzanine-ui/react';
-import { FilterIcon, MailIcon, PlusIcon, UserIcon } from '@mezzanine-ui/icons';
+import { CheckedOutlineIcon, FilterIcon, MailIcon, PlusIcon, UserIcon } from '@mezzanine-ui/icons';
 
-export type FlowInsertNodeType = 'exclusiveGateway' | 'serviceTask' | 'userTask';
+export type FlowInsertNodeType =
+  'endEvent' | 'exclusiveGateway' | 'serviceTask' | 'userTask';
 
 /** What the edge 「＋」 calls: insert a node of this type on that edge. */
 export type FlowEdgeInsertHandler = (
@@ -25,7 +26,8 @@ const FlowEdgeInsertContext = createContext<FlowEdgeInsertHandler | null>(null);
 
 export const FlowEdgeInsertProvider = FlowEdgeInsertContext.Provider;
 
-const INSERT_OPTIONS: readonly {
+/** The stages 新增關卡 and the edge 「＋」 offer. */
+export const FLOW_INSERT_OPTIONS: readonly {
   readonly icon: typeof UserIcon;
   readonly id: FlowInsertNodeType;
   readonly name: string;
@@ -33,6 +35,7 @@ const INSERT_OPTIONS: readonly {
   { icon: UserIcon, id: 'userTask', name: '簽核關卡' },
   { icon: MailIcon, id: 'serviceTask', name: '知會' },
   { icon: FilterIcon, id: 'exclusiveGateway', name: '條件分流' },
+  { icon: CheckedOutlineIcon, id: 'endEvent', name: '結束' },
 ];
 
 const PLUS_STYLE: CSSProperties = {
@@ -105,7 +108,7 @@ export function WorkflowEdgeLine({
               onSelect={(option): void =>
                 onInsert(id, option.id as FlowInsertNodeType)
               }
-              options={INSERT_OPTIONS.map((option) => ({ ...option }))}
+              options={FLOW_INSERT_OPTIONS.map((option) => ({ ...option }))}
               placement="bottom"
             >
               <Button

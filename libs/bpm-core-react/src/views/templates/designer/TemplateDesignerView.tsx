@@ -63,6 +63,7 @@ import {
 import {
   FlowEdgeInsertProvider,
   WorkflowEdgeLine,
+  FLOW_INSERT_OPTIONS,
   type FlowInsertNodeType,
 } from './flow/InsertOnEdge';
 import {
@@ -224,6 +225,7 @@ import {
   FloatingButton,
   Icon,
   InlineMessage,
+  Message,
   Input,
   Modal,
   PageHeader,
@@ -241,15 +243,11 @@ import Drawer from '@mezzanine-ui/react/Drawer';
 import {
   ClockIcon,
   DotGridIcon,
-  FilterIcon,
   InfoFilledIcon,
-  MailIcon,
   PlusIcon,
   StarFilledIcon,
   StarOutlineIcon,
   TrashIcon,
-  UserIcon,
-  type IconDefinition,
 } from '@mezzanine-ui/icons';
 import {
   FormDefinitionSchema,
@@ -301,6 +299,7 @@ import {
   readNotifyWebhookTargets,
   readSlaDurationParts,
   readApproverResolverIssue,
+  isWorkflowNodeRemovable,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import {
   previewResolveFormFieldOptions,
@@ -493,7 +492,6 @@ import {
 type FlowNodeHandle = Omit<FlowHandle, 'nodeId'>;
 type FlowEdgeData = Readonly<WorkflowEdgeData>;
 type FlowEdge = Edge<FlowEdgeData>;
-type NodePaletteType = 'exclusiveGateway' | 'serviceTask' | 'userTask';
 type FormVersionSelectOption = Readonly<{
   formDefinitionId: string;
   formName: string;
@@ -741,12 +739,6 @@ const INSPECTOR_DRAWER_STYLE: CSSProperties = {
   boxSizing: 'border-box',
   padding: 'var(--mzn-spacing-padding-vertical-comfort) var(--mzn-spacing-padding-horizontal-comfort)',
 };
-
-const FLOW_ADD_NODE_OPTIONS: readonly { readonly icon: IconDefinition; readonly id: string; readonly name: string }[] = [
-  { icon: UserIcon, id: 'userTask', name: '簽核關卡' },
-  { icon: MailIcon, id: 'serviceTask', name: '知會' },
-  { icon: FilterIcon, id: 'exclusiveGateway', name: '條件分流' },
-];
 
 const FORM_STACK_STYLE: CSSProperties = {
   display: 'grid',
@@ -1509,7 +1501,7 @@ export function TemplateDesignerView({
     setExceptionModal(null);
   }, [selectedNodeId]);
   const selectedNodeCanDelete = selectedNode
-    ? isWorkflowNodeRemovable(selectedNode)
+    ? isWorkflowNodeRemovable(selectedNode, workflowDefinition.nodes)
     : false;
   const hasDeletableSelection =
     selectedEdgeIds.length > 0 || selectedNodeCanDelete;
@@ -1523,7 +1515,13 @@ export function TemplateDesignerView({
         controller.dispatch({ edgeId, type: 'deleteEdge' }),
       );
 
-    if (selectedNode && isWorkflowNodeRemovable(selectedNode)) {
+    if (
+      selectedNode &&
+      isWorkflowNodeRemovable(
+        selectedNode,
+        controller.getState().definition.nodes,
+      )
+    ) {
       controller.dispatch({ nodeId: selectedNode.id, type: 'deleteNode' });
     }
   }, [controller, selectedNode]);
@@ -4288,10 +4286,17 @@ export function TemplateDesignerView({
     setEditingEdgeId(null);
   }
 
-  function addWorkflowNode(type: NodePaletteType): void {
+  function addWorkflowNode(type: FlowInsertNodeType): void {
     // The reducer derives the insertion anchor from the current selection and
     // flags `effects.layout`, so the controller re-runs dagre + viewport.
-    controller.dispatch({ nodeType: type, type: 'addNode' });
+    const { error: refusal } = controller.dispatch({
+      nodeType: type,
+      type: 'addNode',
+    });
+
+    if (refusal) {
+      Message.warning(refusal);
+    }
   }
 
   function updateSelectedNodeLabel(label: string): void {
@@ -5583,9 +5588,9 @@ export function TemplateDesignerView({
                 <div style={BUTTON_ROW_STYLE}>
                   <Dropdown
                     onSelect={(option): void =>
-                      addWorkflowNode(option.id as NodePaletteType)
+                      addWorkflowNode(option.id as FlowInsertNodeType)
                     }
-                    options={FLOW_ADD_NODE_OPTIONS.map((option) => ({
+                    options={FLOW_INSERT_OPTIONS.map((option) => ({
                       ...option,
                     }))}
                     placement="bottom-start"
@@ -5759,7 +5764,7 @@ export function TemplateDesignerView({
           kindLabel={readFlowNodeKindLabel(node.type)}
           name={node.data.label}
           onDelete={
-            isWorkflowNodeRemovable(node)
+            isWorkflowNodeRemovable(node, workflowDefinition.nodes)
               ? (): void =>
                   void controller.dispatch({
                     nodeId: node.id,
@@ -6031,7 +6036,15 @@ export function TemplateDesignerView({
     edgeId: string,
     nodeType: FlowInsertNodeType,
   ): void {
-    controller.dispatch({ anchor: { edgeId }, nodeType, type: 'addNode' });
+    const { error: refusal } = controller.dispatch({
+      anchor: { edgeId },
+      nodeType,
+      type: 'addNode',
+    });
+
+    if (refusal) {
+      Message.warning(refusal);
+    }
   }
 
   /** 開始關卡 shows who may launch as a summary; it is edited in 基本設定. */
@@ -8879,14 +8892,16 @@ function readFlowNode(
       issueCount,
       label: node.data.label,
       nodeKind: node.type,
-      startSummary:
+      eventSummary:
         node.type === 'startEvent'
           ? `${readInitiatorPolicySummary(
               initiatorPolicyDraft,
               orgUnits,
               positions,
             )} 可發起`
-          : null,
+          : node.type === 'endEvent' && node.data.endState === 'REJECTED'
+            ? '以拒絕結案'
+            : null,
     },
     height: dimensions.height,
     handles: readFlowNodeHandles(node),
@@ -9327,10 +9342,6 @@ function toggleSelectedEdgeId(
   return edgeIds.includes(edgeId)
     ? edgeIds.filter((currentEdgeId) => currentEdgeId !== edgeId)
     : [...edgeIds, edgeId];
-}
-
-function isWorkflowNodeRemovable(node: WorkflowNode): boolean {
-  return node.type !== 'startEvent' && node.type !== 'endEvent';
 }
 
 function isWorkflowNodeInputConnectable(node: WorkflowNode): boolean {

@@ -60,7 +60,8 @@ import {
  */
 
 /** Node types a user can add from the palette (start/end are implicit). */
-export type NodePaletteType = 'exclusiveGateway' | 'serviceTask' | 'userTask';
+export type NodePaletteType =
+  'endEvent' | 'exclusiveGateway' | 'serviceTask' | 'userTask';
 
 export const EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES: readonly ExcludeInitiatorWhenEmpty[] =
   ['FAIL', 'INITIATOR_MANAGER', 'SKIP_NODE'];
@@ -669,6 +670,15 @@ export function createWorkflowNode(
     };
   }
 
+  // A flow already has its 核准 end, so another one is there to say no.
+  if (type === 'endEvent') {
+    return {
+      ...base,
+      data: { endState: 'REJECTED', label: '結束', triggerMode: 'AND' },
+      type,
+    };
+  }
+
   if (type === 'serviceTask') {
     return {
       ...base,
@@ -875,9 +885,14 @@ export function insertWorkflowNodeAfterNode(
     );
   }
 
-  const endNode = definition.nodes.find(
+  const endNodes = definition.nodes.filter(
     (candidate) => candidate.type === 'endEvent',
   );
+  // A stage added at the tail goes on to the 核准 end, never to a 拒絕 one
+  // while there is a choice.
+  const endNode =
+    endNodes.find((candidate) => candidate.data.endState !== 'REJECTED') ??
+    endNodes[0];
 
   if (
     endNode &&
@@ -985,8 +1000,17 @@ export function isWorkflowConnectionValid(
   );
 }
 
-export function isWorkflowNodeRemovable(node: WorkflowNode): boolean {
-  return node.type !== 'startEvent' && node.type !== 'endEvent';
+/**
+ * The start always stays, and so does the last end. Pass the flow's `nodes` to
+ * let an extra end go; without them every end counts as the last one.
+ */
+export function isWorkflowNodeRemovable(
+  node: WorkflowNode,
+  nodes: readonly WorkflowNode[] = [],
+): boolean {
+  return node.type === 'endEvent'
+    ? nodes.filter((candidate) => candidate.type === 'endEvent').length > 1
+    : node.type !== 'startEvent';
 }
 
 export function isWorkflowNodeInputConnectable(node: WorkflowNode): boolean {
