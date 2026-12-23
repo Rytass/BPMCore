@@ -162,7 +162,8 @@ function readFlowChanges(
       const previous = beforeNodes.get(node.id);
 
       if (previous === undefined) {
-        return node.type === 'startEvent' || node.type === 'endEvent'
+        return node.type === 'startEvent' ||
+          (node.type === 'endEvent' && before === null)
           ? []
           : [
               {

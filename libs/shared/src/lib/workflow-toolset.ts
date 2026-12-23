@@ -97,7 +97,12 @@ export interface WorkflowTool {
 // ── Reusable schema fragments ──────────────────────────────────────────────
 
 const FIELD_ACCESS_COLUMN_FILLS = ['OPTIONAL', 'REQUIRED'] as const;
-const NODE_TYPE_ENUM = ['userTask', 'serviceTask', 'exclusiveGateway'] as const;
+const NODE_TYPE_ENUM = [
+  'userTask',
+  'serviceTask',
+  'exclusiveGateway',
+  'endEvent',
+] as const;
 const TRIGGER_MODE_ENUM: readonly WorkflowNodeTriggerMode[] = ['AND', 'OR'];
 const RESUBMIT_STRATEGY_ENUM: readonly ReturnResubmitStrategy[] = [
   'FROM_RETURN_POINT',
@@ -211,7 +216,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'add_node',
     description:
-      '在流程中新增一個節點（簽核/系統/條件分流）。可選擇插入錨點：anchorEdgeId 會把節點插入該連線中間；anchorAfterNodeId 會接在該節點之後；皆未指定時沿用目前選取的節點；沒有選取時節點只會加進流程、不會連線，要再用 connect_edge 接上。',
+      '在流程中新增一個節點（簽核/系統/條件分流/結束）。可選擇插入錨點：anchorEdgeId 會把節點插入該連線中間；anchorAfterNodeId 會接在該節點之後；皆未指定時沿用目前選取的節點；沒有選取時節點只會加進流程、不會連線，要再用 connect_edge 接上。endEvent（結束）用在符合條件就提早結案：錨點用條件分流節點會多一條分支接到它（再設條件），用分流的某條連線會讓那條分支改接到它；新的結束節點預設以拒絕結案，用 set_end_state 改。',
     inputSchema: objectSchema(
       {
         nodeType: { enum: [...NODE_TYPE_ENUM], type: 'string' },
@@ -233,7 +238,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     name: 'delete_node',
-    description: '刪除節點及其相連的連線（開始/結束節點不可刪除）。',
+    description: '刪除節點及其相連的連線（開始節點與最後一個結束節點不可刪除）。',
     inputSchema: objectSchema({ nodeId: { type: 'string' } }, ['nodeId']),
     kind: 'mutation',
   },

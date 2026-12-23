@@ -16,6 +16,8 @@ import {
   WorkflowDefinition,
   WorkflowEdgeConditionOperator,
   WorkflowNodeTriggerMode,
+  WorkflowEdge,
+  WorkflowNode,
 } from './workflow';
 import {
   NodePaletteType,
@@ -28,6 +30,7 @@ import {
   isExclusiveGatewaySourceEdge,
   isOrgManagerChainDecisionPolicyInvalid,
   isWorkflowConnectionValid,
+  isWorkflowNodeOutputConnectable,
   isWorkflowNodeRemovable,
   normalizeDesignerWorkflowDefinition,
   readConditionExpression,
@@ -572,12 +575,25 @@ function applyAddNode(
     command.nodeType,
   );
   const node = createWorkflowNode(command.nodeType, nodeIndex);
+  // A named node wins over whatever edge happens to be selected.
   const selectedEdgeId =
     command.anchor?.edgeId ??
-    (state.selectedEdgeIds.length === 1 ? state.selectedEdgeIds[0] : null);
+    (!command.anchor?.afterNodeId && state.selectedEdgeIds.length === 1
+      ? state.selectedEdgeIds[0]
+      : null);
   const selectedNodeId =
     command.anchor?.afterNodeId ??
     (command.anchor?.edgeId ? null : state.selectedNodeId);
+
+  if (node.type === 'endEvent') {
+    return applyAddEndNode(
+      state,
+      node,
+      { edgeId: selectedEdgeId, nodeId: selectedNodeId },
+      createEdgeId,
+    );
+  }
+
   const inserted = insertWorkflowNodeIntoDefinition({
     createId: createEdgeId,
     definition: state.definition,
@@ -597,6 +613,85 @@ function applyAddNode(
     true,
     LAYOUT_EFFECTS,
   );
+}
+
+const END_NODE_PLACE_ERROR =
+  '「結束」要加在條件分流上：先新增「條件分流」，選取它再新增「結束」。';
+
+/**
+ * An end closes a path instead of sitting on it. After an ordinary stage that
+ * already goes on somewhere it would open a second path that runs at the same
+ * time, and on a path that is the only way to the next stage it would cut that
+ * stage off, so both are refused.
+ */
+function applyAddEndNode(
+  state: WorkflowDesignerState,
+  node: WorkflowNode,
+  anchor: Readonly<{ edgeId: string | null; nodeId: string | null }>,
+  createEdgeId: WorkflowEdgeIdFactory,
+): WorkflowCommandResult {
+  const { edges, nodes } = state.definition;
+  const anchorEdge = edges.find((edge) => edge.id === anchor.edgeId);
+  const edgeSource = nodes.find(
+    (candidate) => candidate.id === anchorEdge?.source,
+  );
+  const targetStaysReachable =
+    anchorEdge !== undefined &&
+    edges.some(
+      (edge) => edge.id !== anchorEdge.id && edge.target === anchorEdge.target,
+    );
+  // A new gateway leaves its only branch selected: an end added then is one
+  // more branch of that gateway.
+  const anchorNode =
+    anchorEdge !== undefined
+      ? edgeSource
+      : nodes.find((candidate) => candidate.id === anchor.nodeId);
+  const commit = (
+    nextEdges: readonly WorkflowEdge[],
+    conditionEdgeId: string | null,
+  ): WorkflowCommandResult =>
+    finalize(
+      {
+        ...state,
+        definition: normalizeDesignerWorkflowDefinition({
+          ...state.definition,
+          edges: nextEdges,
+          nodes: [...nodes, node],
+        }),
+        editingEdgeId: conditionEdgeId,
+        selectedEdgeIds: conditionEdgeId ? [conditionEdgeId] : [],
+        selectedNodeId: conditionEdgeId ? null : node.id,
+      },
+      true,
+      LAYOUT_EFFECTS,
+    );
+
+  // The path keeps its condition; only where it leads changes.
+  if (anchorEdge && targetStaysReachable) {
+    return commit(
+      edges.map((edge) =>
+        edge.id === anchorEdge.id ? { ...edge, target: node.id } : edge,
+      ),
+      null,
+    );
+  }
+
+  if (!anchorNode) {
+    return commit(edges, null);
+  }
+
+  const isGateway = anchorNode.type === 'exclusiveGateway';
+
+  if (
+    !isWorkflowNodeOutputConnectable(anchorNode) ||
+    (!isGateway && edges.some((edge) => edge.source === anchorNode.id))
+  ) {
+    return reject(state, END_NODE_PLACE_ERROR);
+  }
+
+  const edge = createWorkflowEdge(anchorNode.id, node.id, {}, createEdgeId);
+
+  return commit([...edges, edge], isGateway ? edge.id : null);
 }
 
 function applyRenameNode(
@@ -620,8 +715,8 @@ function applyDeleteNode(
     return reject(state, `找不到節點：${command.nodeId}`);
   }
 
-  if (!isWorkflowNodeRemovable(node)) {
-    return reject(state, '開始與結束節點無法刪除。');
+  if (!isWorkflowNodeRemovable(node, state.definition.nodes)) {
+    return reject(state, '開始節點與最後一個結束節點無法刪除。');
   }
 
   const definition = normalizeDesignerWorkflowDefinition({

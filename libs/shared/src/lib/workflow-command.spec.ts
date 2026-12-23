@@ -102,6 +102,132 @@ describe('applyWorkflowCommand', () => {
     expect(result.error).toContain('無法刪除');
   });
 
+  describe('a second end node', () => {
+    const run = (
+      state: WorkflowDesignerState,
+      ...commands: readonly Parameters<typeof applyWorkflowCommand>[1][]
+    ): ReturnType<typeof applyWorkflowCommand> => {
+      const options = deterministicEdgeIds();
+
+      return commands.reduce(
+        (result, command) =>
+          applyWorkflowCommand(result.state, command, options),
+        applyWorkflowCommand(state, { type: 'autoLayout' }),
+      );
+    };
+    const withGateway = (): WorkflowDesignerState =>
+      run(initialState(), {
+        nodeType: 'exclusiveGateway',
+        type: 'addNode',
+      }).state;
+
+    it('opens a new branch from a gateway and asks for its condition', () => {
+      const { error, state } = run(withGateway(), {
+        anchor: { afterNodeId: 'exclusiveGateway_1' },
+        nodeType: 'endEvent',
+        type: 'addNode',
+      });
+      const branch = state.definition.edges.find(
+        (edge) => edge.target === 'endEvent_1',
+      );
+
+      expect(error).toBeNull();
+      expect(branch?.source).toBe('exclusiveGateway_1');
+      expect(state.editingEdgeId).toBe(branch?.id);
+      expect(
+        state.definition.nodes.find((node) => node.id === 'endEvent_1')?.data,
+      ).toMatchObject({ endState: 'REJECTED', label: '結束' });
+      expect(
+        state.definition.edges.some(
+          (edge) =>
+            edge.source === 'exclusiveGateway_1' && edge.target === 'end',
+        ),
+      ).toBe(true);
+    });
+
+    it('does the same right after the gateway is added', () => {
+      const added = withGateway();
+
+      // The gateway's only branch is what is selected at that point.
+      expect(added.selectedEdgeIds).toHaveLength(1);
+
+      const { state } = run(added, { nodeType: 'endEvent', type: 'addNode' });
+
+      expect(
+        state.definition.edges
+          .filter((edge) => edge.source === 'exclusiveGateway_1')
+          .map((edge) => edge.target),
+      ).toEqual(['end', 'endEvent_1']);
+    });
+
+    it('refuses an end that would run beside or cut off the next stage', () => {
+      const linear = run(initialState(), {
+        nodeType: 'userTask',
+        type: 'addNode',
+      }).state;
+      const incoming = linear.definition.edges.find(
+        (edge) => edge.target === 'userTask_1',
+      );
+
+      [{ afterNodeId: 'userTask_1' }, { edgeId: incoming?.id ?? '' }].forEach(
+        (anchor) => {
+          const result = run(linear, {
+            anchor,
+            nodeType: 'endEvent',
+            type: 'addNode',
+          });
+
+          expect(result.error).toContain('條件分流');
+          expect(result.state.definition).toEqual(linear.definition);
+        },
+      );
+    });
+
+    it('turns a branch to the new end, keeping its condition', () => {
+      const branched = run(
+        withGateway(),
+        {
+          anchor: { afterNodeId: 'exclusiveGateway_1' },
+          nodeType: 'endEvent',
+          type: 'addNode',
+        },
+      ).state;
+      const branch = branched.definition.edges.find(
+        (edge) => edge.target === 'endEvent_1',
+      );
+      const joined = run(branched, {
+        source: 'exclusiveGateway_1',
+        target: 'end',
+        type: 'connectEdge',
+      }).state;
+      const extra = joined.definition.edges.at(-1);
+      const { state } = run(joined, {
+        anchor: { edgeId: extra?.id ?? '' },
+        nodeType: 'endEvent',
+        type: 'addNode',
+      });
+
+      expect(
+        state.definition.edges.find((edge) => edge.id === extra?.id),
+      ).toEqual({ ...extra, target: 'endEvent_2' });
+      expect(state.definition.edges).toContainEqual(branch);
+    });
+
+    it('can delete an extra end but never the last one', () => {
+      const two = run(withGateway(), {
+        anchor: { afterNodeId: 'exclusiveGateway_1' },
+        nodeType: 'endEvent',
+        type: 'addNode',
+      }).state;
+      const one = run(two, { nodeId: 'endEvent_1', type: 'deleteNode' });
+
+      expect(one.changed).toBe(true);
+      expect(
+        run(one.state, { nodeId: 'end', type: 'deleteNode' }).error,
+      ).toContain('無法刪除');
+    });
+  });
+
   it('sets a user task approver and resets the decision policy to SINGLE', () => {
     const withNode = applyWorkflowCommand(
       initialState(),

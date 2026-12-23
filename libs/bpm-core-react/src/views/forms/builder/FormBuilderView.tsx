@@ -1685,6 +1685,7 @@ export function FormBuilderView({
       Pick<
         FormFieldDefinition,
         | 'defaultValue'
+        | 'description'
         | 'fieldKey'
         | 'label'
         | 'placeholder'
@@ -2860,6 +2861,20 @@ export function FormBuilderView({
                   variant="base"
                 />,
               )}
+          {renderSettingsFormRow(
+            '欄位說明',
+            'fieldDescription',
+            <Textarea
+              onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
+                updateSelectedField({
+                  description: event.target.value || undefined,
+                })
+              }
+              placeholder="例如：請填含稅金額，會顯示在欄位下方"
+              rows={2}
+              value={field.description ?? ''}
+            />,
+          )}
           {renderTypeSpecificSettings(
             field,
             commitSelectedField,
