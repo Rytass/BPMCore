@@ -216,7 +216,7 @@ describe('InstanceHistorySection comment rendering', () => {
       createDecisionActivityLog('r3', 'REJECTED', '資料不足，請補件'),
     ]);
 
-    // Wusong reported comments as too small to notice once they moved to their
+    // A host reported comments as too small to notice once they moved to their
     // own line; the larger size is what sets them apart from the body-sized
     // metadata run above them, for approvals and rejections alike.
     for (const text of [
@@ -235,7 +235,7 @@ describe('InstanceHistorySection comment rendering', () => {
       createDecisionActivityLog('a4', 'APPROVED', '核准，請依核定條件執行'),
     ]);
 
-    // Wusong reported this line as too small at caption size. Body is one step
+    // A host reported this line as too small at caption size. Body is one step
     // up and still one step below the comment, which the test above pins.
     expect(
       container.querySelector<HTMLElement>('.mzn-step-description')?.dataset[
