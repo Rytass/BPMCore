@@ -709,6 +709,15 @@ BPMRootModule.forRoot({ initiatorRecallEnabled: true }); // 預設 false
 - 被拒時，依 `extensions.originalError.code` 對照自己的文案；碼的常數可從 shared 套件的 `status` subpath import
   （`INITIATOR_RECALL_ERROR_CODES`）。開關關著時 `canRecallApprovalInstance` 回 `false`，直接呼叫 `recallApprovalInstance` 會得到 `INITIATOR_RECALL_DISABLED`。
 
+### 2i. 組織資料寫入掛勾（選用）
+
+```typescript
+BPMRootModule.forRoot({ organizationWriteHook: hostOrganizationWriteHook }); // 實作 BPMOrganizationWriteHook
+```
+
+- 組織資料每次寫入時，`beforeWrite` 會在同一個交易裡、任何寫入之前被呼叫一次；丟錯就整筆回滾。
+- 用途、呼叫時機與限制見 `docs/10-bpm-embedding-auth.md` 的「組織資料寫入掛勾」。
+
 ## B. Next.js / React 前端
 
 ### 1. 安裝
