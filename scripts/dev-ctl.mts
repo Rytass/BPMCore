@@ -90,12 +90,9 @@ interface ControlResponseFail {
 type ControlResponse = ControlResponseOk | ControlResponseFail;
 
 const SERVICE_IDS: readonly ServiceId[] = ['api', 'client'];
-const SOCKET_PATH = join(
-  process.cwd(),
-  'tmp',
-  'dev-supervisor',
-  'control.sock',
-);
+// Relative to the repo root, where pnpm runs both scripts: a socket path is
+// capped at about 104 bytes, which an absolute one exceeds in a deep worktree.
+const SOCKET_PATH = join('tmp', 'dev-supervisor', 'control.sock');
 const DEFAULT_RESTART_TIMEOUT_MS = 60_000;
 const DEFAULT_LOG_LINES = 40;
 const SIMPLE_REQUEST_TIMEOUT_MS = 5_000;

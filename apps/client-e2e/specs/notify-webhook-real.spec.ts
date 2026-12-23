@@ -724,9 +724,7 @@ test.describe('database-managed webhook endpoints (real backend)', () => {
       await dialog
         .getByPlaceholder('https://')
         .fill(`${API_URL}/demo/webhook-sink/ok`);
-      await dialog
-        .getByPlaceholder('選填，儲存後不再顯示')
-        .fill(DEMO_SIGNING_SECRET);
+      await dialog.locator('input[type="password"]').fill(DEMO_SIGNING_SECRET);
       await dialog.getByRole('button', { name: '新增 header' }).click();
       await dialog
         .getByPlaceholder('名稱，例如 Authorization')

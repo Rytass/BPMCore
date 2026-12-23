@@ -4,6 +4,7 @@ import {
 } from '@rytass/bpm-core-shared/form';
 import { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
 import { requestGraphQl } from '../graphql-client';
+import { readInChunks } from '../read-in-chunks';
 
 export interface ApprovalTemplateRecord {
   readonly category: string | null;
@@ -215,7 +216,7 @@ interface TemplateDesignerQueryData {
 }
 
 interface FormVersionsQueryData {
-  readonly formDefinitionVersions: readonly FormDefinitionVersionRecord[];
+  readonly formDefinitionVersionsByDefinitionIds: readonly FormDefinitionVersionRecord[];
 }
 
 interface MembersQueryData {
@@ -682,10 +683,8 @@ export async function readTemplateDesigner(
     }`,
     { id: templateId },
   );
-  const formVersionLists = await Promise.all(
-    data.formDefinitions.map((definition) =>
-      readFormDefinitionVersions(definition.id),
-    ),
+  const formVersionLists = await readFormDefinitionVersionLists(
+    data.formDefinitions.map((definition) => definition.id),
   );
 
   return {
@@ -737,10 +736,8 @@ export async function searchPublishedFormVersionOptions(
       ? definition.name.toLocaleLowerCase().includes(normalizedSearchText)
       : true,
   );
-  const formVersionLists = await Promise.all(
-    matchedDefinitions.map((definition) =>
-      readFormDefinitionVersions(definition.id),
-    ),
+  const formVersionLists = await readFormDefinitionVersionLists(
+    matchedDefinitions.map((definition) => definition.id),
   );
 
   return matchedDefinitions.flatMap((definition, index) =>
@@ -1089,12 +1086,17 @@ export async function composeApprovalTemplateWithForm({
   };
 }
 
-async function readFormDefinitionVersions(
-  formDefinitionId: string,
-): Promise<readonly FormDefinitionVersionRecord[]> {
-  const data = await requestGraphQl<FormVersionsQueryData>(
-    `query FormVersions($formDefinitionId: String!) {
-      formDefinitionVersions(formDefinitionId: $formDefinitionId) {
+/** The versions of each form, in the order of `formDefinitionIds`. */
+async function readFormDefinitionVersionLists(
+  formDefinitionIds: readonly string[],
+): Promise<readonly (readonly FormDefinitionVersionRecord[])[]> {
+  const versions = await readInChunks(
+    formDefinitionIds,
+    async (ids) =>
+      (
+        await requestGraphQl<FormVersionsQueryData>(
+          `query FormVersions($formDefinitionIds: [String!]!) {
+      formDefinitionVersionsByDefinitionIds(formDefinitionIds: $formDefinitionIds) {
         formDefinitionId
         id
         publishedAt
@@ -1103,13 +1105,18 @@ async function readFormDefinitionVersions(
         version
       }
     }`,
-    { formDefinitionId },
+          { formDefinitionIds: ids },
+        )
+      ).formDefinitionVersionsByDefinitionIds,
   );
-
-  return data.formDefinitionVersions.map((version) => ({
+  const parsed = versions.map((version) => ({
     ...version,
     schema: parseFormDefinitionSchema(version.schemaJson),
   }));
+
+  return formDefinitionIds.map((id) =>
+    parsed.filter((version) => version.formDefinitionId === id),
+  );
 }
 
 function parseVersionJson(

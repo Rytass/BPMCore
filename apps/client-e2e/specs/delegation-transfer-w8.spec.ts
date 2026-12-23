@@ -157,9 +157,9 @@ async function mockTransferGraphQl(page: Page): Promise<void> {
       return;
     }
 
-    if (query.includes('query TaskDecisions')) {
+    if (query.includes('query TaskDecisionsByTaskIds')) {
       await fulfillGraphQl(route, {
-        taskDecisions: transferred
+        taskDecisionsByTaskIds: transferred
           ? [
               {
                 action: 'TRANSFERRED',

@@ -334,6 +334,10 @@ export async function findBlockedHeaderActions(
           return;
         }
 
+        // A disabled button takes no pointer events, so the point always
+        // falls through to what is behind it.
+        if (action instanceof HTMLButtonElement && action.disabled) return;
+
         const top = document.elementFromPoint(
           rect.left + rect.width / 2,
           rect.top + rect.height / 2,

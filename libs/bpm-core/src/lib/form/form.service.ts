@@ -18,6 +18,7 @@ import {
   Not,
   Repository,
 } from 'typeorm';
+import { readBatchLookupIds } from '../batch-lookup-ids';
 import { FormDefinitionEntity } from './form-definition.entity';
 import { FormDefinitionVersionEntity } from './form-definition-version.entity';
 import {
@@ -172,6 +173,20 @@ export class FormService {
       order: { version: 'DESC' },
       where: { formDefinitionId },
     });
+  }
+
+  /** Every version of several forms, newest first; unknown forms are left out. */
+  async listFormDefinitionVersionsByDefinitionIds(
+    formDefinitionIds: readonly string[],
+  ): Promise<readonly FormDefinitionVersionEntity[]> {
+    const lookupIds = readBatchLookupIds(formDefinitionIds);
+
+    return lookupIds.length
+      ? this.formDefinitionVersionRepository.find({
+          order: { version: 'DESC' },
+          where: { formDefinitionId: In([...lookupIds]) },
+        })
+      : [];
   }
 
   async getFormDefinitionVersion(

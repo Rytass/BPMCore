@@ -39,7 +39,7 @@ test.describe('M2 W5 linear workflow', () => {
     await expect(page.getByText('進行中')).toBeVisible();
     await expect(page.getByText('RUNNING')).toHaveCount(0);
     await expect(page.getByText('進行中 · 2026-05-06 16:00:00')).toBeVisible();
-    await expect(page.getByRole('textbox', { name: '請輸入文字' })).toHaveValue(
+    await expect(page.getByRole('textbox', { name: '—' })).toHaveValue(
       '家庭照顧請假',
     );
 
@@ -85,7 +85,9 @@ test.describe('M2 W5 linear workflow', () => {
     await expect(page.getByText('請假原因：家庭照顧請假')).toBeVisible();
     await expect(page.getByText('task_manager')).toBeVisible();
     await expect(
-      page.getByRole('table').getByText('核准，請依核定條件執行', { exact: true }),
+      page
+        .getByRole('table')
+        .getByText('核准，請依核定條件執行', { exact: true }),
     ).toBeVisible();
     await expect(page.getByText('2026-05-06 16:00:00')).toBeVisible();
     const approvedDecision = page
@@ -177,9 +179,8 @@ test.describe('M2 W5 linear workflow', () => {
 
     await page.getByRole('button', { name: '同意' }).click();
     await expect(page.getByRole('heading', { name: '簽核意見' })).toBeVisible();
-    const commentInput = page.getByPlaceholder(
-      '選填，例如補充核准的條件或提醒事項',
-    );
+    const commentInput =
+      page.getByPlaceholder('選填，例如補充核准的條件或提醒事項');
     await commentInput.fill('保留這段簽核意見');
     await page.getByRole('button', { name: '送出同意' }).click();
 
@@ -194,7 +195,6 @@ test.describe('M2 W5 linear workflow', () => {
       page.getByRole('button', { exact: true, name: '同意' }),
     ).toBeVisible();
   });
-
 
   test('blocks a return without a comment when the node requires one', async ({
     page,
@@ -344,6 +344,11 @@ async function mockWorkflowGraphQl(
     const payload = readGraphQlPayload(route);
     const query = payload.query;
 
+    if (query.includes('query InitiatorOrgUnitScopeOptions')) {
+      await fulfillGraphQl(route, { initiatorOrgUnitScopeOptions: [] });
+      return;
+    }
+
     if (query.includes('query LaunchTemplate')) {
       await fulfillGraphQl(route, {
         approvalTemplate: {
@@ -403,6 +408,19 @@ async function mockWorkflowGraphQl(
       return;
     }
 
+    if (query.includes('query ApprovalInstanceTitles')) {
+      await fulfillGraphQl(route, {
+        approvalInstancesByIds: [
+          {
+            caseTitle: '請假原因：家庭照顧請假',
+            id: INSTANCE_ID,
+            state: instanceState,
+          },
+        ],
+      });
+      return;
+    }
+
     if (query.includes('query ApprovalInstance')) {
       await fulfillGraphQl(route, {
         activityLogs: readActivityLogs(instanceState, decisionComment),
@@ -438,9 +456,9 @@ async function mockWorkflowGraphQl(
       return;
     }
 
-    if (query.includes('query TaskDecisions')) {
+    if (query.includes('query TaskDecisionsByTaskIds')) {
       await fulfillGraphQl(route, {
-        taskDecisions:
+        taskDecisionsByTaskIds:
           taskStatus === 'COMPLETED'
             ? [readTaskDecision(instanceState, decisionComment)]
             : [],
@@ -457,16 +475,14 @@ async function mockWorkflowGraphQl(
 
     if (query.includes('query AttachmentPreviewUrl')) {
       await fulfillGraphQl(route, {
-        attachmentPreviewUrl:
-          `${E2E_API_URL}/attachments/attachment-pdf/download?token=e2e-preview-token`,
+        attachmentPreviewUrl: `${E2E_API_URL}/attachments/attachment-pdf/download?token=e2e-preview-token`,
       });
       return;
     }
 
     if (query.includes('query AttachmentDownloadUrl')) {
       await fulfillGraphQl(route, {
-        attachmentDownloadUrl:
-          `${E2E_API_URL}/attachments/attachment-pdf/download?token=e2e-download-token`,
+        attachmentDownloadUrl: `${E2E_API_URL}/attachments/attachment-pdf/download?token=e2e-download-token`,
       });
       return;
     }

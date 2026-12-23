@@ -222,8 +222,8 @@ jest.mock('@rytass/bpm-core-client/workflow', () => ({
   listApprovalHistoryTasksPage: jest.fn(),
   listApprovalInstancesPage: jest.fn(),
   listInboxTasksPage: jest.fn(),
-  listTaskDecisions: jest.fn(),
-  readApprovalInstance: jest.fn(),
+  listTaskDecisionsByTaskIds: jest.fn(),
+  readApprovalInstanceTitles: jest.fn(),
   readApprovalInstanceCaseTitle: jest.fn(),
   readInboxTaskPage: jest.fn(),
 }));
@@ -434,7 +434,7 @@ describe('InboxView without pendingList', (): void => {
       tasks: [task('1')],
       totalCount: 1,
     });
-    api.readApprovalInstance.mockRejectedValue(new Error('not needed'));
+    api.readApprovalInstanceTitles.mockRejectedValue(new Error('not needed'));
 
     await render();
 
@@ -442,7 +442,9 @@ describe('InboxView without pendingList', (): void => {
     expect(api.listInboxTasksPage.mock.calls).toEqual([
       [{ assigneeMemberId: 'member-alice', page: 1, pageSize: 20 }],
     ]);
-    expect(api.readApprovalInstance.mock.calls).toEqual([['instance-1']]);
+    expect(api.readApprovalInstanceTitles.mock.calls).toEqual([
+      [['instance-1']],
+    ]);
     expect(container.querySelector('[data-filter-area]')).toBeNull();
     expect(container.querySelector('[data-sort]')).toBeNull();
   });
@@ -454,7 +456,7 @@ describe('InboxView with pendingList', (): void => {
 
     expect(api.readInboxTaskPage.mock.calls).toEqual([[DEFAULT_REQUEST]]);
     expect(api.listInboxTasksPage).not.toHaveBeenCalled();
-    expect(api.readApprovalInstance).not.toHaveBeenCalled();
+    expect(api.readApprovalInstanceTitles).not.toHaveBeenCalled();
     expect(cell('1', '單號')).toBe('EX-1');
     expect(cell('1', '範本')).toBe('Expense');
     expect(cell('1', '申請人')).toBe('Bob');

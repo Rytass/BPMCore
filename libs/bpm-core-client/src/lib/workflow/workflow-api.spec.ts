@@ -3,7 +3,10 @@ import {
   FormFieldDefinition,
 } from '@rytass/bpm-core-shared/form';
 import { SIGNER_RECALL_ERROR_CODES } from '@rytass/bpm-core-shared/status';
-import { BPMGraphQLRequestError, readRequestErrorCode } from '../graphql-client';
+import {
+  BPMGraphQLRequestError,
+  readRequestErrorCode,
+} from '../graphql-client';
 import {
   adminCancelApprovalInstance,
   decideTask,
@@ -32,6 +35,8 @@ import {
   submitApprovalInstance,
   isFormDataCaseTitle,
   readApprovalInstanceCaseTitle,
+  readApprovalInstanceTitles,
+  listLaunchableTemplates,
   readFormDataCaseTitle,
   retryWorkflowWebhookDelivery,
   listWorkflowWebhookDeliveries,
@@ -752,6 +757,72 @@ describe('@rytass/bpm-core-client/workflow', () => {
     });
   });
 
+  describe('reads by several ids', () => {
+    const originalFetch = global.fetch;
+
+    it('names many cases with one request per 100 distinct ids', async (): Promise<void> => {
+      const requests = mockRequests(() => ({ approvalInstancesByIds: [] }));
+
+      try {
+        await readApprovalInstanceTitles([]);
+        expect(requests).toHaveLength(0);
+
+        await readApprovalInstanceTitles([
+          ...Array.from({ length: 101 }, (_, index) => `instance-${index}`),
+          'instance-0',
+        ]);
+        expect(
+          requests.map(
+            (call) => (call.variables?.['ids'] as readonly string[]).length,
+          ),
+        ).toEqual([100, 1]);
+      } finally {
+        (global as { fetch: typeof fetch }).fetch = originalFetch;
+      }
+    });
+
+    it('reads the current versions of the launchable templates in one request', async (): Promise<void> => {
+      const template = { name: 'T', updatedAt: '2026-05-26T00:00:00.000Z' };
+      const requests = mockRequests(() => ({
+        approvalTemplateVersionsByIds: [
+          {
+            formDefinitionVersionId: 'fv-2',
+            id: 'tv-2',
+            status: 'PUBLISHED',
+            version: 4,
+          },
+          {
+            formDefinitionVersionId: null,
+            id: 'tv-1',
+            status: 'PUBLISHED',
+            version: 1,
+          },
+        ],
+        launchableApprovalTemplates: [
+          { ...template, currentVersionId: 'tv-1', id: 'template-1' },
+          { ...template, currentVersionId: 'tv-2', id: 'template-2' },
+          { ...template, currentVersionId: null, id: 'template-3' },
+        ],
+      }));
+
+      try {
+        expect(await listLaunchableTemplates()).toEqual([
+          {
+            ...template,
+            currentVersionId: 'tv-2',
+            formDefinitionVersionId: 'fv-2',
+            id: 'template-2',
+            version: 4,
+          },
+        ]);
+        expect(requests).toHaveLength(2);
+        expect(requests[1].variables).toEqual({ ids: ['tv-1', 'tv-2'] });
+      } finally {
+        (global as { fetch: typeof fetch }).fetch = originalFetch;
+      }
+    });
+  });
+
   describe('listInboxTasks', () => {
     it('passes assigneeMemberId as a variable and returns normalized tasks', async (): Promise<void> => {
       const harness = installFetchMock({
@@ -1102,7 +1173,9 @@ describe('@rytass/bpm-core-client/workflow', () => {
         const request = harness.capture();
 
         expect(request.query).toContain('query AdhocTargetCandidates');
-        expect(request.query).toContain('adhocTargetCandidates(taskId: $taskId');
+        expect(request.query).toContain(
+          'adhocTargetCandidates(taskId: $taskId',
+        );
         expect(request.query).toContain('truncated');
         expect(request.variables).toEqual({
           includeDescendants: true,
@@ -2147,7 +2220,9 @@ describe('@rytass/bpm-core-client/workflow', () => {
           unknown
         >;
 
-        expect(request.query).toContain('mutation SupplementInstanceAttachment');
+        expect(request.query).toContain(
+          'mutation SupplementInstanceAttachment',
+        );
         expect(request.query).toContain('source');
         expect(input).toMatchObject({
           contentBase64: 'aGVsbG8=',

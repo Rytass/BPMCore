@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import * as workflowApi from '@rytass/bpm-core-client/workflow';
 import type {
   ApprovalInstanceRecord,
+  ApprovalInstanceTitleRecord,
   TaskDecisionRecord,
   TaskRecord,
 } from '@rytass/bpm-core-client/workflow';
@@ -133,9 +134,9 @@ jest.mock('@rytass/bpm-core-client/workflow', () => {
     listInboxTasksPage: jest.fn((input: PageInput): Promise<PageResult> =>
       asPage(listInboxTasks, input),
     ),
-    listTaskDecisions: jest.fn(),
-    readApprovalInstance: jest.fn(),
+    listTaskDecisionsByTaskIds: jest.fn(),
     readApprovalInstanceCaseTitle: jest.fn(),
+    readApprovalInstanceTitles: jest.fn(),
     readApprovalTemplateCurrentFormSchema: jest.fn(),
   };
 });
@@ -203,8 +204,8 @@ describe('InboxView node column', () => {
     document.body.appendChild(container);
     root = createRoot(container);
     jest.clearAllMocks();
-    api.readApprovalInstance.mockRejectedValue(new Error('not needed'));
-    api.listTaskDecisions.mockResolvedValue([]);
+    api.readApprovalInstanceTitles.mockRejectedValue(new Error('not needed'));
+    api.listTaskDecisionsByTaskIds.mockResolvedValue([]);
     api.listApprovalHistoryTasks.mockResolvedValue([]);
     api.listApprovalInstancesPage.mockResolvedValue(returnedPage([]));
   });
@@ -309,9 +310,7 @@ describe('InboxView node column', () => {
 
       await renderInbox();
       await act(async (): Promise<void> => {
-        container
-          .querySelector<HTMLButtonElement>('[data-next-page]')
-          ?.click();
+        container.querySelector<HTMLButtonElement>('[data-next-page]')?.click();
       });
 
       expect(
@@ -364,10 +363,10 @@ describe('InboxView node column', () => {
   it('shows the node name in the tracking tab', async (): Promise<void> => {
     api.listInboxTasks.mockResolvedValue([]);
     api.listApprovalHistoryTasks.mockResolvedValue(historyTasks);
-    api.readApprovalInstance.mockResolvedValue({
-      instance: { state: 'RUNNING' },
-    } as Awaited<ReturnType<typeof workflowApi.readApprovalInstance>>);
-    api.readApprovalInstanceCaseTitle.mockReturnValue('案件');
+    api.readApprovalInstanceTitles.mockImplementation(
+      async (ids): Promise<readonly ApprovalInstanceTitleRecord[]> =>
+        ids.map((id) => ({ caseTitle: '案件', id, state: 'RUNNING' })),
+    );
 
     await renderInbox();
     await openTab('tracking');
@@ -388,8 +387,8 @@ describe('InboxView returned cases', () => {
     jest.clearAllMocks();
     api.listInboxTasks.mockResolvedValue([]);
     api.listApprovalHistoryTasks.mockResolvedValue([]);
-    api.listTaskDecisions.mockResolvedValue([]);
-    api.readApprovalInstance.mockRejectedValue(new Error('not needed'));
+    api.listTaskDecisionsByTaskIds.mockResolvedValue([]);
+    api.readApprovalInstanceTitles.mockRejectedValue(new Error('not needed'));
     api.readApprovalInstanceCaseTitle.mockImplementation(
       (instance): string => instance.title ?? instance.id,
     );
@@ -611,7 +610,7 @@ describe('InboxView own decision', () => {
     jest.clearAllMocks();
     api.listInboxTasks.mockResolvedValue([]);
     api.listApprovalInstancesPage.mockResolvedValue(returnedPage([]));
-    api.readApprovalInstance.mockRejectedValue(new Error('not needed'));
+    api.readApprovalInstanceTitles.mockRejectedValue(new Error('not needed'));
   });
 
   afterEach((): void => {
@@ -653,10 +652,7 @@ describe('InboxView own decision', () => {
   ): Promise<void> {
     mockCurrentMemberId = memberId;
     api.listApprovalHistoryTasks.mockResolvedValue([taskRecord]);
-    api.listTaskDecisions.mockImplementation(
-      async (taskId: string): Promise<readonly TaskDecisionRecord[]> =>
-        decisions.filter((item): boolean => item.taskId === taskId),
-    );
+    api.listTaskDecisionsByTaskIds.mockResolvedValue(decisions);
 
     await act(async (): Promise<void> => {
       root.render(<InboxView />);
@@ -760,10 +756,10 @@ describe('InboxView own decision', () => {
   );
 
   it('shows the same own decision on the tracking tab', async (): Promise<void> => {
-    api.readApprovalInstance.mockResolvedValue({
-      instance: { state: 'RUNNING' },
-    } as Awaited<ReturnType<typeof workflowApi.readApprovalInstance>>);
-    api.readApprovalInstanceCaseTitle.mockReturnValue('案件');
+    api.readApprovalInstanceTitles.mockImplementation(
+      async (ids): Promise<readonly ApprovalInstanceTitleRecord[]> =>
+        ids.map((id) => ({ caseTitle: '案件', id, state: 'RUNNING' })),
+    );
 
     await openHistoryAs(
       CHIEF,
