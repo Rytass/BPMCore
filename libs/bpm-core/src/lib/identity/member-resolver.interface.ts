@@ -89,6 +89,9 @@ export interface BPMMemberResolver {
    * to disable member-picker search. This contract is intentionally
    * non-paginated — to back a full directory listing page implement
    * {@link BPMMemberResolver.searchPaged} instead.
+   *
+   * The membership list search (`searchText` on the `memberships` and
+   * `membershipCount` queries) calls it too.
    */
   search?(searchText: string): Promise<readonly MemberMetadata[]>;
 

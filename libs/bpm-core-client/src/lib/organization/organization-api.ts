@@ -198,6 +198,7 @@ export async function readOrganizationDashboard({
   membershipPage = 1,
   membershipPageSize = null,
   membershipPositionId = null,
+  membershipSearchText = null,
   orgUnitPage = 1,
   orgUnitPageSize = null,
   orgUnitSearchText = null,
@@ -215,6 +216,12 @@ export async function readOrganizationDashboard({
   readonly membershipPage?: number;
   readonly membershipPageSize?: number | null;
   readonly membershipPositionId?: string | null;
+  /**
+   * Narrows `filteredMemberships` and `membershipCount` to the members whose
+   * name, email or employee number matches. A blank one is not sent, so a
+   * server without the argument still answers the page.
+   */
+  readonly membershipSearchText?: string | null;
   readonly orgUnitPage?: number;
   readonly orgUnitPageSize?: number | null;
   readonly orgUnitSearchText?: string | null;
@@ -223,6 +230,12 @@ export async function readOrganizationDashboard({
   readonly positionPageSize?: number | null;
   readonly positionSearchText?: string | null;
 } = {}): Promise<OrganizationDashboardQueryData> {
+  const trimmedSearchText = membershipSearchText?.trim();
+  const searchArgument = trimmedSearchText
+    ? `
+        searchText: $membershipSearchText`
+    : '';
+
   return requestGraphQl<OrganizationDashboardQueryData>(
     `query AdminOrganizationDashboard(
       $managerActiveOnly: Boolean
@@ -233,7 +246,12 @@ export async function readOrganizationDashboard({
       $membershipOrgUnitId: String
       $membershipPage: Int
       $membershipPageSize: Int
-      $membershipPositionId: String
+      $membershipPositionId: String${
+        trimmedSearchText
+          ? `
+      $membershipSearchText: String`
+          : ''
+      }
       $orgUnitPage: Int
       $orgUnitPageSize: Int
       $orgUnitSearchText: String
@@ -305,7 +323,7 @@ export async function readOrganizationDashboard({
         orgUnitId: $membershipOrgUnitId
         page: $membershipPage
         pageSize: $membershipPageSize
-        positionId: $membershipPositionId
+        positionId: $membershipPositionId${searchArgument}
       ) {
         createdAt
         effectiveFrom
@@ -320,7 +338,7 @@ export async function readOrganizationDashboard({
       membershipCount(
         activeOnly: $membershipActiveOnly
         orgUnitId: $membershipOrgUnitId
-        positionId: $membershipPositionId
+        positionId: $membershipPositionId${searchArgument}
       )
       memberships {
         createdAt
@@ -373,6 +391,7 @@ export async function readOrganizationDashboard({
       membershipPage,
       membershipPageSize,
       membershipPositionId,
+      ...(trimmedSearchText ? { membershipSearchText: trimmedSearchText } : {}),
       orgUnitPage,
       orgUnitPageSize,
       orgUnitSearchText,
