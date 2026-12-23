@@ -3414,18 +3414,51 @@ describe('set_user_task_exclude_form_members', () => {
     expect(readSetting(removed)).toBeUndefined();
   });
 
-  it('falls back to FAIL on an unknown fallback', async () => {
-    const { nodeId, state } = await stateWithUserTask();
-    const next = await run(state, 'set_user_task_exclude_form_members', {
-      enabled: true,
-      formPaths: ['applicant'],
-      nodeId,
-      whenEmpty: 'INITIATOR_MANAGER',
-    });
+  it.each([undefined, 'INITIATOR_MANAGER'])(
+    'takes the default of the designer toggle for whenEmpty %s',
+    async (whenEmpty) => {
+      const { nodeId, state } = await stateWithUserTask();
+      const input = { enabled: true, formPaths: ['applicant'], nodeId };
+      const whenEmptyInput = whenEmpty === undefined ? {} : { whenEmpty };
+      const continuing: WorkflowDesignerState = {
+        ...state,
+        definition: {
+          ...state.definition,
+          nodes: state.definition.nodes.map((node) =>
+            node.type === 'userTask'
+              ? {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    approverResolver: {
+                      minPositionLevel: 3,
+                      startFrom: { nodeId: 'a', type: 'CHAIN_CONTINUATION' },
+                      type: 'ORG_MANAGER_CHAIN',
+                    },
+                  },
+                }
+              : node,
+          ),
+        },
+      };
+      const settingFrom = async (
+        from: WorkflowDesignerState,
+      ): Promise<unknown> =>
+        readSetting(
+          await run(from, 'set_user_task_exclude_form_members', {
+            ...input,
+            ...whenEmptyInput,
+          }),
+        );
 
-    expect(readSetting(next)).toEqual({
-      formPaths: ['applicant'],
-      whenEmpty: 'FAIL',
-    });
-  });
+      await expect(settingFrom(state)).resolves.toEqual({
+        formPaths: ['applicant'],
+        whenEmpty: 'EXCLUDED_APPROVER_MANAGER',
+      });
+      await expect(settingFrom(continuing)).resolves.toEqual({
+        formPaths: ['applicant'],
+        whenEmpty: 'FAIL',
+      });
+    },
+  );
 });

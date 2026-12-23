@@ -12,6 +12,7 @@ import type {
   WorkflowNode,
 } from '@rytass/bpm-core-shared/workflow';
 import {
+  readDefaultExcludeFormMembersWhenEmpty,
   readExcludeFormMembersIssues,
   readExcludeFormMembersShapeIssue,
   WORKFLOW_LINT_MESSAGES,
@@ -27,6 +28,9 @@ export const EXCLUDE_FORM_MEMBERS_MAY_BE_EMPTY_HINT =
   '沒填或沒顯示時，這條規則不會生效';
 export const CONTINUATION_MANAGER_REFUSED_HINT =
   '接續前一段主管鏈的關卡不能改由上一級主管簽，請改選其他處理方式';
+
+export const OWN_MANAGER_HINT =
+  '會照他自己的任職往上找主管；他若任職在自己管的單位底下，可能找到他的下屬';
 
 export type ExcludeFormMembersWhenEmptyOption = Readonly<{
   id: ExcludeFormMembersWhenEmpty;
@@ -52,6 +56,8 @@ export type ExcludeFormMembersState = Readonly<{
   problem: boolean;
   selectedFields: readonly ExcludeFormMembersFieldOption[];
   whenEmptyOptions: readonly ExcludeFormMembersWhenEmptyOption[];
+  /** Under the empty-stage picker: the problem, or what to watch out for. */
+  whenEmptyHint: string | null;
   whenEmptyProblem: string | null;
 }>;
 
@@ -59,6 +65,14 @@ function continuesEarlierChain(resolver: ApproverResolver): boolean {
   return (
     resolver.type === 'ORG_MANAGER_CHAIN' &&
     readOrgManagerChainStartMode(resolver) === 'CHAIN_CONTINUATION'
+  );
+}
+
+// These climb the department's own line, never through the person's own unit.
+function picksDepartmentManager(resolver: ApproverResolver): boolean {
+  return (
+    resolver.type === 'ORG_UNIT_MANAGER' ||
+    resolver.type === 'FORM_ORG_UNIT_MANAGER'
   );
 }
 
@@ -71,9 +85,7 @@ export function readDefaultExcludeFormMembers(
 ): ExcludeFormMembersConfig {
   return {
     formPaths: [],
-    whenEmpty: continuesEarlierChain(resolver)
-      ? 'FAIL'
-      : 'EXCLUDED_APPROVER_MANAGER',
+    whenEmpty: readDefaultExcludeFormMembersWhenEmpty(resolver),
   };
 }
 
@@ -197,6 +209,12 @@ export function readExcludeFormMembersState(
         option.id !== 'EXCLUDED_APPROVER_MANAGER' ||
         config.whenEmpty === option.id,
     ),
+    whenEmptyHint:
+      whenEmptyProblem ??
+      (config.whenEmpty === 'EXCLUDED_APPROVER_MANAGER' &&
+      !picksDepartmentManager(node.data.approverResolver)
+        ? OWN_MANAGER_HINT
+        : null),
     whenEmptyProblem,
   };
 }

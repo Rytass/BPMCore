@@ -11,6 +11,7 @@ import {
   CONTINUATION_MANAGER_REFUSED_HINT,
   EXCLUDE_FORM_MEMBERS_MAY_BE_EMPTY_HINT,
   NO_EXCLUDABLE_MEMBER_FIELD_HINT,
+  OWN_MANAGER_HINT,
   readDefaultExcludeFormMembers,
   readExcludeFormMembersPublishIssues,
   readExcludeFormMembersState,
@@ -214,6 +215,31 @@ describe('readExcludeFormMembersState', (): void => {
       'EXCLUDED_APPROVER_MANAGER',
     );
     expect(state.whenEmptyProblem).toBe(CONTINUATION_MANAGER_REFUSED_HINT);
+  });
+
+  it('warns where the manager is looked up, except on a department line', (): void => {
+    const hintOf = (
+      whenEmpty: ExcludeFormMembersConfig['whenEmpty'],
+      approverResolver: ApproverResolver = DIRECT,
+    ): string | null => {
+      const state = stateOf(
+        { formPaths: ['subject'], whenEmpty },
+        { approverResolver },
+      );
+
+      expect(state.problem).toBe(false);
+
+      return state.whenEmptyHint;
+    };
+
+    expect(hintOf('EXCLUDED_APPROVER_MANAGER')).toBe(OWN_MANAGER_HINT);
+    expect(hintOf('FAIL')).toBeNull();
+    expect(
+      hintOf('EXCLUDED_APPROVER_MANAGER', {
+        orgUnitId: 'org-1',
+        type: 'ORG_UNIT_MANAGER',
+      }),
+    ).toBeNull();
   });
 
   it('refuses skipping a stage whose approver fills fields', (): void => {

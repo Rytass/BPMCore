@@ -85,7 +85,7 @@ export function ExcludeFormMembersPanel({
             />
           </BPMFormField>
           <BPMFormField
-            hintText={state.whenEmptyProblem ?? undefined}
+            hintText={state.whenEmptyHint ?? undefined}
             label="排除後無人簽核時"
             name="excludeFormMembersWhenEmpty"
             required

@@ -1742,6 +1742,21 @@ export function readExcludeFormMembersShapeIssue(
 }
 
 /**
+ * The `whenEmpty` a stage starts with when `excludeFormMembers` is turned on
+ * without choosing one: hand over to the manager of whoever was kept out. A
+ * manager chain that continues an earlier one cannot hand over to a manager,
+ * so it stops with an error instead. `resolver` is the stage's approver source.
+ */
+export function readDefaultExcludeFormMembersWhenEmpty(
+  resolver: ApproverResolver | undefined,
+): ExcludeFormMembersWhenEmpty {
+  return resolver?.type === 'ORG_MANAGER_CHAIN' &&
+    resolver.startFrom?.type === 'CHAIN_CONTINUATION'
+    ? 'FAIL'
+    : 'EXCLUDED_APPROVER_MANAGER';
+}
+
+/**
  * The line {@link readExcludeFormMembersIssues} reports when a node keeps out
  * the very field that names its approver and does not hand over to a manager.
  */
@@ -2545,8 +2560,7 @@ export function readChainContinuationSourceIssues(
   }
 
   const selfStart: unknown = selfResolver.startFrom;
-  const sourceId: unknown = (selfStart as { readonly nodeId?: unknown })
-    .nodeId;
+  const sourceId: unknown = (selfStart as { readonly nodeId?: unknown }).nodeId;
 
   // A missing id is the shape rule's to report (`readOrgManagerChainIssue`).
   if (typeof sourceId !== 'string' || sourceId.trim() === '') {
