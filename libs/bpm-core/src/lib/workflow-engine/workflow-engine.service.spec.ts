@@ -19770,6 +19770,47 @@ describe('WorkflowEngineService', () => {
         supersedeOthers: true,
       }),
     );
+    // The applicant hears about it once, and not as a completed case.
+    expect(
+      fixture.notificationService.createInstanceRejectedNotification,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      fixture.notificationService.createInstanceCompletedNotification,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('does not tell applicants about their own rejection', async (): Promise<void> => {
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      decisionTask: createTask({
+        assigneeMemberId: 'member-001',
+        nodeId: 'task_finance',
+        status: TaskStatusEnum.PENDING,
+        tokenId: 'token-1',
+      }),
+      decisionToken: createWorkflowToken({
+        currentNodeId: 'task_finance',
+        status: WorkflowTokenStatusEnum.WAITING,
+      }),
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processWorkflowSnapshot: createLinearUserTaskWorkflow(),
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+
+    await fixture.service.decideTask({
+      action: TaskDecisionActionEnum.REJECTED,
+      comment: '不需要了',
+      decidedByMemberId: 'member-001',
+      taskId: 'task-1',
+    });
+
+    expect(fixture.savedInstance).toMatchObject({
+      initiatorMemberId: 'member-001',
+      state: ApprovalInstanceStateEnum.REJECTED,
+    });
+    expect(
+      fixture.notificationService.createInstanceRejectedNotification,
+    ).not.toHaveBeenCalled();
   });
 
   it('transfers a task without advancing the token', async (): Promise<void> => {
@@ -24755,8 +24796,11 @@ describe('WorkflowEngineService', () => {
     expect(fixture.savedInstance?.state).toBe(
       ApprovalInstanceStateEnum.REJECTED,
     );
-    // A rejected case sends no completion notification at all; the second
-    // completion sent one, because it always ran as an approval.
+    // The applicant is told it was rejected, and only that; the second
+    // completion told them it was approved.
+    expect(
+      fixture.notificationService.createInstanceRejectedNotification,
+    ).toHaveBeenCalledTimes(1);
     expect(
       fixture.notificationService.createInstanceCompletedNotification,
     ).not.toHaveBeenCalled();
@@ -33499,6 +33543,7 @@ interface ServiceFixture {
     NotificationService,
     | 'createAdhocWorkflowNotifications'
     | 'createInstanceCompletedNotification'
+    | 'createInstanceRejectedNotification'
     | 'createServiceTaskNotifications'
     | 'createTaskAssignedNotification'
     | 'readMemberDisplayName'
@@ -34152,6 +34197,7 @@ function createServiceFixture({
   const notificationService = {
     createAdhocWorkflowNotifications: jest.fn(() => Promise.resolve([])),
     createInstanceCompletedNotification: jest.fn(() => Promise.resolve([])),
+    createInstanceRejectedNotification: jest.fn(() => Promise.resolve([])),
     createServiceTaskNotifications: jest.fn(() => Promise.resolve([])),
     createTaskAssignedNotification: jest.fn(() => Promise.resolve([])),
     readMemberDisplayName: jest.fn((memberId: string) =>

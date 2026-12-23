@@ -831,6 +831,9 @@ describe('NotificationService', () => {
         overrides: Partial<ApprovalInstanceEntity>,
       ) => Promise<readonly NotificationEntity[]>;
       readonly findStarted: jest.Mock<Promise<ActivityLogEntity | null>, []>;
+      readonly reject: (
+        overrides: Partial<ApprovalInstanceEntity>,
+      ) => Promise<readonly NotificationEntity[]>;
       readonly saved: NotificationEntity[];
       readonly service: NotificationService;
     } {
@@ -898,10 +901,33 @@ describe('NotificationService', () => {
             manager,
           }),
         findStarted,
+        reject: (overrides): Promise<readonly NotificationEntity[]> =>
+          service.createInstanceRejectedNotification({
+            instance: Object.assign(new ApprovalInstanceEntity(), {
+              ...createApprovalInstance(),
+              completedAt: new Date('2026-06-01T00:00:00.000Z'),
+              initiatorMemberId: 'member-applicant',
+              ...overrides,
+            }),
+            manager,
+          }),
         saved,
         service,
       };
     }
+
+    it('tells the applicant about a rejection under its own type', async (): Promise<void> => {
+      const harness = createCompletionHarness(jest.fn(), null);
+
+      await harness.reject({});
+
+      expect(harness.saved).toHaveLength(1);
+      expect(harness.saved[0]).toMatchObject({
+        body: expect.stringContaining('已被拒絕'),
+        recipientMemberId: 'member-applicant',
+        type: 'INSTANCE_REJECTED',
+      });
+    });
 
     it('reads the submit record by write order (seq), not by created_at', async (): Promise<void> => {
       const harness = createCompletionHarness(jest.fn(), {

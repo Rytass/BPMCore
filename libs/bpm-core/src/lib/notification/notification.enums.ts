@@ -36,6 +36,7 @@ export enum NotificationResolutionEnum {
 
 export enum NotificationTypeEnum {
   INSTANCE_COMPLETED = 'INSTANCE_COMPLETED',
+  INSTANCE_REJECTED = 'INSTANCE_REJECTED',
   SLA_OVERDUE = 'SLA_OVERDUE',
   SLA_WARNING = 'SLA_WARNING',
   TASK_ASSIGNED = 'TASK_ASSIGNED',
