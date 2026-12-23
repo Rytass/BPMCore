@@ -48,8 +48,9 @@ export interface BPMOrganizationWriteHookInput {
  * one operation. A check the service makes before the transaction (a code
  * already used, a row that is not found) refuses the call without reaching the
  * hook; a check it makes inside (`deleteOrgUnit`, `commitOrgUnitTreeDraft`,
- * and the re-check of a position being deleted or assigned) runs after the
- * hook, and its refusal rolls back what the hook wrote through `manager`. A draft with no moves writes nothing and calls no hook.
+ * and the re-check of an org unit or position being deleted or assigned) runs
+ * after the hook, and its refusal rolls back what the hook wrote through
+ * `manager`. A draft with no moves writes nothing and calls no hook.
  *
  * A thrown error rolls the transaction back and reaches the caller unchanged.
  * There is no timeout, so keep it fast: the transaction stays open while it

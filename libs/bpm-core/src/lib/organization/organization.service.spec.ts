@@ -604,6 +604,8 @@ describe('OrganizationService', () => {
           updatedAt: new Date(),
         };
       }),
+      // Also answers the org unit lock: the manager has one repository here.
+      findOne: jest.fn(() => Promise.resolve({ id: 'org-1' })),
       save: jest.fn((entity: MembershipEntity): Promise<MembershipEntity> => {
         return Promise.resolve(entity);
       }),
@@ -893,6 +895,7 @@ describe('OrganizationService', () => {
           ): Promise<OrgUnitEntity> =>
             runInTransaction({
               getRepository: () => ({
+                findOne: orgUnitRepository.findOne,
                 save: (entity: OrgUnitEntity): Promise<OrgUnitEntity> => {
                   saved.push(entity);
 
@@ -971,6 +974,7 @@ describe('OrganizationService', () => {
                   getMany: jest.fn(() => Promise.resolve([])),
                   where: jest.fn().mockReturnThis(),
                 }),
+                findOne: orgUnitRepository.findOne,
                 merge: (
                   target: OrgUnitEntity,
                   patch: Partial<OrgUnitEntity>,

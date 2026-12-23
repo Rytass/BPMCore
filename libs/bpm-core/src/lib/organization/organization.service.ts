@@ -173,9 +173,13 @@ export class OrganizationService {
       type: input.type,
     });
 
-    return this.runWrite('createOrgUnit', options, (manager) =>
-      manager.getRepository(OrgUnitEntity).save(entity),
-    );
+    return this.runWrite('createOrgUnit', options, async (manager) => {
+      if (parent) {
+        await this.lockOrgUnitOrThrow(manager, parent.id, 'pessimistic_read');
+      }
+
+      return manager.getRepository(OrgUnitEntity).save(entity);
+    });
   }
 
   async updateOrgUnit(
@@ -206,6 +210,9 @@ export class OrganizationService {
       ? `${parent.path}.${pathSegment}`
       : `${ROOT_PATH_PREFIX}.${pathSegment}`;
     const previousPath = existing.path;
+    // Read before `merge` writes the new parent into `existing`.
+    const newParentId =
+      nextParentId === existing.parentId ? null : nextParentId;
 
     const next = this.orgUnitRepository.merge(existing, {
       code: nextCode,
@@ -222,6 +229,16 @@ export class OrganizationService {
       'updateOrgUnit',
       options,
       async (manager): Promise<OrgUnitEntity> => {
+        await this.lockOrgUnitOrThrow(manager, input.id, 'pessimistic_write');
+
+        if (newParentId) {
+          await this.lockOrgUnitOrThrow(
+            manager,
+            newParentId,
+            'pessimistic_read',
+          );
+        }
+
         const saved = await manager.getRepository(OrgUnitEntity).save(next);
 
         if (saved.path !== previousPath) {
@@ -270,6 +287,8 @@ export class OrganizationService {
         const repository = manager.getRepository(OrgUnitEntity);
         const orgUnitIds = collectOrgUnitTreeDraftIds(input.moves);
         const orgUnits = await repository.find({
+          lock: { mode: 'pessimistic_write' },
+          order: { id: 'ASC' },
           where: { deletedAt: IsNull(), id: In(orgUnitIds) },
         });
         const orgUnitById = new Map(
@@ -413,6 +432,10 @@ export class OrganizationService {
         ManagerResolutionEntity,
       );
       const today = this.toDateOnly(new Date());
+
+      // Whatever is counted below cannot grow until this transaction ends.
+      await this.lockOrgUnitOrThrow(manager, id, 'pessimistic_write');
+
       const childCount = await orgUnitRepository.count({
         where: { deletedAt: IsNull(), parentId: id },
       });
@@ -455,13 +478,7 @@ export class OrganizationService {
           );
         }
 
-        const successor = await orgUnitRepository.findOne({
-          where: { deletedAt: IsNull(), id: successorId },
-        });
-
-        if (!successor) {
-          throw new NotFoundException(`Org unit ${successorId} was not found`);
-        }
+        await this.lockOrgUnitOrThrow(manager, successorId, 'pessimistic_read');
 
         const yesterday = shiftDateOnly(today, -1);
         // A member who already sits in the successor in the same position is
@@ -739,6 +756,39 @@ export class OrganizationService {
     }
   }
 
+  /**
+   * The same for an org unit: a write that puts a member, a manager rule or a
+   * child unit under it takes the shared lock, `deleteOrgUnit` the exclusive
+   * one. A unit deleted in the meantime is not found.
+   */
+  private async lockOrgUnitOrThrow(
+    manager: EntityManager,
+    id: string,
+    mode: 'pessimistic_read' | 'pessimistic_write',
+  ): Promise<void> {
+    const entity = await manager
+      .getRepository(OrgUnitEntity)
+      .findOne({ lock: { mode }, where: { deletedAt: IsNull(), id } });
+
+    if (!entity) {
+      throw new NotFoundException(`Org unit ${id} was not found`);
+    }
+  }
+
+  private async lockManagerResolutionScope(
+    manager: EntityManager,
+    scopeType: ManagerResolutionScopeTypeEnum,
+    scopeId: string,
+  ): Promise<void> {
+    if (scopeType === ManagerResolutionScopeTypeEnum.ORG_UNIT) {
+      await this.lockOrgUnitOrThrow(manager, scopeId, 'pessimistic_read');
+    }
+
+    if (scopeType === ManagerResolutionScopeTypeEnum.POSITION) {
+      await this.lockPositionOrThrow(manager, scopeId, 'pessimistic_read');
+    }
+  }
+
   private async assertPositionUnreferenced(
     manager: EntityManager,
     id: string,
@@ -930,6 +980,12 @@ export class OrganizationService {
     return this.runWrite('createMembership', options, async (manager) => {
       const repository = manager.getRepository(MembershipEntity);
 
+      await this.lockOrgUnitOrThrow(
+        manager,
+        input.orgUnitId,
+        'pessimistic_read',
+      );
+
       if (input.positionId) {
         await this.lockPositionOrThrow(
           manager,
@@ -974,6 +1030,8 @@ export class OrganizationService {
 
     return this.runWrite('updateMembership', options, async (manager) => {
       const repository = manager.getRepository(MembershipEntity);
+
+      await this.lockOrgUnitOrThrow(manager, nextOrgUnitId, 'pessimistic_read');
 
       if (nextPositionId) {
         await this.lockPositionOrThrow(
@@ -1095,13 +1153,11 @@ export class OrganizationService {
       async (manager) => {
         const repository = manager.getRepository(ManagerResolutionEntity);
 
-        if (input.scopeType === ManagerResolutionScopeTypeEnum.POSITION) {
-          await this.lockPositionOrThrow(
-            manager,
-            input.scopeId,
-            'pessimistic_read',
-          );
-        }
+        await this.lockManagerResolutionScope(
+          manager,
+          input.scopeType,
+          input.scopeId,
+        );
 
         return repository.save(repository.create(input));
       },
@@ -1146,13 +1202,11 @@ export class OrganizationService {
       'updateManagerResolution',
       options,
       async (manager) => {
-        if (nextScopeType === ManagerResolutionScopeTypeEnum.POSITION) {
-          await this.lockPositionOrThrow(
-            manager,
-            nextScopeId,
-            'pessimistic_read',
-          );
-        }
+        await this.lockManagerResolutionScope(
+          manager,
+          nextScopeType,
+          nextScopeId,
+        );
 
         return manager.getRepository(ManagerResolutionEntity).save(next);
       },

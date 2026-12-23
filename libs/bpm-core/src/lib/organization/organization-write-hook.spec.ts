@@ -742,6 +742,117 @@ describe('organization write hook', (): void => {
     },
   );
 
+  it.each([
+    [OrgUnitEntity, orgUnit('late', 'spare-unit', 'org.nspare.nlate')],
+    [MembershipEntity, membership('m-late', 'member-3', 'spare-unit', false)],
+    [
+      ManagerResolutionEntity,
+      managerRule(
+        'r-late',
+        ManagerResolutionScopeTypeEnum.ORG_UNIT,
+        'spare-unit',
+      ),
+    ],
+  ])(
+    'deleteOrgUnit refuses when a %p appears before it takes the lock',
+    async (entity, row): Promise<void> => {
+      const database = createFakeDatabase();
+
+      await database
+        .repository(OrgUnitEntity)
+        .save(orgUnit('spare-unit', null, 'org.nspare'));
+
+      const service = createService(database, {
+        beforeWrite: async ({ manager }): Promise<void> => {
+          await manager.getRepository(entity).save(row);
+        },
+      });
+
+      await expect(service.deleteOrgUnit('spare-unit')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(
+        database.read(OrgUnitEntity).find((unit) => unit.id === 'spare-unit'),
+      ).toHaveProperty('deletedAt', null);
+    },
+  );
+
+  it.each<readonly [string, WriteCall]>([
+    [
+      'createOrgUnit',
+      (service) =>
+        service.createOrgUnit({
+          code: 'NEW',
+          metadataJson: '{}',
+          name: 'New',
+          parentId: 'ops',
+          type: OrgUnitTypeEnum.DEPARTMENT,
+        }),
+    ],
+    [
+      'updateOrgUnit moving under it',
+      (service) => service.updateOrgUnit({ id: 'fin', parentId: 'ops' }),
+    ],
+    [
+      'updateOrgUnit renaming it',
+      (service) => service.updateOrgUnit({ id: 'ops', name: 'Renamed' }),
+    ],
+    [
+      'createMembership',
+      (service) =>
+        service.createMembership({
+          effectiveFrom: '2026-02-01',
+          effectiveTo: null,
+          isPrimary: true,
+          memberId: 'member-1',
+          orgUnitId: 'ops',
+          positionId: null,
+        }),
+    ],
+    [
+      'updateMembership',
+      (service) =>
+        service.updateMembership({ id: 'm-primary', orgUnitId: 'ops' }),
+    ],
+    [
+      'createManagerResolution',
+      (service) =>
+        service.createManagerResolution({
+          effectiveFrom: '2026-02-01',
+          effectiveTo: null,
+          managerMemberId: 'manager-2',
+          priority: 1,
+          scopeId: 'ops',
+          scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+        }),
+    ],
+    [
+      'updateManagerResolution',
+      (service) =>
+        service.updateManagerResolution({
+          id: 'r-member',
+          scopeId: 'ops',
+          scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+        }),
+    ],
+  ])(
+    '%s refuses an org unit deleted after its first check',
+    async (_operation, write): Promise<void> => {
+      const database = createFakeDatabase();
+      const before = database.snapshot();
+      const service = createService(database, {
+        beforeWrite: async ({ manager }): Promise<void> => {
+          await manager.getRepository(OrgUnitEntity).softDelete('ops');
+        },
+      });
+
+      await expect(write(service)).rejects.toThrow(
+        'Org unit ops was not found',
+      );
+      expect(database.snapshot()).toEqual(before);
+    },
+  );
+
   it('calls no hook for a tree draft with no moves', async (): Promise<void> => {
     const database = createFakeDatabase();
     const { calls, hook } = createRecordingHook(database);
