@@ -922,7 +922,13 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   剩下的人數。
 - **代理**：與 §4.5 相同，被排除者出現在代理路徑任何一段都算。
 - **退回重送**：退回後以 `FROM_RETURN_POINT` 重送時，前面已簽的關卡不會用新的表單值重查，需要重查用 `RESTART`。
-- **`ORG_MANAGER_CHAIN`**：走訪時越過被排除者往上。
+- **`ORG_MANAGER_CHAIN`**：走訪時越過被排除者往上。走到頂時，職等達到 `minPositionLevel` 的主管只有被本規則排除的人、
+  又沒設 `fallback`，就是那一席沒有人可簽，照 `whenEmpty` 處理：
+  - 鏈上沒有別人：等同「排除後沒有人」，三種 `whenEmpty` 都照下面的說明。
+  - 鏈上還有職等較低的主管：`SKIP_NODE` 只拿掉那一席，由其餘主管簽；`FAIL` 與 `EXCLUDED_APPROVER_MANAGER` 丟
+    `ConflictException`（訊息點名表單欄位），不讓職等不足的主管自己簽完這一關。
+  - 設了 `fallback` 就照舊派給它，不看 `whenEmpty`。同時被 `excludeInitiator` 或 `excludeNodeActors` 排除的人不適用，
+    維持找不到主管的錯誤。
 - **`whenEmpty`**：
   - `FAIL`：丟 `ConflictException`，不建立任務。
   - `EXCLUDED_APPROVER_MANAGER`：改派給**被本規則拿掉的那些席位的原簽核人**（代理前的 `originalMemberId`）的

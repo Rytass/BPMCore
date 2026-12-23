@@ -14,6 +14,7 @@ import type { BPMExpressionFunction } from '../expression-function/expression-fu
 import {
   ApproverResolver,
   DecisionPolicy,
+  ApproverResolverFallback,
   ExcludeFormMembersConfig,
   ExcludeFormMembersWhenEmpty,
   ExcludeInitiatorConfig,
@@ -40773,6 +40774,86 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
         'member-m1',
         'member-m3',
       ]);
+    });
+
+    describe('when the picked person is the only one at the level of a manager chain', (): void => {
+      const chainFixture = (
+        whenEmpty: ExcludeFormMembersConfig['whenEmpty'],
+        {
+          fallback,
+          managers = ['member-m1', 'member-m2'],
+        }: {
+          readonly fallback?: ApproverResolverFallback;
+          readonly managers?: readonly string[];
+        } = {},
+      ): Fixture =>
+        fixtureFor(
+          workflow({
+            decisionPolicy: { type: 'PARALLEL_ALL' },
+            excludeFormMembers: exclude(whenEmpty),
+            resolver: {
+              ...(fallback ? { fallback } : {}),
+              minPositionLevel: 3,
+              type: 'ORG_MANAGER_CHAIN',
+            },
+          }),
+          { subject: 'member-m2' },
+          createManagerChainOrg({
+            grades: { 'member-m1': 1, 'member-m2': 3 },
+            links: managers.map((managerId, index): [string, string] => [
+              index === 0 ? 'member-001' : managers[index - 1],
+              managerId,
+            ]),
+          }),
+        );
+
+      it('skips the stage under SKIP_NODE when nobody else is on it', async (): Promise<void> => {
+        const fixture = chainFixture('SKIP_NODE', { managers: ['member-m2'] });
+
+        await fixture.service.processInstance('instance-1');
+
+        expect(fixture.savedTasks).toEqual([]);
+        expect(fixture.savedSingleActivityLogs).toContainEqual(
+          expect.objectContaining({
+            payload: expect.objectContaining({ skippedByFormMembers: true }),
+          }),
+        );
+      });
+
+      it('leaves the lower managers to sign under SKIP_NODE', async (): Promise<void> => {
+        await expect(approversOf(chainFixture('SKIP_NODE'))).resolves.toEqual([
+          'member-m1',
+        ]);
+      });
+
+      it.each(['FAIL', 'EXCLUDED_APPROVER_MANAGER'] as const)(
+        'does not let lower managers close the stage under %s, and names the field',
+        async (whenEmpty): Promise<void> => {
+          await expect(
+            chainFixture(whenEmpty).service.processInstance('instance-1'),
+          ).rejects.toThrow(
+            '沿主管鏈找不到職等達 3 的主管（職等足夠的主管是表單欄位「subject」所選的人員，此節點不允許他們簽核）',
+          );
+        },
+      );
+
+      it('says so under FAIL when nobody else is on it', async (): Promise<void> => {
+        await expect(
+          chainFixture('FAIL', {
+            managers: ['member-m2'],
+          }).service.processInstance('instance-1'),
+        ).rejects.toThrow('解析出的簽核人只剩表單欄位「subject」所選的人員');
+      });
+
+      it('still asks the fallback first', async (): Promise<void> => {
+        await expect(
+          approversOf(
+            chainFixture('SKIP_NODE', {
+              fallback: { memberId: 'member-fixed', type: 'DIRECT' },
+            }),
+          ),
+        ).resolves.toEqual(['member-m1', 'member-fixed']);
+      });
     });
   });
 

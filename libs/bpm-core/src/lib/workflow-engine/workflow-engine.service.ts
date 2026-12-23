@@ -1012,6 +1012,17 @@ interface OrgManagerChainStartPerson {
   readonly missingReason: string;
 }
 
+// What a manager chain does when the manager who reaches its level is kept out
+// by `excludeFormMembers` alone and it has no fallback. Only task creation
+// hands one down.
+interface OrgManagerChainFormExclusion {
+  /** How an error line names the fields. */
+  readonly fieldNames: string;
+  /** Kept out by the form and by no other rule of the node. */
+  readonly memberIds: readonly string[];
+  readonly whenEmpty: ExcludeFormMembersWhenEmpty | undefined;
+}
+
 // What the walk of a manager chain needs to know before it starts when the
 // chain continues an earlier one or skips when its start already qualifies.
 // Task creation works it out first and hands it down; no other entry point
@@ -10504,6 +10515,7 @@ export class WorkflowEngineService {
       '簽核人',
       exclusions.memberIds,
       chainContext,
+      readChainFormExclusion(instance, node, exclusions),
     );
     const delegatedCandidates = await this.delegateResolvedCandidates(
       manager,
@@ -11530,6 +11542,7 @@ export class WorkflowEngineService {
     // Required, so a new entry point has to say it has none: only task
     // creation works one out, and a chain that needs it refuses without it.
     chainContext: OrgManagerChainContext | null,
+    chainFormExclusion: OrgManagerChainFormExclusion | null = null,
   ): Promise<readonly ResolvedApproverCandidate[]> {
     const memberIds = await this.resolveApproverMemberIds(
       manager,
@@ -11539,6 +11552,7 @@ export class WorkflowEngineService {
       subject,
       skippedChainMemberIds,
       chainContext,
+      chainFormExclusion,
     );
 
     return memberIds.map((memberId) => ({
@@ -11556,6 +11570,7 @@ export class WorkflowEngineService {
     subject: ResolvedSubject,
     skippedChainMemberIds: readonly string[],
     chainContext: OrgManagerChainContext | null,
+    chainFormExclusion: OrgManagerChainFormExclusion | null,
   ): Promise<readonly string[]> {
     if (resolver.type === 'DIRECT') {
       return readMemberIdsFromValue(resolver.memberIds, label, subject);
@@ -11641,6 +11656,7 @@ export class WorkflowEngineService {
         subject,
         skippedChainMemberIds,
         chainContext,
+        chainFormExclusion,
       );
     }
 
@@ -12137,6 +12153,14 @@ export class WorkflowEngineService {
    * with the `chainContext` task creation worked out; without one they are
    * refused, which keeps every other entry point (a notify node's recipients,
    * for one) from reading them as an ordinary chain.
+   *
+   * When nobody left reaches the level because `formExclusion` keeps out the
+   * manager who does, and there is no fallback, that manager's seat has nobody
+   * to fill it: he is returned after all, for the caller to remove and apply
+   * the node's `whenEmpty`. That holds when he is the only one, or when the
+   * node is set to skip, which drops his seat and leaves the others to sign.
+   * Otherwise managers below the level would close the node on their own, so
+   * it fails, naming the fields.
    */
   private async resolveOrgManagerChainCandidates(
     manager: EntityManager,
@@ -12146,6 +12170,7 @@ export class WorkflowEngineService {
     subject: ResolvedSubject,
     skippedMemberIds: readonly string[],
     chainContext: OrgManagerChainContext | null,
+    formExclusion: OrgManagerChainFormExclusion | null,
   ): Promise<readonly string[]> {
     const { fallback, minPositionLevel } = resolver;
     const startPositionLevel = readOrgManagerChainStartPositionLevel(resolver);
@@ -12197,6 +12222,7 @@ export class WorkflowEngineService {
     // signature from were the last one added: managers at or below it are
     // walked past, so only those above it are asked.
     let lastAddedLevel: number | null = continuation?.reachedLevel ?? null;
+    let keptOutReachingMemberId: string | null = null;
 
     for (let hop = 0; hop < ORG_MANAGER_CHAIN_MAX_HOPS; hop += 1) {
       // A chain is a single path, so it always uses closest-org-unit semantics
@@ -12237,6 +12263,25 @@ export class WorkflowEngineService {
       // climbed through, not stopped at: filtering him after the walk would
       // lose the chain when he is the manager that reaches the level.
       if (skippedMemberIds.includes(managerMemberId)) {
+        if (
+          keptOutReachingMemberId === null &&
+          formExclusion?.memberIds.includes(managerMemberId)
+        ) {
+          const keptOutLevel = await this.readMemberPositionLevel(
+            manager,
+            managerMemberId,
+            date,
+          );
+
+          if (
+            keptOutLevel !== null &&
+            keptOutLevel >= minPositionLevel &&
+            (lastAddedLevel === null || keptOutLevel > lastAddedLevel)
+          ) {
+            keptOutReachingMemberId = managerMemberId;
+          }
+        }
+
         continue;
       }
 
@@ -12269,6 +12314,19 @@ export class WorkflowEngineService {
       }
     }
 
+    if (
+      keptOutReachingMemberId !== null &&
+      (!fallback || fallback.type === 'NONE') &&
+      (chain.length === 0 || formExclusion?.whenEmpty === 'SKIP_NODE')
+    ) {
+      return [...chain, keptOutReachingMemberId];
+    }
+
+    const keptOutReason =
+      keptOutReachingMemberId === null
+        ? ''
+        : `（職等足夠的主管是表單${formExclusion?.fieldNames ?? ''}所選的人員，此節點不允許他們簽核）`;
+
     // A position fallback can name several holders. They all join the last
     // tier, so they all have to sign, the same as every other chain member.
     const fallbackMemberIds = await this.resolveFallbackAssignees(
@@ -12278,8 +12336,8 @@ export class WorkflowEngineService {
       label,
       subject,
       chain.length === 0 && startPositionLevel !== null
-        ? `${start.description}沿主管鏈找不到職等達 ${startPositionLevel} 的主管（起始職等 ${startPositionLevel}、簽到職等 ${minPositionLevel}）`
-        : `${start.description}沿主管鏈找不到職等達 ${minPositionLevel} 的主管`,
+        ? `${start.description}沿主管鏈找不到職等達 ${startPositionLevel} 的主管（起始職等 ${startPositionLevel}、簽到職等 ${minPositionLevel}）${keptOutReason}`
+        : `${start.description}沿主管鏈找不到職等達 ${minPositionLevel} 的主管${keptOutReason}`,
     );
 
     return uniqueTexts([...chain, ...fallbackMemberIds]);
@@ -15410,6 +15468,24 @@ function readExcludedFormFieldNames(
         `欄位「${fields.find((field) => field.fieldKey === formPath)?.label || formPath}」`,
     )
     .join('、');
+}
+
+function readChainFormExclusion(
+  instance: ApprovalInstanceEntity,
+  node: UserTaskNode,
+  exclusions: NodeExclusions,
+): OrgManagerChainFormExclusion | null {
+  return isFormMembersExcluded(node)
+    ? {
+        fieldNames: readExcludedFormFieldNames(instance, node),
+        memberIds: exclusions.formMemberIds.filter(
+          (memberId) =>
+            !exclusions.initiatorMemberIds.includes(memberId) &&
+            !exclusions.nodeActorMemberIds.includes(memberId),
+        ),
+        whenEmpty: node.data.excludeFormMembers?.whenEmpty,
+      }
+    : null;
 }
 
 function readExcludedNodeActorNodeIds(node: UserTaskNode): readonly string[] {
