@@ -167,6 +167,7 @@ export class OrganizationService {
       const repository = manager.getRepository(OrgUnitEntity);
 
       await this.lockOrgUnitTree(manager);
+      await this.assertOrgUnitCodeAvailable(input.code, undefined, repository);
 
       // Read under the lock: the parent may have been moved or deleted.
       const parent = input.parentId
@@ -337,6 +338,15 @@ export class OrganizationService {
             ? (orgUnitById.get(nextParentId) ?? null)
             : null;
           const previousPath = existing.path;
+
+          // Paths here already carry the moves before this one, so this also
+          // catches a cycle closed through units the draft does not move.
+          if (parent?.path.startsWith(`${previousPath}.`)) {
+            throw new BadRequestException(
+              'Org unit tree draft cannot create a cycle',
+            );
+          }
+
           const nextPath = parent
             ? `${parent.path}.${this.buildPathSegment(existing.id)}`
             : `${ROOT_PATH_PREFIX}.${this.buildPathSegment(existing.id)}`;
@@ -1293,6 +1303,8 @@ export class OrganizationService {
           );
         }
 
+        this.assertManagerIsNotScopedMember(next);
+
         await this.assertMembershipDateRange(
           next.effectiveFrom,
           next.effectiveTo,
@@ -1617,15 +1629,26 @@ export class OrganizationService {
     }
   }
 
-  private async assertManagerResolutionReferences(
-    input: CreateManagerResolutionInput,
-  ): Promise<void> {
+  private assertManagerIsNotScopedMember({
+    managerMemberId,
+    scopeId,
+    scopeType,
+  }: Pick<
+    ManagerResolutionEntity,
+    'managerMemberId' | 'scopeId' | 'scopeType'
+  >): void {
     if (
-      input.scopeType === ManagerResolutionScopeTypeEnum.MEMBER &&
-      input.scopeId === input.managerMemberId
+      scopeType === ManagerResolutionScopeTypeEnum.MEMBER &&
+      scopeId === managerMemberId
     ) {
       throw new BadRequestException('Manager cannot be the scoped member');
     }
+  }
+
+  private async assertManagerResolutionReferences(
+    input: CreateManagerResolutionInput,
+  ): Promise<void> {
+    this.assertManagerIsNotScopedMember(input);
 
     if (input.scopeType === ManagerResolutionScopeTypeEnum.ORG_UNIT) {
       await this.getOrgUnitOrThrow(input.scopeId);

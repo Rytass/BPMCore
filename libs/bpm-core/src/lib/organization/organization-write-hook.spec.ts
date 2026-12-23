@@ -929,6 +929,49 @@ describe('organization write hook', (): void => {
     ).resolves.toMatchObject({ managerMemberId: 'manager-9', priority: 5 });
   });
 
+  it('refuses a manager rule that would make a member their own manager after another change', async (): Promise<void> => {
+    const database = createFakeDatabase();
+    const service = createService(database, {
+      beforeWrite: async ({ manager }): Promise<void> => {
+        await manager
+          .getRepository(ManagerResolutionEntity)
+          .update({ id: 'r-member' }, { managerMemberId: 'member-2' });
+      },
+    });
+
+    await expect(
+      service.updateManagerResolution({ id: 'r-member', scopeId: 'member-2' }),
+    ).rejects.toThrow('Manager cannot be the scoped member');
+  });
+
+  it('refuses a tree draft whose moves together put two units under each other', async (): Promise<void> => {
+    const database = createFakeDatabase();
+    const repository = database.repository(OrgUnitEntity);
+
+    await repository.save(orgUnit('ops-sub', 'ops', 'org.nroot.nops.nsub'));
+
+    const before = database.snapshot();
+
+    // `ap` sits under `fin` and `ops-sub` under `ops`; neither is moved itself.
+    await expect(
+      createService(database).commitOrgUnitTreeDraft({
+        moves: [
+          {
+            baseUpdatedAt: UPDATED_AT.toISOString(),
+            id: 'fin',
+            parentId: 'ops-sub',
+          },
+          {
+            baseUpdatedAt: UPDATED_AT.toISOString(),
+            id: 'ops',
+            parentId: 'ap',
+          },
+        ],
+      }),
+    ).rejects.toThrow('Org unit tree draft cannot create a cycle');
+    expect(database.snapshot()).toEqual(before);
+  });
+
   it('refuses to edit a membership another request moved meanwhile', async (): Promise<void> => {
     const database = createFakeDatabase();
     const service = createService(database, {
