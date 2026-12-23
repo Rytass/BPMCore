@@ -34,6 +34,7 @@ import {
   TableFieldDefinition,
   isFormDataSourceFieldDefinition,
   isFormTableCellValue,
+  isMemberFieldDefinition,
   isTableFieldDefinition,
   readFormFieldSelectionMode,
   readTextFieldValueIssue,
@@ -13726,10 +13727,13 @@ export class WorkflowEngineService {
 
     // A webhook-only NOTIFY node names nobody. Resolving its empty DIRECT
     // resolver would throw and roll back the submit or decision that reached
-    // it, so skip member resolution; webhooks are delivered separately.
+    // it, so skip member resolution; webhooks are delivered separately. A
+    // form pick left blank names nobody either: the node is passed without
+    // notifying anyone.
     const recipients =
-      isNotifyRecipientsEmpty(action.recipients) &&
-      readNotifyWebhookTargets(action).length > 0
+      (isNotifyRecipientsEmpty(action.recipients) &&
+        readNotifyWebhookTargets(action).length > 0) ||
+      isBlankFormMemberPick(action.recipients, instance)
         ? []
         : await this.resolveApproverResolver(
             manager,
@@ -15531,6 +15535,32 @@ function findMemberIdsInValue(value: unknown): readonly string[] {
   }
 
   return [];
+}
+
+/**
+ * Whether `recipients` reads a member field of the case's own form that was
+ * left blank. A path that names no member field, or a value that is there but
+ * is no member id, is not a blank answer and keeps failing by name.
+ */
+function isBlankFormMemberPick(
+  recipients: ApproverResolver,
+  instance: ApprovalInstanceEntity,
+): boolean {
+  if (recipients.type !== 'DYNAMIC_FORM') {
+    return false;
+  }
+
+  const schema = instance.formDefinitionSnapshot?.schema;
+
+  return (
+    isFormDefinitionSchema(schema) &&
+    schema.fields.some(
+      (field) =>
+        field.fieldKey === recipients.formPath &&
+        isMemberFieldDefinition(field),
+    ) &&
+    !isSubmittedFieldValuePresent(instance.formData[recipients.formPath])
+  );
 }
 
 function readMemberIdsFromValue(

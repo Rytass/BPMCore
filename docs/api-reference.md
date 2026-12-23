@@ -1393,14 +1393,20 @@ task `approverResolver.formPath` and each NOTIFY `action.recipients.formPath`
 must equal the `fieldKey` of a `member` (人員選擇) field, otherwise publish fails
 with `workflow.nodes.<id>.approverResolver.formPath must reference a member
 (人員選擇) field of the bound form: <path>` (or `...action.recipients.formPath`).
-The field must also be one the submit validation guarantees a value for —
-`required: true`, no `visibleWhen`, not `hidden` — otherwise publish fails with
-`<path> must reference a required member field that no visibility rule or
-hidden flag can leave empty: <fieldKey>`. A path that names no member field, or
-a member field left empty, resolves to nobody at runtime and throws while the
-task or notification is created; on a node past the first one that throw lands
-inside the previous approver's decision, which could then never commit. The
-designer still lists such fields, marked with the reason publishing refuses them.
+For a user task the field must also be one the submit validation guarantees a
+value for — `required: true`, no `visibleWhen`, not `hidden` — otherwise publish
+fails with `<path> must reference a required member field that no visibility rule
+or hidden flag can leave empty: <fieldKey>`. A NOTIFY node may name a field that
+is not required (not yet released): left blank, it notifies nobody and the case
+moves on. That field still may not have a `visibleWhen` or be `hidden`, because a
+hidden field keeps the value it was submitted with; publish fails with `<path>
+must reference a member field that no visibility rule or hidden flag can hide:
+<fieldKey>`. Nor may it be an approver-filled field the node can reach before the
+filling node. A path that names no member field, or a user task's member field
+left empty, resolves to nobody at runtime and throws while the task or
+notification is created; on a node past the first one that throw lands inside the
+previous approver's decision, which could then never commit. The designer still
+lists such fields, marked with the reason publishing refuses them.
 
 **Publish-time checks of the form and earlier-signer sources.** The same
 publish also checks the four newer resolver types. Structure:

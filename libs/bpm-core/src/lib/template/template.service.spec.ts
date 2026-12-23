@@ -963,8 +963,27 @@ describe('TemplateService', () => {
       );
     });
 
+    it('publishes NOTIFY recipients that read an optional member field, but not an approver that does', async (): Promise<void> => {
+      const publishWith = (approverFormPath: string): Promise<unknown> =>
+        createTableConditionPublishService({
+          schema: memberSchema,
+          workflowDefinition: createDynamicFormWorkflow(
+            approverFormPath
+              ? { formPath: approverFormPath, type: 'DYNAMIC_FORM' }
+              : { baseFromInitiator: true, levelsUp: 1, type: 'ORG_MANAGER' },
+            { formPath: 'backup', type: 'DYNAMIC_FORM' },
+          ),
+        }).publishApprovalTemplateVersion('template-version-1');
+
+      await expect(publishWith('')).resolves.toMatchObject({
+        id: 'template-version-1',
+      });
+      await expect(publishWith('backup')).rejects.toThrow(
+        'workflow.nodes.task_manager.approverResolver.formPath must reference a required member field that no visibility rule or hidden flag can leave empty: backup',
+      );
+    });
+
     it.each([
-      ['an optional', 'backup'],
       ['a conditionally hidden', 'auditor'],
       ['a store-only hidden', 'syncedOwner'],
     ])(
@@ -984,7 +1003,7 @@ describe('TemplateService', () => {
           `workflow.nodes.task_manager.approverResolver.formPath must reference a required member field that no visibility rule or hidden flag can leave empty: ${formPath}`,
         );
         await expect(publish).rejects.toThrow(
-          `workflow.nodes.notify_peer.action.recipients.formPath must reference a required member field that no visibility rule or hidden flag can leave empty: ${formPath}`,
+          `workflow.nodes.notify_peer.action.recipients.formPath must reference a member field that no visibility rule or hidden flag can hide: ${formPath}`,
         );
       },
     );
@@ -3187,6 +3206,41 @@ describe('TemplateService', () => {
         ),
       );
     });
+
+    it.each([
+      { early: true, order: ['notify', 'task_finance'] },
+      { early: false, order: ['task_finance', 'notify'] },
+    ] as const)(
+      'lets a NOTIFY node take its recipients from the field only after it is filled in ($order)',
+      async ({ early, order }): Promise<void> => {
+        const nodes = {
+          notify: node('notify', 'serviceTask', {
+            action: {
+              channels: ['IN_APP'],
+              recipients: { formPath: 'invoiceKind', type: 'DYNAMIC_FORM' },
+              type: 'NOTIFY',
+            },
+          }),
+          task_finance: fillerNode('task_finance'),
+        };
+        const service = publishService(
+          workflow(
+            [startNode, nodes[order[0]], nodes[order[1]], endNode()],
+            [
+              edge('edge_start_first', 'start', order[0]),
+              edge('edge_first_second', order[0], order[1]),
+              edge('edge_second_end', order[1], 'end'),
+            ],
+          ),
+        );
+        const line = readEarlyLine(
+          'workflow.nodes.notify.action.recipients.formPath',
+        );
+
+        // `invoiceKind` is no member field, which is a line of its own.
+        expect((await publishError(service)).includes(line)).toBe(early);
+      },
+    );
 
     it('accepts the same NOTIFY recipients expression once the field has been filled in', async (): Promise<void> => {
       const notify = node('notify_late', 'serviceTask', {

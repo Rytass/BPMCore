@@ -2137,6 +2137,11 @@ function lintWorkflowTableReferences(
  * hide it and not a store-only `hidden` field. `FORM_MEMBER_MANAGER` looks one
  * person's manager up, so its field must not be `multiple` either; so does an
  * `ORG_MANAGER_CHAIN` whose `startFrom` is a `FORM_MEMBER`.
+ *
+ * A NOTIFY `DYNAMIC_FORM` recipient is the one reference that may name an
+ * optional field: left blank, the engine notifies nobody and moves on. It must
+ * still be a field nothing can hide, because a hidden field keeps the value it
+ * was submitted with and would notify a person the filler no longer sees.
  */
 function lintWorkflowMemberReferences(
   definition: WorkflowDefinition,
@@ -2159,6 +2164,7 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.approverResolver.formPath,
             label: `workflow.nodes.${node.id}.approverResolver.formPath`,
+            mayBeBlank: false,
             single: node.data.approverResolver.type === 'FORM_MEMBER_MANAGER',
           },
         ];
@@ -2175,13 +2181,15 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.approverResolver.startFrom.formPath,
             label: `workflow.nodes.${node.id}.approverResolver.startFrom.formPath`,
+            mayBeBlank: false,
             single: true,
           },
         ];
       }
 
       // A notify node reads the form pick the same way: DYNAMIC_FORM notifies
-      // everyone picked, FORM_MEMBER_MANAGER one person's manager.
+      // everyone picked (nobody when the field is blank), FORM_MEMBER_MANAGER
+      // one person's manager.
       if (
         node.type === 'serviceTask' &&
         node.data.action?.type === 'NOTIFY' &&
@@ -2192,6 +2200,7 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.action.recipients.formPath,
             label: `workflow.nodes.${node.id}.action.recipients.formPath`,
+            mayBeBlank: node.data.action.recipients.type === 'DYNAMIC_FORM',
             single: node.data.action.recipients.type === 'FORM_MEMBER_MANAGER',
           },
         ];
@@ -2199,7 +2208,7 @@ function lintWorkflowMemberReferences(
 
       return [];
     })
-    .flatMap(({ formPath, label, single }) => {
+    .flatMap(({ formPath, label, mayBeBlank, single }) => {
       // A blank path is reported by the workflow definition lint already.
       if (typeof formPath !== 'string' || formPath.trim() === '') {
         return [];
@@ -2217,6 +2226,14 @@ function lintWorkflowMemberReferences(
         return [
           `${label} must reference a single-person member field, not a multiple one: ${formPath}`,
         ];
+      }
+
+      if (mayBeBlank) {
+        return isFieldNeverHidden(field)
+          ? []
+          : [
+              `${label} must reference a member field that no visibility rule or hidden flag can hide: ${formPath}`,
+            ];
       }
 
       return isMemberFieldAlwaysFilled(field)
@@ -2504,7 +2521,8 @@ function lintWorkflowChainContinuations(
  *   source, so it is early when the source is in `R`. A node expression is
  *   evaluated on arrival, before the task is created, so it is early when the
  *   node is in `R` or `F` (the filling node's own `entryCondition` and
- *   EXPRESSION resolver run before the fill-in).
+ *   EXPRESSION resolver run before the fill-in). The member field a NOTIFY node
+ *   takes its recipients from is read on arrival too.
  *
  * Deliberately conservative: the graph cannot tell "parallel, all branches
  * run, AND join waits" from "exclusive, one branch runs", so a read after a
@@ -2571,14 +2589,40 @@ function lintApproverFilledFieldReads(
           fieldReader.readsField(expression, fieldKey),
       )
       .map(({ label }) => label);
+    const notifyFormPathLabels = definition.nodes
+      .filter(
+        (node) =>
+          nodeIdsReadingEarly.has(node.id) &&
+          readNotifyFormPathFieldKey(node) === fieldKey,
+      )
+      .map((node) =>
+        WORKFLOW_EXPRESSION_LABELS.nodeActionRecipientsFormPath(node.id),
+      );
     const edgeLabels = definition.edges
       .filter((edge) => earlyNodeIds.has(edge.source))
       .flatMap((edge) => readEdgeFieldReadLabels(edge, fieldKey, fieldReader));
 
-    return [...nodeLabels, ...edgeLabels].map((label) =>
-      WORKFLOW_LINT_MESSAGES.approverFilledFieldReadEarly(label, fieldKey),
+    return [...nodeLabels, ...notifyFormPathLabels, ...edgeLabels].map(
+      (label) =>
+        WORKFLOW_LINT_MESSAGES.approverFilledFieldReadEarly(label, fieldKey),
     );
   });
+}
+
+// The form field a NOTIFY node takes its recipients from. Reading one that is
+// filled in later throws nothing, the field is just blank; but a returned case
+// keeps the filled value, so the second round would notify the person picked in
+// the first round before the filling node confirms them.
+function readNotifyFormPathFieldKey(node: WorkflowNode): string | null {
+  // A draft is not shape-checked, see `readNotifyRecipientsExpressions`.
+  const action: ServiceAction | undefined =
+    node.type === 'serviceTask' ? node.data?.action : undefined;
+  const recipients: ApproverResolver | undefined =
+    action?.type === 'NOTIFY' ? action.recipients : undefined;
+  const formPath: unknown =
+    recipients?.type === 'DYNAMIC_FORM' ? recipients.formPath : undefined;
+
+  return typeof formPath === 'string' ? readTopLevelFieldKey(formPath) : null;
 }
 
 function hasEntryCondition(node: UserTaskNode): boolean {
@@ -2645,11 +2689,11 @@ function readNotifyRecipientsExpressions(
 // Used for member and org_unit fields alike: a field an approver resolver reads
 // must be one the submit validation guarantees a value for.
 function isMemberFieldAlwaysFilled(field: FormFieldDefinition): boolean {
-  return (
-    field.required === true &&
-    field.hidden !== true &&
-    !field.visibleWhen?.trim()
-  );
+  return field.required === true && isFieldNeverHidden(field);
+}
+
+function isFieldNeverHidden(field: FormFieldDefinition): boolean {
+  return field.hidden !== true && !field.visibleWhen?.trim();
 }
 
 function readEdgeConditionExpressions(

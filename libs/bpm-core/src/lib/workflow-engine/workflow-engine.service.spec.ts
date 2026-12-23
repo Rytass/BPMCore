@@ -13247,6 +13247,78 @@ describe('WorkflowEngineService', () => {
         });
       });
 
+      describe('a DYNAMIC_FORM field left blank', (): void => {
+        const pickedSchema = {
+          schema: {
+            fields: [
+              {
+                fieldKey: 'deputy',
+                label: '代理人',
+                required: false,
+                type: 'member',
+              },
+              {
+                fieldKey: 'note',
+                label: '備註',
+                required: false,
+                type: 'text',
+              },
+            ],
+            schemaVersion: 1,
+          },
+        };
+        const run = async (
+          formPath: string,
+          formData: Readonly<Record<string, unknown>>,
+        ): Promise<ReturnType<typeof createServiceFixture>> => {
+          const fixture = notifyFixture(
+            { formPath, type: 'DYNAMIC_FORM' },
+            formData,
+            { processFormDefinitionSnapshot: pickedSchema },
+          );
+
+          await fixture.service.processInstance('instance-1');
+
+          return fixture;
+        };
+
+        it.each([
+          ['missing', {}],
+          ['null', { deputy: null }],
+          ['an empty text', { deputy: '' }],
+          ['an empty list', { deputy: [] }],
+        ])(
+          'passes the node without notifying anyone when the value is %s',
+          async (_kind, formData): Promise<void> => {
+            const fixture = await run('deputy', formData);
+
+            expectNotified(fixture, []);
+            expect(fixture.savedSingleActivityLogs.at(-1)).toMatchObject({
+              eventType: ActivityLogEventTypeEnum.TOKEN_ADVANCED,
+              payload: expect.objectContaining({
+                action: 'NOTIFY',
+                recipientMemberIds: [],
+              }),
+            });
+          },
+        );
+
+        it('notifies the person when the field is filled', async (): Promise<void> => {
+          expectNotified(await run('deputy', { deputy: 'member-x' }), [
+            'member-x',
+          ]);
+        });
+
+        it.each(['note', 'gone'])(
+          'still stops on %s, which is no member field of the form',
+          async (formPath): Promise<void> => {
+            await expect(run(formPath, {})).rejects.toThrow(
+              `知會節點「財務知會」 依表單欄位「${formPath}」找不到通知對象`,
+            );
+          },
+        );
+      });
+
       it('control: DYNAMIC_FORM recipients still get the notification', async (): Promise<void> => {
         const fixture = notifyFixture(
           { formPath: 'approver', type: 'DYNAMIC_FORM' },

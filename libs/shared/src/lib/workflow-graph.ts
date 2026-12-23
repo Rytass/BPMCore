@@ -131,6 +131,9 @@ export const WORKFLOW_EXPRESSION_LABELS = Object.freeze({
     `workflow.nodes.${nodeId}.data.action.payload`,
   nodeActionRecipientsExpression: (nodeId: string): string =>
     `workflow.nodes.${nodeId}.data.action.recipients.expression`,
+  // No `data.`: the publish check of member references already names it so.
+  nodeActionRecipientsFormPath: (nodeId: string): string =>
+    `workflow.nodes.${nodeId}.action.recipients.formPath`,
   nodeActionValue: (nodeId: string): string =>
     `workflow.nodes.${nodeId}.data.action.value`,
   nodeApproverResolverExpression: (nodeId: string): string =>
