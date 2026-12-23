@@ -1651,6 +1651,63 @@ describe('NotificationService', () => {
     );
   });
 
+  describe('escalating past managers the stage keeps out', (): void => {
+    const scanAt = new Date('2026-05-10T09:01:00.000Z');
+
+    it('goes on to the next manager up', async (): Promise<void> => {
+      const fixture = createEscalationFixture({
+        delegationChain: [],
+        excludedMemberIds: ['member-manager', 'member-director'],
+        managers: {
+          'member-a': 'member-manager',
+          'member-director': 'member-ceo',
+          'member-manager': 'member-director',
+        },
+      });
+
+      await fixture.service.runSlaScan(scanAt);
+
+      expect(fixture.decideTask).toHaveBeenCalledWith(
+        expect.objectContaining({ transferToMemberId: 'member-ceo' }),
+        { transferReason: SLA_ESCALATION_DELEGATION_REASON },
+      );
+    });
+
+    it.each([
+      ['nobody is above them', { 'member-a': 'member-manager' }],
+      [
+        'the managers point at each other',
+        {
+          'member-a': 'member-manager',
+          'member-director': 'member-manager',
+          'member-manager': 'member-director',
+        },
+      ],
+      [
+        'the way up leads back to the approver',
+        { 'member-a': 'member-manager', 'member-manager': 'member-a' },
+      ],
+    ])(
+      'leaves the task where it is and records it when %s',
+      async (_name, managers): Promise<void> => {
+        const fixture = createEscalationFixture({
+          delegationChain: [],
+          excludedMemberIds: ['member-manager', 'member-director'],
+          managers: managers as Readonly<Record<string, string>>,
+        });
+
+        await fixture.service.runSlaScan(scanAt);
+
+        expect(fixture.decideTask).not.toHaveBeenCalled();
+        expect(fixture.savedActivityLogs).toContainEqual(
+          expect.objectContaining({
+            payload: expect.objectContaining({ escalationSkipped: true }),
+          }),
+        );
+      },
+    );
+  });
+
   it('does not escalate again once the delegation chain records an escalation', async (): Promise<void> => {
     // The escalated task inherits the chain and keeps the elapsed due date, so
     // without the marker every later scan would escalate one level further.
@@ -2216,6 +2273,8 @@ function createSlaScanService(task: TaskEntity): NotificationService {
 function createEscalationFixture({
   decideTaskImpl = (): Promise<Record<string, unknown>> => Promise.resolve({}),
   delegationChain,
+  excludedMemberIds = [],
+  managers = { 'member-a': 'member-manager' },
   onTimeout = 'ESCALATE',
   readTask,
   taskManager,
@@ -2223,6 +2282,10 @@ function createEscalationFixture({
 }: {
   readonly decideTaskImpl?: () => Promise<Record<string, unknown>>;
   readonly delegationChain: readonly Readonly<Record<string, unknown>>[];
+  /** Who the engine says may not sign the stage. */
+  readonly excludedMemberIds?: readonly string[];
+  /** Each member's manager. */
+  readonly managers?: Readonly<Record<string, string>>;
   readonly onTimeout?: SlaConfig['onTimeout'];
   /**
    * What reading one task back answers, when it differs from the list the
@@ -2237,8 +2300,10 @@ function createEscalationFixture({
   readonly decideTask: jest.Mock;
   readonly expireApprovalInstance: jest.Mock;
   readonly recordTaskAutoDecisionFailed: jest.Mock;
+  readonly savedActivityLogs: readonly ActivityLogEntity[];
   readonly service: NotificationService;
 } {
+  const savedActivityLogs: ActivityLogEntity[] = [];
   const decideTask = jest.fn(decideTaskImpl);
   const recordTaskAutoDecisionFailed = jest.fn((): Promise<void> =>
     Promise.resolve(),
@@ -2290,21 +2355,32 @@ function createEscalationFixture({
     {
       create: (entity: Partial<ActivityLogEntity>): ActivityLogEntity =>
         Object.assign(new ActivityLogEntity(), entity),
-      save: (entity: ActivityLogEntity): Promise<ActivityLogEntity> =>
-        Promise.resolve(entity),
+      save: (entity: ActivityLogEntity): Promise<ActivityLogEntity> => {
+        savedActivityLogs.push(entity);
+
+        return Promise.resolve(entity);
+      },
     } as unknown as Repository<ActivityLogEntity>,
     createDeliveryService(),
     {
       get: (token: unknown): unknown =>
         token === OrganizationService
           ? {
-              resolveManagerMemberId: (): Promise<string> =>
-                Promise.resolve('member-manager'),
+              resolveManagerMemberId: (
+                memberId: string,
+              ): Promise<string | null> =>
+                Promise.resolve(managers[memberId] ?? null),
             }
           : {
               cancelApprovalInstance,
               decideTask,
               expireApprovalInstance,
+              isMemberExcludedFromTask: ({
+                memberId,
+              }: {
+                readonly memberId: string;
+              }): Promise<boolean> =>
+                Promise.resolve(excludedMemberIds.includes(memberId)),
               recordTaskAutoDecisionFailed,
             },
     } as unknown as ModuleRef,
@@ -2321,6 +2397,7 @@ function createEscalationFixture({
     decideTask,
     expireApprovalInstance,
     recordTaskAutoDecisionFailed,
+    savedActivityLogs,
     service,
   };
 }

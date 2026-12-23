@@ -263,6 +263,7 @@ import {
   DecisionPolicy,
   ExcludeInitiatorConfig,
   ExcludeInitiatorWhenEmpty,
+  ExcludeFormMembersConfig,
   ExcludeNodeActorsConfig,
   NotifyWebhookTarget,
   readUnsupportedApproverFallbackType,
@@ -310,6 +311,11 @@ import {
   PositionPicker,
 } from '../../../components/admin-pickers';
 import { BPMFormField } from '../../../components/bpm-form-field';
+import { ExcludeFormMembersPanel } from './ExcludeFormMembersPanel';
+import {
+  readExcludeFormMembersPublishIssues,
+  readExcludeFormMembersState,
+} from './exclude-form-members-options';
 import {
   EXCLUDE_NODE_ACTORS_SKIPPABLE_STAGE_HINT,
   EXCLUDE_NODE_ACTORS_STAGE_HINT,
@@ -1071,7 +1077,7 @@ export function TemplateDesignerView({
   const [expressionEdgeId, setExpressionEdgeId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTabKey>('who');
   const [exceptionModal, setExceptionModal] = useState<
-    'actors' | 'fallback' | 'initiator' | null
+    'actors' | 'fallback' | 'formMembers' | 'initiator' | null
   >(null);
   const flowCanvasRef = useRef<HTMLDivElement | null>(null);
   const flowEditorRef = useRef<HTMLDivElement | null>(null);
@@ -1718,11 +1724,21 @@ export function TemplateDesignerView({
       readChainContinuationGraphIssues(workflowDefinition)[0] ?? null,
     [workflowDefinition],
   );
+  // Publish-only too: the picked fields must still be usable member fields.
+  const excludeFormMembersPublishIssue = useMemo(
+    (): string | null =>
+      readExcludeFormMembersPublishIssues(
+        workflowDefinition,
+        webhookFormSchema,
+      )[0] ?? null,
+    [webhookFormSchema, workflowDefinition],
+  );
   const publishIssue =
     webhookPublishIssue ??
     fieldAccessPublishIssue ??
     nodeActorPublishIssue ??
     excludeNodeActorsPublishIssue ??
+    excludeFormMembersPublishIssue ??
     chainContinuationPublishIssue;
   // What the assistant's latest turn changed on the canvas, against the
   // nodes as they stood when that turn began. Positions are left out: an
@@ -1832,6 +1848,10 @@ export function TemplateDesignerView({
           ...readExcludeNodeActorsGraphIssues(
             workflowDefinition,
             excludeNodeActorsAllowSkippableStages,
+          ),
+          ...readExcludeFormMembersPublishIssues(
+            workflowDefinition,
+            webhookFormSchema,
           ),
           ...readChainContinuationGraphIssues(workflowDefinition),
         ],
@@ -4406,6 +4426,20 @@ export function TemplateDesignerView({
     });
   }
 
+  function updateUserTaskExcludeFormMembers(
+    excludeFormMembers: ExcludeFormMembersConfig | null,
+  ): void {
+    if (!selectedNode || selectedNode.type !== 'userTask') {
+      return;
+    }
+
+    controller.dispatch({
+      excludeFormMembers,
+      nodeId: selectedNode.id,
+      type: 'setUserTaskExcludeFormMembers',
+    });
+  }
+
   function updateUserTaskDecisionPolicy(decisionPolicy: DecisionPolicy): void {
     if (!selectedNode || selectedNode.type !== 'userTask') {
       return;
@@ -6086,6 +6120,15 @@ export function TemplateDesignerView({
           excludeNodeActorsAllowSkippableStages,
         )
       : null;
+    const excludeFormMembers = node.data.excludeFormMembers ?? null;
+    const excludeFormMembersState = excludeFormMembers
+      ? readExcludeFormMembersState(
+          workflowDefinition,
+          node,
+          webhookFormSchema,
+          excludeFormMembers,
+        )
+      : null;
     // A hand-authored or AI-authored template may carry a mixed duration such
     // as `P1DT4H`, which this form cannot represent. Keep it visible and
     // read-only rather than silently rewriting it.
@@ -6182,6 +6225,14 @@ export function TemplateDesignerView({
         warn: Boolean(
           excludeNodeActorChoice && excludeNodeActorChoice.problems.length > 0,
         ),
+      },
+      {
+        onEdit: (): void => setExceptionModal('formMembers'),
+        title: '表單中的人員',
+        value: excludeFormMembers
+          ? `不可簽核（${excludeFormMembers.formPaths.length} 個欄位）`
+          : '可以簽核',
+        warn: Boolean(excludeFormMembersState?.problem),
       },
     ];
     const nodeIssueCount = workspaceIssues.filter(
@@ -7505,7 +7556,7 @@ export function TemplateDesignerView({
                 ? INITIATOR_MANAGER_IS_NOT_START_MANAGER_HINT
                 : undefined
             }
-            label="排除後無人簽核時"
+            label="無人可簽時"
             name="excludeInitiatorWhenEmpty"
             required
           >
@@ -7606,7 +7657,7 @@ export function TemplateDesignerView({
                   ? INITIATOR_MANAGER_IS_NOT_START_MANAGER_HINT
                   : undefined
               }
-              label="排除後無人簽核時"
+              label="無人可簽時"
               name="excludeNodeActorsWhenEmpty"
               required
             >
@@ -7631,6 +7682,29 @@ export function TemplateDesignerView({
             </BPMFormField>
           </>
         ) : null}
+          </div>
+        </Modal>
+        <Modal
+          fullScreen={compactViewport}
+          cancelText="關閉"
+          confirmText="完成"
+          modalType="standard"
+          onCancel={(): void => setExceptionModal(null)}
+          onClose={(): void => setExceptionModal(null)}
+          onConfirm={(): void => setExceptionModal(null)}
+          open={exceptionModal === 'formMembers'}
+          showModalFooter
+          showModalHeader
+          size="regular"
+          title="表單中的人員"
+        >
+          <div style={FORM_STACK_STYLE}>
+            <ExcludeFormMembersPanel
+              definition={workflowDefinition}
+              node={node}
+              onChange={updateUserTaskExcludeFormMembers}
+              schema={webhookFormSchema}
+            />
           </div>
         </Modal>
       </>

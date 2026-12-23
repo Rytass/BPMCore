@@ -3334,3 +3334,131 @@ describe('set_user_task_exclude_node_actors', () => {
     ).toContain('不可與前關同一人=（FAIL）');
   });
 });
+
+describe('set_user_task_exclude_form_members', () => {
+  async function run(
+    state: WorkflowDesignerState,
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+  ): Promise<WorkflowDesignerState> {
+    const result = await executeWorkflowTool(
+      state,
+      name,
+      input,
+      deterministicIds,
+    );
+
+    if (!result.ok || result.kind === 'query') {
+      throw new Error(
+        result.ok
+          ? 'Expected a mutation result'
+          : `Tool failed: ${result.error}`,
+      );
+    }
+
+    return result.result.state;
+  }
+
+  async function stateWithUserTask(): Promise<
+    Readonly<{ nodeId: string; state: WorkflowDesignerState }>
+  > {
+    const state = await run(initialState(), 'add_node', {
+      nodeType: 'userTask',
+    });
+    const nodeId = state.definition.nodes.find(
+      (node) => node.type === 'userTask',
+    )?.id;
+
+    if (!nodeId) {
+      throw new Error('Expected a user task node');
+    }
+
+    return { nodeId, state };
+  }
+
+  const readSetting = (state: WorkflowDesignerState): unknown => {
+    const node = state.definition.nodes.find(
+      (candidate) => candidate.type === 'userTask',
+    );
+
+    return node?.type === 'userTask' ? node.data.excludeFormMembers : 'NO NODE';
+  };
+
+  it('is exposed as a mutation tool', () => {
+    expect(
+      WORKFLOW_TOOLSET.find(
+        (tool) => tool.name === 'set_user_task_exclude_form_members',
+      )?.kind,
+    ).toBe('mutation');
+  });
+
+  it('stores the fields and fallback, then removes the setting', async () => {
+    const { nodeId, state } = await stateWithUserTask();
+    const enabled = await run(state, 'set_user_task_exclude_form_members', {
+      enabled: true,
+      formPaths: ['applicant'],
+      nodeId,
+      whenEmpty: 'EXCLUDED_APPROVER_MANAGER',
+    });
+
+    expect(readSetting(enabled)).toEqual({
+      formPaths: ['applicant'],
+      whenEmpty: 'EXCLUDED_APPROVER_MANAGER',
+    });
+
+    const removed = await run(enabled, 'set_user_task_exclude_form_members', {
+      enabled: false,
+      nodeId,
+    });
+
+    expect(readSetting(removed)).toBeUndefined();
+  });
+
+  it.each([undefined, 'INITIATOR_MANAGER'])(
+    'takes the default of the designer toggle for whenEmpty %s',
+    async (whenEmpty) => {
+      const { nodeId, state } = await stateWithUserTask();
+      const input = { enabled: true, formPaths: ['applicant'], nodeId };
+      const whenEmptyInput = whenEmpty === undefined ? {} : { whenEmpty };
+      const continuing: WorkflowDesignerState = {
+        ...state,
+        definition: {
+          ...state.definition,
+          nodes: state.definition.nodes.map((node) =>
+            node.type === 'userTask'
+              ? {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    approverResolver: {
+                      minPositionLevel: 3,
+                      startFrom: { nodeId: 'a', type: 'CHAIN_CONTINUATION' },
+                      type: 'ORG_MANAGER_CHAIN',
+                    },
+                  },
+                }
+              : node,
+          ),
+        },
+      };
+      const settingFrom = async (
+        from: WorkflowDesignerState,
+      ): Promise<unknown> =>
+        readSetting(
+          await run(from, 'set_user_task_exclude_form_members', {
+            ...input,
+            ...whenEmptyInput,
+          }),
+        );
+
+      await expect(settingFrom(state)).resolves.toEqual({
+        formPaths: ['applicant'],
+        whenEmpty: 'EXCLUDED_APPROVER_MANAGER',
+      });
+      await expect(settingFrom(continuing)).resolves.toEqual({
+        formPaths: ['applicant'],
+        whenEmpty: 'FAIL',
+      });
+    },
+  );
+});

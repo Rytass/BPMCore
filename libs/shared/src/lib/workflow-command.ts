@@ -4,6 +4,7 @@ import {
   ApproverResolver,
   DecisionPolicy,
   ExcludeInitiatorConfig,
+  ExcludeFormMembersConfig,
   ExcludeNodeActorsConfig,
   FieldAccessEntry,
   ReturnBehavior,
@@ -167,6 +168,16 @@ export type WorkflowCommand =
       readonly type: 'setUserTaskExcludeNodeActors';
       readonly nodeId: string;
       readonly excludeNodeActors: ExcludeNodeActorsConfig | null;
+    }
+  | {
+      /**
+       * Separation of duties against the form: keeps the people picked in the
+       * listed member fields out of this node's approvers. `null` removes the
+       * setting entirely.
+       */
+      readonly type: 'setUserTaskExcludeFormMembers';
+      readonly nodeId: string;
+      readonly excludeFormMembers: ExcludeFormMembersConfig | null;
     }
   | {
       readonly type: 'setUserTaskOptions';
@@ -378,6 +389,8 @@ export function applyWorkflowCommand(
       return applySetUserTaskExcludeInitiator(state, command);
     case 'setUserTaskExcludeNodeActors':
       return applySetUserTaskExcludeNodeActors(state, command);
+    case 'setUserTaskExcludeFormMembers':
+      return applySetUserTaskExcludeFormMembers(state, command);
     case 'setUserTaskDecisionPolicy':
       return applySetUserTaskDecisionPolicy(state, command);
     case 'setUserTaskOptions':
@@ -984,6 +997,32 @@ function applySetUserTaskExcludeNodeActors(
       return {
         ...node,
         data: { ...node.data, excludeNodeActors: command.excludeNodeActors },
+      };
+    },
+    'userTask',
+  );
+}
+
+function applySetUserTaskExcludeFormMembers(
+  state: WorkflowDesignerState,
+  command: Extract<WorkflowCommand, { type: 'setUserTaskExcludeFormMembers' }>,
+): WorkflowCommandResult {
+  return mapNode(
+    state,
+    command.nodeId,
+    (node) => {
+      if (node.type !== 'userTask') {
+        return node;
+      }
+
+      // Off drops the key entirely, like the other exclusions.
+      if (!command.excludeFormMembers) {
+        return { ...node, data: omitKey(node.data, 'excludeFormMembers') };
+      }
+
+      return {
+        ...node,
+        data: { ...node.data, excludeFormMembers: command.excludeFormMembers },
       };
     },
     'userTask',

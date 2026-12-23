@@ -421,6 +421,7 @@ async function resolveApprovers(
   `excludeInitiator` 時，申請人出現在鏈上就是一位普通的主管——起點不是申請人時，鏈可能爬到申請人本人，
   要防自簽就得開 `excludeInitiator`。`excludeInitiator`／`excludeNodeActors` 的
   `whenEmpty: 'INITIATOR_MANAGER'` 改派的永遠是**申請人**的直屬主管，不是起點那一位的主管。
+  `excludeFormMembers`（§4.6）選到的人同樣在鏈上越過；它的 `EXCLUDED_APPROVER_MANAGER` 找的是被拿掉的那位簽核人的主管。
 - **起始職等（`startPositionLevel`，可省略）**：職等**低於**它的主管穿過不簽——不加入清單、不當停點、
   也不影響「最後一位已加入的職等」；第一位職等 `>=` 它的主管才開始加入，之後規則與上面相同。
   省略時第一位有職等的主管就開始簽。整條鏈都沒有人達到起始職等時走 `fallback`，原因文字寫出
@@ -448,7 +449,7 @@ async function resolveApprovers(
     多位主管丟 `ConflictException` 的規則與訊息都不變。只走一次，共用 `ORG_MANAGER_CHAIN_MAX_HOPS`。
   - **限制**：S 本身不能是接續型（不支援多段串接）；S 的起點只能是 `INITIATOR`／`NODE_ACTOR`（`FORM_MEMBER`
     退回重送時表單欄位可以被改掉，起點會換人而 T 仍是舊那個人鏈上的紀錄）；本關的 `minPositionLevel` 必須高於 S 的；
-    本關不能設 `whenEmpty: 'INITIATOR_MANAGER'`（改派申請人直屬主管會無視 T）。T 的保證範圍是「本關被略過時，
+    本關不能設 `whenEmpty: 'INITIATOR_MANAGER'` 或 `'EXCLUDED_APPROVER_MANAGER'`（改派主管會無視 T）。T 的保證範圍是「本關被略過時，
     一定有人在那一輪真的按同意、而且當時職等已達本關的簽到職等」，**不保證那個人在申請人的直屬線上**：職等更高的
     代理人代簽、S 走到頂時的 `fallback` 人員、S 的 `INITIATOR_MANAGER` 改派，都會把 T 墊高。
 - **略過條件旗標（`skipWhenStartReached`，布林，可省略）**：設 `true` 時，起點本人在**所有在職職務裡的最高職等**
@@ -457,7 +458,7 @@ async function resolveApprovers(
   - **略過紀錄**：兩種新設定的略過都不建任務、token 往下走（與 `SKIP_NODE` 同一條路：待生效的臨時加簽順延到下一個
     真正建任務的關卡；退回目標是被略過的關卡時 token 直接往下走），`TOKEN_ADVANCED` 的 payload 是
     `{ skippedByManagerChainReached: true, tokenId }`，**不含** `skippedByInitiatorExclusion`／
-    `skippedByNodeActorExclusion`。
+    `skippedByNodeActorExclusion`／`skippedByFormMembers`。
   - **只在建立簽核任務時有效**：接續與略過旗標需要「接續上下文」（起點、T、是否略過），由建立簽核任務時算出並傳給
     主管鏈解析；其他入口（知會收件人等）看到這兩個設定卻沒有上下文，會丟 `ConflictException` 指名拒絕，不會當成一般
     主管鏈算。臨時加簽、改派、轉簽的職等門檻、`SEQUENTIAL` 逐位推進不產生也不重新解析主管鏈，不受影響；試跑與設計器、
@@ -507,9 +508,9 @@ async function resolveApprovers(
   `NODE_ACTOR_MANAGER` 本身不受這條限制（它們取所有簽核人）。引擎執行時的 Conflict 保留給繞過 publish 檢查的舊資料。
   接續與略過旗標另有：`skipWhenStartReached` 必須是布林或 `null`；接續起點必須帶非空的 `nodeId`；兩者不能同時設；
   本關 `minPositionLevel` 必須高於 S 的；本關不能設 `excludeInitiator`／`excludeNodeActors` 的
-  `whenEmpty: 'INITIATOR_MANAGER'`；知會節點兩者都不能用；S 必須存在、是 `userTask`、簽核來源是
+  `whenEmpty: 'INITIATOR_MANAGER'`，也不能設 `excludeFormMembers` 的 `whenEmpty: 'EXCLUDED_APPROVER_MANAGER'`；知會節點兩者都不能用；S 必須存在、是 `userTask`、簽核來源是
   `ORG_MANAGER_CHAIN`、本身不是接續型、起點是 `INITIATOR`／`NODE_ACTOR`，且在本關上游、從開始到本關的每條路徑都經過它
-  （`readChainContinuationSourceIssues`）；S 不能有 `entryCondition`、`SKIP_NODE`、`skipNodeByNodeActors` 的略過
+  （`readChainContinuationSourceIssues`）；S 不能有 `entryCondition`、`SKIP_NODE`、`skipNodeByNodeActors`、`skipNodeByFormMembers` 的略過
   （這些情況下 S 這一輪沒跑，讀到的是上一輪的紀錄），但**放行** SLA 自動同意（不算進 T）與 `skipWhenStartReached`
   （讀略過紀錄）。可能被略過的關卡（設了 `skipWhenStartReached` 或起點是接續型）不能有可由簽核人補填的欄位，也不能當
   `NODE_ACTOR`／`NODE_ACTOR_MANAGER`／`startFrom: NODE_ACTOR` 的來源（略過原因
@@ -533,7 +534,7 @@ async function resolveApprovers(
     **原本的主管**——若他是代理人，就是 `delegation_chain` 的第一個 `from`，否則是本人。目標沒有職等或職等較低時，
     回 `ForbiddenException`：`簽核節點「{label}」需由職等 {N} 以上的成員簽核，不能轉簽給職等不足的成員`
     （`N` 為被取代者的職等）。臨時加簽／會簽的任務不受影響。
-  - **SLA 升級（`ESCALATE`）不在此限**：它帶 `transferReason`，與 §4.4 的申請人轉交檢查相同，不經過這個檢查
+  - **SLA 升級（`ESCALATE`）不在此限**：它帶 `transferReason`，不經過這個檢查
     （部分宿主沒有開啟 SLA 排程）。
 
 #### 4.1.2 無主管時的改派（`fallback`）
@@ -813,8 +814,6 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
 
 **不涵蓋**：
 
-- SLA 升級（`ESCALATE`）選出的轉交對象——它帶 `transferReason`，不經過上面的轉交檢查，
-  升級對象仍可能是申請人或代送人。
 - Dry run 沒有「代送人」輸入，所以不模擬代送人的排除。
 - 設定開啟之前就已啟動的 instance（節點讀的是啟動時的 snapshot）。
 - 其餘組織推導型 resolver（`POSITION`／`ORG_UNIT_*` 等）在 dry run 中的比對（dry run 只回傳佔位字串）；
@@ -833,7 +832,8 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   - `NODE_ACTOR` 列了多個關卡時只取「最近實際走到的那一關」，排除則是**每個關卡各讀各的最近一次，再合併**——
     「不能與信管和資安兩關同一人」兩關都要排除。
   - **該關最近一次經過時是被略過的，就算沒人簽，不排除任何人**（`skippedByEntryCondition`（進入條件不成立）／
-    `skippedByInitiatorExclusion`／`skippedByNodeActorExclusion`／`skippedByManagerChainReached` 其中一種），
+    `skippedByInitiatorExclusion`／`skippedByNodeActorExclusion`／`skippedByFormMembers`／`skippedByManagerChainReached`
+    其中一種），
     即使它更早一次有人簽過。`NODE_ACTOR` 沒有這一條，因為它要取一個簽核人，所以仍要求來源關一定有人簽。
     「最近一次」不等於「這一輪」：該關最近一次經過時有建任務，就照上面的讀法排除那一批實際核准的人；那一批沒人實簽
     （例如逾時自動核准）就是空的，不會退回去讀更早的批。
@@ -867,12 +867,12 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   - **依序簽（`SEQUENTIAL`）輪到下一位**：重新解析代理時，若新的代理路徑會經過被排除者，沿用建立時存下的值。
   - **管理員改派**（`reassignTask`／`reassignMemberTasks`）：接手人是被排除者時回報
     `TARGET_IS_EXCLUDED_NODE_ACTOR`，與 `TARGET_IS_INITIATOR` 並列；接手人與被排除者的代理關係同樣適用（判斷與手動轉簽相同）。
-  - **SLA 升級轉派**（帶 `transferReason`）：與 `excludeInitiator` 一樣**不檢查**。
+  - **SLA 升級轉派**：跳過被排除者往上找，見 §6.2。
 - **發布檢查**：`nodeIds` 非空、不重複、不含本節點、每一個都存在且是 userTask。之後**每一個來源關各自**要通過
   （不是「列表合起來蓋住每條路徑」就算過）。**預設**來源關要通過與 `NODE_ACTOR` 同一套的來源規則：
-  - 不可能被跳過或沒人實簽：沒有進入條件、`excludeInitiator.whenEmpty` 與 `excludeNodeActors.whenEmpty` 不是
-    `SKIP_NODE`、沒有逾時自動核准（`sla.onTimeout: 'AUTO_APPROVE'`）、主管鏈沒設起點已達就略過
-    （`readNodeActorSourceSkipReasons` 的五種原因）；
+  - 不可能被跳過或沒人實簽：沒有進入條件、`excludeInitiator.whenEmpty`、`excludeNodeActors.whenEmpty` 與
+    `excludeFormMembers.whenEmpty` 不是 `SKIP_NODE`、沒有逾時自動核准（`sla.onTimeout: 'AUTO_APPROVE'`）、主管鏈沒設起點已達就略過
+    （`readNodeActorSourceSkipReasons` 的各種原因）；
   - 從 start 不經過這一個來源關就走得到本節點 ⇒ 擋（涵蓋所有分流與「任一分支到達即觸發」的合流；涵蓋判斷把平行閘道當成互斥閘道看）；
   - 在本節點的上游（有路徑走到本節點）。
 
@@ -899,6 +899,85 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
 - `{臨時加簽／臨時會簽}「{節點}」 無法建立任務：指定對象只有前面{關卡}的簽核者，此節點不允許與前面關卡的簽核者為同一人。`
 - `簽核節點「{節點}」不允許與前面關卡的簽核者為同一人，不能將任務轉交給前面{關卡}的簽核者`
 - 管理員改派 `TARGET_IS_EXCLUDED_NODE_ACTOR`：`此節點不允許與前面關卡的簽核者為同一人，接手人不能是前面關卡的簽核者`
+
+### 4.6 排除表單上選到的人（`excludeFormMembers`）
+
+申請的對象剛好是某一關的簽核人時，他不能自己簽（例：異動單上被異動的人是原部門主管、交接單上離職的人
+是要簽休假結餘的主管）。`excludeInitiator` 與 `excludeNodeActors` 都蓋不到，因為送單的是別人。User Task
+節點設定 `excludeFormMembers: { formPaths, whenEmpty }` 後，**表單上 `formPaths` 所列人員欄位選到的人**
+不能是這個節點的簽核人。省略此設定就完全沿用 4.3 的行為；runtime 讀的是 `instance.workflowSnapshot`。
+**舊版引擎會忽略這個設定**，照沒有排除的方式派工，所以要先升級引擎再發布使用它的範本。
+
+- **`formPaths`**：表單「人員選擇」欄位的 `fieldKey`（寫法同 `FORM_MEMBER_MANAGER.formPath`，不加 `form.`），
+  單選、多選都可以，多個欄位取聯集。
+- **誰被排除**：建立任務時 `instance.formData` 裡這些欄位的值。欄位沒填、或值不是成員 id（或其陣列）就不排除
+  任何人，不會丟錯。
+- **被條件藏起來的欄位不算**：`visibleWhen` 不成立的欄位在送出後仍保留先前選的值（畫面不清值、引擎照存），
+  本設定依 `instance.formDefinitionSnapshot` 判斷可見性，看不到的那一筆不排除任何人。注意
+  `FORM_MEMBER_MANAGER`／`DYNAMIC_FORM` 找簽核人時**照樣讀**被藏起來的值，只有本設定不讀。
+- **順序與 `whenEmpty`**：與另外兩個排除可以同時開，名單取聯集；套用順序是申請人 → 前面關卡 → 表單上的人，
+  **第一個讓名單變空的規則**的 `whenEmpty` 決定怎麼辦。排除後還有人就由剩下的人簽，不往上找；COUNT 門檻降到
+  剩下的人數。
+- **代理**：與 §4.5 相同，被排除者出現在代理路徑任何一段都算。
+- **退回重送**：退回後以 `FROM_RETURN_POINT` 重送時，前面已簽的關卡不會用新的表單值重查，需要重查用 `RESTART`。
+- **`ORG_MANAGER_CHAIN`**：走訪時越過被排除者往上。走到頂時，職等達到 `minPositionLevel` 的主管只有被本規則排除的人、
+  又沒設 `fallback`，就是那一席沒有人可簽，照 `whenEmpty` 處理：
+  - 鏈上沒有別人：等同「排除後沒有人」，三種 `whenEmpty` 都照下面的說明。
+  - 鏈上還有職等較低的主管：`SKIP_NODE` 只拿掉那一席，由其餘主管簽，`TASK_CREATED` 的 payload
+    以 `waivedChainMemberIds` 記下被拿掉的人，簽核歷程顯示「已排除」；`FAIL` 與 `EXCLUDED_APPROVER_MANAGER` 丟
+    `ConflictException`（訊息點名表單欄位），不讓職等不足的主管自己簽完這一關。
+  - 設了 `fallback` 就照舊派給它，不看 `whenEmpty`。同時被 `excludeInitiator` 或 `excludeNodeActors` 排除的人不適用，
+    維持找不到主管的錯誤。
+- **`whenEmpty`**：
+  - `FAIL`：丟 `ConflictException`，不建立任務。
+  - `EXCLUDED_APPROVER_MANAGER`：改派給**被本規則拿掉的那些席位的原簽核人**（代理前的 `originalMemberId`）的
+    直屬主管，不是申請人的主管。每一席各自往上找、合併去重。往哪裡找看簽核來源：
+    - `ORG_UNIT_MANAGER`／`FORM_ORG_UNIT_MANAGER`，而且這一席是那個部門（或其上層）的主管規則選到的：只看
+      **那個部門與它上層**的 `ORG_UNIT` 主管規則。起點是他在這條線上**所有有效的**主管規則裡最上層的那個單位，
+      不只選到他的那一條（例如他同時是公司主管和部門主管，起點是公司）；只往起點的**更上層**找，**不含起點那一層**，
+      所以不會派給他的下屬，也不會派給同一單位的副主管。更上層有多條規則時，排序與其他找主管的地方相同：
+      **先比優先序（大者先），同優先序才取離他最近的單位**。他的其他任職、職位規則、個人主管規則都不看。
+      更上層沒有人就是找不到主管。同一關另一位並列的主管沒被排除時，由他照常簽，不往上找。
+    - 其他來源，以及部門沒有主管規則、由 `fallback` 派到的人：依他本人的任職取直屬主管；
+      `initiatorOrgUnitScopeIds` 的處理與 `FORM_MEMBER_MANAGER` 相同。
+
+    兩種都是先拿掉被排除的主管再排序，所以會落到下一條規則。這關三條規則排除的人都不能接手；
+    申請人與代送人**只有開了 `excludeInitiator` 時**才排除（與 `INITIATOR_MANAGER` 不同）。候選列的來源是
+    `EXCLUDE_FORM_MEMBER_MANAGER`。全部都找不到主管就丟 `ConflictException`；部分席位找不到時，由找到的主管簽。
+    找到的主管若把席位代理給被排除者，該席位照代理規則拿掉，不會再往上找（與 `INITIATOR_MANAGER` 相同）。
+  - `SKIP_NODE`：不建立任務，寫一筆 `TOKEN_ADVANCED`（`payload: { skippedByFormMembers: true, tokenId }`）。
+    本節點有可由簽核人補填的欄位時不能選。
+- **後門一起關**：手動轉簽、臨時加簽／會簽、依序簽輪到下一位、管理員改派（`TARGET_IS_EXCLUDED_FORM_MEMBER`）的
+  檢查與 §4.5 相同；SLA 升級轉派跳過被排除者往上找，見 §6.2。
+- **發布檢查**：`formPaths` 非空、不重複；每一個都要是綁定表單的最上層「人員選擇」欄位（表格欄不行），而且
+  不是 `hidden: true`（只存不顯示）。**不要求** `required`，也不擋 `requiredWhen`／`visibleWhen`：欄位空著只是
+  不排除任何人。可由簽核人補填的欄位也不擋——本關建立任務時還沒補填，就不排除任何人，不要拿這種欄位當來源。
+  另外，簽核來源是 `DYNAMIC_FORM`、它的欄位又列在 `formPaths`、而且 `whenEmpty` 是 `FAIL` 或 `SKIP_NODE` 時，
+  每次都會沒人可簽，發布會擋下（存檔不擋）；`EXCLUDED_APPROVER_MANAGER` 不擋。
+- **Dry run**：`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`／`ORG_MANAGER` 照本規則算剩下誰（可見性依傳入的
+  `formSchemaJson`，沒傳就當全部可見；不模擬代理）。要改派主管時只顯示說明，不列人名。
+
+新的錯誤訊息（`{欄位}` 形如 `欄位「離職人」`，多個以「、」連接）：
+
+- `簽核節點「{節點}」 無法建立待簽任務：解析出的簽核人只剩表單{欄位}所選的人員（含委派後的代理人），此節點不允許他們簽核。`
+- `簽核節點「{節點}」 無法建立待簽任務：解析出的簽核人只剩表單{欄位}所選的人員，此節點不允許他們簽核，且找不到被排除簽核人的主管可改派。`
+- `{臨時加簽／臨時會簽}「{節點}」 無法建立任務：指定對象只有表單{欄位}所選的人員，此節點不允許他們簽核。`
+- `簽核節點「{節點}」不允許表單所選人員簽核，不能將任務轉交給表單{欄位}所選的人員`
+- 管理員改派 `TARGET_IS_EXCLUDED_FORM_MEMBER`：`此節點不允許表單所選人員簽核，接手人不能是表單所選的人員`
+
+**設計器操作**：簽核節點檢查面板的「表單中的人員」開啟例外視窗，打開「表單中的人員不可簽核」後：
+
+- 「人員欄位」可複選，只列表單最上層、會存值的「人員選擇」欄位，以欄位名稱顯示
+  （同名時加上 fieldKey）。表單沒有這種欄位時顯示「表單沒有人員欄位」。選到選填或有條件顯示的欄位會提示
+  「欄位沒填或未顯示時不限制」，不擋存檔與發布。
+- 「無人可簽時」三選一：停止流程並提示、改由原簽核人的主管簽核（預設）、跳過此關。接續前一段
+  主管鏈的關卡不提供改由主管簽核（預設停止流程並提示）；有補填欄位的關卡選跳過、或把指定簽核人的表單欄位也列為
+  避開欄位而不改由主管簽，會顯示原因並擋發布。
+- 一個欄位都沒選時不能存檔。已選的欄位後來被刪、改型別或改成只存不顯示時，仍以「（欄位已刪除）」等
+  字樣留在選取中，可移除，發布前必須處理。
+
+**詳情頁**：因本規則略過的關卡，簽核歷程顯示「已略過此關」與原因「簽核人為表單中的人員」，
+流程圖節點顯示「已略過」。該關之後又建立任務（例如退回後重跑）或整張單重新起跑時，不再標示。
 
 ---
 
@@ -1048,7 +1127,7 @@ async function handleReturn(task, targetNodeId) {
      （跟 `excludeNodeActors` 對「最新一批沒人真的簽」的規則一致）。之後該關又有人簽，照算。
   2. `TASK_RECALLED` ⇒ 它的 `payload.decisionId` 指到的那筆同意作廢（簽核者取回自己的同意）。取回後同一個人重新同意，是新的一筆。
   3. `TOKEN_ADVANCED` 且 `nodeId` 是某關、payload 帶任一個略過 key（`skippedByEntryCondition`、`skippedByInitiatorExclusion`、
-     `skippedByManagerChainReached`、`skippedByNodeActorExclusion`，一份清單 `ANY_STAGE_SKIP_PAYLOAD_KEYS`，引擎寫入與這裡讀取都從
+     `skippedByManagerChainReached`、`skippedByNodeActorExclusion`、`skippedByFormMembers`，一份清單 `ANY_STAGE_SKIP_PAYLOAD_KEYS`，引擎寫入與這裡讀取都從
      `@rytass/bpm-core-shared` 取） ⇒ 該關在此之前的同意作廢：最後一次是略過，就蓋過舊的簽核。略過之後該關又有人簽，照算。
   4. `INSTANCE_RESUBMITTED` 且 `payload.resubmitStrategy` 是 `RESTART` ⇒ 之前所有同意作廢（整張單重跑）；`FROM_RETURN_POINT`
      不作廢，因為退回點之前的關卡不會重跑。
@@ -1459,7 +1538,12 @@ async function handleOverdueTask(task) {
 
 **ESCALATE 的細節**：升級目標不是 delegation rule 查到的，而是組織主管解析（`NotificationService.resolveEscalationTargetMemberId`，逐層呼叫 `OrganizationService.resolveManagerMemberId`，從 actor 往上
 `escalateLevelsUp` 層，至少 1 層）。實際轉交走 `decideTask(TRANSFERRED)` 並帶 `transferReason: 'SLA_ESCALATION'`，
-因此不受 §4.3 的申請人／代送人轉交檢查約束（見 §4.3 的「不涵蓋」）。
+不受 `allowTransfer` 與主管鏈職等檢查約束。
+
+找到的主管若被這一關的 `excludeInitiator`（§4.4）、`excludeNodeActors`（§4.5）或 `excludeFormMembers`（§4.6）排除
+（含代理關係，由 `WorkflowEngineService.isMemberExcludedFromTask` 判斷），就再往上一層找，直到找到可簽的人。
+往上都沒有可簽的人時不升級，任務留在原簽核人，另寫一筆 `SLA_TRIGGERED`（`payload.escalationSkipped: true`），
+簽核歷程顯示「逾時未升級」。
 
 **TERMINATE_INSTANCE 的結果**（未發佈，v0.16.2 之後）：`expireApprovalInstance` 收尾與取消相同（token、task、候選人、通知 supersede、
 ad-hoc 結案通知，標籤為「逾期終止」），案件終態為 `EXPIRED`，活動紀錄為 `INSTANCE_EXPIRED`（actor 為 null，帶逾期任務的 nodeId／taskId）。

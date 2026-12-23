@@ -36,6 +36,7 @@ import {
 import {
   ExcludeNodeActorsIssueOptions,
   readChainContinuationSourceIssues,
+  readExcludeFormMembersIssues,
   readExcludeNodeActorsIssues,
   readNodeActorSourceIssues,
   readSingleApproverSourceIssues,
@@ -1458,6 +1459,12 @@ export class TemplateService {
             this.rootOptions?.excludeNodeActorsAllowSkippableStages === true,
         })
       : [];
+    const excludeFormMembersErrors = workflowResult.valid
+      ? lintWorkflowExcludeFormMembers(
+          version.workflowDefinition,
+          formVersion.schema,
+        )
+      : [];
     const chainContinuationErrors = workflowResult.valid
       ? lintWorkflowChainContinuations(version.workflowDefinition)
       : [];
@@ -1499,6 +1506,7 @@ export class TemplateService {
       ...orgUnitReferenceErrors,
       ...nodeActorSourceErrors,
       ...excludeNodeActorsErrors,
+      ...excludeFormMembersErrors,
       ...chainContinuationErrors,
       ...approverFilledFieldErrors,
       ...approverFilledReadErrors,
@@ -2378,6 +2386,67 @@ function lintWorkflowExcludeNodeActors(
         )
       : [],
   );
+}
+
+/**
+ * The publish checks behind `excludeFormMembers`: the graph rules shared with
+ * the designer, and that every path names a top-level member field of the
+ * bound form (single or multiple) that stores what was picked.
+ *
+ * Unlike a field an approver resolver reads, this one may be optional or shown
+ * only under a condition: an empty field just excludes nobody, while a
+ * resolver with no value leaves the stage with no approver.
+ */
+function lintWorkflowExcludeFormMembers(
+  definition: WorkflowDefinition,
+  schema: FormDefinitionSchema | null,
+): readonly string[] {
+  const memberFields = new Map(
+    (schema?.fields ?? [])
+      .filter(isMemberFieldDefinition)
+      .map((field) => [field.fieldKey, field]),
+  );
+
+  return definition.nodes.flatMap((node): readonly string[] => {
+    if (node.type !== 'userTask' || !node.data.excludeFormMembers) {
+      return [];
+    }
+
+    const fieldErrors = node.data.excludeFormMembers.formPaths.flatMap(
+      (formPath): readonly string[] => {
+        const field = memberFields.get(formPath);
+
+        if (!field) {
+          return [
+            WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldNotMember(
+              node.id,
+              formPath,
+            ),
+          ];
+        }
+
+        return field.hidden === true
+          ? [
+              WORKFLOW_LINT_MESSAGES.excludeFormMembersFieldHidden(
+                node.id,
+                formPath,
+              ),
+            ]
+          : [];
+      },
+    );
+
+    return [
+      ...readExcludeFormMembersIssues(
+        definition,
+        node.id,
+        node.data.excludeFormMembers,
+      ).map((issue) =>
+        WORKFLOW_LINT_MESSAGES.excludeFormMembersIssue(node.id, issue),
+      ),
+      ...fieldErrors,
+    ];
+  });
 }
 
 /**

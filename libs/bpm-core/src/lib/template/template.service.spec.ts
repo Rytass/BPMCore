@@ -1985,6 +1985,158 @@ describe('TemplateService', () => {
     });
   });
 
+  describe('excludeFormMembers against the bound form', (): void => {
+    const schema: FormDefinitionSchema = {
+      fields: [
+        { fieldKey: 'leaver', label: '離職人', required: true, type: 'member' },
+        {
+          fieldKey: 'optionalPerson',
+          label: '選填',
+          required: false,
+          type: 'member',
+        },
+        {
+          fieldKey: 'shownPerson',
+          label: '條件顯示',
+          requiredWhen: 'form.note == "x"',
+          required: false,
+          type: 'member',
+          visibleWhen: 'form.note == "x"',
+        },
+        {
+          fieldKey: 'people',
+          label: '多人',
+          multiple: true,
+          required: false,
+          type: 'member',
+        },
+        {
+          fieldKey: 'storedPerson',
+          hidden: true,
+          label: '只存不顯示',
+          required: false,
+          type: 'member',
+        },
+        {
+          columns: [
+            {
+              fieldKey: 'owner',
+              label: '負責人',
+              required: true,
+              type: 'text',
+            },
+          ],
+          fieldKey: 'items',
+          label: '明細',
+          required: false,
+          type: 'table',
+        },
+        { fieldKey: 'note', label: '備註', required: false, type: 'text' },
+      ],
+      schemaVersion: 1,
+    };
+    const publish = (
+      formPaths: readonly string[],
+      data: Readonly<Record<string, unknown>> = {},
+    ): Promise<unknown> => {
+      const workflow = createDynamicFormWorkflow({
+        memberIds: ['member-1'],
+        type: 'DIRECT',
+      });
+
+      return createTableConditionPublishService({
+        schema,
+        workflowDefinition: {
+          ...workflow,
+          nodes: workflow.nodes.map((node): WorkflowNode =>
+            node.type === 'userTask'
+              ? {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    excludeFormMembers: { formPaths, whenEmpty: 'FAIL' },
+                    ...data,
+                  },
+                }
+              : node,
+          ),
+        },
+      }).publishApprovalTemplateVersion('template-version-1');
+    };
+    const path = 'workflow.nodes.task_manager.excludeFormMembers';
+
+    it.each([
+      ['a required field', ['leaver']],
+      ['an optional field', ['optionalPerson']],
+      ['a field shown only under a condition', ['shownPerson']],
+      ['a multiple field with another one', ['people', 'leaver']],
+    ])('publishes on %s', async (_name, formPaths): Promise<void> => {
+      await expect(publish(formPaths)).resolves.toMatchObject({
+        id: 'template-version-1',
+      });
+    });
+
+    it.each(['missing', 'note', 'owner', 'items.owner'])(
+      'rejects %s, which is not a top-level member field',
+      async (formPath): Promise<void> => {
+        await expect(publish([formPath])).rejects.toThrow(
+          `${path}.formPaths must reference a member (人員選擇) field of the bound form: ${formPath}`,
+        );
+      },
+    );
+
+    it('rejects a field that only stores its value', async (): Promise<void> => {
+      await expect(publish(['storedPerson'])).rejects.toThrow(
+        `${path}.formPaths must not reference a hidden (只存不顯示) field: storedPerson`,
+      );
+    });
+
+    const namedBy = (
+      whenEmpty: string,
+      formPaths: readonly string[],
+    ): Readonly<Record<string, unknown>> => ({
+      approverResolver: { formPath: 'leaver', type: 'DYNAMIC_FORM' },
+      excludeFormMembers: { formPaths, whenEmpty },
+    });
+
+    it.each(['FAIL', 'SKIP_NODE'])(
+      'rejects keeping out the field that names the approver under %s',
+      async (whenEmpty): Promise<void> => {
+        await expect(
+          publish(['leaver'], namedBy(whenEmpty, ['leaver'])),
+        ).rejects.toThrow(
+          `${path}: 簽核節點的「表單中的人員不可簽核」包含簽核人的來源欄位`,
+        );
+      },
+    );
+
+    it.each([
+      ['the manager hand-over', 'EXCLUDED_APPROVER_MANAGER', ['leaver']],
+      ['another field than the approver one', 'FAIL', ['optionalPerson']],
+    ])(
+      'publishes a form-named approver with %s',
+      async (_name, whenEmpty, formPaths): Promise<void> => {
+        await expect(
+          publish(formPaths, namedBy(whenEmpty, formPaths)),
+        ).resolves.toMatchObject({ id: 'template-version-1' });
+      },
+    );
+
+    it('rejects SKIP_NODE on a stage whose approver fills a field', async (): Promise<void> => {
+      await expect(
+        publish(['leaver'], {
+          excludeFormMembers: {
+            formPaths: ['leaver'],
+            whenEmpty: 'SKIP_NODE',
+          },
+          fieldAccess: [
+            { display: 'SHOW', fieldKey: 'note', fill: 'OPTIONAL' },
+          ],
+        }),
+      ).rejects.toThrow('不能選擇略過此節點');
+    });
+  });
+
   describe('manager chain continuation graph rules', (): void => {
     const PREFIX = 'workflow.nodes.task_3.approverResolver.startFrom: ';
     const chainData = (

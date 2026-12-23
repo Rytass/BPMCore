@@ -10,6 +10,8 @@ import {
 import {
   ApproverResolver,
   DecisionPolicy,
+  ExcludeFormMembersConfig,
+  ExcludeFormMembersWhenEmpty,
   ExcludeInitiatorConfig,
   ExcludeInitiatorWhenEmpty,
   ExcludeNodeActorsConfig,
@@ -62,6 +64,9 @@ export type NodePaletteType = 'exclusiveGateway' | 'serviceTask' | 'userTask';
 
 export const EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES: readonly ExcludeInitiatorWhenEmpty[] =
   ['FAIL', 'INITIATOR_MANAGER', 'SKIP_NODE'];
+
+export const EXCLUDE_FORM_MEMBERS_WHEN_EMPTY_VALUES: readonly ExcludeFormMembersWhenEmpty[] =
+  ['FAIL', 'EXCLUDED_APPROVER_MANAGER', 'SKIP_NODE'];
 
 export const WORKFLOW_INPUT_HANDLE_ID = 'input';
 export const WORKFLOW_OUTPUT_HANDLE_ID = 'output';
@@ -160,6 +165,21 @@ export function hasWorkflowLastDecision(nodeType: string): boolean {
  * only as a breaking change.
  */
 export const WORKFLOW_LINT_MESSAGES = Object.freeze({
+  excludeFormMembersFieldHidden: (nodeId: string, formPath: string): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers.formPaths must not reference a hidden (只存不顯示) field: ${formPath}`,
+  excludeFormMembersFieldNotMember: (
+    nodeId: string,
+    formPath: string,
+  ): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers.formPaths must reference a member (人員選擇) field of the bound form: ${formPath}`,
+  excludeFormMembersIssue: (nodeId: string, issue: string): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers: ${issue}`,
+  excludeFormMembersPathsInvalid: (nodeId: string): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers.formPaths must be unique non-empty strings`,
+  excludeFormMembersPathsRequired: (nodeId: string): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers.formPaths is required`,
+  excludeFormMembersWhenEmptyInvalid: (nodeId: string): string =>
+    `workflow.nodes.${nodeId}.excludeFormMembers.whenEmpty is invalid`,
   approverFilledFieldDataSource: (fieldKey: string): string =>
     `formData.${fieldKey} is filled in by an approver, so it cannot be a data-source field`,
   /** @deprecated No longer emitted (ADR 29 §1). */
@@ -1114,6 +1134,7 @@ export const STAGE_SKIP_PAYLOADS = {
   INITIATOR: { skippedByInitiatorExclusion: true },
   MANAGER_CHAIN_REACHED: { skippedByManagerChainReached: true },
   NODE_ACTORS: { skippedByNodeActorExclusion: true },
+  FORM_MEMBERS: { skippedByFormMembers: true },
 } as const satisfies Readonly<Record<string, Readonly<Record<string, true>>>>;
 
 /** Every `TOKEN_ADVANCED` payload key that says a node was skipped. */
@@ -1365,6 +1386,15 @@ export function readWorkflowDefinitionIssue(
           : null,
       )
       .find((issue): issue is string => issue !== null) ?? null;
+  // Shape only too: whether the fields exist is a publish-time form rule.
+  const excludeFormMembersIssue =
+    definition.nodes
+      .map((node) =>
+        node.type === 'userTask'
+          ? readExcludeFormMembersShapeIssue(node.data.excludeFormMembers)
+          : null,
+      )
+      .find((issue): issue is string => issue !== null) ?? null;
   const notifyNodeIssue =
     definition.nodes
       .map((node) => readNotifyServiceTaskIssue(node))
@@ -1437,6 +1467,10 @@ export function readWorkflowDefinitionIssue(
 
   if (excludeNodeActorsIssue) {
     return excludeNodeActorsIssue;
+  }
+
+  if (excludeFormMembersIssue) {
+    return excludeFormMembersIssue;
   }
 
   if (notifyNodeIssue) {
@@ -1670,6 +1704,107 @@ export function readExcludeNodeActorsIssues(
         `簽核節點 ${labelOf(nodeId)} 有可由簽核人填寫的欄位，「不可與前關同一人」不能選擇略過此節點。`,
       ]
     : [];
+}
+
+/**
+ * The shape problem of a node's `excludeFormMembers` setting, or `null` when
+ * it is absent or well-formed: at least one field key, text only, no repeats,
+ * and a known `whenEmpty`. Needs no form schema, so it can block saving a
+ * draft; whether each key names a usable member field is a publish-time rule.
+ */
+export function readExcludeFormMembersShapeIssue(
+  config: ExcludeFormMembersConfig | undefined,
+): string | null {
+  if (config === undefined) {
+    return null;
+  }
+
+  // Raw JSON that has not been linted yet can carry anything here.
+  const rawFormPaths: unknown = config?.formPaths;
+  const formPaths: readonly unknown[] = Array.isArray(rawFormPaths)
+    ? rawFormPaths
+    : [];
+
+  if (formPaths.length === 0) {
+    return '簽核節點的「表單中的人員不可簽核」需要指定表單的人員欄位。';
+  }
+
+  if (
+    formPaths.some((path) => typeof path !== 'string' || path.trim() === '') ||
+    new Set(formPaths).size !== formPaths.length
+  ) {
+    return '「表單中的人員不可簽核」所選的表單欄位不可重複，也不可留白。';
+  }
+
+  return EXCLUDE_FORM_MEMBERS_WHEN_EMPTY_VALUES.includes(config.whenEmpty)
+    ? null
+    : '簽核節點的「表單中的人員不可簽核」需要指定沒有其他簽核人時的處理方式。';
+}
+
+/**
+ * The `whenEmpty` a stage starts with when `excludeFormMembers` is turned on
+ * without choosing one: hand over to the manager of whoever was kept out. A
+ * manager chain that continues an earlier one cannot hand over to a manager,
+ * so it stops with an error instead. `resolver` is the stage's approver source.
+ */
+export function readDefaultExcludeFormMembersWhenEmpty(
+  resolver: ApproverResolver | undefined,
+): ExcludeFormMembersWhenEmpty {
+  return resolver?.type === 'ORG_MANAGER_CHAIN' &&
+    resolver.startFrom?.type === 'CHAIN_CONTINUATION'
+    ? 'FAIL'
+    : 'EXCLUDED_APPROVER_MANAGER';
+}
+
+/**
+ * The line {@link readExcludeFormMembersIssues} reports when a node keeps out
+ * the very field that names its approver and does not hand over to a manager.
+ */
+export const EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE =
+  '簽核節點的「表單中的人員不可簽核」包含簽核人的來源欄位，此關會無人可簽；請移除該欄位，或改由原簽核人的主管簽核。';
+
+/**
+ * The designer-facing issues for a node's `excludeFormMembers` setting that
+ * the workflow graph alone can tell: the shape, and `whenEmpty: 'SKIP_NODE'`
+ * on a node whose approver fills fields in (refused for the same reason
+ * `excludeInitiator` and `excludeNodeActors` are). `[]` when it is absent or
+ * sound. `nodeId` is the node that carries the setting.
+ */
+export function readExcludeFormMembersIssues(
+  definition: WorkflowDefinition,
+  nodeId: string,
+  config: ExcludeFormMembersConfig | undefined,
+): readonly string[] {
+  if (config === undefined) {
+    return [];
+  }
+
+  const shapeIssue = readExcludeFormMembersShapeIssue(config);
+
+  if (shapeIssue !== null) {
+    return [shapeIssue];
+  }
+
+  const self = definition.nodes.find((node) => node.id === nodeId);
+  const label = self?.data.label ? `「${self.data.label}」` : `「${nodeId}」`;
+  // The field that names the approver is required at publish and has no
+  // fallback, so keeping it out leaves every case with nobody.
+  const avoidsOwnSource =
+    config.whenEmpty !== 'EXCLUDED_APPROVER_MANAGER' &&
+    self?.type === 'userTask' &&
+    self.data.approverResolver?.type === 'DYNAMIC_FORM' &&
+    config.formPaths.includes(self.data.approverResolver.formPath);
+
+  return [
+    ...(avoidsOwnSource ? [EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE] : []),
+    ...(config.whenEmpty === 'SKIP_NODE' &&
+    self?.type === 'userTask' &&
+    readNodeFillGrantFieldKeys(self).size > 0
+      ? [
+          `簽核節點 ${label} 有可由簽核人填寫的欄位，「表單中的人員不可簽核」不能選擇略過此節點。`,
+        ]
+      : []),
+  ];
 }
 
 /**
@@ -1909,6 +2044,8 @@ export function readApproverResolverIssue(
  *   removing the initiator leaves nobody;
  * - `skipNodeByNodeActors`: `excludeNodeActors.whenEmpty: 'SKIP_NODE'` skips
  *   it when removing an earlier stage's approvers leaves nobody;
+ * - `skipNodeByFormMembers`: `excludeFormMembers.whenEmpty: 'SKIP_NODE'` skips
+ *   it when removing the people picked in the form leaves nobody;
  * - `autoApprove`: `sla.onTimeout: 'AUTO_APPROVE'` lets the timeout approve
  *   it, and the engine does not count an SLA approval as anyone's signature;
  * - `managerChainReached`: a manager chain with `skipWhenStartReached: true`,
@@ -1925,6 +2062,7 @@ export type NodeActorSourceSkipReason =
   | 'entryCondition'
   | 'managerChainReached'
   | 'skipNode'
+  | 'skipNodeByFormMembers'
   | 'skipNodeByNodeActors';
 
 /**
@@ -1956,6 +2094,9 @@ export function readNodeActorSourceSkipReasons(
     ...(node.data.excludeNodeActors?.whenEmpty === 'SKIP_NODE'
       ? (['skipNodeByNodeActors'] as const)
       : []),
+    ...(node.data.excludeFormMembers?.whenEmpty === 'SKIP_NODE'
+      ? (['skipNodeByFormMembers'] as const)
+      : []),
     ...(node.data.sla?.onTimeout === 'AUTO_APPROVE'
       ? (['autoApprove'] as const)
       : []),
@@ -1978,6 +2119,8 @@ const NODE_ACTOR_SOURCE_SKIP_ISSUES: Readonly<
     `簽核來源的前面關卡 ${label} 在排除發起人後沒人時會跳過此關，可能沒有人簽核。`,
   skipNodeByNodeActors: (label) =>
     `簽核來源的前面關卡 ${label} 在排除前面關卡的簽核者後沒人時會跳過此關，可能沒有人簽核。`,
+  skipNodeByFormMembers: (label) =>
+    `簽核來源的前面關卡 ${label} 在排除表單所選人員後沒人時會跳過此關，可能沒有人簽核。`,
 };
 
 /**
@@ -2040,6 +2183,8 @@ const EXCLUDE_NODE_ACTORS_SIGNED_STAGE_TEXTS: SourceStageTexts = {
       `排除對象的前面關卡 ${stageLabel} 在排除發起人後沒人時會跳過此關；目前的設定要求排除對象的前面關卡一定有人簽核。請改選其他處理方式。`,
     skipNodeByNodeActors: (stageLabel) =>
       `排除對象的前面關卡 ${stageLabel} 在排除前面關卡的簽核者後沒人時會跳過此關；目前的設定要求排除對象的前面關卡一定有人簽核。請改選其他處理方式。`,
+    skipNodeByFormMembers: (stageLabel) =>
+      `排除對象的前面關卡 ${stageLabel} 在排除表單所選人員後沒人時會跳過此關；目前的設定要求排除對象的前面關卡一定有人簽核。請改選其他處理方式。`,
   },
 };
 
@@ -2238,9 +2383,11 @@ export function readNodeActorSourceIssues(
  * - a `DIRECT` resolver that lists one member can only ever give one person,
  *   whatever the policy ({@link readDesignTimeApproverCount}), unless the
  *   stage keeps the initiator (`excludeInitiator`) or an earlier stage's
- *   approvers (`excludeNodeActors`) out with `whenEmpty: 'INITIATOR_MANAGER'`:
- *   when that one member is excluded the stage goes to the initiator's
- *   manager instead, who may be several people, so the policy decides.
+ *   approvers (`excludeNodeActors`) out with `whenEmpty: 'INITIATOR_MANAGER'`,
+ *   or people picked in the form (`excludeFormMembers`) with
+ *   `whenEmpty: 'EXCLUDED_APPROVER_MANAGER'`: when that one member is excluded
+ *   the stage goes to a manager instead, who may be several people, so the
+ *   policy decides.
  *
  * Deliberately conservative on the unknown side: a policy this build does not
  * recognise reads as one person, because the structural lint reports it.
@@ -2256,15 +2403,16 @@ export function canUserTaskHaveMultipleApprovers(node: UserTaskNode): boolean {
     ? readDesignTimeApproverCount(resolver)
     : null;
 
-  // Who the initiator's manager is (and how many share the level) is only known
+  // Who the replacing manager is (and how many share the level) is only known
   // at run time, so a lone listed member is no guarantee of one person here.
-  // Either exclusion can empty the stage and hand it over.
-  const mayHandOverToInitiatorManagers =
+  // Any of the exclusions can empty the stage and hand it over.
+  const mayHandOverToManagers =
     node.data.excludeInitiator?.whenEmpty === 'INITIATOR_MANAGER' ||
-    node.data.excludeNodeActors?.whenEmpty === 'INITIATOR_MANAGER';
+    node.data.excludeNodeActors?.whenEmpty === 'INITIATOR_MANAGER' ||
+    node.data.excludeFormMembers?.whenEmpty === 'EXCLUDED_APPROVER_MANAGER';
 
   if (
-    !mayHandOverToInitiatorManagers &&
+    !mayHandOverToManagers &&
     designTimeCount !== null &&
     designTimeCount <= 1
   ) {
@@ -2323,7 +2471,12 @@ export function readSingleApproverSourceIssues(
  * engine does not count it).
  */
 const CHAIN_CONTINUATION_REFUSED_SKIP_REASONS: readonly NodeActorSourceSkipReason[] =
-  ['entryCondition', 'skipNode', 'skipNodeByNodeActors'];
+  [
+    'entryCondition',
+    'skipNode',
+    'skipNodeByNodeActors',
+    'skipNodeByFormMembers',
+  ];
 
 const CHAIN_CONTINUATION_SKIP_ISSUES: Readonly<
   Partial<Record<NodeActorSourceSkipReason, (stageLabel: string) => string>>
@@ -2334,6 +2487,8 @@ const CHAIN_CONTINUATION_SKIP_ISSUES: Readonly<
     `接續的前一段主管鏈 ${stageLabel} 在排除發起人後沒人時會跳過此關；被跳過時會讀到上一輪的簽核紀錄。請改選其他處理方式。`,
   skipNodeByNodeActors: (stageLabel) =>
     `接續的前一段主管鏈 ${stageLabel} 在排除前面關卡的簽核者後沒人時會跳過此關；被跳過時會讀到上一輪的簽核紀錄。請改選其他處理方式。`,
+  skipNodeByFormMembers: (stageLabel) =>
+    `接續的前一段主管鏈 ${stageLabel} 在排除表單所選人員後沒人時會跳過此關；被跳過時會讀到上一輪的簽核紀錄。請改選其他處理方式。`,
 };
 
 const CHAIN_CONTINUATION_POSITION_TEXTS: SourceStagePositionTexts = {
@@ -2364,8 +2519,8 @@ const CHAIN_CONTINUATION_POSITION_TEXTS: SourceStagePositionTexts = {
  *
  * Then, reported together:
  *
- * 5. S may not be skipped by `entryCondition`, `skipNode` or
- *    `skipNodeByNodeActors`. This deliberately does **not** reuse
+ * 5. S may not be skipped by `entryCondition`, `skipNode`,
+ *    `skipNodeByNodeActors` or `skipNodeByFormMembers`. This deliberately does **not** reuse
  *    {@link readNodeActorSourceSkipReasons} as a whole, which a `NODE_ACTOR`
  *    source does: S skipped for `managerChainReached` is read by the engine
  *    as "nobody reached a level" and S with an SLA auto-approval is not
@@ -2381,8 +2536,9 @@ const CHAIN_CONTINUATION_POSITION_TEXTS: SourceStagePositionTexts = {
  *    intended;
  * 8. T may not hand over to the initiator's manager when it runs out of people
  *    (`whenEmpty: INITIATOR_MANAGER` of `excludeInitiator` or
- *    `excludeNodeActors`): that manager ignores the level S reached and may be
- *    the person who just signed.
+ *    `excludeNodeActors`), nor to an excluded approver's manager
+ *    (`whenEmpty: EXCLUDED_APPROVER_MANAGER` of `excludeFormMembers`): that
+ *    manager ignores the level S reached and may be the person who just signed.
  *
  * The graph is a DAG: the publish lint refuses cycles before this runs.
  */
@@ -2404,8 +2560,7 @@ export function readChainContinuationSourceIssues(
   }
 
   const selfStart: unknown = selfResolver.startFrom;
-  const sourceId: unknown = (selfStart as { readonly nodeId?: unknown })
-    .nodeId;
+  const sourceId: unknown = (selfStart as { readonly nodeId?: unknown }).nodeId;
 
   // A missing id is the shape rule's to report (`readOrgManagerChainIssue`).
   if (typeof sourceId !== 'string' || sourceId.trim() === '') {
@@ -2426,6 +2581,11 @@ export function readChainContinuationSourceIssues(
     ...(self.data.excludeNodeActors?.whenEmpty === 'INITIATOR_MANAGER'
       ? [
           `接續關卡 ${labelOf(nodeId)} 的「不可與前關同一人」不能選擇改派給申請人的直屬主管，這會繞過前一段已簽到的職等。`,
+        ]
+      : []),
+    ...(self.data.excludeFormMembers?.whenEmpty === 'EXCLUDED_APPROVER_MANAGER'
+      ? [
+          `接續關卡 ${labelOf(nodeId)} 的「表單中的人員不可簽核」不能選擇改派給被排除簽核人的直屬主管，這會繞過前一段已簽到的職等。`,
         ]
       : []),
   ];
