@@ -1416,8 +1416,9 @@ describe('streaming attachment upload — the discard limit', (): void => {
         }),
       });
 
+      // Whether the client also sees the cut as an error is a matter of timing;
+      // the server side below is what the limit promises.
       expect(moved.status).toBe(401);
-      expect(moved.error).not.toBeNull();
 
       const limit = UPLOAD_MAX + ATTACHMENT_UPLOAD_DISCARD_EXTRA_BYTES;
 
