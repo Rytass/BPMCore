@@ -8985,6 +8985,11 @@ export class WorkflowEngineService {
           instance: completedInstance,
           manager,
         });
+      } else {
+        await this.notificationService.createInstanceRejectedNotification({
+          instance: completedInstance,
+          manager,
+        });
       }
 
       await this.dispatchAdhocCompletionNotifications(
@@ -13877,6 +13882,15 @@ export class WorkflowEngineService {
       completedAt: rejectedAt,
       state: ApprovalInstanceStateEnum.REJECTED,
     });
+
+    // An applicant who rejected their own case already knows.
+    if (decidedByMemberId !== instance.initiatorMemberId) {
+      await this.notificationService.createInstanceRejectedNotification({
+        instance: rejectedInstance,
+        manager,
+      });
+    }
+
     await this.dispatchAdhocCompletionNotifications(
       manager,
       rejectedInstance,

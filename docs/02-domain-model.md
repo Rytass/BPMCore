@@ -214,10 +214,11 @@ interface MemberMetadata {
 
 - 任務派發（`TASK_ASSIGNED`）與轉交（`TASK_TRANSFERRED`）
 - SLA 預警（`SLA_WARNING`）與逾時（`SLA_OVERDUE`）
-- 核准完成通知給申請人（`INSTANCE_COMPLETED`，僅核准完成時送出；拒絕、取消、逾期終止不送）
+- 核准完成通知給申請人（`INSTANCE_COMPLETED`，核准完成時送出）
+- 拒絕通知給申請人（`INSTANCE_REJECTED`，簽核者拒絕或流程走到拒絕的結束節點時送出；申請人自己拒絕、取消、逾期終止不送）
 - 知會節點（`NOTIFY`）與臨時指令的階段／結案通知（`WORKFLOW_NOTIFICATION`）
 
-退回、拒絕、模板發布的通知目前沒有獨立的系統通知事件，屬於後續可補事件。
+退回、模板發布的通知目前沒有獨立的系統通知事件，屬於後續可補事件。
 
 **彙總策略**：可選即時 / 每日摘要（個人化設定）。
 

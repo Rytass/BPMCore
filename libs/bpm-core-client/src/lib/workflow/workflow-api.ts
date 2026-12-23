@@ -395,6 +395,7 @@ export type NotificationStatus = 'FAILED' | 'PENDING' | 'READ' | 'SENT';
 
 export type NotificationType =
   | 'INSTANCE_COMPLETED'
+  | 'INSTANCE_REJECTED'
   | 'SLA_OVERDUE'
   | 'SLA_WARNING'
   | 'TASK_ASSIGNED'
