@@ -593,6 +593,10 @@ function FormRendererField({
             : {})}
         name={field.fieldKey}
         required={required}
+        // Filling-in help: a value that can only be read needs none.
+        {...(field.description && !fieldReadonly
+          ? { hintText: field.description }
+          : {})}
       >
         {isTableFieldDefinition(field) &&
         readTableSummaryColumns(field) !== null ? (
