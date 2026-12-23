@@ -111,6 +111,7 @@ export interface InboxSortOption {
 
 const BUILT_IN_TITLES: Readonly<Record<InboxTaskBuiltInField, string>> = {
   arrivedAt: '到關時間',
+  caseNumber: '案件編號',
   caseTitle: '案件',
   initiatorName: '發起人',
   submittedAt: '發起時間',

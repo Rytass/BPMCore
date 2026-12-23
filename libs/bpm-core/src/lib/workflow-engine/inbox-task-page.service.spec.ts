@@ -366,6 +366,28 @@ describe('InboxTaskPageService', () => {
       ).toBe(false);
     });
 
+    it('finds a case by part of its instance id', async (): Promise<void> => {
+      const { service } = setup({ cases });
+
+      expect(
+        ids(
+          await service.readPage(VIEWER, {
+            filters: [{ contains: ' CASE-C ', field: 'caseNumber' }],
+          }),
+        ),
+      ).toEqual(['task-c']);
+    });
+
+    it('does not find the case of another member by its instance id', async (): Promise<void> => {
+      const { service } = setup({ cases });
+
+      expect(
+        await service.readPage(VIEWER, {
+          filters: [{ contains: 'case-x', field: 'caseNumber' }],
+        }),
+      ).toMatchObject({ items: [], openCount: 5, totalCount: 0 });
+    });
+
     it('searches the title as a list shows it', async (): Promise<void> => {
       const { service } = setup({ cases });
 

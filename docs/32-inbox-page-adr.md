@@ -41,8 +41,9 @@
 
 ### 1.2 欄位與規則
 
-內建欄位代號：`caseTitle`、`templateName`、`initiatorName`、`submittedAt`、`arrivedAt`。
+內建欄位代號：`caseNumber`、`caseTitle`、`templateName`、`initiatorName`、`submittedAt`、`arrivedAt`。
 
+- `caseNumber`（案件編號）比對完整的案件 id，畫面只顯示前 8 碼；打前 8 碼或貼完整 id 都找得到。宿主欄位不能再用這個代號，啟動時會報錯。
 - 文字欄用 `contains`（去頭尾空白、不分大小寫）；日期欄用 `from`／`to`（`YYYY-MM-DD`），時間依 `organizationTimeZone` 落在哪一天判斷，即 `from` 當天 00:00（含）到 `to` 隔天 00:00（不含）。
 - 不認得的欄位、型別不符、不存在的日期、區間顛倒 → 400。
 - 一次請求的大小：條件最多 20 個，欄位代號最長 200 字，`contains` 最長 500 字，`from`／`to` 最長 10 字，超過 → 400。`X | null` 型別的參數不會執行 DTO 上的 `MaxLength`，所以由解析函式檢查。

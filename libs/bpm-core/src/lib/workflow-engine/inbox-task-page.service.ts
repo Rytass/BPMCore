@@ -218,6 +218,7 @@ export class InboxTaskPageService {
       return [
         {
           arrivedAt: arrivals.get(task.id) ?? readOwnTaskArrival(task),
+          caseNumber: record.id,
           caseTitle: titleForms
             ? readCaseTitle(record, titleForms.get(record.id))
             : null,
