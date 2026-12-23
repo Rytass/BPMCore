@@ -1,4 +1,4 @@
-import { EntityManager, ObjectLiteral, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, ObjectLiteral, Repository } from 'typeorm';
 import { FormDefinitionEntity } from './form-definition.entity';
 import { FormDefinitionVersionEntity } from './form-definition-version.entity';
 import {
@@ -51,8 +51,8 @@ describe('FormService', () => {
   });
 
   it('filters form definitions by derived publication status', async (): Promise<void> => {
-    const find = jest.fn(
-      (): Promise<readonly FormDefinitionEntity[]> => Promise.resolve([]),
+    const find = jest.fn((): Promise<readonly FormDefinitionEntity[]> =>
+      Promise.resolve([]),
     );
     const count = jest.fn((): Promise<number> => Promise.resolve(0));
     const service = new FormService(
@@ -90,9 +90,8 @@ describe('FormService', () => {
     const publishedForm = Object.assign(createFormDefinition('form-1'), {
       currentVersionId: 'version-1',
     });
-    const find = jest.fn(
-      (): Promise<readonly FormDefinitionEntity[]> =>
-        Promise.resolve([publishedForm]),
+    const find = jest.fn((): Promise<readonly FormDefinitionEntity[]> =>
+      Promise.resolve([publishedForm]),
     );
     const versionCreatedAt = new Date('2026-05-10T01:00:00.000Z');
     const versionPublishedAt = new Date('2026-05-10T02:00:00.000Z');
@@ -160,7 +159,10 @@ describe('FormService', () => {
           uiSchemaJson: null,
         },
         'member-1',
-        createManager(createDefinitionRepository(definition), versionRepository),
+        createManager(
+          createDefinitionRepository(definition),
+          versionRepository,
+        ),
       );
 
       expect(published.status).toBe(FormDefinitionVersionStatusEnum.PUBLISHED);
@@ -200,7 +202,10 @@ describe('FormService', () => {
           uiSchemaJson: null,
         },
         'member-1',
-        createManager(createDefinitionRepository(definition), versionRepository),
+        createManager(
+          createDefinitionRepository(definition),
+          versionRepository,
+        ),
       );
 
       expect(published).toBe(currentVersion);
@@ -230,7 +235,10 @@ describe('FormService', () => {
           uiSchemaJson: null,
         },
         'member-1',
-        createManager(createDefinitionRepository(definition), versionRepository),
+        createManager(
+          createDefinitionRepository(definition),
+          versionRepository,
+        ),
       );
 
       expect(published.id).toBe('version-1');
@@ -288,7 +296,10 @@ describe('FormService', () => {
           uiSchemaJson: '{"layout":[],"schemaVersion":1}',
           versionId: 'version-1',
         },
-        createManager(createDefinitionRepository(definition), versionRepository),
+        createManager(
+          createDefinitionRepository(definition),
+          versionRepository,
+        ),
       );
 
       // Normalization still adds the implicit single mode; what matters is
@@ -379,7 +390,9 @@ function createFormDefinition(id: string): FormDefinitionEntity {
   });
 }
 
-function createRepository<TEntity extends ObjectLiteral>(): Repository<TEntity> {
+function createRepository<
+  TEntity extends ObjectLiteral,
+>(): Repository<TEntity> {
   return {} as Repository<TEntity>;
 }
 
@@ -405,8 +418,8 @@ function createDefinitionRepository(
   definition: FormDefinitionEntity,
 ): Repository<FormDefinitionEntity> {
   return {
-    findOne: jest.fn(
-      (): Promise<FormDefinitionEntity> => Promise.resolve(definition),
+    findOne: jest.fn((): Promise<FormDefinitionEntity> =>
+      Promise.resolve(definition),
     ),
     merge: (
       target: FormDefinitionEntity,
@@ -492,6 +505,35 @@ function createManager(
         : versionRepository,
   } as unknown as EntityManager;
 }
+
+describe('FormService.listFormDefinitionVersionsByDefinitionIds', () => {
+  it('leaves out the versions of a deleted form', async (): Promise<void> => {
+    const LIVE_ID = 'a0000000-0000-4000-8000-000000000001';
+    const DELETED_ID = 'a0000000-0000-4000-8000-000000000002';
+    const findDefinitions = jest.fn().mockResolvedValue([{ id: LIVE_ID }]);
+    const findVersions = jest.fn().mockResolvedValue([]);
+    const service = new FormService(
+      { find: findDefinitions } as unknown as Repository<FormDefinitionEntity>,
+      {
+        find: findVersions,
+      } as unknown as Repository<FormDefinitionVersionEntity>,
+    );
+
+    await service.listFormDefinitionVersionsByDefinitionIds([
+      LIVE_ID,
+      DELETED_ID,
+    ]);
+
+    expect(findDefinitions).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { deletedAt: IsNull(), id: In([LIVE_ID, DELETED_ID]) },
+      }),
+    );
+    expect(findVersions).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { formDefinitionId: In([LIVE_ID]) } }),
+    );
+  });
+});
 
 describe('FormService host-managed filtering (ADR 27 §9.2)', () => {
   const createListService = (): {
