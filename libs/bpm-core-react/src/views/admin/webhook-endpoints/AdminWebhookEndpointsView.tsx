@@ -740,6 +740,7 @@ function EndpointDraftModal({
             {...(editing ? { readonly: true as const } : {})}
             inputProps={{ autoComplete: 'off', inputMode: 'numeric' }}
             onChange={text('version')}
+            placeholder="例如 1"
             value={draft.version}
             variant="base"
           />

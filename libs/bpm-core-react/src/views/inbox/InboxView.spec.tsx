@@ -73,7 +73,7 @@ jest.mock('@mezzanine-ui/react', () => {
     Tab: (props: Readonly<Record<string, unknown>>): ReactElement => (
       <div>
         {props.children as ReactNode}
-        {['tracking', 'history'].map((tab): ReactElement => (
+        {['pending', 'tracking', 'history'].map((tab): ReactElement => (
           <button
             data-tab={tab}
             key={tab}
@@ -225,7 +225,9 @@ describe('InboxView node column', () => {
     });
   }
 
-  async function openTab(tab: 'history' | 'tracking'): Promise<void> {
+  async function openTab(
+    tab: 'history' | 'pending' | 'tracking',
+  ): Promise<void> {
     await act(async (): Promise<void> => {
       container
         .querySelector<HTMLButtonElement>(`[data-tab="${tab}"]`)
@@ -293,6 +295,38 @@ describe('InboxView node column', () => {
 
       expect(badge('pending')).toBe('57');
       expect(badge('tracking')).toBe('8');
+    });
+
+    it('clears a list error once that list is read again, and only its own', async (): Promise<void> => {
+      api.listInboxTasksPage
+        .mockResolvedValueOnce({
+          tasks: [task({ id: 'task-1' })],
+          totalCount: 60,
+        })
+        .mockRejectedValueOnce(new Error('page 2 failed'))
+        .mockResolvedValueOnce({
+          tasks: [task({ id: 'task-9' })],
+          totalCount: 60,
+        });
+      const nextPage = async (): Promise<void> =>
+        act(async (): Promise<void> => {
+          container
+            .querySelector<HTMLButtonElement>('[data-next-page]')
+            ?.click();
+        });
+
+      await renderInbox();
+      await nextPage();
+      expect(container.textContent).toContain('page 2 failed');
+
+      // Reading another list says nothing about this one.
+      await openTab('history');
+      expect(container.textContent).toContain('page 2 failed');
+
+      await openTab('pending');
+      await nextPage();
+      expect(container.querySelector('[data-row="task-9"]')).not.toBeNull();
+      expect(container.textContent).not.toContain('page 2 failed');
     });
 
     it('moves to the last page when the chosen one has emptied', async (): Promise<void> => {

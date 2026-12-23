@@ -145,7 +145,7 @@ const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
     "startPositionLevel 為起始職等，職等低於它的主管穿過不簽、第一位達到的主管才開始簽，省略＝第一位有職等的主管就開始簽，不可高於 minPositionLevel。改寫簽核人時，若沒有帶 startFrom／startPositionLevel／skipWhenStartReached 這三個 key，會沿用節點原有的設定；要改回從發起人起算請傳 startFrom: { type: 'INITIATOR' } 或 null，要清掉起始職等請傳 startPositionLevel: null，要取消略過請傳 skipWhenStartReached: false 或 null。" +
     '只有真的互斥時才不沿用：這次傳 CHAIN_CONTINUATION 起點就不沿用原有的 skipWhenStartReached；這次傳 skipWhenStartReached: true 而節點原本是接續起點，就不沿用原有的起點（改回從發起人起算，節點摘要會顯示主管鏈起點=發起人））；ORG_UNIT_MANAGER: { type, orgUnitId, fallback? }；' +
     "fallback（無主管時的改派）可為 { type: 'NONE' }（預設，停止流程）、{ type: 'DIRECT', memberId, allowInitiatorSelfApproval? }（改派固定會員）、或 { type: 'POSITION', positionId, allowInitiatorSelfApproval?, limitToInitiatorOrgUnitScope? }（改派給該職位目前的有效成員，多人時全部成為簽核人；limitToInitiatorOrgUnitScope 同 POSITION 來源，沿用規則也相同）；" +
-    'DYNAMIC_FORM: { type, formPath }；EXPRESSION: { type, expression }；' +
+    'DYNAMIC_FORM: { type, formPath }（formPath 指向表單上的「人員選擇」欄位，直接由欄位裡的人簽；欄位須是必填且不會被隱藏。用在知會節點時可以是非必填欄位，空白就不通知任何人，但不能是可能被隱藏、或由後面關卡才補填的欄位）；EXPRESSION: { type, expression }；' +
     'FORM_ORG_UNIT_MANAGER: { type, formPath, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「組織選擇」欄位，簽該組織的主管）；' +
     'FORM_MEMBER_MANAGER: { type, formPath, levelsUp, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「人員選擇」單選欄位，簽該成員往上 levelsUp 層的主管）；' +
     'NODE_ACTOR: { type, nodeIds[] }（簽核人是前面指定簽核關卡實際簽核的人，nodeIds 為那些關卡的節點 id；複選多個關卡時只取最近實際走到的那一關的簽核人，不是全部關卡的簽核人）；' +
@@ -1729,14 +1729,15 @@ function readNodeTypeCatalog(): unknown {
 
 /**
  * What the form field may feed in the flow: a 人員選擇 single-select field is
- * a `FORM_MEMBER_MANAGER` / `FORM_MEMBER` source, a 組織選擇 field a
+ * a `DYNAMIC_FORM` / `FORM_MEMBER_MANAGER` / `FORM_MEMBER` source (a
+ * multi-select one only `DYNAMIC_FORM`), a 組織選擇 field a
  * `FORM_ORG_UNIT_MANAGER` source. `formPath` is the field's `fieldKey`.
  */
 function readFormFieldFlowUse(field: FormFieldDefinition): string | null {
   if (field.type === 'member') {
     return field.multiple === true
-      ? '多選人員：不能當簽核人來源（FORM_MEMBER_MANAGER、FORM_MEMBER 只接受單選）'
-      : '可當簽核人來源：FORM_MEMBER_MANAGER（簽這個人往上 levelsUp 層的主管）、ORG_MANAGER_CHAIN 的 startFrom FORM_MEMBER；formPath 填這個 fieldKey';
+      ? '多選人員：可當簽核人來源 DYNAMIC_FORM（直接由選到的人簽；知會節點也能用）；不能用於 FORM_MEMBER_MANAGER、FORM_MEMBER（只接受單選）'
+      : '可當簽核人來源：DYNAMIC_FORM（直接由選到的人簽；知會節點也能用）、FORM_MEMBER_MANAGER（簽這個人往上 levelsUp 層的主管）、ORG_MANAGER_CHAIN 的 startFrom FORM_MEMBER；formPath 填這個 fieldKey';
   }
 
   if (field.type === 'org_unit') {

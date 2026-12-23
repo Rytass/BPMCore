@@ -43,7 +43,7 @@ export const NOTIFY_WEBHOOK_CONTEXT_PATH_LABELS: Readonly<
   Record<NotifyWebhookContextPath, string>
 > = {
   'initiator.memberId': '發起人會員編號',
-  'instance.id': '案件編號',
+  'instance.id': '案件完整編號',
   'instance.templateId': '模板編號',
   'instance.templateVersionId': '模板版本編號',
   'instance.title': '案件主旨',

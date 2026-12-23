@@ -69,11 +69,14 @@ async function mockLaunchEntryGraphQl(page: Page): Promise<void> {
     }
 
     if (payload.query.includes('query LaunchTemplateVersions')) {
+      const ids = (payload.variables?.['ids'] ?? []) as readonly unknown[];
+
       await fulfillGraphQl(route, {
+        // Only what was asked for: a client sending the wrong ids gets nothing.
         approvalTemplateVersionsByIds: [
           ...readTemplateVersions(LAUNCHABLE_TEMPLATE_ID),
           ...readTemplateVersions(DRAFT_TEMPLATE_ID),
-        ],
+        ].filter(({ id }): boolean => ids.includes(id)),
       });
       return;
     }
