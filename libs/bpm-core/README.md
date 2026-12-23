@@ -1138,7 +1138,7 @@ Fallback types:
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NONE`     | No approver. The step raises a conflict error. An absent `fallback` behaves the same way.                                                                                                                                                       |
 | `DIRECT`   | A fixed `memberId`. If that member is the initiator, the step fails unless `allowInitiatorSelfApproval` is `true`.                                                                                                                              |
-| `POSITION` | The current holders of `positionId`, minus the initiator unless `allowInitiatorSelfApproval` is `true`. If nobody remains, the step raises a conflict error. Not released yet (it landed after `v0.16.2`); older engines reject it at run time. With `limitToInitiatorOrgUnitScope: true` (not yet released), a case submitted with `initiatorOrgUnitScopeIds` keeps only the holders whose membership in the position lies inside the scope. |
+| `POSITION` | The current holders of `positionId`, minus the initiator unless `allowInitiatorSelfApproval` is `true`. If nobody remains, the step raises a conflict error. Not released yet (it landed after `v0.16.2`); older engines reject it at run time. With `limitToInitiatorOrgUnitScope: true` (`v0.30.1`), a case submitted with `initiatorOrgUnitScopeIds` keeps only the holders whose membership in the position lies inside the scope. |
 
 ## Root Module Configuration
 
