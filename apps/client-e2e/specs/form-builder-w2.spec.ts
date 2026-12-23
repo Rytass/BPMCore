@@ -228,7 +228,7 @@ async function mockTemplateComposeGraphQl(page: Page): Promise<void> {
 
     if (payload.query.includes('query FormVersions')) {
       await fulfillGraphQl(route, {
-        formDefinitionVersions: [
+        formDefinitionVersionsByDefinitionIds: [
           {
             formDefinitionId: FORM_ID,
             id: FORM_VERSION_ID,

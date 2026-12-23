@@ -53,6 +53,7 @@ import {
   Raw,
   Repository,
 } from 'typeorm';
+import { readBatchLookupIds } from '../batch-lookup-ids';
 import { PositionEntity } from '../organization/position.entity';
 import { ConditionService } from '../condition/condition.service';
 import {
@@ -863,6 +864,19 @@ export class TemplateService {
       order: { version: 'DESC' },
       where: { templateId },
     });
+  }
+
+  /** The versions behind `ids`, in no particular order; unknown ids are left out. */
+  async listApprovalTemplateVersionsByIds(
+    ids: readonly string[],
+  ): Promise<readonly ApprovalTemplateVersionEntity[]> {
+    const lookupIds = readBatchLookupIds(ids);
+
+    return lookupIds.length
+      ? this.templateVersionRepository.find({
+          where: { id: In([...lookupIds]) },
+        })
+      : [];
   }
 
   async getApprovalTemplateVersion(

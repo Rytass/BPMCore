@@ -26,6 +26,7 @@ import { TaskDecisionEntity } from './task-decision.entity';
 import { TaskCandidateEntity } from './task-candidate.entity';
 import { TaskEntity } from './task.entity';
 import { WorkflowEngineMutations } from './workflow-engine.mutations';
+import { ApprovalInstanceCaseTitleFields } from './approval-instance-case-title.fields';
 import { WorkflowEngineQueries } from './workflow-engine.queries';
 import { WorkflowEngineService } from './workflow-engine.service';
 import { BPM_WORKFLOW_ENGINE_SERVICE } from './workflow-engine.tokens';
@@ -70,6 +71,7 @@ export interface WorkflowEngineModuleOptions extends Pick<
     ]),
   ],
   providers: [
+    ApprovalInstanceCaseTitleFields,
     InboxTaskPageQueries,
     InboxTaskPageService,
     WorkflowEngineMutations,

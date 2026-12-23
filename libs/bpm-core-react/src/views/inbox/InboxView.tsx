@@ -21,14 +21,15 @@ import { PlusIcon } from '@mezzanine-ui/icons';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
 import {
   ApprovalInstanceRecord,
+  type ApprovalInstanceTitleRecord,
   type ApprovalInstancesPageResult,
   listApprovalHistoryTasksPage,
   listApprovalInstancesPage,
   listInboxTasksPage,
   type MemberTaskPage,
-  listTaskDecisions,
-  readApprovalInstance,
+  listTaskDecisionsByTaskIds,
   readApprovalInstanceCaseTitle,
+  readApprovalInstanceTitles,
   TaskDecisionRecord,
   TaskRecord,
 } from '@rytass/bpm-core-client/workflow';
@@ -704,14 +705,10 @@ function readReturnedInstanceRows(
 async function readInboxTaskRows(
   tasks: readonly TaskRecord[],
 ): Promise<InboxTaskRow[]> {
-  const instances = await readTaskInstances(tasks);
+  const instanceById = await readTaskInstances(tasks);
 
-  return tasks.map(
-    (task, index): InboxTaskRow =>
-      readInboxTaskRow(
-        task,
-        readTaskCaseTitle(task, instances[index] ?? null),
-      ),
+  return tasks.map((task): InboxTaskRow =>
+    readInboxTaskRow(task, readTaskCaseTitle(task, instanceById)),
   );
 }
 
@@ -719,19 +716,21 @@ async function readApprovalHistoryRows(
   tasks: readonly TaskRecord[],
   currentMemberId: string,
 ): Promise<ApprovalHistoryRow[]> {
-  const [decisionLists, instances] = await Promise.all([
-    Promise.all(tasks.map((task) => listTaskDecisions(task.id))),
+  const [allDecisions, instanceById] = await Promise.all([
+    listTaskDecisionsByTaskIds(tasks.map((task) => task.id)),
     readTaskInstances(tasks),
   ]);
 
-  return tasks.map((task, index): ApprovalHistoryRow => {
-    const decisions = decisionLists[index] ?? [];
+  return tasks.map((task): ApprovalHistoryRow => {
+    const decisions = allDecisions.filter(
+      (decision): boolean => decision.taskId === task.id,
+    );
     const decision = readLatestOwnTaskDecision(decisions, currentMemberId);
-    const instance = instances[index] ?? null;
+    const instanceState = instanceById.get(task.instanceId)?.state ?? null;
 
     return {
       ...task,
-      caseTitle: readTaskCaseTitle(task, instance),
+      caseTitle: readTaskCaseTitle(task, instanceById),
       decisionAction: decision?.action ?? null,
       decisionComment: decision?.comment ?? null,
       decisionCommentText: readDecisionCommentText(decision?.comment ?? null),
@@ -741,33 +740,41 @@ async function readApprovalHistoryRows(
       decidedAt:
         decision?.decidedAt ??
         (decisions.length === 0 ? task.completedAt : null),
-      instanceState: instance?.state ?? null,
-      instanceStateLabel: readInstanceStateLabel(instance?.state ?? null),
+      instanceState,
+      instanceStateLabel: readInstanceStateLabel(instanceState),
       key: task.id,
       nodeText: readTaskNodeText(task),
     };
   });
 }
 
+// The titles are a label only: when they cannot be read the rows still show,
+// named by their case id.
 async function readTaskInstances(
   tasks: readonly TaskRecord[],
-): Promise<readonly (ApprovalInstanceRecord | null)[]> {
-  return Promise.all(
-    tasks.map(async (task): Promise<ApprovalInstanceRecord | null> => {
-      try {
-        return (await readApprovalInstance(task.instanceId)).instance;
-      } catch {
-        return null;
-      }
-    }),
-  );
+): Promise<ReadonlyMap<string, ApprovalInstanceTitleRecord>> {
+  if (!tasks.length) {
+    return new Map();
+  }
+
+  try {
+    const instances = await readApprovalInstanceTitles(
+      tasks.map((task) => task.instanceId),
+    );
+
+    return new Map(
+      instances.map((instance) => [instance.id, instance] as const),
+    );
+  } catch {
+    return new Map();
+  }
 }
 
 function readTaskCaseTitle(
   task: TaskRecord,
-  instance: ApprovalInstanceRecord | null,
+  instanceById: ReadonlyMap<string, ApprovalInstanceTitleRecord>,
 ): string {
-  return instance ? readApprovalInstanceCaseTitle(instance) : task.instanceId;
+  return instanceById.get(task.instanceId)?.caseTitle ?? task.instanceId;
 }
 
 // A sequential or countersign task holds decisions from several signers, so

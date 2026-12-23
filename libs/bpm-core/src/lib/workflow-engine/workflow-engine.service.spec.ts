@@ -22462,6 +22462,91 @@ describe('WorkflowEngineService', () => {
     ).rejects.toThrow('Approval instance instance-1 was not found');
   });
 
+  describe('several cases in one read', () => {
+    const OWN_ID = 'a0000000-0000-4000-8000-000000000001';
+    const NOTIFIED_ID = 'a0000000-0000-4000-8000-000000000002';
+    const HIDDEN_ID = 'a0000000-0000-4000-8000-000000000003';
+    const OWN_TASK_ID = 'b0000000-0000-4000-8000-000000000001';
+    const HIDDEN_TASK_ID = 'b0000000-0000-4000-8000-000000000003';
+
+    // The list's condition accepts OWN_ID only; NOTIFIED_ID is one the single
+    // read accepts for another reason, and HIDDEN_ID one nobody grants.
+    function createBatchFixture(): Readonly<{
+      service: WorkflowEngineService;
+      singleReads: jest.SpyInstance;
+      taskDecisionFind: jest.SpyInstance;
+    }> {
+      const fixture = createServiceFixture({
+        currentVersionId: 'template-version-1',
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+      const internals = fixture.service as unknown as {
+        readonly approvalInstanceRepository: Repository<ApprovalInstanceEntity>;
+        readonly taskDecisionRepository: Repository<TaskDecisionEntity>;
+        canReadApprovalInstance(
+          instance: ApprovalInstanceEntity,
+        ): Promise<boolean>;
+        readListedInstanceIds(): Promise<ReadonlySet<string>>;
+      };
+
+      jest
+        .spyOn(internals.approvalInstanceRepository, 'find')
+        .mockResolvedValue(
+          [OWN_ID, NOTIFIED_ID, HIDDEN_ID].map((id) =>
+            createApprovalInstance({ id }),
+          ),
+        );
+      jest
+        .spyOn(internals, 'readListedInstanceIds')
+        .mockResolvedValue(new Set([OWN_ID]));
+      fixture.rootTaskFind.mockResolvedValue([
+        createTask({ id: OWN_TASK_ID, instanceId: OWN_ID }),
+        createTask({ id: HIDDEN_TASK_ID, instanceId: HIDDEN_ID }),
+      ]);
+
+      return {
+        service: fixture.service,
+        singleReads: jest
+          .spyOn(internals, 'canReadApprovalInstance')
+          .mockImplementation(
+            async (instance): Promise<boolean> => instance.id === NOTIFIED_ID,
+          ),
+        taskDecisionFind: jest
+          .spyOn(internals.taskDecisionRepository, 'find')
+          .mockResolvedValue([]),
+      };
+    }
+
+    it('leaves out the cases the member may not open, and asks one by one only about those the list refuses', async (): Promise<void> => {
+      const { service, singleReads } = createBatchFixture();
+      const instances = await service.listApprovalInstancesByIds(
+        [OWN_ID, NOTIFIED_ID, HIDDEN_ID],
+        createAuthContext('member-001'),
+      );
+
+      expect(instances.map((instance) => instance.id)).toEqual([
+        OWN_ID,
+        NOTIFIED_ID,
+      ]);
+      expect(singleReads).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads decisions only for tasks of cases the member may open', async (): Promise<void> => {
+      const { service, taskDecisionFind } = createBatchFixture();
+
+      await service.listTaskDecisionsByTaskIds(
+        [OWN_TASK_ID, HIDDEN_TASK_ID],
+        createAuthContext('member-001'),
+      );
+
+      expect(taskDecisionFind).toHaveBeenCalledWith({
+        order: { decidedAt: 'ASC' },
+        where: { taskId: In([OWN_TASK_ID]) },
+      });
+    });
+  });
+
   describe('read-all narrowed per template (workflowReadPolicy)', () => {
     // Template ids are uuids: the policy drops anything else, so these have
     // to be real ones. The case under test belongs to `EXCLUDED_ID`.

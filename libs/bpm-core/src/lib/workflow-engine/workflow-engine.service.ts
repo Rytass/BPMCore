@@ -73,6 +73,7 @@ import {
   STAGE_SKIP_PAYLOADS as SHARED_STAGE_SKIP_PAYLOADS,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import { WorkflowWebhookDeliveryService } from '../workflow-webhook/workflow-webhook-delivery.service';
+import { readBatchLookupIds } from '../batch-lookup-ids';
 import {
   BadRequestException,
   ConflictException,
@@ -6270,6 +6271,71 @@ export class WorkflowEngineService {
   }
 
   /**
+   * The cases behind `ids` that `scope` may open, by the same rule as
+   * {@link getApprovalInstance}; the others are left out instead of failing
+   * the whole read. The list's SQL condition settles nearly all of them in
+   * one query, and only a case it refuses is asked about on its own, since
+   * the single read also accepts a notified member and a supplement position.
+   */
+  async listApprovalInstancesByIds(
+    ids: readonly string[],
+    scope?: WorkflowReadScope,
+  ): Promise<readonly ApprovalInstanceEntity[]> {
+    const lookupIds = readBatchLookupIds(ids);
+
+    if (!lookupIds.length) {
+      return [];
+    }
+
+    const instances = await this.approvalInstanceRepository.find({
+      where: { id: In([...lookupIds]) },
+    });
+
+    if (!scope || !instances.length) {
+      return instances;
+    }
+
+    const listedIds = await this.readListedInstanceIds(
+      instances.map((instance) => instance.id),
+      scope,
+    );
+    const readable = await Promise.all(
+      instances.map(
+        async (instance): Promise<boolean> =>
+          listedIds.has(instance.id) ||
+          this.canReadApprovalInstance(instance, scope),
+      ),
+    );
+
+    return instances.filter((_, index) => readable[index]);
+  }
+
+  /** Which of `ids` the ALL list shows `scope`; none when the policy fails. */
+  private async readListedInstanceIds(
+    ids: readonly string[],
+    scope: WorkflowReadScope,
+  ): Promise<ReadonlySet<string>> {
+    const queryBuilder = this.approvalInstanceRepository
+      .createQueryBuilder('approvalInstance')
+      .select('"approvalInstance"."id"', 'id')
+      .where('"approvalInstance"."id" IN (:...lookupIds)', {
+        lookupIds: [...ids],
+      });
+
+    try {
+      await this.applyReadableInstanceFilter(queryBuilder, scope, {});
+    } catch {
+      // The policy could not answer: `canReadApprovalInstance` decides each
+      // case, and still refuses with the policy's error where it must.
+      return new Set<string>();
+    }
+
+    const rows = await queryBuilder.getRawMany<{ readonly id: string }>();
+
+    return new Set(rows.map((row) => row.id));
+  }
+
+  /**
    * Whether `scope` may open `instance`: read-all (narrowed by the read
    * policy) or taking part in it. When the policy cannot answer, a reader who
    * takes part still gets the case, since the policy only ever narrows
@@ -7720,6 +7786,43 @@ export class WorkflowEngineService {
       order: { decidedAt: 'ASC' },
       where: { taskId },
     });
+  }
+
+  /**
+   * The decisions of several tasks at once, oldest first. A task of a case
+   * `scope` may not open is left out.
+   */
+  async listTaskDecisionsByTaskIds(
+    taskIds: readonly string[],
+    scope?: WorkflowReadScope,
+  ): Promise<readonly TaskDecisionEntity[]> {
+    const lookupIds = readBatchLookupIds(taskIds);
+
+    if (!lookupIds.length) {
+      return [];
+    }
+
+    const tasks = await this.taskRepository.find({
+      where: { id: In([...lookupIds]) },
+    });
+    const readableInstanceIds = new Set(
+      (
+        await this.listApprovalInstancesByIds(
+          tasks.map((task) => task.instanceId),
+          scope,
+        )
+      ).map((instance) => instance.id),
+    );
+    const readableTaskIds = tasks
+      .filter((task) => readableInstanceIds.has(task.instanceId))
+      .map((task) => task.id);
+
+    return readableTaskIds.length
+      ? this.taskDecisionRepository.find({
+          order: { decidedAt: 'ASC' },
+          where: { taskId: In(readableTaskIds) },
+        })
+      : [];
   }
 
   async listTaskCandidates(
