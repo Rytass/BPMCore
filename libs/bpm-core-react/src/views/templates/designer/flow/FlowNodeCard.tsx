@@ -21,7 +21,7 @@ export type FlowNodeData = Readonly<{
   label: string;
   nodeKind: WorkflowNode['type'];
   /** The start event's 「<發起摘要> 可發起」 line. */
-  startSummary: string | null;
+  eventSummary: string | null;
 }>;
 
 export type FlowNode = Node<FlowNodeData, WorkflowNode['type']>;
@@ -219,15 +219,15 @@ export function WorkflowNodeCard({
         >
           {data.label}
         </Typography>
-        {data.startSummary ? (
+        {data.eventSummary ? (
           <Typography
-            color="text-success"
+            color={data.nodeKind === 'startEvent' ? 'text-success' : 'text-error'}
             component="span"
             ellipsis
-            title={data.startSummary}
+            title={data.eventSummary}
             variant="caption"
           >
-            {data.startSummary}
+            {data.eventSummary}
           </Typography>
         ) : null}
       </div>

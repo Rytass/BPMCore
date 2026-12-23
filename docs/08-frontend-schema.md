@@ -72,7 +72,7 @@ interface EndEventNodeData extends BaseNodeData {
 }
 ```
 
-`endState` 預設視為 `APPROVED`。
+`endState` 預設視為 `APPROVED`。流程可以有多個結束節點；設計器新增的結束節點預設為 `REJECTED`，只能接在條件分流的分支上。
 
 ### User Task
 

@@ -43,6 +43,9 @@ jest.mock('@mezzanine-ui/react', () => {
       >
         <span>{String(props.label ?? '')}</span>
         {props.children as ReactNode}
+        {props.hintText ? (
+          <span data-mock-form-field-hint="">{String(props.hintText)}</span>
+        ) : null}
       </div>
     );
   }
@@ -755,6 +758,36 @@ describe('FormRenderer table field', () => {
       expect(readTableAction(harness.container, '刪除此列', 0)).toBeNull();
     } finally {
       await unmountRenderer(harness);
+    }
+  });
+});
+
+describe('FormRenderer field help', () => {
+  it('shows the field description while filling in, not while reading', async (): Promise<void> => {
+    const schema: FormDefinitionSchema = {
+      fields: [
+        {
+          description: '請填含稅金額',
+          fieldKey: 'amount',
+          label: '金額',
+          required: false,
+          type: 'text',
+        },
+      ],
+      schemaVersion: 1,
+    };
+    const readHelp = (container: HTMLElement): string | undefined =>
+      container.querySelector('[data-mock-form-field-hint]')?.textContent ??
+      undefined;
+    const filling = await mountRenderer({ schema });
+    const reading = await mountRenderer({ readonly: true, schema });
+
+    try {
+      expect(readHelp(filling.container)).toBe('請填含稅金額');
+      expect(readHelp(reading.container)).toBeUndefined();
+    } finally {
+      await unmountRenderer(filling);
+      await unmountRenderer(reading);
     }
   });
 });
