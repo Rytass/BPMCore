@@ -767,6 +767,40 @@ export class NotificationService {
     readonly instance: ApprovalInstanceEntity;
     readonly manager: EntityManager;
   }): Promise<readonly NotificationEntity[]> {
+    return this.createInstanceClosedNotification({
+      instance,
+      manager,
+      type: NotificationTypeEnum.INSTANCE_COMPLETED,
+    });
+  }
+
+  /** For a case an approver rejected or a 拒絕 end node closed. */
+  async createInstanceRejectedNotification({
+    instance,
+    manager,
+  }: {
+    readonly instance: ApprovalInstanceEntity;
+    readonly manager: EntityManager;
+  }): Promise<readonly NotificationEntity[]> {
+    return this.createInstanceClosedNotification({
+      instance,
+      manager,
+      type: NotificationTypeEnum.INSTANCE_REJECTED,
+    });
+  }
+
+  /** Tells the applicant how their case closed, once per case and outcome. */
+  private async createInstanceClosedNotification({
+    instance,
+    manager,
+    type,
+  }: {
+    readonly instance: ApprovalInstanceEntity;
+    readonly manager: EntityManager;
+    readonly type:
+      | NotificationTypeEnum.INSTANCE_COMPLETED
+      | NotificationTypeEnum.INSTANCE_REJECTED;
+  }): Promise<readonly NotificationEntity[]> {
     const repository = manager.getRepository(NotificationEntity);
     const existingNotification = await repository.findOne({
       where: {
@@ -774,7 +808,7 @@ export class NotificationService {
         instanceId: instance.id,
         recipientMemberId: instance.initiatorMemberId,
         taskId: IsNull(),
-        type: NotificationTypeEnum.INSTANCE_COMPLETED,
+        type,
       },
     });
 
@@ -809,7 +843,7 @@ export class NotificationService {
         },
         recipientMemberId: instance.initiatorMemberId,
         taskId: null,
-        type: NotificationTypeEnum.INSTANCE_COMPLETED,
+        type,
       },
       manager,
     );

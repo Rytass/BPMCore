@@ -524,7 +524,7 @@ INDEX (signer_member_id, signed_at)                  -- IDX_signatures_signer_si
 id                          uuid PK
 recipient_member_id         text
 channel                     text          -- 'IN_APP' | 'EMAIL' | 'WEBHOOK'
-type                        text          -- NotificationTypeEnum：'TASK_ASSIGNED' | 'TASK_TRANSFERRED' | 'SLA_WARNING' | 'SLA_OVERDUE' | 'INSTANCE_COMPLETED' | 'WORKFLOW_NOTIFICATION'
+type                        text          -- NotificationTypeEnum：'TASK_ASSIGNED' | 'TASK_TRANSFERRED' | 'SLA_WARNING' | 'SLA_OVERDUE' | 'INSTANCE_COMPLETED' | 'INSTANCE_REJECTED' | 'WORKFLOW_NOTIFICATION'
 instance_id                 uuid (nullable)
 task_id                     uuid (nullable)
 title                       text          -- 已渲染標題，供 in-app/email/webhook 共用

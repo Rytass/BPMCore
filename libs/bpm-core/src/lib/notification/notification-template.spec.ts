@@ -31,6 +31,15 @@ describe('renderNotificationTemplate', () => {
     ).toBe('合約審核 / 法務簽核');
   });
 
+  it('tells the applicant their case was rejected', (): void => {
+    expect(
+      renderNotificationTemplate({
+        payload: { instanceTitle: '採購申請' },
+        type: NotificationTypeEnum.INSTANCE_REJECTED,
+      }),
+    ).toEqual({ body: '案件 採購申請 已被拒絕。', title: '案件被拒絕' });
+  });
+
   it('appends who filed the document to the completion notice only when told', (): void => {
     const render = (
       payload: Readonly<Record<string, unknown>>,

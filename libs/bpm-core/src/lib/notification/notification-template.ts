@@ -13,6 +13,10 @@ const TEMPLATES: Readonly<Record<NotificationTypeEnum, NotificationTemplate>> =
       body: '案件 {{instanceTitle}} 已完成。{{submittedByNote}}',
       title: '案件已完成',
     },
+    [NotificationTypeEnum.INSTANCE_REJECTED]: {
+      body: '案件 {{instanceTitle}} 已被拒絕。{{submittedByNote}}',
+      title: '案件被拒絕',
+    },
     [NotificationTypeEnum.SLA_OVERDUE]: {
       body: '{{nodeLabel}} 已於 {{slaDueAt}} 逾時，處理者：{{assigneeMemberId}}。',
       title: 'SLA 已逾時',
