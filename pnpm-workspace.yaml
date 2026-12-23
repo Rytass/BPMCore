@@ -15,9 +15,9 @@ overrides:
   # peers are open (`ai: >=6.0.0`), so `autoInstallPeers` resolves them to the
   # newest major and once installed ai 7 / @ai-sdk 4 next to the workspace's
   # 6 / 3. The workspace is on 7 / 4 now; raise these as one set.
-  '@ai-sdk/openai': '^4.0.129'
+  '@ai-sdk/openai': '^4.0.143'
   '@ai-sdk/provider-utils': '^5.0.88'
-  '@ai-sdk/react': '^4.0.195'
+  '@ai-sdk/react': '^4.0.214'
   # @apollo/server 5.5.2 caps these below the releases that pull in
   # @whatwg-node/promise-helpers@2 (engines: node >=22.15), for npm
   # --engine-strict on Node 20. The cap lands @graphql-tools/utils on 12.0.1,
@@ -44,24 +44,29 @@ overrides:
   # library mean two React contexts and two stylesheets — the providers stop
   # matching the components rendered under them. Upgrading Mezzanine is a
   # visual-QA change; move these pins with the app's, deliberately.
-  '@mezzanine-ui/core': '1.4.1'
-  '@mezzanine-ui/react': '1.12.0'
-  '@nestjs/apollo': '^14.2.2'
-  '@nestjs/common': '^12.6.3'
-  '@nestjs/core': '^12.6.3'
-  '@nestjs/graphql': '^14.2.2'
-  '@nestjs/platform-express': '^12.6.3'
-  '@nestjs/testing': '^12.6.3'
-  '@nestjs/typeorm': '^12.0.3'
+  '@mezzanine-ui/core': '1.6.0'
+  '@mezzanine-ui/react': '1.14.0'
+  '@nestjs/apollo': '^14.3.0'
+  '@nestjs/common': '^12.7.6'
+  '@nestjs/core': '^12.7.6'
+  '@nestjs/graphql': '^14.3.0'
+  '@nestjs/platform-express': '^12.7.6'
+  '@nestjs/testing': '^12.7.6'
+  '@nestjs/typeorm': '^12.0.4'
   # One copy: `bpm-core`'s peer is `>=0.4.5` and `autoInstallPeers` installed
   # 0.6.0 beside the app's 0.4.5. It is a NestJS module, so two copies mean two
   # VaultService classes — apps/api injects one into TypeOrmModule.forRootAsync
   # and would get the class from the other tree. Moving to 0.6.0 is a 0.x minor,
   # i.e. a breaking change, and needs a run against real Vault.
   '@rytass/secret-adapter-vault-nestjs': '^0.6.0'
+  # One copy: `bpm-core-react`'s peer is `@xyflow/react: >=12.0.0`, which
+  # `autoInstallPeers` resolved to 13 beside the app's 12. 13 removes
+  # applyNodeChanges, which the flow canvas uses, so moving to it means raising
+  # that peer to >=13: a breaking change for hosts, left to a release of its own.
+  '@xyflow/react': '^12.12.1'
   '@vitest/mocker': '^4.1.11'
   'adm-zip': '^0.6.0'
-  'ai': '^7.1.0'
+  'ai': '^7.1.18'
   'axios': '^1.16.0'
   'body-parser@1': '^1.20.6'
   'body-parser@2': '^2.3.0'
@@ -98,8 +103,8 @@ overrides:
   # version bpm-core-react's peer resolves against. A `~` range, not `^`,
   # because the root declaration pins the 16.5 minor on purpose; `^` here
   # would override that and pull an unverified 16.6. Patches still flow.
-  'next': '~16.5.0'
-  'nodemailer': '^10.6.3'
+  'next': '~16.5.3'
+  'nodemailer': '^11.1.0'
   # The one deliberate exact pin, and it mirrors react-pdf's own: react-pdf
   # depends on `pdfjs-dist` exactly (6.5.438 for react-pdf 11.1), while
   # bpm-core-react's peer is a range, so `autoInstallPeers` resolved the peer to
