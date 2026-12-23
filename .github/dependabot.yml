@@ -56,7 +56,9 @@ updates:
       # Blocked upstream, so every PR for these would sit red:
       # eslint 10 — eslint-plugin-import / -react / -jsx-a11y accept eslint
       # ^9 at most; TypeScript 7 — typescript-eslint needs <6.1 and ts-jest
-      # <7; graphql 17 — @apollo/server still requires ^16.11.
+      # <7; graphql 17 and @apollo/server 6 (which needs 17) with its express5
+      # integration 2 — @nestjs/apollo accepts @apollo/server ^5 at most;
+      # sass 2 — vite accepts sass ^1.70 at most.
       - dependency-name: eslint
         update-types: [version-update:semver-major]
       - dependency-name: '@eslint/js'
@@ -64,6 +66,16 @@ updates:
       - dependency-name: typescript
         update-types: [version-update:semver-major]
       - dependency-name: graphql
+        update-types: [version-update:semver-major]
+      - dependency-name: '@apollo/server'
+        update-types: [version-update:semver-major]
+      - dependency-name: '@as-integrations/express5'
+        update-types: [version-update:semver-major]
+      - dependency-name: sass
+        update-types: [version-update:semver-major]
+      # 13 removes applyNodeChanges; taking it raises bpm-core-react's peer to
+      # >=13, a breaking change for hosts (see pnpm-workspace.yaml).
+      - dependency-name: '@xyflow/react'
         update-types: [version-update:semver-major]
       # Pinned exactly to the version react-pdf depends on (see the
       # pdfjs-dist override in pnpm-workspace.yaml); it moves with react-pdf,

@@ -118,6 +118,7 @@ import {
   ApprovalTemplateVersionStatusEnum,
 } from '../template/template.enums';
 import { ActivityLogEntity } from './activity-log.entity';
+import { readTransferCarriedArrivals } from './inbox-task-arrival';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
 import {
   AdhocDirectiveStatusEnum,
@@ -25546,6 +25547,52 @@ describe('WorkflowEngineService', () => {
         'member-b': TaskCandidateStatusEnum.CANCELLED,
         'member-c': TaskCandidateStatusEnum.CANCELLED,
       });
+    });
+
+    it('leaves a trail the inbox page follows back over two transfers', async (): Promise<void> => {
+      const fixture = createSequentialDecisionFixture();
+
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.TRANSFERRED,
+        comment: '請代簽',
+        decidedByMemberId: 'member-a',
+        taskId: 'task-seq',
+        transferToMemberId: 'member-x',
+      });
+
+      const first = readTaskAssignedTo(fixture, 'member-x');
+      // The fixture keeps only the rows of the latest write.
+      const firstTransferLogs = fixture.savedActivityLogs;
+
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.TRANSFERRED,
+        comment: '請代簽',
+        decidedByMemberId: 'member-x',
+        taskId: first.id,
+        transferToMemberId: 'member-y',
+      });
+
+      const second = readTaskAssignedTo(fixture, 'member-y');
+      const originArrival = new Date('2026-01-02T00:00:00.000Z');
+      const sources = [
+        { createdAt: originArrival, id: 'task-seq', slaStartedAt: null },
+        { createdAt: new Date('2026-01-05'), id: first.id, slaStartedAt: null },
+      ];
+      const arrivals = await readTransferCarriedArrivals(
+        [second],
+        {
+          find: async (): Promise<unknown> => [
+            ...firstTransferLogs,
+            ...fixture.savedActivityLogs,
+          ],
+        } as unknown as Repository<ActivityLogEntity>,
+        {
+          find: async (): Promise<unknown> => sources,
+        } as unknown as Repository<TaskEntity>,
+      );
+
+      expect(second.id).not.toBe(first.id);
+      expect(arrivals.get(second.id)).toEqual(originArrival);
     });
 
     it('carries the waiting candidates over when the active one transfers', async (): Promise<void> => {

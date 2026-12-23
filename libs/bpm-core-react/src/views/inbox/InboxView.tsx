@@ -11,7 +11,6 @@ import {
   useState,
 } from 'react';
 import {
-  Badge,
   Section,
   SectionGroup,
   Tab,
@@ -46,20 +45,17 @@ import {
   BPMResponsiveTable,
   type BPMResponsiveColumn,
 } from '../../lib/responsive';
+import { InboxPendingList } from './InboxPendingList';
+import type { InboxViewPendingList } from './inbox-pending-list';
+import {
+  readInboxTaskRow,
+  renderFillCell,
+  renderSlaCell,
+  type InboxTaskRow,
+} from './inbox-task-row';
+import { useInboxPendingList } from './use-inbox-pending-list';
 
 type InboxTabKey = 'history' | 'pending' | 'tracking';
-
-type InboxTaskRow = Readonly<
-  Record<string, unknown> &
-    TaskRecord & {
-      caseTitle: string;
-      key: string;
-      nodeText: string;
-      slaStatusColor: 'text-error' | 'text-neutral' | 'text-success';
-      slaStatusText: string;
-      statusLabel: string;
-    }
->;
 
 type ReturnedInstanceRow = Readonly<{
   caseTitle: string;
@@ -105,12 +101,24 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50];
 
 const FIRST_PAGE: TabPaging = { page: 1, pageSize: 20 };
 
+export interface InboxViewProps {
+  /**
+   * Columns, search and sorting of the 待簽核 tab. With it the tab reads the
+   * `inboxTaskPage` query, which searches and sorts every open task on the
+   * server; without it the tab is the plain list, newest first. Give it from
+   * the first render: `defaultSort` is read only then.
+   */
+  readonly pendingList?: InboxViewPendingList;
+}
+
 /**
  * Framework-agnostic view for the BPM "我的待簽" inbox. Mechanical port of
  * `apps/client/src/app/inbox/page.tsx` — renders pending tasks, tracking,
  * and history tabs.
  */
-export function InboxView(): ReactElement {
+export function InboxView({
+  pendingList,
+}: InboxViewProps = {}): ReactElement {
   const router = useRouterAdapter();
   const routes = useBPMRoutes();
   const { member } = useAuth();
@@ -121,9 +129,14 @@ export function InboxView(): ReactElement {
   const [trackingPaging, setTrackingPaging] =
     useState<TabPaging>(FIRST_PAGE);
   const [historyPaging, setHistoryPaging] = useState<TabPaging>(FIRST_PAGE);
+  const configured = useInboxPendingList(currentMemberId, pendingList);
   const pending = useTabPage<InboxTaskRow>(
     currentMemberId,
-    { enabled: true, paging: pendingPaging, setPaging: setPendingPaging },
+    {
+      enabled: !pendingList,
+      paging: pendingPaging,
+      setPaging: setPendingPaging,
+    },
     setError,
     async (memberId, paging) => {
       const page = await listInboxTasksPage({
@@ -212,25 +225,13 @@ export function InboxView(): ReactElement {
       },
       {
         key: 'fill',
-        // Approving one of these needs the case page, where the fill is entered.
-        render: (record: InboxTaskRow): ReactElement | null =>
-          record.hasFillableFields ? (
-            <Badge size="sub" text="需補填" variant="dot-warning" />
-          ) : null,
+        render: renderFillCell,
         title: '補填',
         width: 120,
       },
       {
         key: 'slaDueAt',
-        render: (record: InboxTaskRow): ReactElement => (
-          <Typography
-            color={record.slaStatusColor}
-            component="span"
-            variant="body"
-          >
-            {record.slaStatusText}
-          </Typography>
-        ),
+        render: renderSlaCell,
         priority: 2,
         title: 'SLA',
         width: 180,
@@ -412,7 +413,15 @@ export function InboxView(): ReactElement {
             ) : null}
             <Tab activeKey={activeTab} onChange={handleTabChange} size="sub">
               <TabItem
-                badgeCount={pending.loading ? undefined : pending.total}
+                badgeCount={
+                  // Every open task, so it stays put while the list is
+                  // searched or read again.
+                  pendingList
+                    ? configured.loaded?.openCount
+                    : pending.loading
+                      ? undefined
+                      : pending.total
+                }
                 key="pending"
               >
                 待簽核
@@ -454,7 +463,15 @@ export function InboxView(): ReactElement {
                 ) : null}
               </div>
             ) : null}
-            {activeTab === 'pending' ? (
+            {activeTab === 'pending' && pendingList ? (
+              <InboxPendingList
+                actions={pendingTableActions}
+                config={pendingList}
+                containerWidth={containerWidth}
+                state={configured}
+              />
+            ) : null}
+            {activeTab === 'pending' && !pendingList ? (
               <BPMResponsiveTable
                 actions={pendingTableActions}
                 columns={allPendingColumns}
@@ -690,15 +707,11 @@ async function readInboxTaskRows(
   const instances = await readTaskInstances(tasks);
 
   return tasks.map(
-    (task, index): InboxTaskRow => ({
-      ...task,
-      caseTitle: readTaskCaseTitle(task, instances[index] ?? null),
-      key: task.id,
-      nodeText: readTaskNodeText(task),
-      slaStatusColor: readSlaStatusColor(task.slaDueAt),
-      slaStatusText: readSlaStatusText(task.slaDueAt),
-      statusLabel: readTaskStatusLabel(task.status),
-    }),
+    (task, index): InboxTaskRow =>
+      readInboxTaskRow(
+        task,
+        readTaskCaseTitle(task, instances[index] ?? null),
+      ),
   );
 }
 
@@ -864,70 +877,6 @@ function readDecisionCommentText(comment: string | null): string {
 
 function formatHistoryDateTime(value: string | null): string {
   return formatDateTime(value);
-}
-
-function readSlaStatusText(value: string | null): string {
-  if (!value) {
-    return '-';
-  }
-
-  const dueAt = new Date(value).getTime();
-  const now = Date.now();
-  const diffMs = Math.abs(dueAt - now);
-  const label = formatDuration(diffMs);
-
-  return dueAt < now ? `已逾期 ${label}` : `剩餘 ${label}`;
-}
-
-function readSlaStatusColor(
-  value: string | null,
-): 'text-error' | 'text-neutral' | 'text-success' {
-  if (!value) {
-    return 'text-neutral';
-  }
-
-  return new Date(value).getTime() < Date.now() ? 'text-error' : 'text-success';
-}
-
-function formatDuration(value: number): string {
-  const totalMinutes = Math.max(1, Math.ceil(value / 60_000));
-  const days = Math.floor(totalMinutes / 1440);
-  const hours = Math.floor((totalMinutes % 1440) / 60);
-  const minutes = totalMinutes % 60;
-
-  if (days > 0) {
-    return `${days}天 ${hours}小時`;
-  }
-
-  if (hours > 0) {
-    return `${hours}小時 ${minutes}分鐘`;
-  }
-
-  return `${minutes}分鐘`;
-}
-
-function readTaskStatusLabel(status: TaskRecord['status']): string {
-  if (status === 'PENDING') {
-    return '待處理';
-  }
-
-  if (status === 'IN_PROGRESS') {
-    return '處理中';
-  }
-
-  if (status === 'COMPLETED') {
-    return '已完成';
-  }
-
-  if (status === 'TRANSFERRED') {
-    return '已轉派';
-  }
-
-  if (status === 'CANCELLED') {
-    return '已取消';
-  }
-
-  return status;
 }
 
 function readErrorMessage(error: unknown): string {

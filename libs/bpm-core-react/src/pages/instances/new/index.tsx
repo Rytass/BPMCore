@@ -21,8 +21,16 @@ export const metadata: Metadata = {
 export default async function InstanceNewPage({
   searchParams,
 }: {
-  readonly searchParams: Promise<{ readonly templateId?: string }>;
+  readonly searchParams: Promise<{
+    readonly copyFrom?: string;
+    readonly templateId?: string;
+  }>;
 }): Promise<ReactElement> {
-  const { templateId } = await searchParams;
-  return <InstanceNewView templateId={templateId ?? null} />;
+  const { copyFrom, templateId } = await searchParams;
+  return (
+    <InstanceNewView
+      copyFromInstanceId={copyFrom ?? null}
+      templateId={templateId ?? null}
+    />
+  );
 }

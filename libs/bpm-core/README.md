@@ -529,6 +529,14 @@ the organization, a membership or a manager rule, every task reassignment
 (`reassignTask`, `reassignMemberTasks`) and every webhook endpoint management
 operation stays administrator-only.
 
+`memberships` and `membershipCount` take an optional `searchText` that finds
+people by part of their name, email or member id, plus whatever the host's
+`BPMMemberResolver.search` returns for it (an employee number, for instance).
+Deactivated members are found by name, email or member id, so an
+administrator can clear their memberships; finding them by employee number
+needs a host `search` that returns deactivated members, or a name that holds
+the number.
+
 ### Who can read a case
 
 Reading a case (`approvalInstance`, and every read that opens one first: tasks,
@@ -1184,6 +1192,7 @@ when the value needs a secret, because the factory runs after secrets are
 loaded. The twins are: `attachmentStorageProvider` / `attachmentStorage`,
 `businessCalendarProvider` / `businessCalendar`,
 `formDataSourceRegistryProvider` / `formDataSourceRegistry`,
+`inboxColumnProvider` / `inboxColumns`,
 `initiatorCustomFieldsResolverProvider` / `initiatorCustomFieldsResolver`,
 `memberResolverProvider` / `memberResolver`,
 `workflowReadPolicyProvider` / `workflowReadPolicy`,
@@ -1203,6 +1212,8 @@ factory runs.
 | `workflowServiceTaskDispatcherProvider`          | built-in `fetch` dispatcher             | Host provider for executable workflow `WEBHOOK` service tasks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `workflowWebhookRegistryProvider`                | Empty catalog                           | Host catalog of NOTIFY webhook endpoints (`BPMWorkflowWebhookRegistry`). Runtime twin: `workflowWebhookRegistry`. See "NOTIFY webhooks".                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `workflowReadPolicyProvider`                     | `undefined`                             | Optional. Provider for `BPM_WORKFLOW_READ_POLICY`: names the templates whose cases a reader's read-all role or permission does not open (`BPMWorkflowReadPolicy`). Runtime twin: `workflowReadPolicy`. See "Role and Permission Contract".                                                                                                                                                                                                                                                                                                                                         |
+| `inboxColumnProvider`                            | `undefined`                             | Optional. Provider for `BPM_INBOX_COLUMN_PROVIDER`: the host's own columns of `inboxTaskPage` (`BPMInboxColumnProvider`). Runtime twin: `inboxColumns`. See "Inbox page".                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `inboxColumnsTimeoutMs`                          | `5000`                                  | Runtime option. How long `inboxTaskPage` waits for the host's columns, and for applicant names; not a positive integer `setTimeout` accepts fails the boot.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `businessCalendarProvider`                       | Monday–Friday calendar                  | Host provider for `BPM_BUSINESS_CALENDAR`, used by `BUSINESS_DAY` SLAs. BPMCore ships no holiday data.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `formDataSourceRegistryProvider`                 | Empty catalog                           | Single host provider for versioned Select / AutoComplete / Radio / Checkbox DataSources.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `attachmentRoutePrefix`                          | `/attachments`                          | Drives both the BPM signed URL path and the Nest controller mount path for `AttachmentController`. Must be set at module wiring time (see "Attachment Storage" below).                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -1267,6 +1278,9 @@ import { OrganizationModule, OrganizationService } from '@rytass/bpm-core-nestjs
 @Module({ imports: [OrganizationModule] })
 export class HostOrganizationModule {}
 ```
+
+Without `IdentityModule`, a membership search (`searchText`) matches the member
+id only.
 
 | Module               | Self-contained | Notes                                                                                                                                                                                                                               |
 | -------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2013,6 +2027,7 @@ Importing `BPMRootModule` registers GraphQL resolvers for:
 - Workflow instances, tokens, tasks, task candidates, decisions, activity logs,
   submit/process/approve/return/cancel/resubmit operations.
 - Ad-hoc directives — see [Ad-hoc Directives](#ad-hoc-directives) below.
+- The inbox page (`inboxTaskPage`) — see [Inbox page](#inbox-page) below.
 - Signer recall (`recallTaskApproval` mutation, `recallableTaskId` query) — see
   [Signer Recall](#signer-recall); active only with `signerRecallEnabled`.
 - Delegation rule CRUD and transfer support.
@@ -2023,6 +2038,49 @@ Importing `BPMRootModule` registers GraphQL resolvers for:
 The schema is generated by NestJS GraphQL code-first decorators. Configure the
 host `GraphQLModule` with `autoSchemaFile` if you want NestJS to generate the
 schema at runtime.
+
+## Inbox page
+
+`inboxTaskPage` lists the signed-in member's open tasks, the set `inboxTasks`
+lists, searched and sorted over all of them before a page is cut. `inboxTasks`
+and `inboxTaskCount` are unchanged. Each row carries the task, the case title,
+template name, applicant, submitted time, arrival time and the host's columns;
+the field codes, the filter and sort rules and the error codes are in
+`docs/api-reference.md`.
+
+A host adds columns for data BPM does not hold:
+
+```ts
+@Injectable()
+class VendorColumns implements BPMInboxColumnProvider {
+  columns(): readonly BPMInboxColumn[] {
+    return [{ key: 'vendor', type: 'TEXT' }];
+  }
+
+  resolve(cases: readonly BPMInboxColumnCase[]): BPMInboxColumnValues {
+    return new Map(
+      cases.map((item) => [
+        item.instanceId,
+        { vendor: String(item.formData['vendor'] ?? '') },
+      ]),
+    );
+  }
+}
+
+BPMRootModule.forRoot({
+  inboxColumnProvider: {
+    provide: BPM_INBOX_COLUMN_PROVIDER,
+    useClass: VendorColumns,
+  },
+});
+```
+
+`resolve` receives only cases the viewer has an open task on. It is asked about
+the page alone, unless the request sorts or searches by a host column; then
+about every case the built-in filters leave, and such a request is refused above
+2000 rows. A provider that fails or is slow never takes the list away: only a
+sort or a search on its columns answers 503. Applicant names are waited for
+just as long and treated the same way.
 
 ## Ad-hoc Directives
 

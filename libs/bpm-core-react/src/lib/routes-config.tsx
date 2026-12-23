@@ -66,6 +66,24 @@ export interface BPMRoutes {
    * @example default `caseNew('tpl-1')` → `/instances/new?templateId=tpl-1`
    */
   caseNew(templateId?: string): string;
+  /**
+   * Launch page pre-filled from an earlier case (the detail page's
+   * 複製再發起). Optional: a `BPMRoutes` without it shows no such button.
+   * The page it points at passes `copyFrom` to `InstanceNewView` as
+   * `copyFromInstanceId`.
+   *
+   * The default builds on this object's own `caseNew`, so spreading
+   * `createDefaultBPMRoutes()` and overriding `caseNew` carries over. Called
+   * detached from a routes object (a host that wraps every entry in its own
+   * function), it builds on the default `caseNew` instead, and the wrapper
+   * adds its prefix.
+   *
+   * @example default → `/instances/new?templateId=tpl-1&copyFrom=abc123`
+   */
+  caseCopy?(input: {
+    readonly instanceId: string;
+    readonly templateId: string;
+  }): string;
 
   /** Template index. */
   templates(): string;
@@ -104,6 +122,11 @@ export interface BPMRoutes {
  * hosts (no provider mounted) keep working unchanged.
  */
 export function createDefaultBPMRoutes(): BPMRoutes {
+  const launchPath: BPMRoutes['caseNew'] = (templateId) =>
+    templateId
+      ? `/instances/new?templateId=${encodeURIComponent(templateId)}`
+      : '/instances/new';
+
   return {
     dashboard: () => '/dashboard',
     inbox: () => '/inbox',
@@ -114,10 +137,16 @@ export function createDefaultBPMRoutes(): BPMRoutes {
     notifications: () => '/notifications',
 
     caseDetail: (instanceId) => `/instances/${instanceId}`,
-    caseNew: (templateId) =>
-      templateId
-        ? `/instances/new?templateId=${encodeURIComponent(templateId)}`
-        : '/instances/new',
+    caseNew: launchPath,
+    caseCopy(
+      this: Partial<Pick<BPMRoutes, 'caseNew'>> | undefined,
+      { instanceId, templateId },
+    ): string {
+      const launch = this?.caseNew?.(templateId) ?? launchPath(templateId);
+      const separator = launch.includes('?') ? '&' : '?';
+
+      return `${launch}${separator}copyFrom=${encodeURIComponent(instanceId)}`;
+    },
 
     templates: () => '/templates',
     templateCompose: () => '/templates?create=1',

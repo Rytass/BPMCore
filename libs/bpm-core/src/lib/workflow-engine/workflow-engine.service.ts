@@ -7288,6 +7288,23 @@ export class WorkflowEngineService {
     );
   }
 
+  /**
+   * Every task {@link listInboxTasks} lists, without candidate summaries, for
+   * the inbox page to search and sort before it cuts a page.
+   */
+  async listOpenInboxTasks(
+    assigneeMemberId: string,
+  ): Promise<readonly TaskEntity[]> {
+    return this.readSharedOpenInboxTasks(assigneeMemberId);
+  }
+
+  /** Gives one page of tasks the candidate summaries a task list returns. */
+  async attachInboxCandidateSummaries(
+    tasks: readonly TaskEntity[],
+  ): Promise<readonly TaskEntity[]> {
+    return this.attachTaskCandidateSummaries(tasks);
+  }
+
   /** How many tasks {@link listInboxTasks} pages through. */
   async countInboxTasks(
     assigneeMemberId: string,

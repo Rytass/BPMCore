@@ -1,0 +1,14 @@
+@use '../../lib/responsive/breakpoints' as bp;
+
+.searchArea {
+  @include bp.bpm-stack-filter-area;
+
+  :global(.mzn-form-field__label-area) {
+    display: none;
+  }
+
+  :global(.mzn-form-field__control-field-slot--main) {
+    width: 100%;
+    min-width: 0;
+  }
+}
