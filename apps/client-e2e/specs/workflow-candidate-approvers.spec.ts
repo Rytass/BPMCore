@@ -114,9 +114,9 @@ async function mockCandidateWorkflowGraphQl(page: Page): Promise<void> {
       return;
     }
 
-    if (query.includes('query TaskDecisions')) {
+    if (query.includes('query TaskDecisionsByTaskIds')) {
       await fulfillGraphQl(route, {
-        taskDecisions: approved
+        taskDecisionsByTaskIds: approved
           ? [
               {
                 action: 'APPROVED',

@@ -497,17 +497,22 @@ export const InstanceTasksSection = forwardRef<
 
   const taskColumns = useMemo(
     (): BPMResponsiveColumn<TaskRow>[] => [
-      { dataIndex: 'nodeLabel', key: 'nodeLabel', title: '節點', width: 180 },
+      { dataIndex: 'nodeLabel', key: 'nodeLabel', title: '節點' },
       {
         key: 'assigneeMemberId',
         title: '處理者',
         render: (record: TaskRow): ReactElement => (
-          <Typography component="span" variant="body">
+          <Typography
+            component="span"
+            style={{ overflowWrap: 'anywhere' }}
+            variant="body"
+          >
             {record.assigneeLabel}
           </Typography>
         ),
-        // No width: "name (email)" broke mid-address in 180px; the assignee
-        // takes whatever the table has left.
+        // Room for "name (email)", which broke mid-address in 180px. It is
+        // stated so the narrower columns fold before the table scrolls.
+        width: 240,
       },
       {
         dataIndex: 'statusLabel',

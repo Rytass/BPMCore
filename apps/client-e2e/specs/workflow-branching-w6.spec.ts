@@ -136,8 +136,8 @@ async function mockBranchingGraphQl(page: Page): Promise<void> {
       return;
     }
 
-    if (payload.query.includes('query TaskDecisions')) {
-      await fulfillGraphQl(route, { taskDecisions: [] });
+    if (payload.query.includes('query TaskDecisionsByTaskIds')) {
+      await fulfillGraphQl(route, { taskDecisionsByTaskIds: [] });
       return;
     }
 

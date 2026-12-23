@@ -15,6 +15,13 @@
   width: max-content;
 }
 
+// The control gives way instead: its content's minimum width used to push the
+// row past the edge of a dialog on a phone.
+.host.host:not(:global(.mzn-form-field--vertical))
+  > :global(.mzn-form-field__data-entry) {
+  min-width: 0;
+}
+
 // A toggle carries no text, so the row's baseline alignment left the switch
 // riding high beside its label. The label area and the control slot share one
 // minimum height; align their tops and centre the switch in its slot.

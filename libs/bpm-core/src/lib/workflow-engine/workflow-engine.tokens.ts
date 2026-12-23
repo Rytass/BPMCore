@@ -22,6 +22,10 @@ export interface BPMWorkflowEngineService {
   expireApprovalInstance(
     input: ExpireApprovalInstanceCommand,
   ): Promise<ApprovalInstanceEntity>;
+  isMemberExcludedFromTask(input: {
+    readonly memberId: string;
+    readonly taskId: string;
+  }): Promise<boolean>;
   recordTaskAutoDecisionFailed(input: {
     readonly instanceId: string;
     readonly reason: string;

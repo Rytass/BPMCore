@@ -45,14 +45,13 @@ test.describe('approval template categories', () => {
     await expect(page.getByRole('table').getByText('人資')).toBeVisible();
 
     const financeRow = page.getByRole('row').filter({ hasText: '財務' });
-    await financeRow.getByRole('button', { name: '停用' }).click();
-    await expect(
-      financeRow.getByRole('button', { name: '啟用' }),
-    ).toBeVisible();
-    await financeRow.getByRole('button', { name: '啟用' }).click();
-    await expect(
-      financeRow.getByRole('button', { name: '停用' }),
-    ).toBeVisible();
+    // 停用 / 啟用 sit in the row's 更多 menu.
+    await financeRow.getByRole('button', { name: '更多' }).click();
+    await page.getByRole('option', { name: '停用' }).click();
+    await expect(financeRow.getByText('停用')).toBeVisible();
+    await financeRow.getByRole('button', { name: '更多' }).click();
+    await page.getByRole('option', { name: '啟用' }).click();
+    await expect(financeRow.getByText('啟用')).toBeVisible();
 
     await page.goto('/templates');
     await expect(page.getByRole('heading', { name: '簽核模板' })).toBeVisible();

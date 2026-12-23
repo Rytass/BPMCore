@@ -15,6 +15,7 @@ import {
   ApproverResolverFallback,
   DecisionPolicy,
   ExcludeInitiatorConfig,
+  ExcludeFormMembersConfig,
   ExcludeNodeActorsConfig,
   OrgManagerChainStart,
   ReturnBehavior,
@@ -34,17 +35,20 @@ import {
   isOrgManagerChainContinuation,
   isOrgManagerChainSkippingWhenStartReached,
   readOrgManagerChainStartPositionLevel,
+  type WorkflowDefinition,
 } from './workflow';
 import {
   CONDITION_OPERATOR_OPTIONS,
   DEFAULT_MANAGER_RESOLVER,
   DEFAULT_QUORUM_THRESHOLD,
+  EXCLUDE_FORM_MEMBERS_WHEN_EMPTY_VALUES,
   EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES,
   WORKFLOW_NODE_TYPE_LABELS,
   composeQuorumThreshold,
   composeSlaDuration,
   isExclusiveGatewaySourceEdge,
   readWorkflowDefinitionIssue,
+  readDefaultExcludeFormMembersWhenEmpty,
 } from './workflow-graph';
 import { readNodeFieldAccess } from './field-access';
 import { FIELD_ACCESS_DISPLAYS, FIELD_ACCESS_FILLS } from './field-access-lint';
@@ -425,6 +429,27 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
     kind: 'mutation',
   },
   {
+    name: 'set_user_task_exclude_form_members',
+    description:
+      '設定簽核節點的「表單中的人員不可簽核」（申請的對象剛好是這一關的簽核人時，不能自己簽，例如異動單上被異動的人是部門主管）。enabled=true 時，表單上 formPaths 所列人員欄位選到的人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。' +
+      'formPaths 為表單上「人員選擇」欄位的 fieldKey（單選或多選皆可），至少一個、不可重複；欄位可以選填、可以有條件顯示，沒填或沒顯示時不排除任何人；不可用只存不顯示的欄位，發布時會檢查。簽核人取自同一個欄位時，whenEmpty 不可用 FAIL 或 SKIP_NODE。' +
+      'whenEmpty 為排除後沒有任何簽核人時的處理：EXCLUDED_APPROVER_MANAGER=改由被排除的那位簽核人的直屬主管簽核（不是申請人的主管；預設）；FAIL=停止流程並提示（接續前一段主管鏈的關卡只能用這個或 SKIP_NODE，預設為這個）；SKIP_NODE=跳過此關（簽核人需要填寫欄位的關卡不可使用）。簽核來源不是部門主管時，直屬主管是照那個人自己的任職往上找，他若任職在自己管的單位底下，可能找到他的下屬，請提醒使用者確認。' +
+      'ORG_MANAGER_CHAIN 搭配 SKIP_NODE 時，鏈上其他主管簽完就算通過，可能未達指定職等，也請提醒使用者。',
+    inputSchema: objectSchema(
+      {
+        nodeId: { type: 'string' },
+        enabled: { type: 'boolean' },
+        formPaths: { items: { type: 'string' }, type: 'array' },
+        whenEmpty: {
+          enum: [...EXCLUDE_FORM_MEMBERS_WHEN_EMPTY_VALUES],
+          type: 'string',
+        },
+      },
+      ['nodeId', 'enabled'],
+    ),
+    kind: 'mutation',
+  },
+  {
     name: 'set_service_action',
     description: '設定系統節點的動作（NOTIFY 知會 / WEBHOOK / SET_FORM_FIELD）。',
     inputSchema: objectSchema(
@@ -791,6 +816,15 @@ function readExcludeNodeActorsNodeIdsSummary(
   return Array.isArray(rawNodeIds) ? rawNodeIds.join('、') : '';
 }
 
+// Same reasoning as `readExcludeNodeActorsNodeIdsSummary`.
+function readExcludeFormMembersPathsSummary(
+  config: ExcludeFormMembersConfig,
+): string {
+  const rawFormPaths: unknown = config.formPaths;
+
+  return Array.isArray(rawFormPaths) ? rawFormPaths.join('、') : '';
+}
+
 // Only reported when on, so the assistant can see a limit it would otherwise
 // not know about; absent means every holder.
 function readScopeLimitSummary(resolver: ApproverResolver): string {
@@ -814,6 +848,9 @@ function readNodeSummary(node: WorkflowNode): string {
         : '') +
       (node.data.excludeNodeActors
         ? `；不可與前關同一人=${readExcludeNodeActorsNodeIdsSummary(node.data.excludeNodeActors)}（${node.data.excludeNodeActors.whenEmpty}）`
+        : '') +
+      (node.data.excludeFormMembers
+        ? `；表單中的人員不可簽核=${readExcludeFormMembersPathsSummary(node.data.excludeFormMembers)}（${node.data.excludeFormMembers.whenEmpty}）`
         : '') +
       // Only reported when on, so the assistant can read back what
       // set_user_task_require_approval_comment wrote; absent means "optional".
@@ -1031,7 +1068,7 @@ export async function executeWorkflowTool(
     }
 
     const command = carryOverApproverSettings(
-      buildPrimitiveCommand(toolName, input),
+      buildPrimitiveCommand(toolName, input, state.definition),
       state,
       input,
     );
@@ -1451,6 +1488,7 @@ async function readDirectoryResult(
 function buildPrimitiveCommand(
   toolName: string,
   input: Readonly<Record<string, unknown>>,
+  definition: WorkflowDefinition,
 ): WorkflowCommand {
   switch (toolName) {
     case 'add_node':
@@ -1559,6 +1597,12 @@ function buildPrimitiveCommand(
         nodeId: readString(input, 'nodeId'),
         type: 'setUserTaskExcludeNodeActors',
       };
+    case 'set_user_task_exclude_form_members':
+      return {
+        excludeFormMembers: parseExcludeFormMembers(input, definition),
+        nodeId: readString(input, 'nodeId'),
+        type: 'setUserTaskExcludeFormMembers',
+      };
     case 'set_service_action':
       return {
         action: parseServiceAction(input['action']),
@@ -1653,7 +1697,7 @@ function readNodeTypeCatalog(): unknown {
       {
         dataShape:
           'label, approverResolver, decisionPolicy, returnBehavior(allowReturn, allowedTargets, requireComment?, resubmitStrategy?, returnToLastApprovedStage?), ' +
-          'requireApprovalComment?, allowReject, allowTransfer, allowAddSigner, excludeInitiator?(whenEmpty), excludeNodeActors?(nodeIds, whenEmpty), triggerMode, ' +
+          'requireApprovalComment?, allowReject, allowTransfer, allowAddSigner, excludeInitiator?(whenEmpty), excludeNodeActors?(nodeIds, whenEmpty), excludeFormMembers?(formPaths, whenEmpty), triggerMode, ' +
           'sla?(duration, calendar?, onTimeout, escalateLevelsUp?, warningAt?), notification?',
         label: WORKFLOW_NODE_TYPE_LABELS.userTask,
         type: 'userTask',
@@ -2204,6 +2248,36 @@ function parseExcludeNodeActors(
   return {
     nodeIds: readStringArray(input['nodeIds']),
     whenEmpty: whenEmpty ?? 'FAIL',
+  };
+}
+
+/**
+ * Builds the node's `excludeFormMembers` setting from the flat tool input,
+ * **never throwing**: `enabled: false` removes it, an absent or unrecognised
+ * `whenEmpty` takes the default the designer's toggle uses for the node's
+ * approver source, and a missing `formPaths` stays empty for the readiness
+ * check to refuse.
+ */
+function parseExcludeFormMembers(
+  input: Readonly<Record<string, unknown>>,
+  definition: WorkflowDefinition,
+): ExcludeFormMembersConfig | null {
+  if (input['enabled'] === false) {
+    return null;
+  }
+
+  const whenEmpty = EXCLUDE_FORM_MEMBERS_WHEN_EMPTY_VALUES.find(
+    (candidate) => candidate === input['whenEmpty'],
+  );
+  const node = definition.nodes.find(({ id }) => id === input['nodeId']);
+
+  return {
+    formPaths: readStringArray(input['formPaths']),
+    whenEmpty:
+      whenEmpty ??
+      readDefaultExcludeFormMembersWhenEmpty(
+        node?.type === 'userTask' ? node.data.approverResolver : undefined,
+      ),
   };
 }
 

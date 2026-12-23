@@ -85,6 +85,7 @@ interface UserTaskNodeData extends BaseNodeData {
   readonly decisionPolicy: DecisionPolicy;
   readonly description?: string;
   readonly entryCondition?: string;
+  readonly excludeFormMembers?: ExcludeFormMembersConfig;
   readonly excludeInitiator?: ExcludeInitiatorConfig;
   readonly excludeNodeActors?: ExcludeNodeActorsConfig;
   readonly fieldAccess?: readonly FieldAccessEntry[];
@@ -107,6 +108,13 @@ interface ExcludeNodeActorsConfig {
   readonly nodeIds: readonly string[];
   /** 排除後沒有任何簽核人時的處理方式，三個值與 `excludeInitiator` 相同。 */
   readonly whenEmpty: 'FAIL' | 'INITIATOR_MANAGER' | 'SKIP_NODE';
+}
+
+interface ExcludeFormMembersConfig {
+  /** 表單「人員選擇」欄位的 fieldKey；欄位裡選到的人不能是本關的簽核人。 */
+  readonly formPaths: readonly string[];
+  /** 排除後沒有任何簽核人時的處理方式。 */
+  readonly whenEmpty: 'FAIL' | 'EXCLUDED_APPROVER_MANAGER' | 'SKIP_NODE';
 }
 
 interface FieldAccessEntry {
@@ -137,6 +145,12 @@ Client 端的 `ApprovalInstanceRecord.submittedByMemberId`（選填、可為 `nu
 （設計器以同名 prop 跟隨）。省略時行為與過去完全相同；可與 `excludeInitiator` 同時開，兩組名單取聯集。
 runtime 規則、`whenEmpty` 的決定方式與發布檢查見 [07-workflow-execution.md](./07-workflow-execution.md) §4.5。
 
+`excludeFormMembers` 是「申請的對象剛好是簽核人」的權責分離設定（例：異動單上被異動的人是原部門主管）：
+存在時，建立任務當下表單 `formPaths` 所列人員欄位選到的人（含代理關係的任何一端）不會是該節點的簽核人，
+也不能被轉簽、改派或加簽到該節點。欄位空著就不排除任何人。`EXCLUDED_APPROVER_MANAGER` 改派給被拿掉的
+那位簽核人的直屬主管（不是申請人的主管）。省略時行為與過去完全相同；舊版引擎會忽略這個設定。
+可與另外兩個排除同時開。runtime 規則與發布檢查見 [07-workflow-execution.md](./07-workflow-execution.md) §4.6。
+
 Shared schema 保留完整欄位；目前 designer UI 實際可編輯的是：
 
 - 節點名稱。
@@ -158,7 +172,9 @@ snapshot 若帶有其他策略，designer 會以該策略的實際完成條件�
 `excludeInitiator`（`setUserTaskExcludeInitiator` command；AI 工具
 `set_user_task_exclude_initiator`）、`excludeNodeActors`（面板的「不可與前關同一人」，
 `setUserTaskExcludeNodeActors` command；AI 工具 `set_user_task_exclude_node_actors`；選項只列
-單獨通過發布檢查的關卡：在本節點之前、每條路徑都會經過；有進入條件、可跳過的關卡也列）與 `fieldAccess`（見下方說明），以及
+單獨通過發布檢查的關卡：在本節點之前、每條路徑都會經過；有進入條件、可跳過的關卡也列）、`excludeFormMembers`
+（面板的「表單中的人員不可簽核」，`setUserTaskExcludeFormMembers` command；AI 工具
+`set_user_task_exclude_form_members`；操作見 [docs/07 §4.6](07-workflow-execution.md)）與 `fieldAccess`（見下方說明），以及
 `description`、`entryCondition`、`notification` 仍未提供
 UI。這些未提供 UI 的欄位仍保留在 shared schema 供後續實作與相容資料使用。
 
@@ -335,7 +351,7 @@ position / org id 是否真實存在。
 前面只剩可能有多位簽核人的關卡時，關卡選單會說明「前面的關卡都可能有多位簽核人，所以不能當起點」，而不是「前面沒有可選的關卡」。
 兩個設定都沒設時，「無主管時」的說明維持原文；設了之後會補上「找不到起點」與「鏈上沒有人達到起始職等」這兩種也會走改派的情況。
 起點不是發起人時：沒開「申請人不可自簽」，「簽到職等」的說明會提醒鏈可能簽到申請人本人；
-兩個「排除後無人簽核時」選單選了「改由申請人的直屬主管簽核」時，會說明那是申請人的主管，不是起點那一位的主管（v0.21.2）。
+兩個「無人可簽時」選單選了「改由申請人的直屬主管簽核」時，會說明那是申請人的主管，不是起點那一位的主管（v0.21.2）。
 只在「切換簽核來源」時才會清掉這兩個設定，切換「從誰的主管開始」只重設起點，不動起始職等與 `fallback`；
 本版不認得的起點以唯讀的「不支援的起點（…）」顯示，不會被重寫。節點摘要會寫出起點與起始職等；
 試跑的處理者文字則把占位字串（用 `parseOrgManagerChainPlaceholder` 解析）轉成同樣的寫法，
@@ -352,7 +368,7 @@ position / org id 是否真實存在。
   「（已勾選略過，不能同時使用）」，選了無效；已選接續時開關停用並說明原因。選了接續時，略過旗標是 `false`、`null` 或非布林的殘值就會移除；
   旗標是 `true` 時這個選擇會被拒絕（見上一句，`readOrgManagerChainStartPick` 回 `null`）。切到其他起點則保留旗標；開關關閉時移除 key 而不是寫 `false`。壞掉的草稿兩者並存時，開關仍可操作，方便使用者自己解開。
 - **簽到職等**：改了前一段（或接續關卡自己）的「簽到職等」之後，「必須高於」前一段職等的問題會顯示在接續關卡自己身上；
-  接續關卡的兩個「排除後無人簽核時」選單選「改由申請人的直屬主管簽核」也會顯示問題（見發布檢查）。
+  接續關卡的兩個「無人可簽時」選單選「改由申請人的直屬主管簽核」也會顯示問題（見發布檢查）。
 - **摘要與試跑**：節點摘要寫成「主管鏈：接續前一段主管鏈「單位主管」，簽到職等 40」，開關開啟時結尾加
   「（起點本人已達簽到職等時略過此關）」；試跑的處理者文字由占位字串轉成「主管鏈：接續「…」往上；若前一段已簽到
   此職等則略過，簽到職等 40（送出時依組織決定實際主管）」。占位字串：接續為
@@ -372,8 +388,9 @@ position / org id 是否真實存在。
 `NODE_ACTOR`／`NODE_ACTOR_MANAGER` 另有圖檢查 `readNodeActorSourceIssues(definition, nodeId, sourceNodeIds)`：
 來源關卡必須是存在的簽核關卡，不得可能在沒人簽核下結束：進入條件（`entryCondition`）、
 排除發起人後沒人時跳過此關（`skipNode`）、排除前關簽核人後沒人時跳過此關（`skipNodeByNodeActors`）、
+排除表單中的人員後沒人時跳過此關（`skipNodeByFormMembers`）、
 逾時自動核准（`autoApprove`；引擎不把 SLA 自動核准算成任何人的簽核）、主管鏈起點已達職等而略過或接續前段
-（`managerChainReached`）。五種原因由 `readNodeActorSourceSkipReasons` 統一判斷，
+（`managerChainReached`）。六種原因由 `readNodeActorSourceSkipReasons` 統一判斷，
 設計器的「關卡」選單與發布檢查共用；來源也不得重複或指到自己；
 從起點出發不經過任何來源關卡就走不到本節點（涵蓋）；兩個來源不得分在同一個平行閘道的不同出邊上；
 每個來源都必須在本節點的上游（從該來源出發走得到本節點）——排在本節點之後或沒接上流程的關卡不能當來源。
@@ -511,10 +528,12 @@ type OrgUnitFieldDefinition = BaseFormFieldDefinition<'org_unit'>;
 - **互斥**：同一個主管鏈不能同時設接續起點與 `skipWhenStartReached: true`。
 - **本關職等要高於 S**：接續關卡的 `minPositionLevel` 必須**高於**前一段 S 的 `minPositionLevel`；等於或更低時，
   只要 S 有人簽到它自己的職等，本關就一定略過。本關也不能設 `excludeInitiator.whenEmpty` 或
-  `excludeNodeActors.whenEmpty` 為 `INITIATOR_MANAGER`。
+  `excludeNodeActors.whenEmpty` 為 `INITIATOR_MANAGER`，也不能設
+  `excludeFormMembers.whenEmpty` 為 `EXCLUDED_APPROVER_MANAGER`。
 - **S 的起點限制**（`readChainContinuationSourceIssues`）：S 必須存在、是 `userTask`、簽核來源是 `ORG_MANAGER_CHAIN`、
   本身不是接續型（不支援多段串接）、起點只能是 `INITIATOR` 或 `NODE_ACTOR`（不能是 `FORM_MEMBER`）；S 在本關上游，
-  而且從開始到本關的每條路徑都經過它；S 不能有 `entryCondition`、`SKIP_NODE`、`skipNodeByNodeActors`，
+  而且從開始到本關的每條路徑都經過它；S 不能有 `entryCondition`、`SKIP_NODE`、`skipNodeByNodeActors`、
+  `skipNodeByFormMembers`，
   但可以設 `skipWhenStartReached` 或 SLA 自動同意。
 - **可能被略過的關卡不能有補填欄位**：設了 `skipWhenStartReached`、或起點是接續的 `userTask`，不能有可由簽核人補填的欄位
   （規則同 `excludeInitiator.whenEmpty: SKIP_NODE`）；就緒檢查與發布檢查都擋。
@@ -590,9 +609,11 @@ interface NotifyWebhookTarget {
   顯示成目前值（並附上目前的設定摘要）、開面板或改 Webhook 都不會改到 `recipients`，要在來源下拉主動改選才會覆寫。
   本版本不認得的 `type` 顯示成「不支援的知會來源」，儲存前必須改選。換來源只改 `recipients`，
   `channels`、`template`、`webhooks` 都保留。
-- 「依表單欄位指定」的欄位與簽核節點同一套選單：列出表單所有人員選擇欄位，非必填、可能被條件隱藏或
-  隱藏欄位會標警告；欄位空白時引擎會拋「找不到通知對象」並回滾送出，所以發布檢查
-  （`lintWorkflowMemberReferences`）只放行必填、不會被藏起來的人員欄位。
+- 「依表單欄位指定」取欄位裡的人（`DYNAMIC_FORM`）時，人員欄位**可以非必填**：走到節點時欄位空白就不通知任何人，
+  流程照常往下走（活動紀錄的 `recipientMemberIds` 是空陣列，節點上的 webhook 照送）。選單會提示「空白時不會通知任何人」。
+  可能被條件隱藏或設為隱藏的欄位仍然不能發布：被隱藏的欄位會保留送出時的值，會通知到畫面上看不到的人。
+  取欄位那個人的主管（`FORM_MEMBER_MANAGER`）與簽核節點一樣，仍須必填且不會被藏起來。
+  發布檢查在 `lintWorkflowMemberReferences`。
 - 「指定組織主管」未選組織時，shared 的 `readNotifyRecipientsIssue`、設計器儲存前檢查與後端發布 lint
   （`lintNotifyRecipients`）都會擋，三處規則相同。
 - 設計器：知會節點面板的「Webhook」區塊從 `workflowWebhookEndpoints` catalog 選端點，
@@ -985,8 +1006,9 @@ BPM 自己的發起頁與重送編輯狀態**不渲染、不驗證、不送出**
 - 節點 `fill: 'REQUIRED'` 的補填欄位不得是 boolean（`false` 是有效答案，會被「為空」檢查擋下）。
 - 申請人欄位的 `requiredWhen`／`visibleWhen`／`readonlyWhen` 不得引用補填欄位
   （`applicantRuleReadsApproverFilled`）：送出時補填欄位還是空的，規則只會拿空值比較。
-- DYNAMIC_FORM 的 `formPath` 指向補填欄位是 V1 不支援的組合：`formPath` 欄位必須是必填成員欄位，補填欄位
+- 簽核節點 DYNAMIC_FORM 的 `formPath` 指向補填欄位是 V1 不支援的組合：`formPath` 欄位必須是必填成員欄位，補填欄位
   又禁止必填，所以兩邊的檢查互相衝突，怎麼設都擋（有時兩行同時出現）。
+  知會節點沒有必填限制，可以讀補填欄位，但要放在補填關卡之後（見下一節）；補填時留空就不會通知任何人。
 
 **條件式不能在補填之前讀補填欄位**（發布時以圖可達性判斷，不依賴 CEL 語意）
 
@@ -995,7 +1017,8 @@ BPM 自己的發起頁與重送編輯狀態**不渲染、不驗證、不送出**
 
 - 邊的 `condition`（CEL）與結構化的 `conditionFieldKey`；
 - 節點的 `entryCondition`、`EXPRESSION` approver resolver、`WEBHOOK` payload、`SET_FORM_FIELD` 的值、
-  NOTIFY 通知對象的 `EXPRESSION` 運算式。補填節點自己的 `entryCondition`／resolver 運算式也算
+  NOTIFY 通知對象的 `EXPRESSION` 運算式與 `DYNAMIC_FORM` 的 `formPath`（退回重送會保留上一輪補填的值，
+  太早讀會通知到上一輪選的人）。補填節點自己的 `entryCondition`／resolver 運算式也算
   （它們在補填之前跑）。
 
 辨識的寫法：`form.x`、`form["x"]`、`formData.x`（含 `form . x` 空白與其後的 `.y`、`[0]`），`has(form.x)`

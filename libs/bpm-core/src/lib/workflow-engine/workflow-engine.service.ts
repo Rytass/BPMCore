@@ -34,6 +34,7 @@ import {
   TableFieldDefinition,
   isFormDataSourceFieldDefinition,
   isFormTableCellValue,
+  isMemberFieldDefinition,
   isTableFieldDefinition,
   readFormFieldSelectionMode,
   readTextFieldValueIssue,
@@ -48,6 +49,8 @@ import {
   UserTaskNode,
   ServiceTaskNode,
   ApproverResolver,
+  ExcludeFormMembersWhenEmpty,
+  ExcludeInitiatorWhenEmpty,
   ApproverResolverFallback,
   formatOrgManagerChainPlaceholder,
   isNotifyRecipientResolverType,
@@ -71,6 +74,7 @@ import {
   STAGE_SKIP_PAYLOADS as SHARED_STAGE_SKIP_PAYLOADS,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import { WorkflowWebhookDeliveryService } from '../workflow-webhook/workflow-webhook-delivery.service';
+import { readBatchLookupIds } from '../batch-lookup-ids';
 import {
   BadRequestException,
   ConflictException,
@@ -441,6 +445,8 @@ interface DryRunSimulationInput {
    */
   readonly expressionFormData: Readonly<Record<string, unknown>>;
   readonly formData: Readonly<Record<string, unknown>>;
+  /** The form being tried out; `null` when the caller sent none. */
+  readonly formSchema: FormDefinitionSchema | null;
   readonly initiatorMemberId: string;
   readonly initiatorMetadataSnapshot: Readonly<Record<string, unknown>>;
   readonly workflowDefinition: WorkflowDefinition;
@@ -448,7 +454,7 @@ interface DryRunSimulationInput {
 
 interface DryRunAssignment {
   readonly assigneeMemberId: string | null;
-  // Set only when the initiator exclusion changed how the step ends.
+  // Set only when an exclusion changed how the step ends.
   readonly message: string | null;
   readonly outcome: 'SKIPPED' | 'STOPPED' | null;
 }
@@ -573,6 +579,8 @@ const TASK_REASSIGNMENT_MESSAGES: Readonly<
     '接手人已在此任務的待簽名單上',
   [TaskReassignmentErrorCodeEnum.TARGET_GRADE_TOO_LOW]:
     '接手人職等不足，不能取代此簽核位置',
+  [TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_FORM_MEMBER]:
+    '此節點不允許表單所選人員簽核，接手人不能是表單所選的人員',
   [TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_NODE_ACTOR]:
     '此節點不允許與前面關卡的簽核者為同一人，接手人不能是前面關卡的簽核者',
   [TaskReassignmentErrorCodeEnum.TARGET_IS_INITIATOR]:
@@ -912,9 +920,12 @@ interface ResubmitFormDataOptionsPreparation {
 }
 
 // Candidates that replaced an excluded initiator's own seat come from the
-// initiator's manager rather than from the node's resolver.
+// initiator's manager rather than from the node's resolver, and those that
+// replaced someone picked in the form from that approver's manager.
 type CandidateSourceType =
-  ApproverResolver['type'] | 'EXCLUDE_INITIATOR_MANAGER';
+  | ApproverResolver['type']
+  | 'EXCLUDE_FORM_MEMBER_MANAGER'
+  | 'EXCLUDE_INITIATOR_MANAGER';
 
 interface ResolvedApproverCandidate {
   readonly memberId: string;
@@ -952,17 +963,24 @@ interface ResolvedRuntimeTaskCandidates {
   // Collected before the initiator filter and the dedupe, so a refusal on a row
   // those drop is still on record.
   readonly skippedDelegations: readonly SkippedDelegation[];
+  // Set when a manager chain goes on without a seat it needed to reach its
+  // level, because the form names whoever would have sat in it.
+  readonly waivedChainMemberIds?: readonly string[];
 }
 
 // A node that is skipped instead of getting a task: either everyone it
 // resolved to was kept out and it is configured to be skipped (which of its
-// two exclusion rules decided it), or its manager chain has no one left to
-// sign because the level it asks for is already reached.
+// exclusion rules decided it), or its manager chain has no one left to sign
+// because the level it asks for is already reached.
 interface SkippedRuntimeTask {
-  readonly skippedBy: 'INITIATOR' | 'MANAGER_CHAIN_REACHED' | 'NODE_ACTORS';
+  readonly skippedBy: SeatExclusionRule | 'MANAGER_CHAIN_REACHED';
 }
 
-// Every way a node is skipped instead of getting a task: the three runtime
+// The settings that keep people out of a node's approvers, in the order they
+// apply.
+type SeatExclusionRule = 'FORM_MEMBERS' | 'INITIATOR' | 'NODE_ACTORS';
+
+// Every way a node is skipped instead of getting a task: the runtime
 // task ways, and an entry condition that is false. The keys each one writes
 // into the `TOKEN_ADVANCED` payload live in the shared table, which the
 // last-approved-stage rule reads too. Typing this as a `Record` over the union
@@ -999,6 +1017,17 @@ interface OrgManagerChainStartPerson {
   readonly missingReason: string;
 }
 
+// What a manager chain does when the manager who reaches its level is kept out
+// by `excludeFormMembers` alone and it has no fallback. Only task creation
+// hands one down.
+interface OrgManagerChainFormExclusion {
+  /** How an error line names the fields. */
+  readonly fieldNames: string;
+  /** Kept out by the form and by no other rule of the node. */
+  readonly memberIds: readonly string[];
+  readonly whenEmpty: ExcludeFormMembersWhenEmpty | undefined;
+}
+
 // What the walk of a manager chain needs to know before it starts when the
 // chain continues an earlier one or skips when its start already qualifies.
 // Task creation works it out first and hands it down; no other entry point
@@ -1015,9 +1044,23 @@ interface OrgManagerChainContext {
   readonly skipped: boolean;
 }
 
+/**
+ * How an ORG_UNIT_MANAGER or FORM_ORG_UNIT_MANAGER source picked its
+ * approvers: the unit's own line, its manager rules, and those chosen.
+ */
+interface DepartmentManagerSelection {
+  /** Every effective manager rule of those units, chosen or not. */
+  readonly lineResolutions: readonly ManagerResolutionEntity[];
+  /** The unit the source names and its ancestors. */
+  readonly orgUnits: readonly OrgUnitEntity[];
+  /** The rules the source took its approvers from. */
+  readonly pickedResolutions: readonly ManagerResolutionEntity[];
+}
+
 // Everyone one node keeps out of its approvers, kept per rule because each
 // rule has its own `whenEmpty`.
 interface NodeExclusions {
+  readonly formMemberIds: readonly string[];
   readonly initiatorMemberIds: readonly string[];
   readonly memberIds: readonly string[];
   readonly nodeActorMemberIds: readonly string[];
@@ -2417,6 +2460,41 @@ export class WorkflowEngineService {
     });
   }
 
+  /**
+   * Whether `memberId` may not sign the stage `taskId` belongs to, by any of
+   * its `excludeInitiator`, `excludeNodeActors` and `excludeFormMembers`,
+   * delegations included. SLA escalation asks before it hands a task over.
+   */
+  async isMemberExcludedFromTask(input: {
+    readonly memberId: string;
+    readonly taskId: string;
+  }): Promise<boolean> {
+    return this.runEngineTransaction(async (manager): Promise<boolean> => {
+      const task = await manager
+        .getRepository(TaskEntity)
+        .findOne({ where: { id: input.taskId } });
+      const instance = task
+        ? await manager
+            .getRepository(ApprovalInstanceEntity)
+            .findOne({ where: { id: task.instanceId } })
+        : null;
+
+      if (!task || !instance) {
+        return false;
+      }
+
+      const node = readWorkflowNodeOrThrow(
+        instance.workflowSnapshot,
+        task.nodeId,
+      );
+
+      return (
+        node.type === 'userTask' &&
+        (await this.isKeptOutOfNode(manager, instance, node, input.memberId))
+      );
+    });
+  }
+
   async decideTask(
     input: DecideTaskInput,
     options: DecideTaskOptions = {},
@@ -2612,8 +2690,26 @@ export class WorkflowEngineService {
           );
         }
 
-        // Only guards a human picking the target; SLA escalation passes a
-        // `transferReason` and is deliberately left alone.
+        // SLA escalation passes a `transferReason`. It looks for a target the
+        // node lets sign before it gets here; this holds when the case changed
+        // in between.
+        if (
+          input.action === TaskDecisionActionEnum.TRANSFERRED &&
+          options.transferReason !== undefined &&
+          transferToMemberId !== null &&
+          (await this.isKeptOutOfNode(
+            manager,
+            instance,
+            taskNode,
+            transferToMemberId,
+          ))
+        ) {
+          throw new ConflictException(
+            `簽核節點「${taskNode.data.label}」不允許 ${transferToMemberId} 簽核，不能逾時升級給此人員`,
+          );
+        }
+
+        // The checks below word the refusal for a person picking the target.
         if (
           input.action === TaskDecisionActionEnum.TRANSFERRED &&
           options.transferReason === undefined &&
@@ -2644,15 +2740,39 @@ export class WorkflowEngineService {
           options.transferReason === undefined &&
           isNodeActorsExcluded(taskNode) &&
           transferToMemberId !== null &&
-          (await this.isExcludedNodeActorTarget(
+          (await this.isExcludedSeatTarget(
             manager,
             instance,
             taskNode,
+            await this.readExcludedNodeActorMemberIds(
+              manager,
+              instance,
+              readExcludedNodeActorNodeIds(taskNode),
+            ),
             transferToMemberId,
           ))
         ) {
           throw new ConflictException(
             `簽核節點「${taskNode.data.label}」不允許與前面關卡的簽核者為同一人，不能將任務轉交給前面${readNodeActorNodeNames(instance, readExcludedNodeActorNodeIds(taskNode))}的簽核者`,
+          );
+        }
+
+        // `excludeFormMembers`: nor to someone picked in the form.
+        if (
+          input.action === TaskDecisionActionEnum.TRANSFERRED &&
+          options.transferReason === undefined &&
+          isFormMembersExcluded(taskNode) &&
+          transferToMemberId !== null &&
+          (await this.isExcludedSeatTarget(
+            manager,
+            instance,
+            taskNode,
+            readExcludedFormMemberIdsOf(instance, taskNode),
+            transferToMemberId,
+          ))
+        ) {
+          throw new ConflictException(
+            `簽核節點「${taskNode.data.label}」不允許表單所選人員簽核，不能將任務轉交給表單${readExcludedFormFieldNames(instance, taskNode)}所選的人員`,
           );
         }
 
@@ -4961,14 +5081,20 @@ export class WorkflowEngineService {
       );
     }
 
-    // The initiator rule runs first: only when it alone left somebody is the
-    // earlier-stage rule the one that emptied the list.
+    const emptyingRule = readEmptyingExclusionRule(
+      node,
+      delegatedCandidates,
+      exclusions,
+    );
+
     throw new ConflictException(
-      isEmptiedByInitiatorRule(node, delegatedCandidates, exclusions)
+      emptyingRule === 'INITIATOR'
         ? readDistinctSubmitterMemberId(instance) === null
           ? `${label}「${node.data.label}」 無法建立任務：指定對象只有申請人本人，此節點不允許申請人簽核。`
           : `${label}「${node.data.label}」 無法建立任務：指定對象只有申請人或代為送出此單的人，此節點不允許申請人或代送人簽核。`
-        : `${label}「${node.data.label}」 無法建立任務：指定對象只有前面${readNodeActorNodeNames(instance, readExcludedNodeActorNodeIds(node))}的簽核者，此節點不允許與前面關卡的簽核者為同一人。`,
+        : emptyingRule === 'NODE_ACTORS'
+          ? `${label}「${node.data.label}」 無法建立任務：指定對象只有前面${readNodeActorNodeNames(instance, readExcludedNodeActorNodeIds(node))}的簽核者，此節點不允許與前面關卡的簽核者為同一人。`
+          : `${label}「${node.data.label}」 無法建立任務：指定對象只有表單${readExcludedFormFieldNames(instance, node)}所選的人員，此節點不允許他們簽核。`,
     );
   }
 
@@ -5676,6 +5802,7 @@ export class WorkflowEngineService {
                     ? fillMissingFormFields(formData, formSchema)
                     : formData,
                 formData,
+                formSchema,
                 initiatorMemberId: input.initiatorMemberId,
                 initiatorMetadataSnapshot,
                 workflowDefinition,
@@ -5932,8 +6059,9 @@ export class WorkflowEngineService {
   /**
    * The dry-run assignee of a user task. Only resolvers whose dry run yields
    * real member ids (DIRECT, DYNAMIC_FORM, EXPRESSION and ORG_MANAGER, which
-   * reads the initiator snapshot) can be checked against the initiator; the
-   * others resolve to placeholders and are left as they are.
+   * reads the initiator snapshot) can be checked against the initiator and the
+   * people picked in the form; the others resolve to placeholders and are left
+   * as they are. Delegation and earlier signers are not simulated.
    */
   private resolveDryRunAssignment(
     input: DryRunSimulationInput,
@@ -5999,16 +6127,16 @@ export class WorkflowEngineService {
       };
     }
 
-    if (!excludeInitiator || !memberIds.includes(input.initiatorMemberId)) {
-      return {
-        assigneeMemberId: memberIds[0],
-        message: null,
-        outcome: null,
-      };
-    }
-
-    const remainingMemberId = memberIds.find(
-      (memberId) => memberId !== input.initiatorMemberId,
+    const formMemberIds = readExcludedFormMemberIds(
+      node,
+      input.formData,
+      input.formSchema,
+    );
+    const afterInitiatorIds = excludeInitiator
+      ? memberIds.filter((memberId) => memberId !== input.initiatorMemberId)
+      : memberIds;
+    const remainingMemberId = afterInitiatorIds.find(
+      (memberId) => !formMemberIds.includes(memberId),
     );
 
     if (remainingMemberId !== undefined) {
@@ -6017,6 +6145,13 @@ export class WorkflowEngineService {
         message: null,
         outcome: null,
       };
+    }
+
+    // Somebody is left after the initiator rule, so the form rule decides. The
+    // second test only narrows the type: without `excludeInitiator` nothing
+    // was removed before the form rule.
+    if (afterInitiatorIds.length > 0 || !excludeInitiator) {
+      return readDryRunFormMembersEmptied(node);
     }
 
     if (excludeInitiator.whenEmpty === 'SKIP_NODE') {
@@ -6042,7 +6177,8 @@ export class WorkflowEngineService {
               (memberId): memberId is string =>
                 typeof memberId === 'string' &&
                 memberId.trim() !== '' &&
-                memberId.trim() !== input.initiatorMemberId,
+                memberId.trim() !== input.initiatorMemberId &&
+                !formMemberIds.includes(memberId.trim()),
             )
         : undefined;
 
@@ -6133,6 +6269,71 @@ export class WorkflowEngineService {
     }
 
     return instance;
+  }
+
+  /**
+   * The cases behind `ids` that `scope` may open, by the same rule as
+   * {@link getApprovalInstance}; the others are left out instead of failing
+   * the whole read. The list's SQL condition settles nearly all of them in
+   * one query, and only a case it refuses is asked about on its own, since
+   * the single read also accepts a notified member and a supplement position.
+   */
+  async listApprovalInstancesByIds(
+    ids: readonly string[],
+    scope?: WorkflowReadScope,
+  ): Promise<readonly ApprovalInstanceEntity[]> {
+    const lookupIds = readBatchLookupIds(ids);
+
+    if (!lookupIds.length) {
+      return [];
+    }
+
+    const instances = await this.approvalInstanceRepository.find({
+      where: { id: In([...lookupIds]) },
+    });
+
+    if (!scope || !instances.length) {
+      return instances;
+    }
+
+    const listedIds = await this.readListedInstanceIds(
+      instances.map((instance) => instance.id),
+      scope,
+    );
+    const readable = await Promise.all(
+      instances.map(
+        async (instance): Promise<boolean> =>
+          listedIds.has(instance.id) ||
+          this.canReadApprovalInstance(instance, scope),
+      ),
+    );
+
+    return instances.filter((_, index) => readable[index]);
+  }
+
+  /** Which of `ids` the ALL list shows `scope`; none when the policy fails. */
+  private async readListedInstanceIds(
+    ids: readonly string[],
+    scope: WorkflowReadScope,
+  ): Promise<ReadonlySet<string>> {
+    const queryBuilder = this.approvalInstanceRepository
+      .createQueryBuilder('approvalInstance')
+      .select('"approvalInstance"."id"', 'id')
+      .where('"approvalInstance"."id" IN (:...lookupIds)', {
+        lookupIds: [...ids],
+      });
+
+    try {
+      await this.applyReadableInstanceFilter(queryBuilder, scope, {});
+    } catch {
+      // The policy could not answer: `canReadApprovalInstance` decides each
+      // case, and still refuses with the policy's error where it must.
+      return new Set<string>();
+    }
+
+    const rows = await queryBuilder.getRawMany<{ readonly id: string }>();
+
+    return new Set(rows.map((row) => row.id));
   }
 
   /**
@@ -7588,6 +7789,43 @@ export class WorkflowEngineService {
     });
   }
 
+  /**
+   * The decisions of several tasks at once, oldest first. A task of a case
+   * `scope` may not open is left out.
+   */
+  async listTaskDecisionsByTaskIds(
+    taskIds: readonly string[],
+    scope?: WorkflowReadScope,
+  ): Promise<readonly TaskDecisionEntity[]> {
+    const lookupIds = readBatchLookupIds(taskIds);
+
+    if (!lookupIds.length) {
+      return [];
+    }
+
+    const tasks = await this.taskRepository.find({
+      where: { id: In([...lookupIds]) },
+    });
+    const readableInstanceIds = new Set(
+      (
+        await this.listApprovalInstancesByIds(
+          tasks.map((task) => task.instanceId),
+          scope,
+        )
+      ).map((instance) => instance.id),
+    );
+    const readableTaskIds = tasks
+      .filter((task) => readableInstanceIds.has(task.instanceId))
+      .map((task) => task.id);
+
+    return readableTaskIds.length
+      ? this.taskDecisionRepository.find({
+          order: { decidedAt: 'ASC' },
+          where: { taskId: In(readableTaskIds) },
+        })
+      : [];
+  }
+
   async listTaskCandidates(
     taskId: string,
     scope?: WorkflowReadScope,
@@ -8780,7 +9018,11 @@ export class WorkflowEngineService {
       return;
     }
 
-    const { candidates, skippedDelegations } = resolvedCandidates;
+    const {
+      candidates,
+      skippedDelegations,
+      waivedChainMemberIds = [],
+    } = resolvedCandidates;
 
     const primaryCandidate = candidates[0];
     // Legacy snapshots may carry no policy at all; they behave as before.
@@ -8881,6 +9123,7 @@ export class WorkflowEngineService {
               }
             : {}),
           ...(skippedDelegations.length > 0 ? { skippedDelegations } : {}),
+          ...(waivedChainMemberIds.length > 0 ? { waivedChainMemberIds } : {}),
           tokenId: token.id,
         },
         taskId: task.id,
@@ -10056,15 +10299,35 @@ export class WorkflowEngineService {
 
     if (
       isNodeActorsExcluded(node) &&
-      (await this.isExcludedNodeActorTarget(
+      (await this.isExcludedSeatTarget(
         manager,
         instance,
         node,
+        await this.readExcludedNodeActorMemberIds(
+          manager,
+          instance,
+          readExcludedNodeActorNodeIds(node),
+        ),
         toMemberId,
       ))
     ) {
       throw new TaskReassignmentRejectedError(
         TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_NODE_ACTOR,
+      );
+    }
+
+    if (
+      isFormMembersExcluded(node) &&
+      (await this.isExcludedSeatTarget(
+        manager,
+        instance,
+        node,
+        readExcludedFormMemberIdsOf(instance, node),
+        toMemberId,
+      ))
+    ) {
+      throw new TaskReassignmentRejectedError(
+        TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_FORM_MEMBER,
       );
     }
 
@@ -10395,16 +10658,16 @@ export class WorkflowEngineService {
 
   /**
    * Resolves who gets the node's task. A {@link SkippedRuntimeTask} means the
-   * node asked to be skipped (`excludeInitiator.whenEmpty` or
-   * `excludeNodeActors.whenEmpty` = SKIP_NODE) because everyone left was kept
-   * out, or its manager chain found the level it asks for already reached
-   * (`skipWhenStartReached`, or an earlier stage it continues): the sole
-   * caller creates no task and advances the token instead.
+   * node asked to be skipped (the `whenEmpty` of `excludeInitiator`,
+   * `excludeNodeActors` or `excludeFormMembers` = SKIP_NODE) because everyone
+   * left was kept out, or its manager chain found the level it asks for
+   * already reached (`skipWhenStartReached`, or an earlier stage it
+   * continues): the sole caller creates no task and advances the token
+   * instead.
    *
-   * With both exclusions set the initiator rule runs first. When it alone
-   * leaves nobody, `excludeInitiator.whenEmpty` decides; when it leaves
-   * somebody and the earlier-stage rule then removes them all,
-   * `excludeNodeActors.whenEmpty` decides.
+   * With several exclusions set they apply in the order initiator, earlier
+   * stages, form, and the `whenEmpty` of the first one after which nobody is
+   * left decides.
    */
   private async resolveRuntimeTaskCandidates(
     manager: EntityManager,
@@ -10426,6 +10689,9 @@ export class WorkflowEngineService {
     }
 
     const exclusions = await this.readNodeExclusions(manager, instance, node);
+    const chainFormExclusion = isOrgManagerChainNode(node)
+      ? readChainFormExclusion(instance, node, exclusions)
+      : null;
     const resolvedCandidates = await this.resolveApproverResolver(
       manager,
       instance,
@@ -10434,6 +10700,7 @@ export class WorkflowEngineService {
       '簽核人',
       exclusions.memberIds,
       chainContext,
+      chainFormExclusion,
     );
     const delegatedCandidates = await this.delegateResolvedCandidates(
       manager,
@@ -10458,6 +10725,11 @@ export class WorkflowEngineService {
           hasExclusion,
           exclusions.memberIds,
         ),
+        waivedChainMemberIds: resolvedCandidates
+          .map((candidate) => candidate.memberId)
+          .filter((memberId) =>
+            chainFormExclusion?.memberIds.includes(memberId),
+          ),
       };
     }
 
@@ -10467,17 +10739,34 @@ export class WorkflowEngineService {
       throw new ConflictException(`${label} did not resolve to any member id`);
     }
 
-    const emptiedByInitiator = isEmptiedByInitiatorRule(
+    const emptyingRule = readEmptyingExclusionRule(
       node,
       delegatedCandidates,
       exclusions,
     );
-    const whenEmpty = emptiedByInitiator
-      ? node.data.excludeInitiator?.whenEmpty
-      : node.data.excludeNodeActors?.whenEmpty;
+    const emptiedByInitiator = emptyingRule === 'INITIATOR';
+    const whenEmpty = readExclusionWhenEmpty(node, emptyingRule);
 
     if (whenEmpty === 'SKIP_NODE') {
-      return { skippedBy: emptiedByInitiator ? 'INITIATOR' : 'NODE_ACTORS' };
+      return { skippedBy: emptyingRule };
+    }
+
+    if (whenEmpty === 'EXCLUDED_APPROVER_MANAGER') {
+      const replacements = await this.resolveExcludedApproverManagers(
+        manager,
+        instance,
+        node,
+        delegatedCandidates,
+        exclusions,
+      );
+
+      if (replacements.candidates.length > 0) {
+        return replacements;
+      }
+
+      throw new ConflictException(
+        `${label} 無法建立待簽任務：解析出的簽核人只剩表單${readExcludedFormFieldNames(instance, node)}所選的人員，此節點不允許他們簽核，且找不到被排除簽核人的主管可改派。`,
+      );
     }
 
     if (whenEmpty === 'INITIATOR_MANAGER') {
@@ -10498,6 +10787,12 @@ export class WorkflowEngineService {
           : hasSubmitter
             ? `${label} 無法建立待簽任務：解析出的簽核人只剩申請人或代為送出此單的人，此節點不允許申請人或代送人簽核，且找不到申請人的主管可改派。`
             : `${label} 無法建立待簽任務：解析出的簽核人只剩申請人本人，此節點不允許申請人自簽，且找不到申請人的主管可改派。`,
+      );
+    }
+
+    if (emptyingRule === 'FORM_MEMBERS') {
+      throw new ConflictException(
+        `${label} 無法建立待簽任務：解析出的簽核人只剩表單${readExcludedFormFieldNames(instance, node)}所選的人員（含委派後的代理人），此節點不允許他們簽核。`,
       );
     }
 
@@ -10751,11 +11046,31 @@ export class WorkflowEngineService {
     );
   }
 
+  /** Whether any exclusion rule of `node` keeps `memberId` out of its seats. */
+  private async isKeptOutOfNode(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    node: UserTaskNode,
+    memberId: string,
+  ): Promise<boolean> {
+    return (
+      hasSeatExclusion(node) &&
+      (await this.isExcludedSeatTarget(
+        manager,
+        instance,
+        node,
+        (await this.readNodeExclusions(manager, instance, node)).memberIds,
+        memberId,
+      ))
+    );
+  }
+
   /**
    * Everyone `node` keeps out of its approvers, per rule: the initiator and
-   * the submitter for `excludeInitiator`, and everyone who actually approved
-   * one of the listed earlier stages for `excludeNodeActors`. Read through
-   * `manager` so an approval written earlier in this transaction counts.
+   * the submitter for `excludeInitiator`, everyone who actually approved one
+   * of the listed earlier stages for `excludeNodeActors`, and everyone picked
+   * in the listed form fields for `excludeFormMembers`. Read through `manager`
+   * so an approval written earlier in this transaction counts.
    */
   private async readNodeExclusions(
     manager: EntityManager,
@@ -10773,9 +11088,16 @@ export class WorkflowEngineService {
         )
       : [];
 
+    const formMemberIds = readExcludedFormMemberIdsOf(instance, node);
+
     return {
+      formMemberIds,
       initiatorMemberIds,
-      memberIds: uniqueTexts([...initiatorMemberIds, ...nodeActorMemberIds]),
+      memberIds: uniqueTexts([
+        ...initiatorMemberIds,
+        ...nodeActorMemberIds,
+        ...formMemberIds,
+      ]),
       nodeActorMemberIds,
     };
   }
@@ -10868,25 +11190,21 @@ export class WorkflowEngineService {
   }
 
   /**
-   * Whether `targetMemberId` may not take a seat on `node` under
-   * `excludeNodeActors`, checked the way task creation checks a candidate: the
-   * target is one of the excluded members, or one end of a delegation between
+   * Whether `targetMemberId` may not take a seat on `node` that keeps
+   * `excludedMemberIds` out (`excludeNodeActors`, `excludeFormMembers`),
+   * checked the way task creation checks a candidate: the target is one of the
+   * excluded members, or one end of a delegation between
    * the target and an excluded member is on the path. A delegation is read in
    * both directions, since the target may be the delegate of an excluded
    * member, or delegate an excluded member's seat onward.
    */
-  private async isExcludedNodeActorTarget(
+  private async isExcludedSeatTarget(
     manager: EntityManager,
     instance: ApprovalInstanceEntity,
     node: UserTaskNode,
+    excludedMemberIds: readonly string[],
     targetMemberId: string,
   ): Promise<boolean> {
-    const excludedMemberIds = await this.readExcludedNodeActorMemberIds(
-      manager,
-      instance,
-      readExcludedNodeActorNodeIds(node),
-    );
-
     if (excludedMemberIds.includes(targetMemberId)) {
       return true;
     }
@@ -10980,35 +11298,246 @@ export class WorkflowEngineService {
   ): Promise<ResolvedRuntimeTaskCandidates> {
     // Whoever the node keeps out is also kept out of the replacements: the
     // initiator and the submitter always (even when only `excludeNodeActors`
-    // asked for this replacement), plus the earlier-stage approvers.
-    const replacementExcludedMemberIds = uniqueTexts([
+    // asked for this replacement), plus the earlier-stage approvers and the
+    // people picked in the form.
+    const keptOutMemberIds = uniqueTexts([
       ...readInitiatorAndSubmitter(instance),
       ...excludedMemberIds,
     ]);
-    // The initiator's own direct manager: the closest org unit only. The
-    // initiator himself (a unit head) and the member who submitted for him are
-    // skipped before the tier is chosen, so resolution falls through to the
-    // next tier instead of ending on either of them.
-    const managerMemberIds = await this.resolveDirectManagerMemberIds(
-      manager,
-      instance.initiatorMemberId,
-      this.readOrganizationToday(),
-      true,
-      replacementExcludedMemberIds,
-      await this.readManagerWalkScopePaths(
+
+    return this.buildManagerReplacements(manager, instance, node, {
+      excludedMemberIds: keptOutMemberIds,
+      managerMemberIds: await this.resolveOwnManagerMemberIds(
         manager,
         instance,
         instance.initiatorMemberId,
+        keptOutMemberIds,
       ),
+      sourceType: 'EXCLUDE_INITIATOR_MANAGER',
+    });
+  }
+
+  /**
+   * `excludeFormMembers.whenEmpty: EXCLUDED_APPROVER_MANAGER`: the managers of
+   * the approvers whose seats the form rule removed, that is, the seats the
+   * earlier rules had left. Each is climbed from the member the seat was meant
+   * for (before delegation). Only the node's own settings keep people out
+   * here: the initiator and the submitter may sign unless `excludeInitiator`
+   * is set.
+   *
+   * A member a department's manager rule picked is replaced from above along
+   * that department's line only (see {@link resolveDepartmentSuperiorMemberIds});
+   * anyone else, including a department's fallback, is climbed from their own
+   * memberships.
+   */
+  private async resolveExcludedApproverManagers(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    node: UserTaskNode,
+    delegatedCandidates: readonly RuntimeTaskCandidate[],
+    exclusions: NodeExclusions,
+  ): Promise<ResolvedRuntimeTaskCandidates> {
+    const keptOutEarlier = [
+      ...exclusions.initiatorMemberIds,
+      ...exclusions.nodeActorMemberIds,
+    ];
+
+    const startMemberIds = uniqueTexts(
+      delegatedCandidates
+        .filter(
+          (candidate) =>
+            !isExcludedMemberOnCandidatePath(candidate, keptOutEarlier),
+        )
+        .map((candidate) => candidate.originalMemberId),
     );
+    const department = await this.readDepartmentManagerSelection(
+      manager,
+      instance,
+      node.data.approverResolver,
+    );
+    const managerGroups = await Promise.all(
+      startMemberIds.map(async (startMemberId) => {
+        const departmentSuperiors = department
+          ? await this.resolveDepartmentSuperiorMemberIds(
+              manager,
+              department,
+              startMemberId,
+              exclusions.memberIds,
+            )
+          : null;
+
+        return (
+          departmentSuperiors ??
+          this.resolveOwnManagerMemberIds(
+            manager,
+            instance,
+            startMemberId,
+            exclusions.memberIds,
+          )
+        );
+      }),
+    );
+
+    return this.buildManagerReplacements(manager, instance, node, {
+      excludedMemberIds: exclusions.memberIds,
+      managerMemberIds: uniqueTexts(managerGroups.flat()),
+      sourceType: 'EXCLUDE_FORM_MEMBER_MANAGER',
+    });
+  }
+
+  /** `null` unless `resolver` routes to the manager of a department. */
+  private async readDepartmentManagerSelection(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    resolver: ApproverResolver,
+  ): Promise<DepartmentManagerSelection | null> {
+    if (
+      resolver.type !== 'ORG_UNIT_MANAGER' &&
+      resolver.type !== 'FORM_ORG_UNIT_MANAGER'
+    ) {
+      return null;
+    }
+
+    const orgUnitValue =
+      resolver.type === 'ORG_UNIT_MANAGER'
+        ? resolver.orgUnitId
+        : readValueAtPath(instance.formData, resolver.formPath);
+
+    // The source resolved already, so a form value here is a unit id.
+    if (typeof orgUnitValue !== 'string') {
+      return null;
+    }
+
+    const orgUnits = await this.readOrgUnitAndAncestors(manager, [
+      orgUnitValue.trim(),
+    ]);
+    const orgUnitIds = orgUnits.map((orgUnit) => orgUnit.id);
+    const date = this.readOrganizationToday();
+    const unitResolutions = await manager
+      .getRepository(ManagerResolutionEntity)
+      .find({
+        where: {
+          scopeId: In(orgUnitIds),
+          scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+        },
+      });
+
+    return {
+      lineResolutions: unitResolutions.filter(
+        (resolution) =>
+          resolution.scopeType === ManagerResolutionScopeTypeEnum.ORG_UNIT &&
+          orgUnitIds.includes(resolution.scopeId) &&
+          isDateRangeActive(resolution, date),
+      ),
+      orgUnits,
+      pickedResolutions: await this.readTopManagerResolutions(
+        manager,
+        orgUnits.map((orgUnit) => ({
+          scopeId: orgUnit.id,
+          scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+        })),
+        date,
+        readOrgUnitDepthMap(orgUnits),
+        resolver.preferClosestOrgUnit === true,
+      ),
+    };
+  }
+
+  /**
+   * The superiors of a member a department's manager rule picked. The climb
+   * starts at the top unit of the department's line that any effective
+   * manager rule of theirs names, chosen or not, and reads the units above it
+   * only: everyone who heads that unit or one below it is their peer or
+   * their subordinate. Among those, rules rank as they do elsewhere, by
+   * priority first and then the closest unit. `null` when no rule of the
+   * department picked them (they came from the fallback); `[]` when the line
+   * above has nobody else.
+   */
+  private async resolveDepartmentSuperiorMemberIds(
+    manager: EntityManager,
+    {
+      lineResolutions,
+      orgUnits,
+      pickedResolutions,
+    }: DepartmentManagerSelection,
+    startMemberId: string,
+    excludedMemberIds: readonly string[],
+  ): Promise<readonly string[] | null> {
+    if (
+      !pickedResolutions.some(
+        (resolution) => resolution.managerMemberId === startMemberId,
+      )
+    ) {
+      return null;
+    }
+
+    const depths = readOrgUnitDepthMap(orgUnits);
+    const startDepth = Math.min(
+      ...lineResolutions
+        .filter((resolution) => resolution.managerMemberId === startMemberId)
+        .map((resolution) => depths.get(resolution.scopeId) ?? 0),
+    );
+
+    return this.resolveManagerResolutionCandidates(
+      manager,
+      orgUnits
+        .filter((orgUnit) => (depths.get(orgUnit.id) ?? 0) < startDepth)
+        .map((orgUnit) => ({
+          scopeId: orgUnit.id,
+          scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+        })),
+      this.readOrganizationToday(),
+      depths,
+      true,
+      excludedMemberIds,
+    );
+  }
+
+  /**
+   * The direct manager of `startMemberId` by their own memberships: the
+   * closest org unit only. The person climbed from (a unit head) and everyone
+   * kept out are skipped before the tier is chosen, so resolution falls
+   * through to the next tier instead of ending on any of them.
+   */
+  private async resolveOwnManagerMemberIds(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    startMemberId: string,
+    excludedMemberIds: readonly string[],
+  ): Promise<readonly string[]> {
+    return this.resolveDirectManagerMemberIds(
+      manager,
+      startMemberId,
+      this.readOrganizationToday(),
+      true,
+      uniqueTexts([startMemberId, ...excludedMemberIds]),
+      await this.readManagerWalkScopePaths(manager, instance, startMemberId),
+    );
+  }
+
+  /**
+   * The seats that replace a node's excluded ones, from the managers found:
+   * delegated and filtered like any other candidate.
+   */
+  private async buildManagerReplacements(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    node: UserTaskNode,
+    {
+      excludedMemberIds,
+      managerMemberIds,
+      sourceType,
+    }: {
+      readonly excludedMemberIds: readonly string[];
+      readonly managerMemberIds: readonly string[];
+      readonly sourceType: CandidateSourceType;
+    },
+  ): Promise<ResolvedRuntimeTaskCandidates> {
     const delegatedCandidates = await this.delegateResolvedCandidates(
       manager,
       instance,
       node.id,
-      managerMemberIds.map((memberId) => ({
-        memberId,
-        sourceType: 'EXCLUDE_INITIATOR_MANAGER',
-      })),
+      managerMemberIds.map((memberId) => ({ memberId, sourceType })),
       isOrgManagerChainNode(node),
     );
 
@@ -11016,12 +11545,12 @@ export class WorkflowEngineService {
       candidates: selectNodeCandidates(
         delegatedCandidates,
         true,
-        replacementExcludedMemberIds,
+        excludedMemberIds,
       ),
       skippedDelegations: collectSkippedDelegations(
         delegatedCandidates,
         true,
-        replacementExcludedMemberIds,
+        excludedMemberIds,
       ),
     };
   }
@@ -11222,6 +11751,7 @@ export class WorkflowEngineService {
     // Required, so a new entry point has to say it has none: only task
     // creation works one out, and a chain that needs it refuses without it.
     chainContext: OrgManagerChainContext | null,
+    chainFormExclusion: OrgManagerChainFormExclusion | null = null,
   ): Promise<readonly ResolvedApproverCandidate[]> {
     const memberIds = await this.resolveApproverMemberIds(
       manager,
@@ -11231,6 +11761,7 @@ export class WorkflowEngineService {
       subject,
       skippedChainMemberIds,
       chainContext,
+      chainFormExclusion,
     );
 
     return memberIds.map((memberId) => ({
@@ -11248,6 +11779,7 @@ export class WorkflowEngineService {
     subject: ResolvedSubject,
     skippedChainMemberIds: readonly string[],
     chainContext: OrgManagerChainContext | null,
+    chainFormExclusion: OrgManagerChainFormExclusion | null,
   ): Promise<readonly string[]> {
     if (resolver.type === 'DIRECT') {
       return readMemberIdsFromValue(resolver.memberIds, label, subject);
@@ -11333,6 +11865,7 @@ export class WorkflowEngineService {
         subject,
         skippedChainMemberIds,
         chainContext,
+        chainFormExclusion,
       );
     }
 
@@ -11829,6 +12362,14 @@ export class WorkflowEngineService {
    * with the `chainContext` task creation worked out; without one they are
    * refused, which keeps every other entry point (a notify node's recipients,
    * for one) from reading them as an ordinary chain.
+   *
+   * When nobody left reaches the level because `formExclusion` keeps out the
+   * manager who does, and there is no fallback, that manager's seat has nobody
+   * to fill it: he is returned after all, for the caller to remove and apply
+   * the node's `whenEmpty`. That holds when he is the only one, or when the
+   * node is set to skip, which drops his seat and leaves the others to sign.
+   * Otherwise managers below the level would close the node on their own, so
+   * it fails, naming the fields.
    */
   private async resolveOrgManagerChainCandidates(
     manager: EntityManager,
@@ -11838,6 +12379,7 @@ export class WorkflowEngineService {
     subject: ResolvedSubject,
     skippedMemberIds: readonly string[],
     chainContext: OrgManagerChainContext | null,
+    formExclusion: OrgManagerChainFormExclusion | null,
   ): Promise<readonly string[]> {
     const { fallback, minPositionLevel } = resolver;
     const startPositionLevel = readOrgManagerChainStartPositionLevel(resolver);
@@ -11889,6 +12431,7 @@ export class WorkflowEngineService {
     // signature from were the last one added: managers at or below it are
     // walked past, so only those above it are asked.
     let lastAddedLevel: number | null = continuation?.reachedLevel ?? null;
+    let keptOutReachingMemberId: string | null = null;
 
     for (let hop = 0; hop < ORG_MANAGER_CHAIN_MAX_HOPS; hop += 1) {
       // A chain is a single path, so it always uses closest-org-unit semantics
@@ -11929,6 +12472,25 @@ export class WorkflowEngineService {
       // climbed through, not stopped at: filtering him after the walk would
       // lose the chain when he is the manager that reaches the level.
       if (skippedMemberIds.includes(managerMemberId)) {
+        if (
+          keptOutReachingMemberId === null &&
+          formExclusion?.memberIds.includes(managerMemberId)
+        ) {
+          const keptOutLevel = await this.readMemberPositionLevel(
+            manager,
+            managerMemberId,
+            date,
+          );
+
+          if (
+            keptOutLevel !== null &&
+            keptOutLevel >= minPositionLevel &&
+            (lastAddedLevel === null || keptOutLevel > lastAddedLevel)
+          ) {
+            keptOutReachingMemberId = managerMemberId;
+          }
+        }
+
         continue;
       }
 
@@ -11961,6 +12523,19 @@ export class WorkflowEngineService {
       }
     }
 
+    if (
+      keptOutReachingMemberId !== null &&
+      (!fallback || fallback.type === 'NONE') &&
+      (chain.length === 0 || formExclusion?.whenEmpty === 'SKIP_NODE')
+    ) {
+      return [...chain, keptOutReachingMemberId];
+    }
+
+    const keptOutReason =
+      keptOutReachingMemberId === null
+        ? ''
+        : `（職等足夠的主管是表單${formExclusion?.fieldNames ?? ''}所選的人員，此節點不允許他們簽核）`;
+
     // A position fallback can name several holders. They all join the last
     // tier, so they all have to sign, the same as every other chain member.
     const fallbackMemberIds = await this.resolveFallbackAssignees(
@@ -11970,8 +12545,8 @@ export class WorkflowEngineService {
       label,
       subject,
       chain.length === 0 && startPositionLevel !== null
-        ? `${start.description}沿主管鏈找不到職等達 ${startPositionLevel} 的主管（起始職等 ${startPositionLevel}、簽到職等 ${minPositionLevel}）`
-        : `${start.description}沿主管鏈找不到職等達 ${minPositionLevel} 的主管`,
+        ? `${start.description}沿主管鏈找不到職等達 ${startPositionLevel} 的主管（起始職等 ${startPositionLevel}、簽到職等 ${minPositionLevel}）${keptOutReason}`
+        : `${start.description}沿主管鏈找不到職等達 ${minPositionLevel} 的主管${keptOutReason}`,
     );
 
     return uniqueTexts([...chain, ...fallbackMemberIds]);
@@ -12776,6 +13351,32 @@ export class WorkflowEngineService {
     preferClosestOrgUnit: boolean,
     excludedManagerMemberIds: readonly string[] = [],
   ): Promise<readonly string[]> {
+    const resolutions = await this.readTopManagerResolutions(
+      manager,
+      candidatePairs,
+      date,
+      orgUnitDepths,
+      preferClosestOrgUnit,
+      excludedManagerMemberIds,
+    );
+
+    return uniqueTexts(
+      resolutions.map((resolution) => resolution.managerMemberId),
+    );
+  }
+
+  /** The manager rules of the top tier among `candidatePairs`. */
+  private async readTopManagerResolutions(
+    manager: EntityManager,
+    candidatePairs: readonly {
+      readonly scopeId: string;
+      readonly scopeType: ManagerResolutionScopeTypeEnum;
+    }[],
+    date: string,
+    orgUnitDepths: ReadonlyMap<string, number>,
+    preferClosestOrgUnit: boolean,
+    excludedManagerMemberIds: readonly string[] = [],
+  ): Promise<readonly ManagerResolutionEntity[]> {
     const scopeIds = candidatePairs.map((pair) => pair.scopeId);
 
     if (!scopeIds.length) {
@@ -12814,11 +13415,7 @@ export class WorkflowEngineService {
         compareManagerResolution(left, right, depthLookup),
       );
 
-    return uniqueTexts(
-      readTopPriorityResolutions(active, depthLookup).map(
-        (resolution) => resolution.managerMemberId,
-      ),
-    );
+    return readTopPriorityResolutions(active, depthLookup);
   }
 
   private async resolveOrgUnitMemberCandidates(
@@ -13130,10 +13727,13 @@ export class WorkflowEngineService {
 
     // A webhook-only NOTIFY node names nobody. Resolving its empty DIRECT
     // resolver would throw and roll back the submit or decision that reached
-    // it, so skip member resolution; webhooks are delivered separately.
+    // it, so skip member resolution; webhooks are delivered separately. A
+    // form pick left blank names nobody either: the node is passed without
+    // notifying anyone.
     const recipients =
-      isNotifyRecipientsEmpty(action.recipients) &&
-      readNotifyWebhookTargets(action).length > 0
+      (isNotifyRecipientsEmpty(action.recipients) &&
+        readNotifyWebhookTargets(action).length > 0) ||
+      isBlankFormMemberPick(action.recipients, instance)
         ? []
         : await this.resolveApproverResolver(
             manager,
@@ -14937,6 +15537,32 @@ function findMemberIdsInValue(value: unknown): readonly string[] {
   return [];
 }
 
+/**
+ * Whether `recipients` reads a member field of the case's own form that was
+ * left blank. A path that names no member field, or a value that is there but
+ * is no member id, is not a blank answer and keeps failing by name.
+ */
+function isBlankFormMemberPick(
+  recipients: ApproverResolver,
+  instance: ApprovalInstanceEntity,
+): boolean {
+  if (recipients.type !== 'DYNAMIC_FORM') {
+    return false;
+  }
+
+  const schema = instance.formDefinitionSnapshot?.schema;
+
+  return (
+    isFormDefinitionSchema(schema) &&
+    schema.fields.some(
+      (field) =>
+        field.fieldKey === recipients.formPath &&
+        isMemberFieldDefinition(field),
+    ) &&
+    !isSubmittedFieldValuePresent(instance.formData[recipients.formPath])
+  );
+}
+
 function readMemberIdsFromValue(
   value: unknown,
   label: string,
@@ -14995,31 +15621,152 @@ function isNodeActorsExcluded(node: UserTaskNode): boolean {
   return Boolean(node.data.excludeNodeActors);
 }
 
+// And for the form exclusion.
+function isFormMembersExcluded(node: UserTaskNode): boolean {
+  return Boolean(node.data.excludeFormMembers);
+}
+
 // Whether the node keeps anyone out of its approvers at all.
 function hasSeatExclusion(node: UserTaskNode): boolean {
-  return isInitiatorExcluded(node) || isNodeActorsExcluded(node);
+  return (
+    isInitiatorExcluded(node) ||
+    isNodeActorsExcluded(node) ||
+    isFormMembersExcluded(node)
+  );
+}
+
+// The instance's own form; `null` when its snapshot carries no readable
+// schema, in which case no field can be told to be hidden.
+function readInstanceFormSchema(
+  instance: Pick<ApprovalInstanceEntity, 'formDefinitionSnapshot'>,
+): FormDefinitionSchema | null {
+  const schema = instance.formDefinitionSnapshot?.schema;
+
+  return isFormDefinitionSchema(schema) ? schema : null;
+}
+
+// Read defensively: the instance runs on its own snapshot of the definition.
+function readExcludedFormPaths(node: UserTaskNode): readonly string[] {
+  const formPaths: unknown = node.data.excludeFormMembers?.formPaths;
+
+  return Array.isArray(formPaths)
+    ? formPaths.filter((path): path is string => typeof path === 'string')
+    : [];
+}
+
+/**
+ * The people `excludeFormMembers` keeps out: everyone picked in the listed
+ * member fields. A field a `visibleWhen` currently hides is left out: its
+ * submitted value is still stored, but nobody can see that pick. An empty field
+ * or a value that is not member ids names nobody.
+ */
+function readExcludedFormMemberIds(
+  node: UserTaskNode,
+  formData: Readonly<Record<string, unknown>>,
+  schema: FormDefinitionSchema | null,
+): readonly string[] {
+  return uniqueTexts(
+    readExcludedFormPaths(node).flatMap((formPath): readonly string[] => {
+      const field = schema?.fields.find(
+        (candidate) => candidate.fieldKey === formPath,
+      );
+
+      return schema &&
+        field &&
+        !isSubmittedFormFieldVisible(field, schema.fields, formData)
+        ? []
+        : findMemberIdsInValue(readValueAtPath(formData, formPath));
+    }),
+  );
+}
+
+function readExcludedFormMemberIdsOf(
+  instance: ApprovalInstanceEntity,
+  node: UserTaskNode,
+): readonly string[] {
+  return isFormMembersExcluded(node)
+    ? readExcludedFormMemberIds(
+        node,
+        instance.formData,
+        readInstanceFormSchema(instance),
+      )
+    : [];
+}
+
+/** 欄位「名稱」(、欄位「名稱」…) for an error line; a missing field shows its key. */
+function readExcludedFormFieldNames(
+  instance: ApprovalInstanceEntity,
+  node: UserTaskNode,
+): string {
+  const fields = readInstanceFormSchema(instance)?.fields ?? [];
+
+  return readExcludedFormPaths(node)
+    .map(
+      (formPath) =>
+        `欄位「${fields.find((field) => field.fieldKey === formPath)?.label || formPath}」`,
+    )
+    .join('、');
+}
+
+function readChainFormExclusion(
+  instance: ApprovalInstanceEntity,
+  node: UserTaskNode,
+  exclusions: NodeExclusions,
+): OrgManagerChainFormExclusion | null {
+  return isFormMembersExcluded(node)
+    ? {
+        fieldNames: readExcludedFormFieldNames(instance, node),
+        memberIds: exclusions.formMemberIds.filter(
+          (memberId) =>
+            !exclusions.initiatorMemberIds.includes(memberId) &&
+            !exclusions.nodeActorMemberIds.includes(memberId),
+        ),
+        whenEmpty: node.data.excludeFormMembers?.whenEmpty,
+      }
+    : null;
 }
 
 function readExcludedNodeActorNodeIds(node: UserTaskNode): readonly string[] {
   return node.data.excludeNodeActors?.nodeIds ?? [];
 }
 
-// With both rules set the initiator rule runs first, so the earlier-stage rule
-// is the one that emptied the list only when the initiator rule alone left
-// somebody. Without `excludeInitiator` the earlier-stage rule is always it.
-function isEmptiedByInitiatorRule(
+// The rules apply in this order: the initiator, then the earlier stages, then
+// the form. The first one after which nobody is left decides what the node
+// does.
+function readEmptyingExclusionRule(
   node: UserTaskNode,
   delegatedCandidates: readonly RuntimeTaskCandidate[],
   exclusions: NodeExclusions,
-): boolean {
-  return (
-    isInitiatorExcluded(node) &&
-    selectNodeCandidates(
-      delegatedCandidates,
-      true,
-      exclusions.initiatorMemberIds,
-    ).length === 0
-  );
+): SeatExclusionRule {
+  const isEmptiedBy = (memberIds: readonly string[]): boolean =>
+    selectNodeCandidates(delegatedCandidates, true, memberIds).length === 0;
+
+  if (isInitiatorExcluded(node) && isEmptiedBy(exclusions.initiatorMemberIds)) {
+    return 'INITIATOR';
+  }
+
+  return isNodeActorsExcluded(node) &&
+    isEmptiedBy([
+      ...exclusions.initiatorMemberIds,
+      ...exclusions.nodeActorMemberIds,
+    ])
+    ? 'NODE_ACTORS'
+    : 'FORM_MEMBERS';
+}
+
+// The `whenEmpty` of the rule that emptied the node.
+function readExclusionWhenEmpty(
+  node: UserTaskNode,
+  rule: SeatExclusionRule,
+): ExcludeFormMembersWhenEmpty | ExcludeInitiatorWhenEmpty | undefined {
+  switch (rule) {
+    case 'INITIATOR':
+      return node.data.excludeInitiator?.whenEmpty;
+    case 'NODE_ACTORS':
+      return node.data.excludeNodeActors?.whenEmpty;
+    case 'FORM_MEMBERS':
+      return node.data.excludeFormMembers?.whenEmpty;
+  }
 }
 
 // Everyone a node that excludes the initiator keeps out of its approvers: the
@@ -15148,6 +15895,7 @@ function isGradeGatedCandidate(
   return (
     isOrgManagerChainNode(node) &&
     (sourceType === 'ORG_MANAGER_CHAIN' ||
+      sourceType === 'EXCLUDE_FORM_MEMBER_MANAGER' ||
       sourceType === 'EXCLUDE_INITIATOR_MANAGER')
   );
 }
@@ -17079,6 +17827,33 @@ function readDryRunPlaceholderAssignee(resolver: ApproverResolver): string {
   return resolver.type === 'ORG_MANAGER_CHAIN'
     ? formatOrgManagerChainPlaceholder(resolver)
     : resolver.type;
+}
+
+// The dry run of a node `excludeFormMembers` emptied. Whose manager would take
+// over is only known at run time, so nobody is named.
+function readDryRunFormMembersEmptied(node: UserTaskNode): DryRunAssignment {
+  const whenEmpty = node.data.excludeFormMembers?.whenEmpty;
+
+  if (whenEmpty === 'SKIP_NODE') {
+    return {
+      assigneeMemberId: null,
+      message: '簽核人只有表單所選的人員，依設定略過節點。',
+      outcome: 'SKIPPED',
+    };
+  }
+
+  return whenEmpty === 'EXCLUDED_APPROVER_MANAGER'
+    ? {
+        assigneeMemberId: null,
+        message:
+          '簽核人只有表單所選的人員，依設定改派給被排除簽核人的主管（試跑不查詢主管人選）。',
+        outcome: null,
+      }
+    : {
+        assigneeMemberId: null,
+        message: '簽核人只有表單所選的人員，此節點不允許他們簽核。',
+        outcome: 'STOPPED',
+      };
 }
 
 function readDryRunUnresolvedApproverMessage(

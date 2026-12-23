@@ -20,6 +20,7 @@ import {
   resolveBPMFetch,
 } from '../client-config';
 import { requestGraphQl } from '../graphql-client';
+import { readInChunks } from '../read-in-chunks';
 
 // The case-title helpers live in the shared package so the server builds the
 // same titles; the client keeps exporting them under the same names.
@@ -300,6 +301,7 @@ export type TaskReassignmentErrorCode =
   | 'TARGET_ALREADY_ON_TASK'
   | 'TARGET_GRADE_TOO_LOW'
   | 'TARGET_IS_EXCLUDED_NODE_ACTOR'
+  | 'TARGET_IS_EXCLUDED_FORM_MEMBER'
   | 'TARGET_IS_INITIATOR'
   | 'TARGET_IS_SUBMITTER'
   | 'TARGET_SAME_AS_SOURCE'
@@ -663,6 +665,10 @@ interface ApprovalHistoryTasksQueryData {
   readonly approvalHistoryTasks: readonly TaskRecord[];
 }
 
+interface TaskDecisionsByTaskIdsQueryData {
+  readonly taskDecisionsByTaskIds: readonly TaskDecisionRecord[];
+}
+
 interface TaskDecisionsQueryData {
   readonly taskDecisions: readonly TaskDecisionRecord[];
 }
@@ -831,7 +837,7 @@ interface LaunchTemplatesQueryData {
 }
 
 interface LaunchTemplateVersionsQueryData {
-  readonly approvalTemplateVersions: readonly ApprovalTemplateVersionRecord[];
+  readonly approvalTemplateVersionsByIds: readonly ApprovalTemplateVersionRecord[];
 }
 
 interface LaunchFormVersionQueryData {
@@ -1252,26 +1258,33 @@ export async function listLaunchableTemplates(): Promise<
     templateData.launchableApprovalTemplates ??
     templateData.approvalTemplates ??
     [];
-  const versionLists = await Promise.all(
-    launchableApprovalTemplates.map((template) =>
-      requestGraphQl<LaunchTemplateVersionsQueryData>(
-        `query LaunchTemplateVersions($templateId: String!) {
-          approvalTemplateVersions(templateId: $templateId) {
+  const versions = await readInChunks(
+    launchableApprovalTemplates.flatMap((template) =>
+      template.currentVersionId ? [template.currentVersionId] : [],
+    ),
+    async (ids) =>
+      (
+        await requestGraphQl<LaunchTemplateVersionsQueryData>(
+          `query LaunchTemplateVersions($ids: [String!]!) {
+          approvalTemplateVersionsByIds(ids: $ids) {
             formDefinitionVersionId
             id
             status
             version
           }
         }`,
-        { templateId: template.id },
-      ),
-    ),
+          { ids },
+        )
+      ).approvalTemplateVersionsByIds,
+  );
+  const versionById = new Map(
+    versions.map((version) => [version.id, version] as const),
   );
 
-  return launchableApprovalTemplates.flatMap((template, index) => {
-    const currentVersion = versionLists[index]?.approvalTemplateVersions.find(
-      (version) => version.id === template.currentVersionId,
-    );
+  return launchableApprovalTemplates.flatMap((template) => {
+    const currentVersion = template.currentVersionId
+      ? versionById.get(template.currentVersionId)
+      : undefined;
 
     return currentVersion?.status === 'PUBLISHED' &&
       currentVersion.formDefinitionVersionId
@@ -1287,6 +1300,42 @@ export async function listLaunchableTemplates(): Promise<
         ]
       : [];
   });
+}
+
+/** What a list needs to name a case: its title as shown, and its state. */
+export interface ApprovalInstanceTitleRecord {
+  readonly caseTitle: string;
+  readonly id: string;
+  readonly state: ApprovalInstanceRecord['state'];
+}
+
+interface ApprovalInstanceTitlesQueryData {
+  readonly approvalInstancesByIds: readonly ApprovalInstanceTitleRecord[];
+}
+
+/**
+ * The titles and states of several cases in one read; match them by `id`, as
+ * the order is not guaranteed. A case the viewer may not open is left out.
+ */
+export async function readApprovalInstanceTitles(
+  instanceIds: readonly string[],
+): Promise<readonly ApprovalInstanceTitleRecord[]> {
+  return readInChunks(
+    instanceIds,
+    async (ids) =>
+      (
+        await requestGraphQl<ApprovalInstanceTitlesQueryData>(
+          `query ApprovalInstanceTitles($ids: [String!]!) {
+      approvalInstancesByIds(ids: $ids) {
+        caseTitle
+        id
+        state
+      }
+    }`,
+          { ids },
+        )
+      ).approvalInstancesByIds,
+  );
 }
 
 export async function readApprovalInstance(instanceId: string): Promise<{
@@ -1786,6 +1835,38 @@ export async function listTaskDecisions(
   );
 
   return data.taskDecisions;
+}
+
+/**
+ * The decisions of several tasks in one read, oldest first; match them to
+ * their task by `taskId`. A task of a case the viewer may not open is left
+ * out.
+ */
+export async function listTaskDecisionsByTaskIds(
+  taskIds: readonly string[],
+): Promise<readonly TaskDecisionRecord[]> {
+  return readInChunks(
+    taskIds,
+    async (chunk) =>
+      (
+        await requestGraphQl<TaskDecisionsByTaskIdsQueryData>(
+          `query TaskDecisionsByTaskIds($taskIds: [String!]!) {
+      taskDecisionsByTaskIds(taskIds: $taskIds) {
+        action
+        comment
+        decidedAt
+        decidedByMemberId
+        id
+        returnToNodeId
+        signatureId
+        taskId
+        transferToMemberId
+      }
+    }`,
+          { taskIds: chunk },
+        )
+      ).taskDecisionsByTaskIds,
+  );
 }
 
 export async function listAttachments(

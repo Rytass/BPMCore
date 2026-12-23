@@ -54,6 +54,7 @@ import {
 } from '../lib/responsive';
 import { useRouterAdapter } from '../lib/router-adapter';
 import { useBPMRoutes } from '../lib/routes-config';
+import { formatCaseNumber } from '../lib/format-case-number';
 import { formatDateTime } from '../lib/format-date-time';
 import {
   buildApprovalInstanceFieldFilters,
@@ -376,9 +377,21 @@ export function ApprovalInstanceListPage({
   const allColumns = useMemo(
     (): readonly BPMResponsiveColumn<ApprovalInstanceRow>[] => [
       // No width on 案件: it takes whatever the table has left. Priority 1
-      // columns (案件, 狀態, 發起時間) fit the medium tier; 發起人 and 完成時間
-      // come back from the regular tier up, and sit in the expanded row below.
+      // columns (案件, 狀態, 發起時間) fit the medium tier; 案件編號, 發起人 and
+      // 完成時間 come back in that order as the width allows, and sit in the
+      // expanded row below.
       { dataIndex: 'caseTitle', key: 'caseTitle', title: '案件' },
+      {
+        key: 'caseNumber',
+        render: (record: ApprovalInstanceRow): ReactElement => (
+          <Typography component="span" variant="body">
+            {formatCaseNumber(record.id)}
+          </Typography>
+        ),
+        priority: 2,
+        title: '案件編號',
+        width: 120,
+      },
       {
         key: 'state',
         render: (record: ApprovalInstanceRow): ReactElement => (

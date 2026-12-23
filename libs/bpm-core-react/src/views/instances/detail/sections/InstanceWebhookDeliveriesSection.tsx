@@ -1,10 +1,13 @@
 'use client';
 
-import { BPMResponsiveTable } from '../../../../lib/responsive';
+import {
+  type BPMResponsiveColumn,
+  BPMResponsiveTable,
+} from '../../../../lib/responsive';
 import { CSSProperties, ReactElement, useMemo, useState } from 'react';
 import { Badge, Modal, Typography } from '@mezzanine-ui/react';
 import { ResetIcon } from '@mezzanine-ui/icons';
-import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
+import type { TableActions } from '@mezzanine-ui/core/table';
 import {
   WorkflowWebhookDeliveryRecord,
   WorkflowWebhookDeliveryStatus,
@@ -68,7 +71,7 @@ export function InstanceWebhookDeliveriesSection({
   );
 
   const columns = useMemo(
-    (): TableColumn<WebhookDeliveryRow>[] => [
+    (): BPMResponsiveColumn<WebhookDeliveryRow>[] => [
       {
         key: 'endpoint',
         render: ({ delivery }: WebhookDeliveryRow): ReactElement => (
@@ -100,6 +103,7 @@ export function InstanceWebhookDeliveriesSection({
             {delivery.attemptCount}
           </Typography>
         ),
+        priority: 3,
         title: '嘗試次數',
         width: 100,
       },
@@ -127,6 +131,7 @@ export function InstanceWebhookDeliveriesSection({
               —
             </Typography>
           ),
+        priority: 2,
         title: '最後錯誤',
         width: 280,
       },
@@ -137,6 +142,7 @@ export function InstanceWebhookDeliveriesSection({
             {readDeliveryTimeLabel(delivery)}
           </Typography>
         ),
+        priority: 3,
         title: '時間',
         width: 220,
       },

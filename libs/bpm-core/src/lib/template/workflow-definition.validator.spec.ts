@@ -12,7 +12,9 @@ import {
   ReturnBehavior,
   ServiceAction,
   SlaConfig,
+  UserTaskNodeData,
   WorkflowDefinition,
+  WorkflowNode,
 } from '@rytass/bpm-core-shared/workflow';
 
 describe('workflow definition validator', () => {
@@ -896,6 +898,64 @@ describe('workflow definition validator', () => {
       expect(lintExclude({ nodeIds: ['start'], whenEmpty: 'FAIL' })).toEqual([
         'workflow.nodes.task_manager.excludeNodeActors.nodeIds must reference userTask nodes: start',
       ]);
+    });
+  });
+
+  describe('excludeFormMembers', (): void => {
+    const lintExclude = (config: unknown): readonly string[] => {
+      const workflow = createUserTaskWorkflow({
+        approverResolver: { memberIds: ['member-1'], type: 'DIRECT' },
+      });
+
+      return lintWorkflowDefinition({
+        ...workflow,
+        nodes: workflow.nodes.map((node): WorkflowNode =>
+          node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  excludeFormMembers:
+                    config as UserTaskNodeData['excludeFormMembers'],
+                },
+              }
+            : node,
+        ),
+      }).errors;
+    };
+    const path = 'workflow.nodes.task_manager.excludeFormMembers';
+
+    it.each(['FAIL', 'EXCLUDED_APPROVER_MANAGER', 'SKIP_NODE'])(
+      'accepts whenEmpty %s',
+      (whenEmpty): void => {
+        expect(lintExclude({ formPaths: ['leaver'], whenEmpty })).toEqual([]);
+      },
+    );
+
+    it.each([
+      ['no formPaths', { whenEmpty: 'FAIL' }, 'formPaths is required'],
+      [
+        'an empty formPaths',
+        { formPaths: [], whenEmpty: 'FAIL' },
+        'formPaths is required',
+      ],
+      [
+        'a blank path',
+        { formPaths: [' '], whenEmpty: 'FAIL' },
+        'formPaths must be unique non-empty strings',
+      ],
+      [
+        'a repeated path',
+        { formPaths: ['a', 'a'], whenEmpty: 'FAIL' },
+        'formPaths must be unique non-empty strings',
+      ],
+      [
+        'another rules fallback',
+        { formPaths: ['a'], whenEmpty: 'INITIATOR_MANAGER' },
+        'whenEmpty is invalid',
+      ],
+    ])('rejects %s', (_name, config, message): void => {
+      expect(lintExclude(config)).toEqual([`${path}.${message}`]);
     });
   });
 

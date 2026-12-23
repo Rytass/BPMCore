@@ -11,7 +11,7 @@ import {
   MemberProfileRecord,
   TaskDecisionRecord,
   TaskRecord,
-  listTaskDecisions,
+  listTaskDecisionsByTaskIds,
   resolveMemberProfiles,
 } from '@rytass/bpm-core-client/workflow';
 import {
@@ -101,9 +101,5 @@ function readAdhocDirectiveTargetMemberIds(
 export async function readTaskDecisionsForTasks(
   tasks: readonly TaskRecord[],
 ): Promise<readonly TaskDecisionRecord[]> {
-  const decisionLists = await Promise.all(
-    tasks.map((task) => listTaskDecisions(task.id)),
-  );
-
-  return decisionLists.flat();
+  return listTaskDecisionsByTaskIds(tasks.map((task) => task.id));
 }

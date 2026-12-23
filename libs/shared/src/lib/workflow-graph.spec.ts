@@ -16,6 +16,9 @@ import {
   readConditionExpression,
   readConditionOperatorIds,
   readDesignTimeApproverCount,
+  EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE,
+  readExcludeFormMembersIssues,
+  readExcludeFormMembersShapeIssue,
   readExcludeNodeActorsIssues,
   readExcludeNodeActorsShapeIssue,
   readFallbackWorkflowDefinition,
@@ -4582,5 +4585,157 @@ describe('hasConfiguredConditionEdges — join gateway', () => {
     };
 
     expect(hasConfiguredConditionEdges(definition)).toBe(true);
+  });
+});
+
+describe('excludeFormMembers', () => {
+  const taskNode = (
+    id: string,
+    data: Readonly<Record<string, unknown>> = {},
+  ): WorkflowNode =>
+    ({
+      data: {
+        allowAddSigner: false,
+        allowReject: true,
+        allowTransfer: false,
+        approverResolver: { memberIds: ['member-1'], type: 'DIRECT' },
+        decisionPolicy: { type: 'SEQUENTIAL' },
+        label: id,
+        returnBehavior: { allowReturn: true, allowedTargets: 'PREVIOUS' },
+        ...data,
+      },
+      id,
+      position: { x: 0, y: 0 },
+      type: 'userTask',
+    }) as WorkflowNode;
+  const graph = (nodes: readonly WorkflowNode[]): WorkflowDefinition => ({
+    edges: [],
+    meta: { schemaVersion: 1 },
+    nodes: [...nodes],
+  });
+  const exclude = (whenEmpty: string, formPaths: unknown = ['applicant']) =>
+    ({ formPaths, whenEmpty }) as unknown as NonNullable<
+      UserTaskNode['data']['excludeFormMembers']
+    >;
+
+  it.each([
+    ['absent', undefined],
+    ['FAIL', exclude('FAIL')],
+    ['the excluded approver manager', exclude('EXCLUDED_APPROVER_MANAGER')],
+    ['two fields', exclude('SKIP_NODE', ['first', 'second'])],
+  ])('accepts a sound setting: %s', (_name, config) => {
+    expect(readExcludeFormMembersShapeIssue(config)).toBeNull();
+  });
+
+  it.each([
+    ['no list', exclude('FAIL', null), '需要指定表單的人員欄位'],
+    ['an empty list', exclude('FAIL', []), '需要指定表單的人員欄位'],
+    ['a blank field', exclude('FAIL', [' ']), '不可重複，也不可留白'],
+    ['a repeated field', exclude('FAIL', ['a', 'a']), '不可重複，也不可留白'],
+    ['the other rules value', exclude('INITIATOR_MANAGER'), '處理方式'],
+  ])('refuses %s', (_name, config, message) => {
+    expect(readExcludeFormMembersShapeIssue(config)).toContain(message);
+  });
+
+  it('blocks saving a draft with a malformed setting', () => {
+    expect(
+      readWorkflowDefinitionIssue(
+        graph([taskNode('me', { excludeFormMembers: exclude('FAIL', []) })]),
+      ),
+    ).toContain('需要指定表單的人員欄位');
+  });
+
+  it('refuses SKIP_NODE on a node whose approver fills fields in', () => {
+    const config = exclude('SKIP_NODE');
+    const node = taskNode('me', {
+      excludeFormMembers: config,
+      fieldAccess: [{ display: 'SHOW', fieldKey: 'note', fill: 'OPTIONAL' }],
+    });
+
+    expect(readExcludeFormMembersIssues(graph([node]), 'me', config)).toEqual([
+      expect.stringContaining('不能選擇略過此節點'),
+    ]);
+    expect(
+      readExcludeFormMembersIssues(graph([node]), 'me', exclude('FAIL')),
+    ).toEqual([]);
+  });
+
+  it.each(['FAIL', 'SKIP_NODE', 'EXCLUDED_APPROVER_MANAGER'])(
+    'judges keeping out the field that names the approver under %s',
+    (whenEmpty) => {
+      const config = exclude(whenEmpty, ['other', 'leaver']);
+      const definition = graph([
+        taskNode('me', {
+          approverResolver: { formPath: 'leaver', type: 'DYNAMIC_FORM' },
+          excludeFormMembers: config,
+        }),
+      ]);
+
+      expect(readExcludeFormMembersIssues(definition, 'me', config)).toEqual(
+        whenEmpty === 'EXCLUDED_APPROVER_MANAGER'
+          ? []
+          : [EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE],
+      );
+      // Publish only: the draft still saves.
+      expect(readWorkflowDefinitionIssue(definition)).toBeNull();
+    },
+  );
+
+  it('accepts keeping out a field other than the one that names the approver', () => {
+    const config = exclude('FAIL', ['subject']);
+    const definition = graph([
+      taskNode('me', {
+        approverResolver: { formPath: 'leaver', type: 'DYNAMIC_FORM' },
+        excludeFormMembers: config,
+      }),
+    ]);
+
+    expect(readExcludeFormMembersIssues(definition, 'me', config)).toEqual([]);
+  });
+
+  it('counts SKIP_NODE as a way the stage ends with no signer', () => {
+    expect(
+      readNodeActorSourceSkipReasons(
+        taskNode('me', {
+          excludeFormMembers: exclude('SKIP_NODE'),
+        }) as UserTaskNode,
+      ),
+    ).toEqual(['skipNodeByFormMembers']);
+  });
+
+  it('reads a one-member stage that can hand over to a manager as several people', () => {
+    const read = (whenEmpty: string): boolean =>
+      canUserTaskHaveMultipleApprovers(
+        taskNode('me', {
+          excludeFormMembers: exclude(whenEmpty),
+        }) as UserTaskNode,
+      );
+
+    expect(read('EXCLUDED_APPROVER_MANAGER')).toBe(true);
+    expect(read('FAIL')).toBe(false);
+  });
+
+  it('refuses the manager hand-over on a stage continuing a manager chain', () => {
+    const chain = {
+      minPositionLevel: 30,
+      type: 'ORG_MANAGER_CHAIN',
+    };
+    const definition = graph([
+      taskNode('first', { approverResolver: chain }),
+      taskNode('next', {
+        approverResolver: {
+          ...chain,
+          minPositionLevel: 50,
+          startFrom: { nodeId: 'first', type: 'CHAIN_CONTINUATION' },
+        },
+        excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+      }),
+    ]);
+
+    expect(
+      readChainContinuationSourceIssues(definition, 'next'),
+    ).toContainEqual(
+      expect.stringContaining('不能選擇改派給被排除簽核人的直屬主管'),
+    );
   });
 });

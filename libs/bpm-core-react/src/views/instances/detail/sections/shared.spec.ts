@@ -31,6 +31,7 @@ import {
   readAdhocTargetDraft,
   readMemberDisplayText,
   readNodeRuntimeState,
+  readFormMemberSkippedNodeIds,
   readReturnTargetOptions,
   readTaskAssigneeLabel,
   readSequentialActivityPayloadMemberIds,
@@ -783,6 +784,22 @@ describe('sequential signing in the instance timeline', () => {
     );
     expect(result[2].title).toBe('輪到下一位簽核');
     expect(textOf(result[2])).toContain('輪到：BOB（bob@example.com）');
+  });
+
+  it('shows who a manager chain went on without, and that nobody above could take an overdue task', () => {
+    const result = steps([
+      log('created', 'TASK_CREATED', {
+        assigneeMemberId: 'alice',
+        waivedChainMemberIds: ['bob'],
+      }),
+      log('overdue', 'SLA_TRIGGERED', { escalationSkipped: true }),
+    ]);
+
+    expect(textOf(result[0])).toContain(
+      '待簽人：ALICE（alice@example.com） · 已排除：BOB（bob@example.com）（簽核人為表單中的人員）',
+    );
+    expect(result[1].title).toBe('逾時未升級');
+    expect(textOf(result[1])).toContain('原因：上層主管皆不可簽核此關');
   });
 
   it('keeps an ordinary TASK_CREATED off the timeline', () => {
@@ -2030,5 +2047,100 @@ describe('a signer recall in the timeline', () => {
   it('shows nothing extra when there is no reason', (): void => {
     expect(parts({ comment: null })).toEqual([]);
     expect(parts({})).toEqual([]);
+  });
+});
+
+describe('stages skipped for the people picked in the form', (): void => {
+  function log(
+    id: string,
+    eventType: string,
+    payload: Readonly<Record<string, unknown>>,
+    nodeId: string | null = 'manager',
+  ): ActivityLogRecord {
+    return {
+      actorMemberId: null,
+      createdAt: '2026-01-05T03:00:00.000Z',
+      eventType,
+      id,
+      nodeId,
+      payloadJson: JSON.stringify(payload),
+      taskId: null,
+    } as unknown as ActivityLogRecord;
+  }
+
+  const skip = log('skip', 'TOKEN_ADVANCED', { skippedByFormMembers: true });
+  const node = {
+    data: { label: '原部門主管' },
+    id: 'manager',
+    type: 'userTask',
+  } as unknown as Parameters<typeof readNodeRuntimeState>[0];
+
+  it('puts the reason on the timeline', (): void => {
+    const steps = readActivityStepRecords(
+      [skip],
+      [],
+      [],
+      null,
+      'APPROVED',
+      new Map(),
+      new Map(),
+      new Map(),
+      null,
+    );
+
+    expect(steps.map((step) => step.title)).toEqual(['已略過此關']);
+    expect(JSON.stringify(steps[0].descriptionParts)).toContain(
+      '原因：簽核人為表單中的人員',
+    );
+  });
+
+  it('marks the node as skipped on the canvas', (): void => {
+    expect(
+      readNodeRuntimeState(
+        node,
+        [],
+        [],
+        'APPROVED',
+        readFormMemberSkippedNodeIds([skip]),
+      ),
+    ).toEqual({
+      secondaryLabel: '簽核人為表單中的人員',
+      statusLabel: '已略過',
+      tone: 'completed',
+    });
+  });
+
+  it('forgets the skip once the stage gets a task or the case restarts', (): void => {
+    expect([
+      ...readFormMemberSkippedNodeIds([
+        skip,
+        log('created', 'TASK_CREATED', {}),
+      ]),
+    ]).toEqual([]);
+    expect([
+      ...readFormMemberSkippedNodeIds([
+        skip,
+        log(
+          'again',
+          'INSTANCE_RESUBMITTED',
+          { resubmitStrategy: 'RESTART' },
+          null,
+        ),
+      ]),
+    ]).toEqual([]);
+    expect([
+      ...readFormMemberSkippedNodeIds([
+        skip,
+        log('other', 'TOKEN_ADVANCED', { skippedByEntryCondition: true }),
+      ]),
+    ]).toEqual([]);
+  });
+
+  it('keeps other advances off the timeline', (): void => {
+    const other = log('other', 'TOKEN_ADVANCED', {
+      skippedByEntryCondition: true,
+    });
+
+    expect(isUserMeaningfulActivity(other)).toBe(false);
   });
 });

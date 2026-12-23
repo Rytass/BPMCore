@@ -5,6 +5,7 @@ import {
 } from './field-access';
 import {
   ApproverResolver,
+  ExcludeFormMembersConfig,
   FieldAccessEntry,
   OrgManagerChainStart,
   ServiceAction,
@@ -125,6 +126,23 @@ function readResolverDetails(
   }
 }
 
+// Read defensively: a draft that was never linted can carry anything here.
+function readExcludeFormMembersDetails(
+  config: ExcludeFormMembersConfig | undefined,
+  fieldKey: string,
+): readonly string[] {
+  const rawFormPaths: unknown = config?.formPaths;
+
+  return Array.isArray(rawFormPaths) &&
+    rawFormPaths.some(
+      (formPath) =>
+        typeof formPath === 'string' &&
+        readFormFieldPathTopLevelKey(formPath) === fieldKey,
+    )
+    ? ['不可簽核的人員取自這個欄位']
+    : [];
+}
+
 function readServiceActionDetails(
   action: ServiceAction | undefined,
   fieldKey: string,
@@ -194,6 +212,10 @@ function readNodeReferences(
       ...readResolverDetails(node.data.approverResolver, fieldKey).map(
         (detail) => make('APPROVER_RESOLVER', detail),
       ),
+      ...readExcludeFormMembersDetails(
+        node.data.excludeFormMembers,
+        fieldKey,
+      ).map((detail) => make('APPROVER_RESOLVER', detail)),
       ...(access.length > 0
         ? [make('FIELD_ACCESS', '欄位權限（顯示／填寫）設定了這個欄位')]
         : []),
