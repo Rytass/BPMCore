@@ -383,6 +383,7 @@ happened:
 | `pdfjs-dist` | `PDFDocumentProxy` and react-pdf's `DocumentCallback` became unrelated types, and two PDF workers would ship |
 | `@mezzanine-ui/*` | two React contexts and two stylesheets; providers stop matching the components under them |
 | `ai` / `@ai-sdk/*` | ai 7 / @ai-sdk 4 installed beside the assistant's 6 / 3 |
+| `@xyflow/react` | 13 installed beside the app's 12; 13 removes `applyNodeChanges`, so moving means raising the published peer — a release of its own |
 | `@rytass/secret-adapter-vault-nestjs` | two `VaultService` classes; `apps/api` injects one into `TypeOrmModule.forRootAsync` and gets the other tree's |
 
 Only `pdfjs-dist` and `@mezzanine-ui/*` are exact pins, and they mirror pins the
