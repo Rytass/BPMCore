@@ -4,10 +4,12 @@ export type InboxTaskColumnType = 'TEXT' | 'DATE';
 /**
  * The columns every row of the inbox page has, by the field code a sort or a
  * filter names. A `TEXT` column takes `contains`; a `DATE` column takes `from`
- * and `to`.
+ * and `to`. `caseNumber` is the instance id: a list shows its first
+ * characters, and any part of it, or all of it, finds the case.
  */
 export const INBOX_TASK_BUILT_IN_FIELDS = {
   arrivedAt: 'DATE',
+  caseNumber: 'TEXT',
   caseTitle: 'TEXT',
   initiatorName: 'TEXT',
   submittedAt: 'DATE',

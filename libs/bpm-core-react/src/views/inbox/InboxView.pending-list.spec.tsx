@@ -488,6 +488,29 @@ describe('InboxView with pendingList', (): void => {
     expect(cell('1', '範本')).toBe('-');
   });
 
+  it('numbers each case by the start of its instance id', async (): Promise<void> => {
+    api.readInboxTaskPage.mockResolvedValue(
+      page({
+        items: [
+          item('9c1e4b7a-task', {
+            task: task('9c1e4b7a-task', { instanceId: '3f2a9c10-instance' }),
+          }),
+          item('d50f8a23-task', {
+            task: task('d50f8a23-task', { instanceId: 'b81d04e7-instance' }),
+          }),
+        ],
+      }),
+    );
+
+    await render({
+      ...CONFIG,
+      columns: [...CONFIG.columns, { key: 'caseNumber', kind: 'builtIn' }],
+    });
+
+    expect(cell('9c1e4b7a-task', '案件編號')).toBe('3f2a9c10');
+    expect(cell('d50f8a23-task', '案件編號')).toBe('b81d04e7');
+  });
+
   it('cycles a column header through ascending, descending and the default', async (): Promise<void> => {
     await render(CONFIG);
 
@@ -554,6 +577,28 @@ describe('InboxView with pendingList', (): void => {
     await wait(1);
     expect(api.readInboxTaskPage.mock.calls).toEqual([
       [{ ...DEFAULT_REQUEST, filters: [{ contains: 'EX', field: 'docNo' }] }],
+    ]);
+  });
+
+  it('searches by the case number', async (): Promise<void> => {
+    await render({
+      ...CONFIG,
+      searchFields: [
+        { key: 'caseNumber', placeholder: '搜尋案件編號', type: 'TEXT' },
+      ],
+    });
+    api.readInboxTaskPage.mockClear();
+
+    await type('搜尋案件編號', '3f2a9c10');
+    await wait(400);
+
+    expect(api.readInboxTaskPage.mock.calls).toEqual([
+      [
+        {
+          ...DEFAULT_REQUEST,
+          filters: [{ contains: '3f2a9c10', field: 'caseNumber' }],
+        },
+      ],
     ]);
   });
 

@@ -6,6 +6,7 @@ import type {
   InboxTaskSort,
 } from '@rytass/bpm-core-client/workflow';
 import type { InboxTaskBuiltInField } from '@rytass/bpm-core-shared';
+import { formatCaseNumber } from '../../lib/format-case-number';
 import { formatDateTime } from '../../lib/format-date-time';
 import type { BPMResponsiveColumn } from '../../lib/responsive';
 import {
@@ -37,6 +38,7 @@ const BUILT_IN_WIDTHS: Readonly<
   Record<InboxTaskBuiltInField, number | undefined>
 > = {
   arrivedAt: 180,
+  caseNumber: 120,
   caseTitle: undefined,
   initiatorName: 120,
   submittedAt: 180,
@@ -106,6 +108,13 @@ function readCell(
   // No renderer on the case title: a card only takes its title from plain text.
   if (key === 'caseTitle') {
     return { dataIndex: 'caseTitle' };
+  }
+
+  if (key === 'caseNumber') {
+    return {
+      render: (record: InboxPendingRow): ReactElement =>
+        renderText(formatCaseNumber(record.instanceId)),
+    };
   }
 
   return {

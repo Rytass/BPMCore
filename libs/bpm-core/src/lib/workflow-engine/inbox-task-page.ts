@@ -34,6 +34,8 @@ const MAX_PAGE_SIZE = 100;
 /** One open task, as far as filtering and ordering read it. */
 export interface InboxTaskPageRow {
   readonly arrivedAt: Date;
+  /** The instance id. */
+  readonly caseNumber: string;
   readonly caseTitle: string | null;
   readonly createdAt: Date;
   /** Only the values the host answered; a missing key is an empty value. */
