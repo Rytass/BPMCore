@@ -794,6 +794,42 @@ token 就能換色，不需要改元件。
 > };
 > ```
 
+### 1b. 自己寫 `instances/new` 頁的宿主：讀 `copyFrom`
+
+案件詳情頁的「複製再發起」會連到發起頁並帶 `?templateId=…&copyFrom=…`。直接
+`export { default, metadata } from '@rytass/bpm-core-react/pages/instances/new'`
+的宿主不用做任何事；自己寫這一頁的宿主要多讀 `copyFrom`，否則按下去只會開出
+空白表單：
+
+```tsx
+// app/instances/new/page.tsx
+import type { ReactElement } from 'react';
+import { InstanceNewView } from '@rytass/bpm-core-react/views/instances/new';
+
+export default async function Page({
+  searchParams,
+}: {
+  readonly searchParams: Promise<{
+    readonly copyFrom?: string;
+    readonly templateId?: string;
+  }>;
+}): Promise<ReactElement> {
+  const { copyFrom, templateId } = await searchParams;
+
+  return (
+    <InstanceNewView
+      copyFromInstanceId={copyFrom ?? null}
+      templateId={templateId ?? null}
+    />
+  );
+}
+```
+
+按鈕的連結來自 `BPMRoutes` 的選用方法 `caseCopy`。預設實作接在同一份路由的
+`caseNew(templateId)` 後面，所以展開 `createDefaultBPMRoutes()` 再覆寫
+`caseNew` 的宿主不用另外處理；整份路由自己寫、沒有提供 `caseCopy` 的宿主不會
+出現按鈕。
+
 ### 2. 環境變數（`.env.local`）
 
 ```bash

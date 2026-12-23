@@ -36,6 +36,7 @@ import {
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import {
   CheckedIcon,
+  CopyIcon,
   DangerousOutlineIcon,
   NotificationUnreadIcon,
   PlusIcon,
@@ -117,6 +118,7 @@ import {
   readTaskDecisionsForTasks,
 } from './sections/container-helpers';
 import { useResubmitCommentDraft } from './use-resubmit-comment-draft';
+import { useCaseCopy } from './use-case-copy';
 import { InitiatorRecallModal } from './InitiatorRecallModal';
 import { SignerRecallModal } from './SignerRecallModal';
 import { InstanceFormSection } from './sections/InstanceFormSection';
@@ -1199,6 +1201,7 @@ export function InstanceDetailView({
   // once the decision settled, since nothing re-renders this view then.
   const combinedDeciding = deciding || taskSectionDeciding || checkingFill;
 
+  const copyCase = useCaseCopy(instance, currentMemberId);
   const barActions: readonly BPMPageAction[] = [
     ...(currentTask && canReturnCurrentTask
       ? [
@@ -1301,6 +1304,17 @@ export function InstanceDetailView({
           },
         ]
       : []),
+    ...(copyCase
+      ? [
+          {
+            disabled: combinedDeciding,
+            icon: CopyIcon,
+            key: 'copy-case',
+            label: '複製再發起',
+            onClick: copyCase,
+          },
+        ]
+      : []),
     ...(currentTask
       ? [
           {
@@ -1383,6 +1397,17 @@ export function InstanceDetailView({
               variant="base-secondary"
             >
               取回重辦
+            </Button>
+          ) : null}
+          {!actionsAtBottom && copyCase ? (
+            <Button
+              disabled={combinedDeciding}
+              icon={CopyIcon}
+              iconType="leading"
+              onClick={copyCase}
+              variant="base-secondary"
+            >
+              複製再發起
             </Button>
           ) : null}
           {!actionsAtBottom && currentTask ? (

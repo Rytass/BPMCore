@@ -320,12 +320,52 @@ and notifications already sent cannot be called back, with an optional
 The recall is written to the timeline as 「簽核者取回重辦」, with the reason
 under 「取回原因」. No extra wiring is needed in the host.
 
+### Copying a case (複製再發起)
+
+The applicant of a case, in any state, sees **複製再發起** on its detail page
+while its template can still be launched. It opens the launch page with
+`?templateId=…&copyFrom=…`: the form of the version published now, filled
+from that case. Nothing is created until the applicant submits.
+
+Values are matched by `fieldKey` and copied only when the field kept its type
+and single / multiple shape. A cell left blank in the old case stays blank;
+only a table column added since takes its default. Not copied:
+
+- attachments (they belong to the old case);
+- fields and table columns an approver fills, in the old case's version or in
+  the one published now;
+- `readonly` / `hidden` fields;
+- fields the old case did not show (`visibleWhen`);
+- options the form no longer offers;
+- data-source values bound (`FIELD`) to a `readonly` or `hidden` field, which
+  could otherwise sit in a locked control.
+
+A notice on the launch page names what has to be uploaded or filled in again,
+and the fields that had a value and are no longer in the form.
+
+The `pages/instances/new` shim reads `copyFrom` itself. A host with its own
+launch page passes it on:
+
+```tsx
+<InstanceNewView
+  copyFromInstanceId={searchParams.copyFrom ?? null}
+  templateId={searchParams.templateId ?? null}
+/>
+```
+
+The link comes from the optional `BPMRoutes.caseCopy`. The default adds
+`copyFrom` to your own `caseNew(templateId)`, so spreading
+`createDefaultBPMRoutes()` is enough (and if you wrap every entry in a function
+that adds a prefix, the link gets the prefix too); a `BPMRoutes` written out in full shows
+no button until it provides `caseCopy`.
+
 ### Mounting BPM under a non-root URL prefix
 
 If your host already owns the `/` namespace (an ERP, an existing
 admin console, etc.), wrap the BPM tree in `<BPMRoutesProvider>` and
 override every internal cross-link to a prefixed path. The full
-`BPMRoutes` contract has **19 entries** — overriding only some leaves
+`BPMRoutes` contract has **20 entries** plus the optional `caseCopy` (which
+follows `caseNew`, so it needs no override) — overriding only some leaves
 the rest pointing at the unprefixed defaults, which usually 404s on
 your host. Use a small factory to keep the override exhaustive:
 

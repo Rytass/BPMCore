@@ -15,6 +15,7 @@ import {
 } from 'react';
 import {
   Button,
+  InlineMessage,
   PageHeader,
   Section,
   SectionGroup,
@@ -58,6 +59,7 @@ import {
 import { useFileUploadFieldStates } from '../../forms/renderer/file-upload-field';
 import { readErrorMessage } from '../instance-error-message';
 import { InitiatorScopeSelect } from './InitiatorScopeSelect';
+import { useCaseCopyPrefill } from './use-case-copy-prefill';
 
 const FORM_SECTION_STYLE: CSSProperties = {
   display: 'grid',
@@ -73,6 +75,13 @@ type LaunchableTemplateRow = Readonly<
 >;
 
 export interface InstanceNewViewProps {
+  /**
+   * A case of the current member's to take the form's values from. The page
+   * reads it from `?copyFrom=`. It only applies together with `templateId`,
+   * and only for a case of that template; nothing is created until the
+   * applicant submits.
+   */
+  readonly copyFromInstanceId?: string | null;
   /**
    * Optional template id pre-selected by the host. The Server Component
    * page should read `?templateId=` from its `searchParams` and pass the
@@ -102,6 +111,7 @@ export function InstanceNewView(
   return (
     <Suspense fallback={<NewApprovalInstanceLoading />}>
       <NewApprovalInstanceContent
+        copyFromInstanceId={props.copyFromInstanceId ?? null}
         initiatorOrgUnitScopeIds={props.initiatorOrgUnitScopeIds ?? null}
         templateId={props.templateId ?? undefined}
       />
@@ -110,9 +120,11 @@ export function InstanceNewView(
 }
 
 function NewApprovalInstanceContent({
+  copyFromInstanceId,
   initiatorOrgUnitScopeIds,
   templateId: templateIdProp,
 }: {
+  readonly copyFromInstanceId: string | null;
   readonly initiatorOrgUnitScopeIds: readonly string[] | null;
   readonly templateId?: string;
 }): ReactElement {
@@ -150,6 +162,13 @@ function NewApprovalInstanceContent({
   const [scopeChoiceId, setScopeChoiceId] = useState<string | null>(null);
   const fileUploads = useFileUploadFieldStates();
   const readFormDateRuleClock = useReadFormDateRuleClock();
+  const caseCopy = useCaseCopyPrefill({
+    context,
+    copyFromInstanceId,
+    currentMemberId,
+    onPrefill: setFormValues,
+    templateId,
+  });
 
   // The form the applicant sees: approver-filled fields are not theirs to fill
   // (the server drops them), so they are left out of everything below.
@@ -310,7 +329,7 @@ function NewApprovalInstanceContent({
   }
 
   async function handleSubmit(): Promise<void> {
-    if (!context || !applicantSchema || !currentMemberId) {
+    if (!context || !applicantSchema || !currentMemberId || caseCopy.pending) {
       return;
     }
 
@@ -422,7 +441,7 @@ function NewApprovalInstanceContent({
           >
             {context ? (
               <Button
-                disabled={loading || submitting}
+                disabled={loading || submitting || caseCopy.pending}
                 icon={CheckedIcon}
                 iconType="leading"
                 onClick={handleSubmit}
@@ -443,7 +462,14 @@ function NewApprovalInstanceContent({
                 </Typography>
               ) : null}
 
-              {loading ? (
+              {caseCopy.notice ? (
+                <InlineMessage
+                  content={caseCopy.notice.content}
+                  severity={caseCopy.notice.severity}
+                />
+              ) : null}
+
+              {loading || caseCopy.pending ? (
                 <Typography color="text-neutral" variant="body">
                   載入中...
                 </Typography>
@@ -458,13 +484,15 @@ function NewApprovalInstanceContent({
                 />
               ) : null}
 
-              {context && applicantSchema ? (
+              {context && applicantSchema && !caseCopy.pending ? (
                 <FormRenderer
                   dataSourceContext={{
                     kind: 'runtime',
                     templateId: context.template.id,
                   }}
+                  dataSourceInitialValues={caseCopy.dataSourceInitialValues}
                   errors={formErrors}
+                  key={caseCopy.key}
                   onChange={(values): void => {
                     setFormValues(values);
                     setFormErrors({});
@@ -472,6 +500,7 @@ function NewApprovalInstanceContent({
                   onDataSourceStateChange={handleDataSourceStateChange}
                   onFileUploadStateChange={fileUploads.onFileUploadStateChange}
                   onUploadAttachment={handleUploadAttachment}
+                  optionSnapshots={caseCopy.optionSnapshots}
                   schema={applicantSchema}
                   uiSchema={context.formVersion.uiSchema}
                   value={formValues}
