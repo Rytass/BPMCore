@@ -1196,6 +1196,11 @@ const WORKFLOW_READ_ALL_PERMISSIONS = new Set([
   'workflow.read_all',
 ]);
 
+/** What the read policy answered for one service read, or how it failed. */
+type ReadAllExclusions =
+  | Readonly<{ failed: false; templateIds: readonly string[] }>
+  | Readonly<{ error: unknown; failed: true }>;
+
 @Injectable()
 export class WorkflowEngineService {
   private readonly logger = new Logger(WorkflowEngineService.name);
@@ -1331,6 +1336,20 @@ export class WorkflowEngineService {
     }
 
     return this.askWorkflowReadPolicy(scope);
+  }
+
+  /** The same, with a failure kept for the caller to judge case by case. */
+  private async readReadAllExclusions(
+    scope: WorkflowReadScope,
+  ): Promise<ReadAllExclusions> {
+    try {
+      return {
+        failed: false,
+        templateIds: await this.readReadAllExcludedTemplateIds(scope),
+      };
+    } catch (error: unknown) {
+      return { error, failed: true };
+    }
   }
 
   /**
@@ -6304,15 +6323,18 @@ export class WorkflowEngineService {
       return instances;
     }
 
+    // Asked once for the whole list, failure included.
+    const exclusions = await this.readReadAllExclusions(scope);
     const listedIds = await this.readListedInstanceIds(
       instances.map((instance) => instance.id),
       scope,
+      exclusions,
     );
     const readable = await Promise.all(
       instances.map(
         async (instance): Promise<boolean> =>
           listedIds.has(instance.id) ||
-          this.canReadApprovalInstance(instance, scope),
+          this.canReadApprovalInstance(instance, scope, exclusions),
       ),
     );
 
@@ -6323,7 +6345,14 @@ export class WorkflowEngineService {
   private async readListedInstanceIds(
     ids: readonly string[],
     scope: WorkflowReadScope,
+    exclusions: ReadAllExclusions,
   ): Promise<ReadonlySet<string>> {
+    if (exclusions.failed) {
+      // The policy could not answer: `canReadApprovalInstance` decides each
+      // case, and still refuses with the policy's error where it must.
+      return new Set<string>();
+    }
+
     const queryBuilder = this.approvalInstanceRepository
       .createQueryBuilder('approvalInstance')
       .select('"approvalInstance"."id"', 'id')
@@ -6331,13 +6360,12 @@ export class WorkflowEngineService {
         lookupIds: [...ids],
       });
 
-    try {
-      await this.applyReadableInstanceFilter(queryBuilder, scope, {});
-    } catch {
-      // The policy could not answer: `canReadApprovalInstance` decides each
-      // case, and still refuses with the policy's error where it must.
-      return new Set<string>();
-    }
+    await this.applyReadableInstanceFilter(
+      queryBuilder,
+      scope,
+      {},
+      exclusions.templateIds,
+    );
 
     const rows = await queryBuilder.getRawMany<{ readonly id: string }>();
 
@@ -6355,13 +6383,13 @@ export class WorkflowEngineService {
   private async canReadApprovalInstance(
     instance: ApprovalInstanceEntity,
     scope: WorkflowReadScope,
+    knownExclusions?: ReadAllExclusions,
   ): Promise<boolean> {
     if (canReadAllWorkflows(scope)) {
-      let excludedTemplateIds: readonly string[];
+      const exclusions =
+        knownExclusions ?? (await this.readReadAllExclusions(scope));
 
-      try {
-        excludedTemplateIds = await this.readReadAllExcludedTemplateIds(scope);
-      } catch (error: unknown) {
+      if (exclusions.failed) {
         if (
           await this.isApprovalInstanceReadableByMember(
             instance,
@@ -6371,10 +6399,12 @@ export class WorkflowEngineService {
           return true;
         }
 
-        throw error;
+        throw exclusions.error;
       }
 
-      if (!excludedTemplateIds.includes(instance.templateId.toLowerCase())) {
+      if (
+        !exclusions.templateIds.includes(instance.templateId.toLowerCase())
+      ) {
         return true;
       }
     }
@@ -7036,6 +7066,7 @@ export class WorkflowEngineService {
     queryBuilder: SelectQueryBuilder<ApprovalInstanceEntity>,
     scope: WorkflowReadScope | undefined,
     options: Omit<ListApprovalInstancesOptions, 'page' | 'pageSize'>,
+    knownExcludedTemplateIds?: readonly string[],
   ): Promise<boolean> {
     if (!scope) {
       return true;
@@ -7078,7 +7109,8 @@ export class WorkflowEngineService {
 
     if (canReadAllWorkflows(scope)) {
       const excludedTemplateIds =
-        await this.readReadAllExcludedTemplateIds(scope);
+        knownExcludedTemplateIds ??
+        (await this.readReadAllExcludedTemplateIds(scope));
 
       if (!excludedTemplateIds.length) {
         return true;

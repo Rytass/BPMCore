@@ -22838,6 +22838,68 @@ describe('WorkflowEngineService', () => {
         ).rejects.toBeInstanceOf(ServiceUnavailableException);
       });
 
+      it('asks once for a whole batch when it fails, opens the cases the reader takes part in and refuses a batch holding any other', async (): Promise<void> => {
+        const readAllExcludedTemplateIds = jest.fn(
+          (): Promise<readonly string[]> =>
+            Promise.reject(new Error('policy down')),
+        );
+        const fixture = createServiceFixture({
+          ...PUBLISHED,
+          rootOptions: { workflowReadPolicy: { readAllExcludedTemplateIds } },
+        });
+        const ids = [
+          'a0000000-0000-4000-8000-000000000001',
+          'a0000000-0000-4000-8000-000000000002',
+        ];
+
+        fixture.rootInstanceFind.mockResolvedValue(
+          ids.map((id) => createApprovalInstance({ id })),
+        );
+
+        await expect(
+          fixture.service.listApprovalInstancesByIds(ids, admin('member-001')),
+        ).resolves.toHaveLength(2);
+        expect(readAllExcludedTemplateIds).toHaveBeenCalledTimes(1);
+
+        await expect(
+          fixture.service.listApprovalInstancesByIds(
+            ids,
+            admin('member-admin'),
+          ),
+        ).rejects.toBeInstanceOf(ServiceUnavailableException);
+        expect(readAllExcludedTemplateIds).toHaveBeenCalledTimes(2);
+      });
+
+      it('asks once for a whole batch and narrows it in SQL when it answers', async (): Promise<void> => {
+        const policy = excluding(EXCLUDED_ID);
+        const fixture = createServiceFixture({
+          ...PUBLISHED,
+          rootOptions: { workflowReadPolicy: policy },
+        });
+        const ids = [
+          'a0000000-0000-4000-8000-000000000001',
+          'a0000000-0000-4000-8000-000000000002',
+        ];
+
+        fixture.rootInstanceFind.mockResolvedValue(
+          ids.map((id) =>
+            createApprovalInstance({ id, templateId: EXCLUDED_ID }),
+          ),
+        );
+        fixture.rootInstanceQueryBuilder.getRawMany.mockResolvedValue([
+          { id: ids[0] },
+        ]);
+
+        const instances = await fixture.service.listApprovalInstancesByIds(
+          ids,
+          admin('member-admin'),
+        );
+
+        expect(instances.map(({ id }) => id)).toEqual([ids[0]]);
+        expect(readableFilters(fixture)).toHaveLength(1);
+        expect(policy.readAllExcludedTemplateIds).toHaveBeenCalledTimes(1);
+      });
+
       it('still answers 503 to a read-all reader who takes no part when the policy fails', async (): Promise<void> => {
         const { singleRead } = await admin503((): Promise<readonly string[]> =>
           Promise.reject(new Error('policy down')),
@@ -33581,6 +33643,12 @@ interface ApprovalInstanceQueryBuilderMock {
   >;
   readonly getCount: jest.Mock<Promise<number>, []>;
   readonly getMany: jest.Mock<Promise<readonly ApprovalInstanceEntity[]>, []>;
+  readonly getRawMany: jest.Mock<
+    Promise<readonly Readonly<{ id: string }>[]>,
+    []
+  >;
+  readonly select: jest.Mock<ApprovalInstanceQueryBuilderMock, []>;
+  readonly where: jest.Mock<ApprovalInstanceQueryBuilderMock, []>;
   readonly orderBy: jest.Mock<
     ApprovalInstanceQueryBuilderMock,
     [string, 'ASC' | 'DESC']
@@ -35239,6 +35307,9 @@ function createApprovalInstanceQueryBuilderMock(
     >((): ApprovalInstanceQueryBuilderMock => queryBuilder),
     getCount: rootInstanceCount,
     getMany: jest.fn(() => rootInstanceFind()),
+    getRawMany: jest.fn(() => Promise.resolve([])),
+    select: jest.fn((): ApprovalInstanceQueryBuilderMock => queryBuilder),
+    where: jest.fn((): ApprovalInstanceQueryBuilderMock => queryBuilder),
     orderBy: jest.fn<
       ApprovalInstanceQueryBuilderMock,
       [string, 'ASC' | 'DESC']
