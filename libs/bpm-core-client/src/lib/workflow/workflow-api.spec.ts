@@ -15,6 +15,7 @@ import {
   listFilterableFieldIssues,
   listInboxTasks,
   listInboxTasksPage,
+  readInboxTaskPage,
   listInactiveMembersWithOpenTasks,
   listMemberOpenTasks,
   listStuckApprovalInstancesPage,
@@ -836,6 +837,91 @@ describe('@rytass/bpm-core-client/workflow', () => {
         });
         expect(result.totalCount).toBe(31);
         expect(result.tasks.map((task) => task.id)).toEqual(['task-1']);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    const INBOX_PAGE = {
+      hostColumnsUnavailable: true,
+      initiatorNamesUnavailable: false,
+      items: [
+        {
+          arrivedAt: '2026-05-26T00:00:00.000Z',
+          caseTitle: 'Expense EX-001',
+          hostColumns: [{ key: 'docNo', value: 'EX-001' }],
+          initiatorMemberId: 'member-alice',
+          initiatorName: 'Alice',
+          submittedAt: '2026-05-25T00:00:00.000Z',
+          task: TASK,
+          templateName: 'Expense',
+        },
+      ],
+      openCount: 9,
+      totalCount: 3,
+    };
+
+    it('asks for the inbox page with its sort and filters', async (): Promise<void> => {
+      const harness = installFetchMock({ inboxTaskPage: INBOX_PAGE });
+      try {
+        const result = await readInboxTaskPage({
+          filters: [
+            { contains: 'EX', field: 'docNo' },
+            { field: 'submittedAt', from: '2026-05-01', to: '2026-05-31' },
+          ],
+          page: 2,
+          pageSize: 10,
+          sort: { direction: 'DESC', field: 'arrivedAt' },
+        });
+        const request = harness.capture();
+        const query = request.query.replace(/\s+/gu, ' ');
+
+        expect(query).toContain('$sort: BPMInboxTaskSortInput');
+        expect(query).toContain('$filters: [BPMInboxTaskFilterInput!]');
+        expect(query).toContain(
+          'inboxTaskPage( page: $page pageSize: $pageSize sort: $sort filters: $filters )',
+        );
+        expect(query).toContain('hostColumns { key value }');
+        expect(query).toContain('openCount');
+        expect(query).toContain('hostColumnsUnavailable');
+        expect(query).toContain('initiatorNamesUnavailable');
+        expect(query).toContain('nodeLabel');
+        expect(request.variables).toEqual({
+          filters: [
+            { contains: 'EX', field: 'docNo' },
+            { field: 'submittedAt', from: '2026-05-01', to: '2026-05-31' },
+          ],
+          page: 2,
+          pageSize: 10,
+          sort: { direction: 'DESC', field: 'arrivedAt' },
+        });
+        expect(result).toMatchObject({
+          hostColumnsUnavailable: true,
+          openCount: 9,
+          totalCount: 3,
+        });
+        expect(result.items[0]?.task.id).toBe('task-1');
+        expect(result.items[0]?.hostColumns).toEqual([
+          { key: 'docNo', value: 'EX-001' },
+        ]);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('asks for the inbox page without a sort or filters when none are given', async (): Promise<void> => {
+      const harness = installFetchMock({
+        inboxTaskPage: { ...INBOX_PAGE, items: [] },
+      });
+      try {
+        await readInboxTaskPage({ page: 1, pageSize: 20 });
+
+        expect(harness.capture().variables).toEqual({
+          filters: null,
+          page: 1,
+          pageSize: 20,
+          sort: null,
+        });
       } finally {
         harness.restore();
       }

@@ -61,6 +61,28 @@ export function resolveBPMOrganizationTimeZone(
   return trimmedValue;
 }
 
+/** One per zone: building a formatter costs far more than using one. */
+const dateOnlyFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function readDateOnlyFormatter(timeZone: string): Intl.DateTimeFormat {
+  const cached = dateOnlyFormatters.get(timeZone);
+
+  if (cached) {
+    return cached;
+  }
+
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    day: '2-digit',
+    month: '2-digit',
+    timeZone,
+    year: 'numeric',
+  });
+
+  dateOnlyFormatters.set(timeZone, formatter);
+
+  return formatter;
+}
+
 /**
  * Formats an instant as the `YYYY-MM-DD` calendar date it falls on in
  * `timeZone`, the shape of the date-only `effectiveFrom` / `effectiveTo`
@@ -71,12 +93,7 @@ export function formatDateOnlyInTimeZone(
   value: Date,
   timeZone: string,
 ): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    day: '2-digit',
-    month: '2-digit',
-    timeZone,
-    year: 'numeric',
-  }).formatToParts(value);
+  const parts = readDateOnlyFormatter(timeZone).formatToParts(value);
   const byType = new Map(
     parts.map((part): readonly [string, string] => [part.type, part.value]),
   );

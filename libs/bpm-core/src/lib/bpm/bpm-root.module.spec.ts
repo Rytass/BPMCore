@@ -10,6 +10,10 @@ import { defaultMemberResolverProvider } from '../identity/default-member-resolv
 import { BPM_NOTIFICATION_OPTIONS } from '../notification/notification-options';
 import { BPM_SIGNATURE_OPTIONS } from '../signature/signature-options';
 import {
+  BPM_INBOX_COLUMN_PROVIDER,
+  BPMInboxColumnProvider,
+} from '../workflow-engine/inbox-column-provider';
+import {
   BPM_WORKFLOW_READ_POLICY,
   BPMWorkflowReadPolicy,
 } from '../workflow-engine/workflow-read-policy';
@@ -216,6 +220,25 @@ describe('BPMRootModule', () => {
           importedModule !== null &&
           'providers' in importedModule &&
           importedModule.providers?.includes(workflowReadPolicyProvider),
+      ),
+    ).toBe(true);
+  });
+
+  it('passes a host inbox column provider to the workflow engine module', (): void => {
+    const inboxColumnProvider: Provider<BPMInboxColumnProvider> = {
+      provide: BPM_INBOX_COLUMN_PROVIDER,
+      useValue: { columns: () => [], resolve: () => new Map() },
+    };
+
+    const module = BPMRootModule.forRoot({ inboxColumnProvider });
+
+    expect(
+      module.imports?.some(
+        (importedModule) =>
+          typeof importedModule === 'object' &&
+          importedModule !== null &&
+          'providers' in importedModule &&
+          importedModule.providers?.includes(inboxColumnProvider),
       ),
     ).toBe(true);
   });

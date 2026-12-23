@@ -24,6 +24,7 @@ import { BPMRootSignatureOptions } from '../signature/signature-options';
 import { BPMInitiatorCustomFieldsResolver } from '../workflow-engine/initiator-custom-fields-resolver.token';
 import { BPMInstanceGuard } from '../workflow-engine/instance-guard.token';
 import type { BPMWorkflowReadPolicy } from '../workflow-engine/workflow-read-policy';
+import type { BPMInboxColumnProvider } from '../workflow-engine/inbox-column-provider';
 import { BPMWorkflowServiceTaskDispatcher } from '../workflow-engine/workflow-service-task-dispatcher.token';
 import { BPMRootWorkflowWebhookOptions } from '../workflow-webhook/workflow-webhook-options';
 import { BPMWorkflowWebhookRegistry } from '../workflow-webhook/workflow-webhook.types';
@@ -298,6 +299,21 @@ export interface BPMRootRuntimeOptions
    * boot.
    */
   readonly workflowReadPolicyTimeoutMs?: number;
+
+  /**
+   * Fills the host's own columns of the inbox page (`inboxTaskPage`). See
+   * `BPMInboxColumnProvider`.
+   *
+   * Wiring twin: `inboxColumnProvider`. When both are given the provider wins.
+   */
+  readonly inboxColumns?: BPMInboxColumnProvider;
+
+  /**
+   * How long the inbox page waits for the host's columns, and for applicant
+   * names, in milliseconds. Default 5000. A value that is not an integer from 1 to 2147483647 fails
+   * the boot.
+   */
+  readonly inboxColumnsTimeoutMs?: number;
 
   /**
    * Dispatcher for executable workflow service tasks, as a ready instance.
