@@ -55,6 +55,15 @@ export interface BPMOrganizationWriteHookInput {
  * There is no timeout, so keep it fast: the transaction stays open while it
  * runs.
  *
+ * Use only the `manager` handed in. Your own repository or DataSource takes
+ * another connection, and what it writes does not roll back with the write. Do
+ * not swallow SQL errors: PostgreSQL aborts the transaction on one, and the
+ * write after it then fails with a different error.
+ *
+ * To record who made a change, keep `authContext.impersonatorMemberId` as well:
+ * when someone acts under another member's identity, it is the person actually
+ * acting.
+ *
  * A host that calls `OrganizationService` directly passes `authContext` itself.
  * A host that writes the organization tables through its own repositories does
  * not go through this hook.

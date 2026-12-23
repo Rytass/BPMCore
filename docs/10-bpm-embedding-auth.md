@@ -254,8 +254,12 @@ fixture，資料表 `api_form_data_source_options` 的 ownership 留在 wrapper 
 const organizationWriteHook: BPMOrganizationWriteHook = {
   beforeWrite: async ({ authContext, manager, operation }): Promise<void> => {
     await manager.query(
-      'INSERT INTO host_organization_changes (operation, member_id) VALUES ($1, $2)',
-      [operation, authContext?.memberId ?? null],
+      'INSERT INTO host_organization_changes (operation, member_id, impersonator_member_id) VALUES ($1, $2, $3)',
+      [
+        operation,
+        authContext?.memberId ?? null,
+        authContext?.impersonatorMemberId ?? null,
+      ],
     );
   },
 };
@@ -268,6 +272,9 @@ BPMRootModule.forRoot({ organizationWriteHook });
 - 交易開始前的檢查（代碼重複、找不到資料等）擋下的呼叫不會到掛勾。`deleteOrgUnit` 與 `commitOrgUnitTreeDraft`
   有些檢查在交易內、掛勾之後；被它們擋下時，掛勾經 `manager` 寫的東西一起回滾。
 - 掛勾丟錯：交易回滾，錯誤原樣往外丟。沒有逾時，掛勾執行期間交易一直開著，請保持快速。
+- 掛勾裡只能用傳進來的 `manager`。用自己的 repository 或 DataSource 會另佔一條連線，寫的東西不會跟著回滾。
+- 掛勾不要自己吞掉 SQL 錯誤：PostgreSQL 的交易在 SQL 出錯後就作廢，後面的寫入會丟另一個錯。
+- 範例裡的 `impersonatorMemberId` 是切換成別人身分操作時，真正在操作的人（這時 `memberId` 是被切換成的那個人）。
 - BPM 的 GraphQL mutation 會把登入者放進 `authContext`。直接呼叫 `OrganizationService` 的宿主要自己給最後一個參數
   `{ authContext }`（`deleteOrgUnit` 併在 `DeleteOrgUnitOptions`），沒給就是 `null`。
 - 宿主用自己的 repository 寫組織資料表，不會經過掛勾。

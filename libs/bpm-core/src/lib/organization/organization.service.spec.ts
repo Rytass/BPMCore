@@ -67,8 +67,8 @@ function createDataSourceWithWorkflowArtifacts({
 }
 
 /**
- * `dataSource` with a `transaction` whose manager hands back the one stub
- * repository the test writes to.
+ * `dataSource` with a `manager.transaction` whose manager hands back the one
+ * stub repository the test writes to.
  */
 function createDataSourceWritingTo(
   repository: unknown,
@@ -76,12 +76,14 @@ function createDataSourceWritingTo(
 ): DataSource {
   return {
     ...dataSource,
-    transaction: (
-      runInTransaction: (manager: {
-        readonly getRepository: () => unknown;
-      }) => Promise<unknown>,
-    ): Promise<unknown> =>
-      runInTransaction({ getRepository: () => repository }),
+    manager: {
+      transaction: (
+        runInTransaction: (manager: {
+          readonly getRepository: () => unknown;
+        }) => Promise<unknown>,
+      ): Promise<unknown> =>
+        runInTransaction({ getRepository: () => repository }),
+    },
   } as unknown as DataSource;
 }
 
@@ -434,7 +436,7 @@ describe('OrganizationService', () => {
       ): Promise<unknown> => callback(manager),
     );
     const service = new OrganizationService(
-      { transaction } as unknown as DataSource,
+      { manager: { transaction } } as unknown as DataSource,
       {} as Repository<OrgUnitEntity>,
       {} as Repository<PositionEntity>,
       {} as Repository<MembershipEntity>,
@@ -483,7 +485,7 @@ describe('OrganizationService', () => {
       ): Promise<unknown> => callback(manager),
     );
     const service = new OrganizationService(
-      { transaction } as unknown as DataSource,
+      { manager: { transaction } } as unknown as DataSource,
       {} as Repository<OrgUnitEntity>,
       {} as Repository<PositionEntity>,
       {} as Repository<MembershipEntity>,
@@ -525,7 +527,7 @@ describe('OrganizationService', () => {
       ): Promise<unknown> => callback(manager),
     );
     const service = new OrganizationService(
-      { transaction } as unknown as DataSource,
+      { manager: { transaction } } as unknown as DataSource,
       {} as Repository<OrgUnitEntity>,
       {} as Repository<PositionEntity>,
       {} as Repository<MembershipEntity>,
@@ -862,22 +864,24 @@ describe('OrganizationService', () => {
     } as unknown as Repository<OrgUnitEntity>;
     const saved: OrgUnitEntity[] = [];
     const dataSource = {
-      transaction: jest.fn(
-        (
-          runInTransaction: (manager: {
-            readonly getRepository: () => unknown;
-          }) => Promise<OrgUnitEntity>,
-        ): Promise<OrgUnitEntity> =>
-          runInTransaction({
-            getRepository: () => ({
-              save: (entity: OrgUnitEntity): Promise<OrgUnitEntity> => {
-                saved.push(entity);
+      manager: {
+        transaction: jest.fn(
+          (
+            runInTransaction: (manager: {
+              readonly getRepository: () => unknown;
+            }) => Promise<OrgUnitEntity>,
+          ): Promise<OrgUnitEntity> =>
+            runInTransaction({
+              getRepository: () => ({
+                save: (entity: OrgUnitEntity): Promise<OrgUnitEntity> => {
+                  saved.push(entity);
 
-                return Promise.resolve(entity);
-              },
+                  return Promise.resolve(entity);
+                },
+              }),
             }),
-          }),
-      ),
+        ),
+      },
     } as unknown as DataSource;
     const service = new OrganizationService(
       dataSource,
@@ -933,28 +937,30 @@ describe('OrganizationService', () => {
       ),
     } as unknown as Repository<OrgUnitEntity>;
     const dataSource = {
-      transaction: jest.fn(
-        (
-          runInTransaction: (manager: {
-            readonly getRepository: () => unknown;
-          }) => Promise<OrgUnitEntity>,
-        ): Promise<OrgUnitEntity> =>
-          runInTransaction({
-            getRepository: () => ({
-              createQueryBuilder: () => ({
-                andWhere: jest.fn().mockReturnThis(),
-                getMany: jest.fn(() => Promise.resolve([])),
-                where: jest.fn().mockReturnThis(),
+      manager: {
+        transaction: jest.fn(
+          (
+            runInTransaction: (manager: {
+              readonly getRepository: () => unknown;
+            }) => Promise<OrgUnitEntity>,
+          ): Promise<OrgUnitEntity> =>
+            runInTransaction({
+              getRepository: () => ({
+                createQueryBuilder: () => ({
+                  andWhere: jest.fn().mockReturnThis(),
+                  getMany: jest.fn(() => Promise.resolve([])),
+                  where: jest.fn().mockReturnThis(),
+                }),
+                merge: (
+                  target: OrgUnitEntity,
+                  patch: Partial<OrgUnitEntity>,
+                ): OrgUnitEntity => ({ ...target, ...patch }),
+                save: (entity: OrgUnitEntity): Promise<OrgUnitEntity> =>
+                  Promise.resolve(entity),
               }),
-              merge: (
-                target: OrgUnitEntity,
-                patch: Partial<OrgUnitEntity>,
-              ): OrgUnitEntity => ({ ...target, ...patch }),
-              save: (entity: OrgUnitEntity): Promise<OrgUnitEntity> =>
-                Promise.resolve(entity),
             }),
-          }),
-      ),
+        ),
+      },
     } as unknown as DataSource;
     const service = new OrganizationService(
       dataSource,
@@ -1636,9 +1642,11 @@ describe('OrganizationService.deleteOrgUnit', () => {
       getRepository: (entity: unknown): unknown => repositories.get(entity),
     };
     const dataSource = {
-      transaction: (
-        callback: (value: typeof manager) => Promise<unknown>,
-      ): Promise<unknown> => callback(manager),
+      manager: {
+        transaction: (
+          callback: (value: typeof manager) => Promise<unknown>,
+        ): Promise<unknown> => callback(manager),
+      },
     } as unknown as DataSource;
     const service = new OrganizationService(
       dataSource,

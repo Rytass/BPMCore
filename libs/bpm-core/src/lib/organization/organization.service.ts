@@ -1173,13 +1173,18 @@ export class OrganizationService {
    * The one way this service writes: a transaction in which the host's write
    * hook, if any, runs before `write`. `write` must go through the `manager`
    * it is given.
+   *
+   * Opened on `dataSource.manager`, not with `dataSource.transaction`: a host's
+   * `typeorm-transactional` replaces the latter with one on another connection
+   * while repositories stay on the outer transaction, so the hook and the write
+   * would end up on different connections.
    */
   private async runWrite<T>(
     operation: BPMOrganizationWriteOperation,
     { authContext = null }: OrganizationWriteOptions,
     write: (manager: EntityManager) => Promise<T>,
   ): Promise<T> {
-    return this.dataSource.transaction(async (manager): Promise<T> => {
+    return this.dataSource.manager.transaction(async (manager): Promise<T> => {
       await this.writeHook?.beforeWrite({ authContext, manager, operation });
 
       return write(manager);

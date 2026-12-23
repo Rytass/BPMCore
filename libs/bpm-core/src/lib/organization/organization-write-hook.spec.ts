@@ -1,5 +1,7 @@
 import 'reflect-metadata';
-import { ExecutionContext, Logger } from '@nestjs/common';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BadRequestException, ExecutionContext, Logger } from '@nestjs/common';
 import { DataSource, FindOperator, Repository } from 'typeorm';
 import { BPMAuthContext } from '../bpm-auth';
 import { ManagerResolutionEntity } from './manager-resolution.entity';
@@ -274,34 +276,38 @@ function createFakeDatabase(): FakeDatabase {
     } as unknown as Repository<T>;
   };
 
+  const transaction = async <T>(
+    run: (manager: unknown) => Promise<T>,
+  ): Promise<T> => {
+    const before = snapshot();
+    const manager = {
+      getRepository: (entity: unknown): unknown =>
+        createRepository(entity, manager),
+    };
+
+    events.push({ type: 'begin' });
+
+    try {
+      const result = await run(manager);
+
+      events.push({ type: 'commit' });
+
+      return result;
+    } catch (error) {
+      [...tables.keys()].forEach((entity, index) =>
+        tables.set(entity, before[index]),
+      );
+      events.push({ type: 'rollback' });
+
+      throw error;
+    }
+  };
+
+  // Like a real DataSource, `transaction` and `manager.transaction` do the same.
   const dataSource = {
     hasMetadata: (): boolean => false,
-    transaction: async <T>(
-      run: (manager: unknown) => Promise<T>,
-    ): Promise<T> => {
-      const before = snapshot();
-      const manager = {
-        getRepository: (entity: unknown): unknown =>
-          createRepository(entity, manager),
-      };
-
-      events.push({ type: 'begin' });
-
-      try {
-        const result = await run(manager);
-
-        events.push({ type: 'commit' });
-
-        return result;
-      } catch (error) {
-        [...tables.keys()].forEach((entity, index) =>
-          tables.set(entity, before[index]),
-        );
-        events.push({ type: 'rollback' });
-
-        throw error;
-      }
-    },
+    manager: { transaction },
+    transaction,
   } as unknown as DataSource;
 
   return {
@@ -526,6 +532,70 @@ describe('organization write hook', (): void => {
   );
 
   it.each(WRITES)(
+    '%s does not go through dataSource.transaction',
+    async (_operation, write): Promise<void> => {
+      const database = createFakeDatabase();
+      const before = database.snapshot();
+
+      // What a host library may replace with one on another connection.
+      jest
+        .spyOn(database.dataSource, 'transaction')
+        .mockImplementation((): never => {
+          throw new Error('dataSource.transaction was called');
+        });
+
+      await write(createService(database));
+
+      expect(database.snapshot()).not.toEqual(before);
+    },
+  );
+
+  it('opens its only transaction in runWrite and writes through no injected repository', (): void => {
+    const source = readFileSync(
+      join(__dirname, 'organization.service.ts'),
+      'utf8',
+    );
+    const runWriteStart = source.indexOf('private async runWrite');
+    const runWrite = source.slice(
+      runWriteStart,
+      source.indexOf('\n  }\n', runWriteStart),
+    );
+    const transactionCall = /\.\s*transaction\s*(<[^(]*>)?\s*\(/g;
+
+    expect(
+      source.match(
+        /this\s*\.\s*\w*Repository\s*\.\s*(save|update|delete|softDelete|softRemove|insert|remove|upsert|restore|increment|decrement)\s*\(/g,
+      ),
+    ).toBeNull();
+    expect(runWriteStart).toBeGreaterThan(-1);
+    expect(source.match(transactionCall)).toHaveLength(1);
+    expect(runWrite.match(transactionCall)).toHaveLength(1);
+  });
+
+  it('rolls back what the hook wrote when deleteOrgUnit refuses inside the transaction', async (): Promise<void> => {
+    const database = createFakeDatabase();
+    const before = database.snapshot();
+    const service = createService(database, {
+      beforeWrite: async ({ manager }): Promise<void> => {
+        await manager
+          .getRepository(PositionEntity)
+          .save({ id: 'written-by-hook' });
+      },
+    });
+
+    // `fin` still has the child unit `ap`.
+    await expect(service.deleteOrgUnit('fin')).rejects.toThrow(
+      new BadRequestException('Org unit with child units cannot be deleted'),
+    );
+    expect(database.events.map((event) => event.type)).toEqual([
+      'begin',
+      'write',
+      'rollback',
+    ]);
+    expect(database.snapshot()).toEqual(before);
+  });
+
+  it.each(WRITES)(
     '%s hands the hook a null authContext when the caller gives none',
     async (_operation, write): Promise<void> => {
       const database = createFakeDatabase();
@@ -557,7 +627,7 @@ describe('organization write hook', (): void => {
   );
 
   it.each(WRITES)(
-    '%s answers and stores the same with no hook as with an empty one',
+    '%s answers and stores the same with no hook and with an empty one',
     async (_operation, write): Promise<void> => {
       const plain = createFakeDatabase();
       const hooked = createFakeDatabase();
