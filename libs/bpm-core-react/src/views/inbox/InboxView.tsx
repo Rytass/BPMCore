@@ -93,6 +93,7 @@ type ApprovalHistoryRow = Readonly<
 type TabPaging = Readonly<{ page: number; pageSize: number }>;
 
 type TabPage<TRow> = Readonly<{
+  error: string | null;
   loading: boolean;
   rows: readonly TRow[];
   total: number;
@@ -125,7 +126,6 @@ export function InboxView({
   const { member } = useAuth();
   const currentMemberId = member?.memberId ?? null;
   const [activeTab, setActiveTab] = useState<InboxTabKey>('pending');
-  const [error, setError] = useState<string | null>(null);
   const [pendingPaging, setPendingPaging] = useState<TabPaging>(FIRST_PAGE);
   const [trackingPaging, setTrackingPaging] =
     useState<TabPaging>(FIRST_PAGE);
@@ -138,7 +138,6 @@ export function InboxView({
       paging: pendingPaging,
       setPaging: setPendingPaging,
     },
-    setError,
     async (memberId, paging) => {
       const page = await listInboxTasksPage({
         assigneeMemberId: memberId,
@@ -153,7 +152,6 @@ export function InboxView({
   const tracking = useTabPage<ApprovalHistoryRow>(
     currentMemberId,
     { enabled: true, paging: trackingPaging, setPaging: setTrackingPaging },
-    setError,
     async (memberId, paging) => {
       const page = await listApprovalHistoryTasksPage({
         assigneeMemberId: memberId,
@@ -172,7 +170,6 @@ export function InboxView({
       paging: historyPaging,
       setPaging: setHistoryPaging,
     },
-    setError,
     async (memberId, paging) => {
       const page = await listApprovalHistoryTasksPage({
         assigneeMemberId: memberId,
@@ -186,8 +183,17 @@ export function InboxView({
     readonly ReturnedInstanceRow[]
   >([]);
   const [returnedTruncated, setReturnedTruncated] = useState(false);
+  const [returnedError, setReturnedError] = useState<string | null>(null);
+  // Each list keeps its own error, so reading one again clears only its own.
+  const error =
+    returnedError ??
+    pending.error ??
+    tracking.error ??
+    (activeTab === 'history' ? history.error : null);
 
   useEffect((): void => {
+    setReturnedError(null);
+
     if (!currentMemberId) {
       setReturnedRows([]);
       setReturnedTruncated(false);
@@ -200,7 +206,8 @@ export function InboxView({
         setReturnedRows(returned?.rows ?? []);
         setReturnedTruncated(returned?.truncated ?? false);
       },
-      (requestError: unknown): void => setError(readErrorMessage(requestError)),
+      (requestError: unknown): void =>
+        setReturnedError(readErrorMessage(requestError)),
     );
   }, [currentMemberId]);
 
@@ -538,13 +545,13 @@ function useTabPage<TRow>(
     paging: TabPaging;
     setPaging: (paging: TabPaging) => void;
   }>,
-  onError: (message: string | null) => void,
   load: (
     memberId: string,
     paging: TabPaging,
   ) => Promise<Readonly<{ rows: readonly TRow[]; total: number }>>,
 ): TabPage<TRow> {
   const [state, setState] = useState<TabPage<TRow>>({
+    error: null,
     loading: true,
     rows: [],
     total: 0,
@@ -560,12 +567,12 @@ function useTabPage<TRow>(
     latestRequestRef.current = request;
 
     if (!memberId) {
-      setState({ loading: false, rows: [], total: 0 });
+      setState({ error: null, loading: false, rows: [], total: 0 });
 
       return;
     }
 
-    setState((previous) => ({ ...previous, loading: true }));
+    setState((previous) => ({ ...previous, error: null, loading: true }));
 
     try {
       const loaded = await loadRef.current(memberId, paging);
@@ -582,14 +589,17 @@ function useTabPage<TRow>(
         return;
       }
 
-      setState({ loading: false, ...loaded });
+      setState({ error: null, loading: false, ...loaded });
     } catch (requestError: unknown) {
       if (latestRequestRef.current === request) {
-        onError(readErrorMessage(requestError));
-        setState((previous) => ({ ...previous, loading: false }));
+        setState((previous) => ({
+          ...previous,
+          error: readErrorMessage(requestError),
+          loading: false,
+        }));
       }
     }
-  }, [memberId, onError, paging, setPaging]);
+  }, [memberId, paging, setPaging]);
 
   useEffect((): void => {
     if (enabled) {
