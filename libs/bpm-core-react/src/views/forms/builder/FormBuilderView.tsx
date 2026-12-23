@@ -179,6 +179,7 @@ import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import { BPMFormField } from '../../../components/bpm-form-field';
 import { AI_CHANGED_STYLE, AiChangedTag } from '../../ai-changed-mark';
 import { FormRenderer } from '../renderer/FormRendererView';
+import { readFileTypeChoice, readFileTypeMimeTypes } from './file-type-options';
 import { JsonCodeEditor } from './json-code-editor';
 
 type FieldType = FormFieldDefinition['type'];
@@ -853,6 +854,11 @@ const DATA_SOURCE_SUMMARY_STYLE: CSSProperties = {
 // so the panel needs no heading of its own to say which column it belongs to.
 // Nested under its own row, so it stays a single readable column instead of
 // competing with the two-column grid above it.
+const TABLE_COLUMN_NAME_STYLE: CSSProperties = {
+  display: 'grid',
+  minWidth: 0,
+};
+
 const TABLE_COLUMN_SETTINGS_STYLE: CSSProperties = {
   ...FIELD_SETTINGS_SECTION_STYLE,
   gridTemplateColumns: 'minmax(280px, 520px)',
@@ -923,6 +929,18 @@ const OPTION_MODE_OPTIONS: readonly {
   { id: 'single', name: '單選' },
   { id: 'multiple', name: '複選' },
 ];
+
+const TABLE_DISPLAY_GRID = 'grid';
+const TABLE_DISPLAY_LIST = 'list';
+const TABLE_DISPLAY_OPTIONS: readonly {
+  readonly id: string;
+  readonly name: string;
+}[] = [
+  { id: TABLE_DISPLAY_GRID, name: '直接在表格填寫' },
+  { id: TABLE_DISPLAY_LIST, name: '清單加明細' },
+];
+/** How many columns the list starts with; the author picks from there. */
+const DEFAULT_SUMMARY_COLUMN_COUNT = 3;
 
 const MEMBER_SELECTABLE_MODE_ANYONE = 'anyone';
 const MEMBER_SELECTABLE_MODE_LIMITED = 'limited';
@@ -3123,6 +3141,7 @@ export function FormBuilderView({
             )
           : null}
         {section !== 'content' ? renderNoOverlapSettings(field) : null}
+        {section !== 'validation' ? renderMasterDetailSettings(field) : null}
         {section !== 'validation'
           ? renderSettingsFormRow(
               '新增列按鈕文字',
@@ -3140,6 +3159,90 @@ export function FormBuilderView({
               />,
             )
           : null}
+      </>
+    );
+  }
+
+  /**
+   * 填寫方式: directly in the table, or a list of a few columns with an editor
+   * for the picked row. The columns to list only show for the latter, and the
+   * last one cannot be removed (the schema linter refuses an empty list).
+   */
+  function renderMasterDetailSettings(
+    field: TableFieldDefinition,
+  ): ReactElement {
+    const summaryKeys = field.masterDetail?.summaryColumnKeys;
+    const columnOptions = field.columns.map((column) => ({
+      id: column.fieldKey,
+      name: column.label || column.fieldKey,
+    }));
+
+    return (
+      <>
+        {renderSettingsFormRow(
+          '填寫方式',
+          'fieldTableDisplay',
+          <Select
+            clearable={false}
+            fullWidth
+            inputProps={{ 'aria-label': '填寫方式' }}
+            onChange={(option): void => {
+              const listed = option?.id === TABLE_DISPLAY_LIST;
+
+              if (listed !== (summaryKeys !== undefined)) {
+                updateTableField(field.fieldKey, (currentField) =>
+                  withTableSummaryColumns(
+                    currentField,
+                    listed
+                      ? currentField.columns
+                          .slice(0, DEFAULT_SUMMARY_COLUMN_COUNT)
+                          .map((column) => column.fieldKey)
+                      : null,
+                  ),
+                );
+              }
+            }}
+            options={[...TABLE_DISPLAY_OPTIONS]}
+            placeholder="選擇填寫方式"
+            value={readSelectOption(
+              TABLE_DISPLAY_OPTIONS,
+              summaryKeys === undefined
+                ? TABLE_DISPLAY_GRID
+                : TABLE_DISPLAY_LIST,
+            )}
+          />,
+          false,
+          summaryKeys === undefined
+            ? undefined
+            : { severity: 'info', text: '點清單上的一列，就能填寫完整內容。' },
+        )}
+        {summaryKeys === undefined
+          ? null
+          : renderSettingsFormRow(
+              '清單顯示的欄',
+              'fieldTableSummaryColumns',
+              <Select
+                clearable={false}
+                fullWidth
+                inputProps={{ 'aria-label': '清單顯示的欄' }}
+                mode="multiple"
+                onChange={(options): void => {
+                  if (options.length > 0) {
+                    updateTableField(field.fieldKey, (currentField) =>
+                      withTableSummaryColumns(
+                        currentField,
+                        options.map((option) => option.id),
+                      ),
+                    );
+                  }
+                }}
+                options={columnOptions}
+                placeholder="選擇要顯示的欄"
+                value={summaryKeys.flatMap((key) =>
+                  columnOptions.filter((option) => option.id === key),
+                )}
+              />,
+            )}
       </>
     );
   }
@@ -3188,105 +3291,30 @@ export function FormBuilderView({
       label: column.label,
       type: column.type,
     }));
-    // The stored key is a machine value the flow conditions read; it lives in
-    // the expanded settings so the list stays scannable by label.
+    // The settings pane is 360px wide: four controls in a row left each one a
+    // sliver, so a row only names the column and its settings open below it.
     const columns: TableColumn<TableColumnRow>[] = [
       {
         key: 'label',
         render: (row): ReactElement => (
-          <Input
-            fullWidth
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              commitTableColumn(field, row.index, {
-                ...readTableColumn(field, row.index),
-                label: event.target.value,
-              })
-            }
-            placeholder="例如：數量"
-            size="sub"
-            value={row.label}
-            variant="base"
-          />
+          <div style={TABLE_COLUMN_NAME_STYLE}>
+            <Typography ellipsis variant="body">
+              {row.label || row.fieldKey}
+            </Typography>
+            <Typography color="text-neutral" ellipsis variant="caption">
+              {[
+                readTableColumnTypeLabel(row.type),
+                ...(readTableColumn(field, row.index).required ? ['必填'] : []),
+              ].join('・')}
+            </Typography>
+            {readTableColumnFilterIssue(field, row.index) ? (
+              <Typography color="text-error" variant="caption">
+                可篩選的設定有問題
+              </Typography>
+            ) : null}
+          </div>
         ),
         title: '標題',
-      },
-      {
-        key: 'type',
-        render: (row): ReactElement => (
-          <Select
-            fullWidth
-            clearable={false}
-            menuMaxHeight={TYPE_MENU_MAX_HEIGHT}
-            onChange={(option): void =>
-              handleTableColumnTypeChange(field, row.index, option?.id)
-            }
-            options={[...TABLE_COLUMN_TYPE_OPTIONS]}
-            // Every control in a `sub` table is `sub` too, or the row is sized
-            // by whichever control forgot to say so.
-            size="sub"
-            value={readSelectOption(TABLE_COLUMN_TYPE_OPTIONS, row.type)}
-          />
-        ),
-        title: '型別',
-      },
-      {
-        key: 'required',
-        render: (row): ReactElement => (
-          <Toggle
-            checked={readTableColumn(field, row.index).required === true}
-            // The visible label duplicated the column header, so the name
-            // moves onto the input itself rather than disappearing.
-            inputProps={{
-              'aria-label': `${row.label || row.fieldKey} 必填`,
-            }}
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              commitTableColumn(field, row.index, {
-                ...readTableColumn(field, row.index),
-                required: event.target.checked,
-              })
-            }
-            size="sub"
-          />
-        ),
-        title: '必填',
-      },
-      {
-        key: 'filterable',
-        render: (row: TableColumnRow): ReactElement => {
-          const column = readTableColumn(field, row.index);
-          const issue = filterableIssueByPath.get(
-            `${field.fieldKey}.${column.fieldKey}`,
-          );
-
-          return (
-            <div>
-              <Toggle
-                checked={column.filterable === true}
-                inputProps={{
-                  'aria-label': `${row.label || row.fieldKey} 可篩選`,
-                }}
-                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                  commitTableColumn(field, row.index, {
-                    ...column,
-                    filterable: event.target.checked,
-                  })
-                }
-                size="sub"
-              />
-              {column.filterable === true ? (
-                <Typography color="text-neutral" variant="caption">
-                  {FILTERABLE_WARNING}
-                </Typography>
-              ) : null}
-              {issue ? (
-                <Typography color="text-error" variant="caption">
-                  {issue}
-                </Typography>
-              ) : null}
-            </div>
-          );
-        },
-        title: '可篩選',
       },
     ];
     const actions: TableActions<TableColumnRow> = {
@@ -3340,13 +3368,23 @@ export function FormBuilderView({
             setSelectedColumnIndex(expanded ? row.index : null),
         }}
         fullWidth
-        // Rows carry form controls rather than text, so the height comes from
-        // the roomy container token instead of the default compact one.
-        rowHeightPreset="roomy"
-        showHeader
+        // Two lines of text a row, one more than the compact default holds.
+        rowHeightPreset="detailed"
+        showHeader={false}
         size="sub"
       />
     );
+  }
+
+  function readTableColumnFilterIssue(
+    field: TableFieldDefinition,
+    columnIndex: number,
+  ): string | undefined {
+    const column = field.columns[columnIndex];
+
+    return column
+      ? filterableIssueByPath.get(`${field.fieldKey}.${column.fieldKey}`)
+      : undefined;
   }
 
   function renderTableColumnSettings(
@@ -3359,8 +3397,78 @@ export function FormBuilderView({
       return null;
     }
 
+    const filterIssue = readTableColumnFilterIssue(field, columnIndex);
+
     return (
       <div style={TABLE_COLUMN_SETTINGS_STYLE}>
+        {renderSettingsFormRow(
+          '標題',
+          'columnLabel',
+          <Input
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              commitTableColumn(field, columnIndex, {
+                ...column,
+                label: event.target.value,
+              })
+            }
+            placeholder="例如：數量"
+            value={column.label}
+            variant="base"
+          />,
+        )}
+        {renderSettingsFormRow(
+          '型別',
+          'columnType',
+          <Select
+            clearable={false}
+            fullWidth
+            menuMaxHeight={TYPE_MENU_MAX_HEIGHT}
+            onChange={(option): void =>
+              handleTableColumnTypeChange(field, columnIndex, option?.id)
+            }
+            options={[...TABLE_COLUMN_TYPE_OPTIONS]}
+            placeholder="選擇型別"
+            value={readSelectOption(TABLE_COLUMN_TYPE_OPTIONS, column.type)}
+          />,
+        )}
+        {renderSettingsFormRow(
+          '必填',
+          'columnRequired',
+          <Toggle
+            checked={column.required === true}
+            inputProps={{
+              'aria-label': `${column.label || column.fieldKey} 必填`,
+            }}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              commitTableColumn(field, columnIndex, {
+                ...column,
+                required: event.target.checked,
+              })
+            }
+          />,
+        )}
+        {renderSettingsFormRow(
+          '可篩選',
+          'columnFilterable',
+          <Toggle
+            checked={column.filterable === true}
+            inputProps={{
+              'aria-label': `${column.label || column.fieldKey} 可篩選`,
+            }}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              commitTableColumn(field, columnIndex, {
+                ...column,
+                filterable: event.target.checked,
+              })
+            }
+          />,
+          false,
+          filterIssue
+            ? { severity: 'error', text: filterIssue }
+            : column.filterable === true
+              ? { severity: 'info', text: FILTERABLE_WARNING }
+              : undefined,
+        )}
         {renderSettingsFormRow(
           '欄位 Key',
           'columnFieldKey',
@@ -4975,6 +5083,8 @@ export function FormBuilderView({
     field: FileUploadFieldDefinition,
     commit: FieldCommit<FileUploadFieldDefinition>,
   ): ReactElement {
+    const fileTypeChoice = readFileTypeChoice(field.acceptedMimeTypes);
+
     return (
       <>
         {renderSettingsFormRow(
@@ -4988,20 +5098,25 @@ export function FormBuilderView({
           ),
         )}
         {renderSettingsFormRow(
-          'MIME',
+          '可上傳的檔案類型',
           'fieldAcceptedMimeTypes',
-          renderSettingsTextarea({
-            name: 'fieldAcceptedMimeTypes',
-            onChange: (value): void =>
+          <Select
+            clearable
+            fullWidth
+            inputProps={{ 'aria-label': '可上傳的檔案類型' }}
+            mode="multiple"
+            onChange={(options): void =>
               commit({
                 ...field,
-                acceptedMimeTypes: parseStringList(value),
-              }),
-            placeholder: '每行一個 MIME type，例如：application/pdf',
-            rows: 3,
-            value: readStringListInput(field.acceptedMimeTypes),
-          }),
-          false,
+                acceptedMimeTypes: readFileTypeMimeTypes(
+                  options.map((option) => option.id),
+                ),
+              })
+            }
+            options={[...fileTypeChoice.options]}
+            placeholder="不選就是不限制"
+            value={[...fileTypeChoice.selected]}
+          />,
         )}
       </>
     );
@@ -5575,7 +5690,7 @@ export function FormBuilderView({
             variant="base"
           />
         ),
-        title: 'Label',
+        title: '顯示文字',
       },
       {
         key: 'value',
@@ -5595,7 +5710,7 @@ export function FormBuilderView({
             variant="base"
           />
         ),
-        title: 'Value',
+        title: '儲存值',
       },
     ];
     const optionActions: TableActions<FieldOptionRow> = {
@@ -6222,6 +6337,19 @@ function withNoOverlapStart(
     ),
     startColumnKey,
   };
+}
+
+/** Lists the rows by these columns; `null` goes back to the plain table. */
+function withTableSummaryColumns(
+  field: TableFieldDefinition,
+  summaryColumnKeys: readonly string[] | null,
+): TableFieldDefinition {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { masterDetail: _previous, ...rest } = field;
+
+  return summaryColumnKeys === null
+    ? rest
+    : { ...rest, masterDetail: { summaryColumnKeys } };
 }
 
 /**

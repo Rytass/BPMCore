@@ -29,6 +29,10 @@ export default async function TemplateDesignerPage({
   // `initiatorOrgUnitScopeEnabled`; without it the 主管只從這些組織找 checkbox
   // shows disabled.
   //
+  // `BPM_EMAIL_NOTIFICATION_ENABLED=true` mirrors the API host's
+  // `notificationEmailEnabled`; without it the Email choices of 知會 and
+  // 簽核關卡 are left out.
+  //
   // `assistantLinks` are the pages the assistant may send the user to when it
   // declines a request that belongs elsewhere. They are the default
   // `BPMRoutes` paths (this shim is a server component, so it cannot read a
@@ -41,6 +45,9 @@ export default async function TemplateDesignerPage({
         { href: '/inbox', label: '簽核中心' },
         { href: '/templates', label: '模板列表' },
       ]}
+      emailNotificationsEnabled={
+        process.env.BPM_EMAIL_NOTIFICATION_ENABLED === 'true'
+      }
       excludeNodeActorsAllowSkippableStages={
         process.env.BPM_EXCLUDE_NODE_ACTORS_ALLOW_SKIPPABLE_STAGES === 'true'
       }

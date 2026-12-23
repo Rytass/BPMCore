@@ -7,6 +7,8 @@ import {
   ExcludeFormMembersConfig,
   ExcludeNodeActorsConfig,
   FieldAccessEntry,
+  NotificationChannel,
+  NotificationOverride,
   ReturnBehavior,
   ReturnResubmitStrategy,
   ServiceAction,
@@ -118,6 +120,21 @@ export type WorkflowCommand =
       readonly type: 'setUserTaskReturnAllowedTargets';
       readonly nodeId: string;
       readonly allowedTargets: ReturnBehavior['allowedTargets'];
+      /**
+       * `PREVIOUS` only: `true` returns to the nearest earlier stage someone
+       * approved, `false` to the plain previous node. Omitted keeps the
+       * stored flag; any other `allowedTargets` drops it when it is `false`.
+       */
+      readonly returnToLastApprovedStage?: boolean;
+    }
+  | {
+      /**
+       * Which channels tell the signers of this user task about it. `null`
+       * goes back to the host's default channels.
+       */
+      readonly type: 'setUserTaskNotificationChannels';
+      readonly nodeId: string;
+      readonly channels: readonly NotificationChannel[] | null;
     }
   | {
       readonly type: 'setUserTaskReturnResubmitStrategy';
@@ -407,6 +424,8 @@ export function applyWorkflowCommand(
             : node,
         'userTask',
       );
+    case 'setUserTaskNotificationChannels':
+      return applySetUserTaskNotificationChannels(state, command);
     case 'setServiceAction':
       return applySetServiceAction(state, command);
     case 'setEndState':
@@ -796,13 +815,58 @@ function applySetUserTaskReturnAllowedTargets(
             ...node,
             data: {
               ...node.data,
-              returnBehavior: {
-                ...node.data.returnBehavior,
-                allowedTargets: command.allowedTargets,
-              },
+              returnBehavior: withReturnTarget(
+                node.data.returnBehavior,
+                command,
+              ),
             },
           }
         : node,
+    'userTask',
+  );
+}
+
+/** `false` drops the flag, so a definition that never used it reads the same. */
+function withReturnTarget(
+  behavior: ReturnBehavior,
+  {
+    allowedTargets,
+    returnToLastApprovedStage = behavior.returnToLastApprovedStage,
+  }: Pick<ReturnBehavior, 'allowedTargets' | 'returnToLastApprovedStage'>,
+): ReturnBehavior {
+  return {
+    ...omitKey(behavior, 'returnToLastApprovedStage'),
+    allowedTargets,
+    ...(returnToLastApprovedStage ? { returnToLastApprovedStage: true } : {}),
+  };
+}
+
+function applySetUserTaskNotificationChannels(
+  state: WorkflowDesignerState,
+  command: Extract<WorkflowCommand, { type: 'setUserTaskNotificationChannels' }>,
+): WorkflowCommandResult {
+  return mapNode(
+    state,
+    command.nodeId,
+    (node) => {
+      if (node.type !== 'userTask') {
+        return node;
+      }
+
+      const customTemplate = node.data.notification?.customTemplate;
+      const notification: NotificationOverride = {
+        ...(command.channels?.length ? { channels: command.channels } : {}),
+        ...(customTemplate === undefined ? {} : { customTemplate }),
+      };
+
+      return {
+        ...node,
+        data: {
+          ...omitKey(node.data, 'notification'),
+          ...(Object.keys(notification).length > 0 ? { notification } : {}),
+        },
+      };
+    },
     'userTask',
   );
 }

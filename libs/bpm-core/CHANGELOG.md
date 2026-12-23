@@ -1,3 +1,61 @@
+## 0.31.0 (2026-12-23)
+
+### 🚀 Features
+
+- **inbox:** search the pending list by case number ([9658ec9c](https://github.com/Rytass/BPMCore/commit/9658ec9c))
+- **react:** offer the case number as a pending list column ([ef6386bf](https://github.com/Rytass/BPMCore/commit/ef6386bf))
+- **organization:** run every organization write in a transaction and let the host hook in ([e987c664](https://github.com/Rytass/BPMCore/commit/e987c664))
+- **workflow-engine:** let a notify node read an optional member field ([026c1cbe](https://github.com/Rytass/BPMCore/commit/026c1cbe))
+- **react:** show the case number on the case lists ([2280cb5a](https://github.com/Rytass/BPMCore/commit/2280cb5a))
+- **core:** keep the people picked in the form out of a stage ([9b9e4315](https://github.com/Rytass/BPMCore/commit/9b9e4315))
+- **core:** validate excludeFormMembers on save and publish ([676c278c](https://github.com/Rytass/BPMCore/commit/676c278c))
+- **organization:** search memberships by member name, email or employee number ([70c9b042](https://github.com/Rytass/BPMCore/commit/70c9b042))
+- **react:** let the inbox table scroll instead of folding columns ([32a257fe](https://github.com/Rytass/BPMCore/commit/32a257fe))
+- **react:** let the inbox choose its columns, search and sort ([30b27b52](https://github.com/Rytass/BPMCore/commit/30b27b52))
+- **client:** add the inbox page query ([295cc1ea](https://github.com/Rytass/BPMCore/commit/295cc1ea))
+- **workflow-engine:** add the inbox page query with host columns ([ef4cddc3](https://github.com/Rytass/BPMCore/commit/ef4cddc3))
+- **workflow-engine:** add the rules of the inbox page ([2477022e](https://github.com/Rytass/BPMCore/commit/2477022e))
+
+### 🩹 Fixes
+
+- **organization:** match position references whatever the case of the id ([f213f90c](https://github.com/Rytass/BPMCore/commit/f213f90c))
+- **template:** refuse to publish a stage whose position was deleted ([6732f5a0](https://github.com/Rytass/BPMCore/commit/6732f5a0))
+- **organization:** keep one primary membership per member and answer conflicts as such ([fec6a1b6](https://github.com/Rytass/BPMCore/commit/fec6a1b6))
+- **workflow:** ask the read policy once for a whole list of cases ([311ad4c9](https://github.com/Rytass/BPMCore/commit/311ad4c9))
+- **workflow:** refuse an ad-hoc target position that was deleted ([dd39107a](https://github.com/Rytass/BPMCore/commit/dd39107a))
+- **form:** leave deleted forms out of the batch version lookup ([73bb867a](https://github.com/Rytass/BPMCore/commit/73bb867a))
+- **api:** keep fixed ids that carry no uuid version in batch lookups ([e1d700d4](https://github.com/Rytass/BPMCore/commit/e1d700d4))
+- **search:** name what the case search really matches ([07713043](https://github.com/Rytass/BPMCore/commit/07713043))
+- **organization:** refuse a tree draft that closes a cycle and re-check rules under the lock ([1f5c5007](https://github.com/Rytass/BPMCore/commit/1f5c5007))
+- **organization:** run org unit writes in turn and re-read rows under the lock ([0c953299](https://github.com/Rytass/BPMCore/commit/0c953299))
+- **organization:** lock an org unit while it is deleted or assigned ([50872c3c](https://github.com/Rytass/BPMCore/commit/50872c3c))
+- **organization:** lock a position while it is deleted or assigned ([bb752fe9](https://github.com/Rytass/BPMCore/commit/bb752fe9))
+- **dev:** keep the supervisor socket reachable from deep worktrees ([3d096dfd](https://github.com/Rytass/BPMCore/commit/3d096dfd))
+- **sla:** escalate past managers a stage keeps out, and record waived chain seats ([ccc3e797](https://github.com/Rytass/BPMCore/commit/ccc3e797))
+- **organization:** keep the write hook on the caller's transaction ([67c36b8e](https://github.com/Rytass/BPMCore/commit/67c36b8e))
+- **template:** align the form exclusion default and warn where its manager is looked up ([b2031bcf](https://github.com/Rytass/BPMCore/commit/b2031bcf))
+- **workflow-engine:** apply whenEmpty when a form pick empties a manager chain's top seat ([4af72080](https://github.com/Rytass/BPMCore/commit/4af72080))
+- **template:** refuse a notify node that reads a member field before it is filled ([c824fd6a](https://github.com/Rytass/BPMCore/commit/c824fd6a))
+- **react:** keep the exclude-form-members labels on one line ([ac292868](https://github.com/Rytass/BPMCore/commit/ac292868))
+- **core:** replace a department head only from above every unit they head ([47940051](https://github.com/Rytass/BPMCore/commit/47940051))
+- **core:** replace a picked department head along that department only ([9f6cd365](https://github.com/Rytass/BPMCore/commit/9f6cd365))
+- **organization:** look the members up once for overlapping searches ([be3edc8b](https://github.com/Rytass/BPMCore/commit/be3edc8b))
+- **workflow-engine:** limit what one inbox page request may send ([c85295f1](https://github.com/Rytass/BPMCore/commit/c85295f1))
+- **workflow-engine:** give up on applicant names after the inbox timeout ([bcf7e4b7](https://github.com/Rytass/BPMCore/commit/bcf7e4b7))
+- **workflow-engine:** keep foreign error text out of the inbox logs ([4d0dd86e](https://github.com/Rytass/BPMCore/commit/4d0dd86e))
+- **react:** offer the inbox sort dropdown for folded columns ([7ba78829](https://github.com/Rytass/BPMCore/commit/7ba78829))
+- **react:** wait for the input method before searching the inbox ([1a0df73a](https://github.com/Rytass/BPMCore/commit/1a0df73a))
+
+### 🔥 Performance
+
+- read the rows of a list in one request instead of one per row ([e2ba175a](https://github.com/Rytass/BPMCore/commit/e2ba175a))
+- **workflow-engine:** reuse the date formatter of the inbox filter ([b8ef0f2e](https://github.com/Rytass/BPMCore/commit/b8ef0f2e))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.30.1 (2026-12-22)
 
 ### 🚀 Features

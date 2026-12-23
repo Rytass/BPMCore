@@ -94,6 +94,24 @@ const PROPS_SCHEMA: JsonSchema = objectSchema(
       description: '只存不顯示：值照存但畫面不渲染；不可同時必填。',
       type: ['boolean', 'null'],
     },
+    masterDetail: {
+      anyOf: [
+        objectSchema(
+          {
+            summaryColumnKeys: {
+              description: '清單上顯示的欄位 key，依序；至少一欄、不可重複。',
+              items: { type: 'string' },
+              minItems: 1,
+              type: 'array',
+            },
+          },
+          ['summaryColumnKeys'],
+        ),
+        { type: 'null' },
+      ],
+      description:
+        '表格的填寫方式（僅 table）：給值＝「清單加明細」，清單只列這些欄，點一列在上方填完整內容，適合欄位多的表格；null＝「直接在表格填寫」。',
+    },
     mode: {
       description: '單選或多選（僅 select／autocomplete）。',
       enum: ['single', 'multiple', null],
@@ -442,7 +460,7 @@ export function readFormSnapshot(state: FormDesignerState): FormSnapshot {
             ? ['mode']
             : []),
           ...(field.type === 'member' ? ['multiple', 'selectableMembers'] : []),
-          ...(field.type === 'table' ? ['addRowLabel'] : []),
+          ...(field.type === 'table' ? ['addRowLabel', 'masterDetail'] : []),
           ...(field.type === 'text' || field.type === 'textarea'
             ? ['displayAs']
             : []),

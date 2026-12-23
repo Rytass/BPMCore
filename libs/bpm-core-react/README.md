@@ -114,6 +114,10 @@ environment variables. Set them in the host's `.env.local` or deployment config.
   `BPMRootModule` `initiatorOrgUnitScopeEnabled: true`. The 主管只從這些組織找
   checkbox under 誰可以發起 (指定組織 / 指定職位) is then usable; otherwise it
   shows disabled with a tooltip. Off by default.
+- `BPM_EMAIL_NOTIFICATION_ENABLED=true`: set it only when the API host sends email
+  (`BPMRootModule` `notificationEmailEnabled`). The 通知方式 of an approval stage
+  and 同時寄 Email of a 知會 node then appear; otherwise they are hidden unless the
+  template already stores the email channel. Off by default.
 
 For direct control, `TemplateDesignerView` accepts `showAiAssistant`,
 `aiAssistantAvailable`, and `showDryRun` props.
