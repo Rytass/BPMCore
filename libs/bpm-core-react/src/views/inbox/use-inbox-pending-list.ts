@@ -141,6 +141,7 @@ export function useInboxPendingList(
       },
       (requestError: unknown): void => {
         if (latestRequestRef.current === request) {
+          console.error('[BPM] the inbox list could not be read', requestError);
           setResult((previous) => ({
             ...previous,
             error: readInboxErrorMessage(requestError),

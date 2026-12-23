@@ -132,6 +132,9 @@ const DIRECTION_NAMES: Readonly<
 };
 
 // The two 503 codes are only declared by the server package.
+const UNKNOWN_ERROR_MESSAGE =
+  '待簽清單暫時無法讀取，請調整搜尋條件或稍後再試。';
+
 const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   [INBOX_HOST_COLUMN_LIMIT_ERROR_CODE]:
     '待簽筆數太多，無法直接用這個欄位排序或搜尋，請先用其他條件縮小範圍。',
@@ -246,12 +249,15 @@ export function readInboxHeaderSort(
     : (defaultSort ?? null);
 }
 
-/** A refused request in words; codes are not shown to people. */
+/**
+ * A refused request in words. Codes and the server's own messages, which are
+ * in English, are not shown to people.
+ */
 export function readInboxErrorMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : '發生未知錯誤';
+  const message = error instanceof Error ? error.message : '';
   const known = Object.entries(ERROR_MESSAGES).find(([code]) =>
     message.startsWith(code),
   );
 
-  return known ? known[1] : message;
+  return known ? known[1] : UNKNOWN_ERROR_MESSAGE;
 }

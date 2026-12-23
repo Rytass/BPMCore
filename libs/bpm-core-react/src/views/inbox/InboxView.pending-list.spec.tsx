@@ -763,7 +763,10 @@ describe('InboxView with pendingList', (): void => {
 
     await render(CONFIG);
 
-    expect(container.textContent).toContain('boom');
+    expect(container.textContent).toContain(
+      '待簽清單暫時無法讀取，請調整搜尋條件或稍後再試。',
+    );
+    expect(container.textContent).not.toContain('boom');
     expect(emptyText()).toBe('無法讀取待簽清單');
     expect(badge()).toBe('');
   });
