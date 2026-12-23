@@ -82,7 +82,9 @@ export function readFlowNodeSentence(
   }
 
   if (node.type === 'endEvent') {
-    return '流程走到這裡就結束。';
+    return node.data.endState === 'REJECTED'
+      ? '流程走到這裡就以「拒絕」結案。'
+      : '流程走到這裡就結束。';
   }
 
   if (node.type === 'exclusiveGateway') {

@@ -17,6 +17,12 @@ import {
   withNotifyIncludeDescendants,
   withNotifyNodeIds,
   withNotifyOrgSource,
+  isNotifyEmailOn,
+  readNotifySubstituteMemberId,
+  withNotifyEmail,
+  withNotifyManagerLevel,
+  withNotifySubstitute,
+  withNotifyTemplate,
   withNotifyOrgUnit,
   withNotifyPosition,
   withNotifyRecipients,
@@ -32,6 +38,7 @@ const OPEN_TYPES = [
   'DIRECT',
   'DYNAMIC_FORM',
   'NODE_ACTOR',
+  'ORG_MANAGER',
   'ORG_UNIT_MANAGER',
   'ORG_UNIT_MEMBER',
   'ORG_UNIT_POSITION',
@@ -42,6 +49,7 @@ const DEFAULT_BY_TYPE: Readonly<Record<string, ApproverResolver>> = {
   DIRECT: { memberIds: [], type: 'DIRECT' },
   DYNAMIC_FORM: { formPath: '', type: 'DYNAMIC_FORM' },
   NODE_ACTOR: { nodeIds: [], type: 'NODE_ACTOR' },
+  ORG_MANAGER: { baseFromInitiator: true, levelsUp: 1, type: 'ORG_MANAGER' },
   ORG_UNIT_MANAGER: { orgUnitId: '', type: 'ORG_UNIT_MANAGER' },
   ORG_UNIT_MEMBER: {
     includeDescendants: false,
@@ -59,7 +67,6 @@ const DEFAULT_BY_TYPE: Readonly<Record<string, ApproverResolver>> = {
 
 // Sources the engine accepts for a notify node but the designer does not edit.
 const CLOSED_BUT_VALID: readonly ApproverResolver[] = [
-  { baseFromInitiator: true, levelsUp: 1, type: 'ORG_MANAGER' },
   { minPositionLevel: 3, type: 'ORG_MANAGER_CHAIN' },
   { expression: 'form.owner', type: 'EXPRESSION' },
 ];
@@ -102,11 +109,12 @@ function notifyNode(
 }
 
 describe('notify recipient source choice', () => {
-  it('offers exactly the seven open sources, worded as the approver panel words them', () => {
+  it('offers exactly the eight open sources, worded as the approver panel words them', () => {
     expect(NOTIFY_RECIPIENT_MODE_OPTIONS.map((option) => option.id)).toEqual([
       'DIRECT',
       'DYNAMIC_FORM',
       'NODE_ACTOR',
+      'ORG_MANAGER',
       'ORG_UNIT_MANAGER',
       'ORG_UNIT_MEMBER',
       'ORG_UNIT_POSITION',
@@ -116,6 +124,7 @@ describe('notify recipient source choice', () => {
       '指定會員',
       '表單欄位指定',
       '前關簽核者',
+      '發起人主管',
       '指定組織主管',
       '組織任一人',
       '組織內職位',
@@ -133,7 +142,6 @@ describe('notify recipient source choice', () => {
   });
 
   it.each([
-    ['ORG_MANAGER', '發起人主管'],
     ['ORG_MANAGER_CHAIN', '主管鏈'],
     ['EXPRESSION', '運算式'],
   ])('%s is shown as a read-only current value (%s)', (type, name) => {
@@ -264,7 +272,6 @@ describe('notify recipient source pick', () => {
   });
 
   it.each([
-    'ORG_MANAGER',
     'ORG_MANAGER_CHAIN',
     'EXPRESSION',
     'FORM_MEMBER_MANAGER',
@@ -311,7 +318,7 @@ describe('notify recipients in the action', () => {
   );
 
   it('keeps the webhooks when a read-only source is overwritten by a pick', () => {
-    const action = notifyAction(CLOSED_BUT_VALID[2], { webhooks: [WEBHOOK] });
+    const action = notifyAction(CLOSED_BUT_VALID[1], { webhooks: [WEBHOOK] });
     const next = readNotifyRecipientSourcePick(
       readNotifyRecipients(action),
       'ORG_UNIT_MEMBER',
@@ -374,6 +381,67 @@ describe('notify recipients in the action', () => {
         type: 'DIRECT',
       }),
     ).toEqual(notifyAction({ memberIds: ['m1'], type: 'DIRECT' }));
+  });
+});
+
+describe('notify manager settings', () => {
+  const manager: ApproverResolver = {
+    baseFromInitiator: true,
+    levelsUp: 1,
+    type: 'ORG_MANAGER',
+  };
+
+  it('changes the level and keeps the substitute', () => {
+    const withSubstitute = withNotifySubstitute(manager, 'm1');
+
+    expect(withNotifyManagerLevel(withSubstitute, 2)).toEqual({
+      ...withSubstitute,
+      levelsUp: 2,
+    });
+  });
+
+  it('stores, reads back and clears the substitute', () => {
+    const next = withNotifySubstitute(manager, 'm1');
+
+    expect(next).toMatchObject({
+      fallback: { memberId: 'm1', type: 'DIRECT' },
+    });
+    expect(readNotifySubstituteMemberId(next)).toBe('m1');
+    expect(
+      readNotifySubstituteMemberId(withNotifySubstitute(next, null)),
+    ).toBe('');
+  });
+
+  it('hides the field for a source with no manager and for a position substitute', () => {
+    expect(readNotifySubstituteMemberId(DEFAULT_BY_TYPE['DIRECT'])).toBeNull();
+    expect(
+      readNotifySubstituteMemberId({
+        ...manager,
+        fallback: { positionId: 'p1', type: 'POSITION' },
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('notify text and email', () => {
+  const action = notifyAction(DEFAULT_BY_TYPE['DIRECT'], {
+    webhooks: [WEBHOOK],
+  });
+
+  it('drops a blank text, so the default text is sent', () => {
+    expect(withNotifyTemplate(action, '  ')).not.toHaveProperty('template');
+    expect(withNotifyTemplate(action, '請確認')).toEqual({
+      ...action,
+      template: '請確認',
+    });
+  });
+
+  it('switches Email and always keeps the in-app notification', () => {
+    const off = withNotifyEmail(action, false);
+
+    expect(off).toEqual({ ...action, channels: ['IN_APP'] });
+    expect(isNotifyEmailOn(off)).toBe(false);
+    expect(withNotifyEmail(off, true)).toEqual(action);
   });
 });
 

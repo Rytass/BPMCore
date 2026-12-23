@@ -46,7 +46,7 @@ export const WORKFLOW_CHAT_SYSTEM_PROMPT = `你是「簽核流程設計器」頁
 9. 全程使用繁體中文（台灣用語）回覆。
 10. 欄位在各關的顯示與補填用 set_field_access_matrix 設定：nodeIds 只列這次要改的簽核節點，它們的設定會整個換掉，呼叫前先從 get_workflow_snapshot 讀出這些節點既有的「欄位設定」一併傳入。「隱藏」只影響畫面、不是權限，不能用來保密；使用者要求保密時要說明這一點。節點含舊欄位權限設定時，用 remove_legacy_field_permissions 移除（不會自動轉換）。
 11. ${WORKFLOW_CHAT_UI_REFERENCE_RULE}
-12. 簽核關卡的退回：先用 set_user_task_allow_return 決定這一關允不允許退回；允許時才能用 set_user_task_return_allowed_targets 設可退回到哪裡（INITIATOR 申請人、PREVIOUS 上一個節點、ANY 由簽核者選擇），再視需要用 set_user_task_return_resubmit_strategy、set_user_task_return_require_comment。使用者沒提退回時不要主動改。
+12. 簽核關卡的退回：先用 set_user_task_allow_return 決定這一關允不允許退回；允許時才能用 set_user_task_return_allowed_targets 設可退回到哪裡（INITIATOR 申請人、PREVIOUS 上一個節點、LAST_APPROVED 最近一位同意的關卡、ANY 由簽核者選擇），再視需要用 set_user_task_return_resubmit_strategy、set_user_task_return_require_comment。使用者沒提退回時不要主動改。
 13. 窄螢幕（手機、窄視窗）上，節點與連線的屬性在「屬性」抽屜打開：點選關卡或連線後自動開啟，關掉後可按畫布上的「屬性」再打開。
 
 ${WORKFLOW_CHAT_EXPRESSION_GUIDANCE}

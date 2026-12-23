@@ -18,6 +18,7 @@ import {
   ExcludeFormMembersConfig,
   ExcludeNodeActorsConfig,
   OrgManagerChainStart,
+  NotificationChannel,
   ReturnBehavior,
   ReturnResubmitStrategy,
   FieldAccessColumnEntry,
@@ -102,11 +103,23 @@ const RESUBMIT_STRATEGY_ENUM: readonly ReturnResubmitStrategy[] = [
   'FROM_RETURN_POINT',
   'RESTART',
 ];
-const RETURN_TARGET_ENUM: readonly ReturnBehavior['allowedTargets'][] = [
+const RETURN_TARGET_ENUM = [
   'INITIATOR',
   'PREVIOUS',
+  'LAST_APPROVED',
   'ANY',
-];
+] as const;
+const STAGE_NOTIFICATION_ENUM = ['DEFAULT', 'IN_APP', 'IN_APP_EMAIL'] as const;
+const STAGE_NOTIFICATION_CHANNELS: Readonly<
+  Record<
+    (typeof STAGE_NOTIFICATION_ENUM)[number],
+    readonly NotificationChannel[] | null
+  >
+> = {
+  DEFAULT: null,
+  IN_APP: ['IN_APP'],
+  IN_APP_EMAIL: ['IN_APP', 'EMAIL'],
+};
 const CONDITION_OPERATOR_ENUM: readonly WorkflowEdgeConditionOperator[] =
   CONDITION_OPERATOR_OPTIONS.map((option) => option.id);
 const SLA_CALENDAR_MODE_ENUM: readonly SlaCalendarMode[] = [
@@ -278,7 +291,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_user_task_options',
     description:
-      '設定簽核節點的選項開關與描述：是否允許拒絕（結束案件，allowReject）／轉派給其他人（allowTransfer）／加簽（allowAddSigner），以及節點描述。只更新有提供的欄位。退回的開關與可退回的對象沒有工具可設，請使用者在畫面的「退回與權限」分頁設定。',
+      '設定簽核節點的選項開關與描述：是否允許拒絕（結束案件，allowReject）／轉派給其他人（allowTransfer）／加簽（allowAddSigner），以及節點描述。只更新有提供的欄位。退回的開關與可退回到哪裡另用 set_user_task_allow_return、set_user_task_return_allowed_targets。',
     inputSchema: objectSchema(
       {
         nodeId: { type: 'string' },
@@ -307,13 +320,26 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_user_task_return_allowed_targets',
     description:
-      '設定簽核關卡退回時可以退到哪裡（畫面上的「可退回到」）：INITIATOR=退回申請人；PREVIOUS=退回上一個節點；ANY=由簽核者選擇（申請人或這一關之前的簽核節點）。只有該關已允許退回（set_user_task_allow_return）才能設定，和畫面一致；退回後重送的方式、退回是否必填意見另用 set_user_task_return_resubmit_strategy、set_user_task_return_require_comment。',
+      '設定簽核關卡退回時可以退到哪裡（畫面上的「可退回到」）：INITIATOR=退回申請人；PREVIOUS=退回上一個節點；LAST_APPROVED=退回最近一位同意的關卡（被跳過或自動核准的關卡不算，都沒有人同意過就退回申請人）；ANY=由簽核者選擇（申請人或這一關之前的簽核節點）。只有該關已允許退回（set_user_task_allow_return）才能設定，和畫面一致；退回後重送的方式、退回是否必填意見另用 set_user_task_return_resubmit_strategy、set_user_task_return_require_comment。',
     inputSchema: objectSchema(
       {
         allowedTargets: { enum: [...RETURN_TARGET_ENUM], type: 'string' },
         nodeId: { type: 'string' },
       },
       ['nodeId', 'allowedTargets'],
+    ),
+    kind: 'mutation',
+  },
+  {
+    name: 'set_user_task_notification',
+    description:
+      '設定簽核關卡通知簽核人的方式（畫面上簽核關卡「進階」的「通知方式」）：DEFAULT=依系統設定；IN_APP=只發站內通知；IN_APP_EMAIL=站內通知和 Email。Email 需要系統端有開啟才會寄出。使用者沒提到時不要主動改。',
+    inputSchema: objectSchema(
+      {
+        mode: { enum: [...STAGE_NOTIFICATION_ENUM], type: 'string' },
+        nodeId: { type: 'string' },
+      },
+      ['nodeId', 'mode'],
     ),
     kind: 'mutation',
   },
@@ -451,7 +477,8 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     name: 'set_service_action',
-    description: '設定系統節點的動作（NOTIFY 知會 / WEBHOOK / SET_FORM_FIELD）。',
+    description:
+      '設定系統節點的動作（NOTIFY 知會 / WEBHOOK / SET_FORM_FIELD）。NOTIFY 會整組取代（Webhook 除外）：只改其中一項時，channels、recipients、template 都要帶回原值。template 是知會節點的「通知內容」，可用 {{instanceTitle}} 帶入案件標題，省略就用預設文字；channels 含 EMAIL 時，系統端有開啟才會寄出。',
     inputSchema: objectSchema(
       { nodeId: { type: 'string' }, action: SERVICE_ACTION_SCHEMA },
       ['nodeId', 'action'],
@@ -460,7 +487,8 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     name: 'set_end_state',
-    description: '設定結束節點的最終狀態（APPROVED / REJECTED）。',
+    description:
+      '設定結束節點的結案結果：APPROVED=核准；REJECTED=拒絕。流程只有一個結束節點時設成 REJECTED，所有案件都會以拒絕結案，除非使用者明確要求，否則不要這樣設。',
     inputSchema: objectSchema(
       {
         nodeId: { type: 'string' },
@@ -833,6 +861,31 @@ function readScopeLimitSummary(resolver: ApproverResolver): string {
   }`;
 }
 
+// set_service_action replaces the whole notify, so the assistant has to see
+// what it must send back unchanged.
+function readNotifySummary(
+  action: Extract<ServiceAction, { readonly type: 'NOTIFY' }>,
+): string {
+  return `${readScopeLimitSummary(action.recipients)}；channels=${(
+    action.channels ?? []
+  ).join('、')}${
+    action.template ? `；通知內容=${JSON.stringify(action.template)}` : ''
+  }`;
+}
+
+function readReturnSummary(behavior: ReturnBehavior): string {
+  if (!behavior.allowReturn) {
+    return '；退回=不允許';
+  }
+
+  return `；退回=${
+    behavior.allowedTargets === 'PREVIOUS' &&
+    behavior.returnToLastApprovedStage === true
+      ? 'LAST_APPROVED'
+      : behavior.allowedTargets
+  }`;
+}
+
 function readNodeSummary(node: WorkflowNode): string {
   if (node.type === 'userTask') {
     return (
@@ -841,6 +894,10 @@ function readNodeSummary(node: WorkflowNode): string {
       readScopeLimitSummary(node.data.approverResolver) +
       `；決策=${readDecisionPolicySummary(node.data.decisionPolicy)}` +
       `；觸發=${node.data.triggerMode ?? 'AND'}` +
+      readReturnSummary(node.data.returnBehavior) +
+      (node.data.notification?.channels?.length
+        ? `；通知方式=${node.data.notification.channels.join('、')}`
+        : '') +
       // Only reported when set, so the assistant can read back what
       // set_user_task_exclude_initiator wrote; absent means "not excluded".
       (node.data.excludeInitiator
@@ -863,7 +920,7 @@ function readNodeSummary(node: WorkflowNode): string {
   if (node.type === 'serviceTask') {
     return `動作=${node.data.action.type}${
       node.data.action.type === 'NOTIFY'
-        ? readScopeLimitSummary(node.data.action.recipients)
+        ? readNotifySummary(node.data.action)
         : ''
     }`;
   }
@@ -1538,11 +1595,24 @@ function buildPrimitiveCommand(
         nodeId: readString(input, 'nodeId'),
         type: 'setUserTaskAllowReturn',
       };
-    case 'set_user_task_return_allowed_targets':
+    case 'set_user_task_return_allowed_targets': {
+      const target = readEnum(input, 'allowedTargets', RETURN_TARGET_ENUM);
+
       return {
-        allowedTargets: readEnum(input, 'allowedTargets', RETURN_TARGET_ENUM),
+        allowedTargets: target === 'LAST_APPROVED' ? 'PREVIOUS' : target,
         nodeId: readString(input, 'nodeId'),
+        returnToLastApprovedStage: target === 'LAST_APPROVED',
         type: 'setUserTaskReturnAllowedTargets',
+      };
+    }
+    case 'set_user_task_notification':
+      return {
+        channels:
+          STAGE_NOTIFICATION_CHANNELS[
+            readEnum(input, 'mode', STAGE_NOTIFICATION_ENUM)
+          ],
+        nodeId: readString(input, 'nodeId'),
+        type: 'setUserTaskNotificationChannels',
       };
     case 'set_node_entry_condition': {
       const condition = input['condition'];

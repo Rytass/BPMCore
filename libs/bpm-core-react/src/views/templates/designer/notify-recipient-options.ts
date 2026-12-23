@@ -15,6 +15,7 @@ import {
   readApproverSubjectChoice,
   readApproverSubjectPick,
   readDefaultApproverResolver,
+  updateApproverResolverFallback,
   withOrgUnitSource,
 } from './approver-resolver-model';
 
@@ -25,14 +26,15 @@ import {
  * a fixed or a form-field organization (ORG_UNIT_MANAGER /
  * FORM_ORG_UNIT_MANAGER), 依前面關卡的簽核者 the earlier signer or their manager
  * (NODE_ACTOR / NODE_ACTOR_MANAGER). The engine accepts more for a notify node
- * (`isNotifyRecipientResolverType`): 發起人主管, 主管鏈 and 運算式 stay readable
- * and are kept as saved, but the designer does not edit them.
+ * (`isNotifyRecipientResolverType`): 主管鏈 and 運算式 stay readable and are
+ * kept as saved, but the designer does not edit them.
  */
 export type NotifyRecipientMode = Extract<
   ApproverResolverMode,
   | 'DIRECT'
   | 'DYNAMIC_FORM'
   | 'NODE_ACTOR'
+  | 'ORG_MANAGER'
   | 'ORG_UNIT_MANAGER'
   | 'ORG_UNIT_MEMBER'
   | 'ORG_UNIT_POSITION'
@@ -45,6 +47,7 @@ const NOTIFY_RECIPIENT_EDITABLE_TYPES: Readonly<
   DIRECT: true,
   DYNAMIC_FORM: true,
   NODE_ACTOR: true,
+  ORG_MANAGER: true,
   ORG_UNIT_MANAGER: true,
   ORG_UNIT_MEMBER: true,
   ORG_UNIT_POSITION: true,
@@ -81,8 +84,6 @@ export const READ_ONLY_NOTIFY_RECIPIENT_OPTION_ID = 'READ_ONLY';
 
 function readReadOnlyNotifyRecipientName(type: string): string {
   switch (type) {
-    case 'ORG_MANAGER':
-      return '發起人主管';
     case 'ORG_MANAGER_CHAIN':
       return '主管鏈';
     case 'EXPRESSION':
@@ -125,8 +126,7 @@ export type NotifyRecipientSourceChoice = Readonly<{
 
 /**
  * The screen option a stored source is shown as, or `null` when the designer
- * does not edit it (發起人主管, 主管鏈, 運算式, or a type this build does not
- * know). The edited sources that store two JSON types share one option, the
+ * does not edit it (主管鏈, 運算式, or a type this build does not know). The edited sources that store two JSON types share one option, the
  * way the 簽核來源 select does it.
  */
 function readStoredNotifyMode(
@@ -145,7 +145,7 @@ function readStoredNotifyMode(
 
 /**
  * The 知會對象來源 select. A stored source the designer does not edit
- * (發起人主管, 主管鏈, 運算式, or one a newer BPMCore saved) is shown as a
+ * (主管鏈, 運算式, or one a newer BPMCore saved) is shown as a
  * read-only entry that is the current value: nothing is written unless the
  * author explicitly picks another source.
  */
@@ -340,6 +340,87 @@ export function withNotifyOrgSource(
   return state.mode === 'ORG_UNIT_MANAGER' && state.orgSource !== source
     ? buildApproverResolver(withOrgUnitSource(state, source))
     : recipients;
+}
+
+/** Picks how many levels up 發起人主管 looks; any other source is unchanged. */
+export function withNotifyManagerLevel(
+  recipients: ApproverResolver,
+  levelsUp: number,
+): ApproverResolver {
+  return recipients.type === 'ORG_MANAGER'
+    ? { ...recipients, levelsUp }
+    : recipients;
+}
+
+/**
+ * The 找不到主管時改通知 field: the stored substitute's id, `''` when none is
+ * set. `null` hides the field: the source looks no manager up (or is not
+ * edited here), or the substitute is one this field cannot show (a position,
+ * or a type this build does not know), which is kept as saved.
+ */
+export function readNotifySubstituteMemberId(
+  recipients: ApproverResolver,
+): string | null {
+  if (
+    recipients.type !== 'ORG_MANAGER' &&
+    recipients.type !== 'ORG_UNIT_MANAGER' &&
+    recipients.type !== 'FORM_MEMBER_MANAGER' &&
+    recipients.type !== 'FORM_ORG_UNIT_MANAGER' &&
+    recipients.type !== 'NODE_ACTOR_MANAGER'
+  ) {
+    return null;
+  }
+
+  const fallback = recipients.fallback;
+
+  return !fallback || fallback.type === 'NONE'
+    ? ''
+    : fallback.type === 'DIRECT'
+      ? fallback.memberId
+      : null;
+}
+
+/** Sets who is notified when no manager is found; `null` clears it. */
+export function withNotifySubstitute(
+  recipients: ApproverResolver,
+  memberId: string | null,
+): ApproverResolver {
+  return updateApproverResolverFallback(
+    recipients,
+    // Whoever is notified signs nothing, so the applicant may be that person.
+    memberId
+      ? { allowInitiatorSelfApproval: true, memberId, type: 'DIRECT' }
+      : { type: 'NONE' },
+  );
+}
+
+/** Sets the 通知內容; blank drops it, which sends the default text. */
+export function withNotifyTemplate(
+  action: ServiceAction,
+  template: string,
+): ServiceAction {
+  if (action.type !== 'NOTIFY') {
+    return action;
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { template: _previous, ...rest } = action;
+
+  return template.trim() ? { ...rest, template } : rest;
+}
+
+export function isNotifyEmailOn(action: ServiceAction): boolean {
+  return action.type === 'NOTIFY' && (action.channels ?? []).includes('EMAIL');
+}
+
+/** Adds or removes Email; the in-app notification is always sent. */
+export function withNotifyEmail(
+  action: ServiceAction,
+  enabled: boolean,
+): ServiceAction {
+  return action.type === 'NOTIFY'
+    ? { ...action, channels: enabled ? ['IN_APP', 'EMAIL'] : ['IN_APP'] }
+    : action;
 }
 
 /** Picks the earlier stages of 依前面關卡的簽核者. */

@@ -232,6 +232,7 @@ import {
   Select,
   Tab,
   TabItem,
+  Textarea,
   Toggle,
   Typography,
 } from '@mezzanine-ui/react';
@@ -431,11 +432,21 @@ import {
   withNotifyFormPath,
   withNotifyIncludeDescendants,
   withNotifyNodeIds,
+  isNotifyEmailOn,
+  readNotifySubstituteMemberId,
+  withNotifyEmail,
+  withNotifyManagerLevel,
   withNotifyOrgSource,
+  withNotifySubstitute,
+  withNotifyTemplate,
   withNotifyOrgUnit,
   withNotifyPosition,
   withNotifyRecipients,
 } from './notify-recipient-options';
+import {
+  readStageNotificationChannels,
+  readStageNotificationChoice,
+} from './stage-notification-options';
 import { DialectUpgradeModal } from './expression/DialectUpgradeModal';
 import { ExpressionField } from './expression/ExpressionField';
 import { useWorkflowExpressionReferences } from './expression/use-workflow-expression-references';
@@ -503,8 +514,10 @@ type ReturnResubmitStrategyOption = Readonly<{
   id: ReturnResubmitStrategy;
   name: string;
 }>;
+/** A 可退回到 choice; `LAST_APPROVED` is `PREVIOUS` with its flag on. */
+type ReturnTargetChoice = ReturnBehavior['allowedTargets'] | 'LAST_APPROVED';
 type ReturnAllowedTargetsOption = Readonly<{
-  id: ReturnBehavior['allowedTargets'];
+  id: ReturnTargetChoice;
   name: string;
 }>;
 type QuorumThresholdTypeOption = Readonly<{
@@ -798,7 +811,15 @@ const NODE_TRIGGER_MODE_OPTIONS: readonly {
 const RETURN_ALLOWED_TARGETS_OPTIONS: readonly ReturnAllowedTargetsOption[] = [
   { id: 'INITIATOR', name: '退回申請人' },
   { id: 'PREVIOUS', name: '退回上一個節點' },
+  { id: 'LAST_APPROVED', name: '退回最近一位同意的關卡' },
   { id: 'ANY', name: '由簽核者選擇（申請人或之前的簽核節點）' },
+];
+const END_STATE_OPTIONS: readonly {
+  readonly id: 'APPROVED' | 'REJECTED';
+  readonly name: string;
+}[] = [
+  { id: 'APPROVED', name: '核准' },
+  { id: 'REJECTED', name: '拒絕' },
 ];
 const RETURN_RESUBMIT_STRATEGY_OPTIONS: readonly ReturnResubmitStrategyOption[] =
   [
@@ -866,6 +887,7 @@ const SERVICE_ACTION_TYPE_OPTIONS: readonly {
   { id: 'NOTIFY', name: '知會' },
   { id: 'SET_FORM_FIELD', name: '寫入表單欄位' },
 ];
+const EMAIL_HOST_OFF_HINT = '系統端目前沒有開啟 Email 通知，不會寄出。';
 const DRY_RUN_MEMBER_ID = 'member-001';
 
 // Publish conflicts are multi-line (one line per conflicting version or
@@ -1018,6 +1040,13 @@ export interface TemplateDesignerViewProps {
    */
   readonly initiatorOrgUnitScopeEnabled?: boolean;
   /**
+   * Whether the API host sends notification emails (`BPMRootModule`
+   * `notificationEmailEnabled`). Default `false`: the Email choices (同時寄
+   * Email on 知會, 通知方式 on 簽核關卡) are left out, unless the definition
+   * already uses them.
+   */
+  readonly emailNotificationsEnabled?: boolean;
+  /**
    * Host pages the AI assistant may send the user to when it declines a
    * request that belongs elsewhere (e.g. 簽核中心 for approving an
    * application, 模板列表 for disabling a template). Each becomes a 前往
@@ -1040,6 +1069,7 @@ function resolveSetStateAction<T>(action: SetStateAction<T>, current: T): T {
 export function TemplateDesignerView({
   aiAssistantAvailable = true,
   assistantLinks = [],
+  emailNotificationsEnabled = false,
   embedded = false,
   excludeNodeActorsAllowSkippableStages = false,
   initiatorOrgUnitScopeEnabled = false,
@@ -4335,15 +4365,16 @@ export function TemplateDesignerView({
   }
 
   function updateUserTaskReturnAllowedTargets(
-    allowedTargets: ReturnBehavior['allowedTargets'],
+    choice: ReturnTargetChoice,
   ): void {
     if (!selectedNode || selectedNode.type !== 'userTask') {
       return;
     }
 
     controller.dispatch({
-      allowedTargets,
+      allowedTargets: choice === 'LAST_APPROVED' ? 'PREVIOUS' : choice,
       nodeId: selectedNode.id,
+      returnToLastApprovedStage: choice === 'LAST_APPROVED',
       type: 'setUserTaskReturnAllowedTargets',
     });
   }
@@ -5762,6 +5793,7 @@ export function TemplateDesignerView({
         {node.type === 'userTask' ? renderUserTaskPanel(node) : null}
         {node.type === 'serviceTask' ? renderServiceTaskPanel(node) : null}
         {node.type === 'exclusiveGateway' ? renderGatewayPanel(node) : null}
+        {node.type === 'endEvent' ? renderEndStateField(node) : null}
         {node.type === 'serviceTask' ||
         node.type === 'exclusiveGateway' ||
         node.type === 'parallelGateway' ||
@@ -5772,9 +5804,106 @@ export function TemplateDesignerView({
     );
   }
 
+  /**
+   * 結案結果 only matters when a flow can end in more than one way, so a flow
+   * with its one 核准 end keeps an empty panel. An end already set to 拒絕 (by
+   * the assistant or an import) always shows it, so it can be set back.
+   */
+  function renderEndStateField(
+    node: Extract<WorkflowNode, { type: 'endEvent' }>,
+  ): ReactElement | null {
+    const onlyEnd =
+      workflowDefinition.nodes.filter(
+        (candidate) => candidate.type === 'endEvent',
+      ).length < 2;
+    const rejected = node.data.endState === 'REJECTED';
+
+    if (onlyEnd && !rejected) {
+      return null;
+    }
+
+    return (
+      <BPMFormField
+        hintText={
+          onlyEnd
+            ? '流程只有這一個結束節點，所有案件都會以拒絕結案。'
+            : undefined
+        }
+        label="結案結果"
+        name="endState"
+        required
+        severity={onlyEnd ? 'warning' : undefined}
+      >
+        <Select
+          clearable={false}
+          onChange={(option): void =>
+            void controller.dispatch({
+              endState: option?.id === 'REJECTED' ? 'REJECTED' : 'APPROVED',
+              nodeId: node.id,
+              type: 'setEndState',
+            })
+          }
+          options={[...END_STATE_OPTIONS]}
+          placeholder="選擇結案結果"
+          value={readSelectOption(
+            END_STATE_OPTIONS,
+            node.data.endState ?? 'APPROVED',
+          )}
+        />
+      </BPMFormField>
+    );
+  }
+
+  /** Where Email is off on the host, the choice only shows if already used. */
+  function renderStageNotificationField(
+    node: Extract<WorkflowNode, { type: 'userTask' }>,
+  ): ReactElement | null {
+    const channels = node.data.notification?.channels;
+
+    if (!emailNotificationsEnabled && !channels?.length) {
+      return null;
+    }
+
+    const choice = readStageNotificationChoice(channels);
+
+    return (
+      <BPMFormField
+        hintText={
+          !emailNotificationsEnabled && channels?.includes('EMAIL')
+            ? EMAIL_HOST_OFF_HINT
+            : undefined
+        }
+        label="通知方式"
+        name="stageNotification"
+      >
+        <Select
+          clearable={false}
+          onChange={(option): void => {
+            const picked = choice.options.find(({ id }) => id === option?.id);
+
+            if (picked && picked.id !== choice.selected.id) {
+              controller.dispatch({
+                channels: readStageNotificationChannels(picked.id),
+                nodeId: node.id,
+                type: 'setUserTaskNotificationChannels',
+              });
+            }
+          }}
+          options={[...choice.options]}
+          placeholder="選擇通知方式"
+          value={choice.selected}
+        />
+      </BPMFormField>
+    );
+  }
+
   function renderNodeAdvancedAccordion(
     node: Exclude<WorkflowNode, { type: 'startEvent' | 'userTask' }>,
-  ): ReactElement {
+  ): ReactElement | null {
+    if (!hasWorkflowEntryCondition(node) && !hasTriggerModeChoice(node)) {
+      return null;
+    }
+
     return (
       <Accordion size="sub" title="進階">
         <div style={FORM_STACK_STYLE}>
@@ -5930,16 +6059,20 @@ export function TemplateDesignerView({
     );
   }
 
+  /** Only a node that several paths lead into has anything to choose here. */
+  function hasTriggerModeChoice(node: WorkflowNode): boolean {
+    return (
+      workflowDefinition.edges.filter((edge) => edge.target === node.id)
+        .length > 1
+    );
+  }
+
   function renderNodeTriggerModePanel(
     node: Exclude<WorkflowNode, { type: 'startEvent' }>,
-  ): ReactElement {
-    const incomingEdgeCount = workflowDefinition.edges.filter(
-      (edge) => edge.target === node.id,
-    ).length;
-    const triggerModeLocked = incomingEdgeCount < 2;
-    const triggerMode = triggerModeLocked
-      ? 'AND'
-      : (node.data.triggerMode ?? 'AND');
+  ): ReactElement | null {
+    if (!hasTriggerModeChoice(node)) {
+      return null;
+    }
 
     return (
       <BPMFormField
@@ -5950,15 +6083,16 @@ export function TemplateDesignerView({
         <Select
           clearable={false}
           onChange={(option): void =>
-            triggerModeLocked
-              ? undefined
-              : updateSelectedNodeTriggerMode(
-                  readWorkflowNodeTriggerMode(option?.id ?? null),
-                )
+            updateSelectedNodeTriggerMode(
+              readWorkflowNodeTriggerMode(option?.id ?? null),
+            )
           }
           options={[...NODE_TRIGGER_MODE_OPTIONS]}
-          readOnly={triggerModeLocked}
-          value={readSelectOption(NODE_TRIGGER_MODE_OPTIONS, triggerMode)}
+          placeholder="選擇進入方式"
+          value={readSelectOption(
+            NODE_TRIGGER_MODE_OPTIONS,
+            node.data.triggerMode ?? 'AND',
+          )}
         />
       </BPMFormField>
     );
@@ -6980,7 +7114,7 @@ export function TemplateDesignerView({
         {node.data.returnBehavior.allowReturn ? (
           <BPMFormField
             labelInformationIcon={InfoFilledIcon}
-            labelInformationText="簽核者按下退回時，單子要回到哪裡。選「由簽核者選擇」時，可以退回申請人，或這一關之前任一個簽核節點。"
+            labelInformationText="簽核者按下退回時，單子要回到哪裡。選「最近一位同意的關卡」時，被跳過或自動核准的關卡不算，都沒有人同意過就退回申請人。選「由簽核者選擇」時，可以退回申請人，或這一關之前任一個簽核節點。"
             label="可退回到"
             name="returnAllowedTargets"
             required
@@ -6995,7 +7129,7 @@ export function TemplateDesignerView({
               options={[...RETURN_ALLOWED_TARGETS_OPTIONS]}
               value={readSelectOption(
                 RETURN_ALLOWED_TARGETS_OPTIONS,
-                node.data.returnBehavior.allowedTargets,
+                readStoredReturnTarget(node.data.returnBehavior),
               )}
             />
           </BPMFormField>
@@ -7268,6 +7402,7 @@ export function TemplateDesignerView({
               </div>
             ) : null}
             {renderNodeTriggerModePanel(node)}
+            {renderStageNotificationField(node)}
             <InspectorSectionTitle>以運算式指定簽核人</InspectorSectionTitle>
         <BPMFormField
           labelInformationIcon={InfoFilledIcon}
@@ -7812,6 +7947,11 @@ export function TemplateDesignerView({
           )
         : null;
 
+    const substituteMemberId = readNotifySubstituteMemberId(recipients);
+    const substituteMember = substituteMemberId
+      ? readMemberSelectOption(memberOptions, substituteMemberId)
+      : null;
+
     // Only the recipients change: channels, template and webhooks belong to
     // the same action and must survive a source or target being edited.
     function updateNotifyRecipients(next: ApproverResolver): void {
@@ -8259,6 +8399,97 @@ export function TemplateDesignerView({
               value={selectedRecipientPosition}
             />
           </BPMFormField>
+        ) : null}
+        {recipients.type === 'ORG_MANAGER' ? (
+          <BPMFormField
+            label="主管層級"
+            name="notifyManagerLevelsUp"
+            required
+          >
+            <Select
+              clearable={false}
+              onChange={(option): void =>
+                updateNotifyRecipients(
+                  withNotifyManagerLevel(
+                    recipients,
+                    readManagerLevelOptionById(option?.id ?? null).value,
+                  ),
+                )
+              }
+              options={[...MANAGER_LEVEL_OPTIONS]}
+              placeholder="選擇主管層級"
+              value={readManagerLevelOption(recipients.levelsUp)}
+            />
+          </BPMFormField>
+        ) : null}
+        {substituteMemberId !== null ? (
+          <BPMFormField
+            labelInformationIcon={InfoFilledIcon}
+            labelInformationText="沒有設定時，找不到主管會讓案件無法往下走。"
+            label="找不到主管時改通知"
+            name="notifySubstitute"
+          >
+            <AutoComplete
+              asyncData
+              disabledOptionsFilter
+              emptyText="沒有符合的成員"
+              loading={memberLoading}
+              loadingText="搜尋成員中..."
+              mode="single"
+              onChange={(option): void =>
+                updateNotifyRecipients(
+                  withNotifySubstitute(recipients, option?.id ?? null),
+                )
+              }
+              onSearch={handleSearchMembers}
+              onVisibilityChange={(open): void => {
+                if (open) {
+                  // Cleared for the same reason as in the 知會對象 picker.
+                  setMemberSearchResults([]);
+                  void handleSearchMembers('');
+                }
+              }}
+              options={[
+                ...mergeMemberOptions(
+                  memberSearchResults,
+                  substituteMember ? [substituteMember] : [],
+                ),
+              ]}
+              placeholder="搜尋姓名或信箱"
+              searchDebounceTime={300}
+              value={substituteMember}
+            />
+          </BPMFormField>
+        ) : null}
+        {action.type === 'NOTIFY' ? (
+          <BPMFormField
+            labelInformationIcon={InfoFilledIcon}
+            labelInformationText="輸入 {{instanceTitle}} 會換成案件標題。"
+            label="通知內容"
+            name="notifyTemplate"
+          >
+            <Textarea
+              onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
+                updateServiceAction(
+                  withNotifyTemplate(action, event.target.value),
+                )
+              }
+              placeholder={`預設：案件（標題）的 ${node.data.label} 已送出通知。`}
+              rows={3}
+              value={action.template ?? ''}
+            />
+          </BPMFormField>
+        ) : null}
+        {emailNotificationsEnabled || isNotifyEmailOn(action) ? (
+          <CapabilityCheckbox
+            checked={isNotifyEmailOn(action)}
+            label="同時寄 Email"
+            name="notifyEmail"
+            onChange={(checked): void =>
+              updateServiceAction(withNotifyEmail(action, checked))
+            }
+            tip={emailNotificationsEnabled ? undefined : EMAIL_HOST_OFF_HINT}
+          />
         ) : null}
         {action.type === 'NOTIFY' &&
         !isNotifyWebhookListEditable(action.webhooks) ? (
@@ -8878,10 +9109,17 @@ function readWorkflowNodeTriggerMode(
   return value === 'OR' ? 'OR' : 'AND';
 }
 
-function readReturnAllowedTargets(
-  value: string | null,
-): ReturnBehavior['allowedTargets'] {
-  return value === 'PREVIOUS' || value === 'ANY' ? value : 'INITIATOR';
+function readReturnAllowedTargets(value: string | null): ReturnTargetChoice {
+  return value === 'PREVIOUS' || value === 'LAST_APPROVED' || value === 'ANY'
+    ? value
+    : 'INITIATOR';
+}
+
+function readStoredReturnTarget(behavior: ReturnBehavior): ReturnTargetChoice {
+  return behavior.allowedTargets === 'PREVIOUS' &&
+    behavior.returnToLastApprovedStage === true
+    ? 'LAST_APPROVED'
+    : behavior.allowedTargets;
 }
 
 function readReturnResubmitStrategy(
@@ -9295,7 +9533,9 @@ function readWorkflowDirectMemberIds(
         }
 
         if (node.type === 'serviceTask') {
-          return readServiceTaskMemberIds(node.data.action);
+          return node.data.action.type === 'NOTIFY'
+            ? readApproverResolverMemberIds(node.data.action.recipients)
+            : [];
         }
 
         return [];
