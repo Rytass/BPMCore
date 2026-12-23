@@ -5,6 +5,7 @@ import {
   ReactElement,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -24,6 +25,8 @@ import {
 import '@xyflow/react/dist/style.css';
 import * as dagre from 'dagre';
 import {
+  Accordion,
+  AccordionTitle,
   Button,
   Message,
   Modal,
@@ -167,6 +170,17 @@ import {
 } from '../../forms/renderer/form-data-source-field';
 import { useFileUploadFieldStates } from '../../forms/renderer/file-upload-field';
 import type { FormRendererTableAccess } from '../../forms/renderer/FormRendererView';
+
+const TASKS_HISTORY_STYLE: CSSProperties = {
+  display: 'grid',
+  gap: 24,
+};
+
+// Keeps the first sub-title off the 「任務與歷程」 title row.
+const TASKS_HISTORY_FOLDABLE_STYLE: CSSProperties = {
+  ...TASKS_HISTORY_STYLE,
+  marginTop: 'var(--mzn-spacing-gap-calm)',
+};
 
 const FILL_TABLE_ROWS_LOCKED_MESSAGE =
   '補填時不能新增、刪除或調整明細列的順序，請只修改開放的欄位。';
@@ -412,6 +426,15 @@ export function InstanceDetailView({
   >([]);
 
   const trimmedCancelComment = cancelComment.trim();
+
+  // 「任務與歷程」 folds only when it holds both halves.
+  const tasksHistoryCollapsible = showTasks && showHistory;
+  const [tasksHistoryExpanded, setTasksHistoryExpanded] = useState(true);
+  const tasksHistoryId = useId();
+  const expandTasksHistory = useCallback(
+    (): void => setTasksHistoryExpanded(true),
+    [],
+  );
 
   // Ref to the TasksSection imperative handle, used by PageHeader buttons.
   const tasksSectionRef = useRef<InstanceTasksSectionHandle>(null);
@@ -1585,24 +1608,6 @@ export function InstanceDetailView({
           </Section>
         ) : null}
 
-        {showTasks ? (
-          <Section>
-            <InstanceTasksSection
-              activityLogs={activityLogs}
-              adhocDirectives={adhocDirectives}
-              currentMemberId={currentMemberId}
-              fill={tasksSectionFill}
-              instance={instance}
-              memberProfilesById={memberProfilesById}
-              onChanged={refreshInstance}
-              onDecidingChange={setTaskSectionDeciding}
-              onFillApproveError={handleFillApproveError}
-              ref={tasksSectionRef}
-              tasks={tasks}
-            />
-          </Section>
-        ) : null}
-
         {showSignatures ? (
           <Section>
             <InstanceSignaturesSection
@@ -1624,21 +1629,77 @@ export function InstanceDetailView({
           </Section>
         ) : null}
 
-        {showHistory ? (
+        {showTasks || showHistory ? (
           <Section>
-            <InstanceHistorySection
-              activityLogs={activityLogs}
-              formSchema={schemaSnapshot}
-              instanceState={instance?.state ?? 'RUNNING'}
-              memberProfilesById={memberProfilesById}
-              signatureVerification={signatureVerification}
-              signaturesById={signaturesById}
-              taskDecisions={taskDecisions}
-              taskDecisionsByTaskId={taskDecisionsByTaskId}
-              tasks={tasks}
-              workflowSnapshot={instance?.workflowSnapshot ?? null}
-              workflowTokens={workflowTokens}
-            />
+            {tasksHistoryCollapsible ? (
+              // The accordion draws `div`s, which an `h2` may not hold.
+              <div aria-level={2} role="heading">
+                <Accordion
+                  expanded={tasksHistoryExpanded}
+                  onChange={setTasksHistoryExpanded}
+                >
+                  <AccordionTitle id={tasksHistoryId}>
+                    任務與歷程
+                  </AccordionTitle>
+                </Accordion>
+              </div>
+            ) : null}
+            {/* Folding only hides: the decision windows and the ref the
+                header buttons use live in the tasks section. */}
+            <div
+              aria-labelledby={
+                tasksHistoryCollapsible ? tasksHistoryId : undefined
+              }
+              hidden={tasksHistoryCollapsible && !tasksHistoryExpanded}
+              id={`${tasksHistoryId}-content`}
+              role={tasksHistoryCollapsible ? 'region' : undefined}
+            >
+              <div
+                style={
+                  tasksHistoryCollapsible
+                    ? TASKS_HISTORY_FOLDABLE_STYLE
+                    : TASKS_HISTORY_STYLE
+                }
+              >
+                {showTasks ? (
+                  // One grid item: the section is a fragment, and the grid
+                  // gap must not come between its own parts.
+                  <div>
+                    <InstanceTasksSection
+                      activityLogs={activityLogs}
+                      adhocDirectives={adhocDirectives}
+                      currentMemberId={currentMemberId}
+                      fill={tasksSectionFill}
+                      instance={instance}
+                      memberProfilesById={memberProfilesById}
+                      onChanged={refreshInstance}
+                      onDecidingChange={setTaskSectionDeciding}
+                      onError={expandTasksHistory}
+                      onFillApproveError={handleFillApproveError}
+                      ref={tasksSectionRef}
+                      tasks={tasks}
+                      titleComponent={tasksHistoryCollapsible ? 'h3' : 'h2'}
+                    />
+                  </div>
+                ) : null}
+                {showHistory ? (
+                  <InstanceHistorySection
+                    activityLogs={activityLogs}
+                    formSchema={schemaSnapshot}
+                    instanceState={instance?.state ?? 'RUNNING'}
+                    memberProfilesById={memberProfilesById}
+                    signatureVerification={signatureVerification}
+                    signaturesById={signaturesById}
+                    taskDecisions={taskDecisions}
+                    taskDecisionsByTaskId={taskDecisionsByTaskId}
+                    tasks={tasks}
+                    titleComponent={tasksHistoryCollapsible ? 'h3' : 'h2'}
+                    workflowSnapshot={instance?.workflowSnapshot ?? null}
+                    workflowTokens={workflowTokens}
+                  />
+                ) : null}
+              </div>
+            </div>
           </Section>
         ) : null}
       </SectionGroup>

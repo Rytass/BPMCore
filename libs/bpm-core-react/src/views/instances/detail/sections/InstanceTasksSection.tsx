@@ -262,6 +262,16 @@ export interface InstanceTasksSectionProps {
    * re-render the container when the decision settles.
    */
   readonly onDecidingChange?: (deciding: boolean) => void;
+  /**
+   * Called when the section has a new error to show. A container that can
+   * fold the section away unfolds it here.
+   */
+  readonly onError?: () => void;
+  /**
+   * The element of the 「任務」 title, `h2` by default. A container that puts
+   * its own `h2` over the section passes `h3`.
+   */
+  readonly titleComponent?: 'h2' | 'h3';
 }
 
 const ADHOC_MODE_LABELS: Readonly<Record<AdhocActionMode, string>> = {
@@ -344,13 +354,15 @@ export const InstanceTasksSection = forwardRef<
     memberProfilesById,
     onChanged,
     onDecidingChange,
+    onError,
     onFillApproveError,
     tasks,
+    titleComponent = 'h2',
   }: InstanceTasksSectionProps,
   ref,
 ): ReactElement {
   const [deciding, setDeciding] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setShownError] = useState<string | null>(null);
   // Set until the refused window closes. The reload may give this member the
   // next stage's task, and the old window must not be able to sign that one.
   // The ref is for a confirm that arrives before the buttons re-render.
@@ -377,6 +389,16 @@ export const InstanceTasksSection = forwardRef<
   useEffect((): void => {
     onDecidingChange?.(deciding);
   }, [deciding, onDecidingChange]);
+
+  // Told on every report, not on a change of text: the same sentence again
+  // still has to unfold a container that was folded in between.
+  function setError(message: string | null): void {
+    setShownError(message);
+
+    if (message) {
+      onError?.();
+    }
+  }
 
   // Approve modal — the comment is optional here, unlike the reject reason.
   // Approving used to submit straight from the header button, so the decision
@@ -1446,7 +1468,7 @@ export const InstanceTasksSection = forwardRef<
 
   return (
     <>
-      <Typography component="h2" variant="h3">
+      <Typography component={titleComponent} variant="h3">
         任務
       </Typography>
       {error ? (
@@ -1463,7 +1485,11 @@ export const InstanceTasksSection = forwardRef<
 
       {pendingAdhocDirectives.length > 0 ? (
         <>
-          <Typography component="h3" style={SECTION_SUBHEADING_STYLE} variant="h3">
+          <Typography
+            component={titleComponent === 'h2' ? 'h3' : 'h4'}
+            style={SECTION_SUBHEADING_STYLE}
+            variant="h3"
+          >
             待生效的臨時設定
           </Typography>
           <div style={SECTION_TABLE_STYLE}>
