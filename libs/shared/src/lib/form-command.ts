@@ -13,6 +13,7 @@ import {
   TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH,
   TEXT_FIELD_PATTERN_MAX_LENGTH,
   TableColumnDefinition,
+  TableMasterDetailDefinition,
   TableNoOverlapDefinition,
   compileTextFieldPattern,
   hasRepeatedTextFieldPatternGroup,
@@ -177,11 +178,15 @@ export const FORM_FIELD_VALIDATION_KEYS: Readonly<
  *   `MANAGED_ORG_UNITS`, `DIRECT_REPORTS`, a non-empty list without repeats);
  *   `null` lifts the limit.
  * - `addRowLabel`: table's 新增列 button text.
+ * - `masterDetail`: table only; `{ summaryColumnKeys }` shows the rows as a
+ *   list of those columns with an editor for the picked row; `null` goes back
+ *   to filling in the table directly.
  */
 export interface FormFieldProps {
   readonly addRowLabel?: string | null;
   readonly displayAs?: 'link' | null;
   readonly hidden?: boolean | null;
+  readonly masterDetail?: TableMasterDetailDefinition | null;
   readonly mode?: 'multiple' | 'single' | null;
   readonly multiple?: boolean | null;
   readonly readonly?: boolean | null;
@@ -204,7 +209,7 @@ export const FORM_FIELD_PROP_KEYS: Readonly<
   org_unit: ['hidden', 'readonly'],
   radio: ['hidden', 'readonly'],
   select: ['hidden', 'mode', 'readonly'],
-  table: ['addRowLabel', 'hidden', 'readonly'],
+  table: ['addRowLabel', 'hidden', 'masterDetail', 'readonly'],
   text: ['displayAs', 'hidden', 'readonly'],
   textarea: ['displayAs', 'hidden', 'readonly'],
 };
@@ -603,6 +608,40 @@ function readPropsValueError(props: FormFieldProps | undefined): string | null {
 }
 
 /**
+ * `masterDetail` names the table's own columns, at least one and each once:
+ * what the schema lint accepts.
+ */
+function readMasterDetailError(field: Draft, value: unknown): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  const keys: unknown = isPlainRecord(value)
+    ? value['summaryColumnKeys']
+    : undefined;
+
+  if (!Array.isArray(keys) || keys.length === 0) {
+    return 'masterDetail 必須是 { summaryColumnKeys: [欄位 key] }，至少一欄。';
+  }
+
+  const columns = field['columns'];
+  const columnKeys: readonly unknown[] = Array.isArray(columns)
+    ? columns.map((column: unknown) =>
+        isPlainRecord(column) ? column['fieldKey'] : undefined,
+      )
+    : [];
+  const unknownKey = keys.find((key: unknown) => !columnKeys.includes(key));
+
+  if (unknownKey !== undefined) {
+    return `masterDetail.summaryColumnKeys 的「${String(unknownKey)}」不是這個表格的欄位。`;
+  }
+
+  return new Set(keys).size === keys.length
+    ? null
+    : 'masterDetail.summaryColumnKeys 不能重複。';
+}
+
+/**
  * `selectableMembers` is `{ sources }`, a non-empty list of `{ type }` of a
  * source type this version knows, each type once: what the schema lint
  * accepts, so a limit the assistant sets can always be saved.
@@ -639,7 +678,10 @@ function applyProps(
   type: FormFieldType,
   props: FormFieldProps | undefined,
 ): Outcome<Draft> {
-  const error = readPropsError(type, props) ?? readPropsValueError(props);
+  const error =
+    readPropsError(type, props) ??
+    readPropsValueError(props) ??
+    readMasterDetailError(field, props?.masterDetail);
 
   if (error !== null) {
     return fail(error);
@@ -1468,7 +1510,10 @@ function applyUpdateField(
       command.key,
       isTableFieldDefinition(field) && isTableFieldDefinition(nextField)
         ? syncTableDateRuleColumns(
-            syncTableMasterDetailColumns(nextField, field.columns),
+            // A list given in this command already names the new columns.
+            patch.props?.masterDetail
+              ? nextField
+              : syncTableMasterDetailColumns(nextField, field.columns),
             field.columns,
           )
         : nextField,

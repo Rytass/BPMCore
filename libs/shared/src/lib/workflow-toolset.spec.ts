@@ -492,7 +492,61 @@ describe('SLA and return-comment tools', () => {
     });
   });
 
-  it('rejects a return target outside the three the screen offers', async () => {
+  it('turns the last-approved return target on, and off again with another target', async () => {
+    const state = await stateWithUserTask();
+    const nodeId = String(
+      state.definition.nodes.find((node) => node.type === 'userTask')?.id,
+    );
+    const lastApproved = await runTool(
+      await runTool(state, 'set_user_task_allow_return', {
+        allowReturn: true,
+        nodeId,
+      }),
+      'set_user_task_return_allowed_targets',
+      { allowedTargets: 'LAST_APPROVED', nodeId },
+    );
+    const previous = await runTool(
+      lastApproved,
+      'set_user_task_return_allowed_targets',
+      { allowedTargets: 'PREVIOUS', nodeId },
+    );
+
+    expect(readUserTaskData(lastApproved)['returnBehavior']).toMatchObject({
+      allowedTargets: 'PREVIOUS',
+      returnToLastApprovedStage: true,
+    });
+    expect(JSON.stringify(readWorkflowSnapshot(lastApproved))).toContain(
+      '退回=LAST_APPROVED',
+    );
+    expect(readUserTaskData(previous)['returnBehavior']).toMatchObject({
+      allowedTargets: 'PREVIOUS',
+    });
+    expect(readUserTaskData(previous)['returnBehavior']).not.toHaveProperty(
+      'returnToLastApprovedStage',
+    );
+  });
+
+  it('sets how a stage notifies its signers, and goes back to the host default', async () => {
+    const state = await stateWithUserTask();
+    const nodeId = String(
+      state.definition.nodes.find((node) => node.type === 'userTask')?.id,
+    );
+    const email = await runTool(state, 'set_user_task_notification', {
+      mode: 'IN_APP_EMAIL',
+      nodeId,
+    });
+    const reset = await runTool(email, 'set_user_task_notification', {
+      mode: 'DEFAULT',
+      nodeId,
+    });
+
+    expect(readUserTaskData(email)['notification']).toEqual({
+      channels: ['IN_APP', 'EMAIL'],
+    });
+    expect(readUserTaskData(reset)).not.toHaveProperty('notification');
+  });
+
+  it('rejects a return target the screen does not offer', async () => {
     const state = await stateWithUserTask();
     const nodeId = String(
       state.definition.nodes.find((node) => node.type === 'userTask')?.id,

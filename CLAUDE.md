@@ -478,3 +478,8 @@ Next.js server env (the client host, not `apps/api`), in `apps/client/.env.local
   `BPMRootModule` `initiatorOrgUnitScopeEnabled`, so the designer's 主管只從這些組織找
   checkbox (under 指定組織 / 指定職位) is usable; otherwise it shows disabled
   (default off). `TemplateDesignerView` takes `initiatorOrgUnitScopeEnabled`.
+- `BPM_EMAIL_NOTIFICATION_ENABLED` — `'true'` only when the API host sends email
+  (`BPMRootModule` `notificationEmailEnabled`), so the designer offers 通知方式 on
+  approval stages and 同時寄 Email on 知會 nodes; otherwise hidden unless the
+  template already stores the email channel (default off).
+  `TemplateDesignerView` takes `emailNotificationsEnabled`.

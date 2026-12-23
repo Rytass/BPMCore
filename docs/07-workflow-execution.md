@@ -1146,7 +1146,7 @@ async function handleReturn(task, targetNodeId) {
 - 前端的退回對話框用同一組紀錄與同一個共用函式（`readLastApprovedStageApprovals` 加 `readLastApprovedReturnTargetNodeId`）算出唯一選項。
   引擎一律自己算，送出時前端對這種節點帶 `returnToNodeId: null`，由引擎決定（`null` 等於沒指定），所以頁面開著期間別人簽核讓目標過期，
   或宿主沒傳活動紀錄，都不會被 409。畫面上的目標：有活動紀錄時顯示算出來的那一關；沒有時顯示「系統判定：前面最近一位同意的關卡」。
-  設計器沒有這個旗標的控制項，改其他退回設定時旗標會保留。
+  設計器的「可退回到」選「退回最近一位同意的關卡」就是開這個旗標；改其他退回設定時旗標會保留。
 
 ### 5.4 轉派
 
