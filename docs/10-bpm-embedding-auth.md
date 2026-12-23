@@ -245,6 +245,36 @@ Schema 只保存已註冊來源的 key/version/bindings；URL、Header、Token�
 不得進入 form schema。`apps/api` 的 `ApiFormDataSourceRegistry` 是 deterministic demo
 fixture，資料表 `api_form_data_source_options` 的 ownership 留在 wrapper app。
 
+### 組織資料寫入掛勾（`organizationWriteHook`，選用）
+
+組織資料（組織單位、職位、任職、主管規則）的 13 支寫入各自在一個交易裡進行。宿主可以綁一個掛勾，
+在同一個交易裡做自己的事，例如記下是誰改的：
+
+```ts
+const organizationWriteHook: BPMOrganizationWriteHook = {
+  beforeWrite: async ({ authContext, manager, operation }): Promise<void> => {
+    await manager.query(
+      'INSERT INTO host_organization_changes (operation, member_id) VALUES ($1, $2)',
+      [operation, authContext?.memberId ?? null],
+    );
+  },
+};
+
+BPMRootModule.forRoot({ organizationWriteHook });
+```
+
+- 每次操作呼叫一次（整棵樹存檔也算一次；沒有任何搬移的草稿不寫入，也不呼叫），時間點是交易一開始、任何寫入之前。
+  `operation` 是 `OrganizationService` 的方法名。
+- 交易開始前的檢查（代碼重複、找不到資料等）擋下的呼叫不會到掛勾。`deleteOrgUnit` 與 `commitOrgUnitTreeDraft`
+  有些檢查在交易內、掛勾之後；被它們擋下時，掛勾經 `manager` 寫的東西一起回滾。
+- 掛勾丟錯：交易回滾，錯誤原樣往外丟。沒有逾時，掛勾執行期間交易一直開著，請保持快速。
+- BPM 的 GraphQL mutation 會把登入者放進 `authContext`。直接呼叫 `OrganizationService` 的宿主要自己給最後一個參數
+  `{ authContext }`（`deleteOrgUnit` 併在 `DeleteOrgUnitOptions`），沒給就是 `null`。
+- 宿主用自己的 repository 寫組織資料表，不會經過掛勾。
+- 掛勾需要宿主的 provider 時，在 `forRootAsync` 的 `useFactory` 裡用 `inject` 進來的東西組出實例；沒有接線用的
+  provider 選項。只單獨掛 `OrganizationModule` 的宿主，另外 import
+  `BPMRootOptionsModule.forRoot({ organizationWriteHook })`。
+
 ## Domain Authorization
 
 Authentication 只回答「誰登入」。BPM domain authorization 仍要在 BPM service

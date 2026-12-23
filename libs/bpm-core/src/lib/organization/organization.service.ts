@@ -11,6 +11,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   DataSource,
+  EntityManager,
   FindOptionsWhere,
   ILike,
   In,
@@ -20,6 +21,7 @@ import {
   Not,
   Repository,
 } from 'typeorm';
+import type { BPMAuthContext } from '../bpm-auth';
 import {
   BPM_ROOT_OPTIONS,
   BPMRootRuntimeOptions,
@@ -63,6 +65,10 @@ import {
   formatDateOnlyInTimeZone,
   resolveBPMOrganizationTimeZone,
 } from './organization-time-zone';
+import type {
+  BPMOrganizationWriteHook,
+  BPMOrganizationWriteOperation,
+} from './organization-write-hook';
 
 const ROOT_PATH_PREFIX = 'org';
 
@@ -103,11 +109,16 @@ export class OrganizationService {
     this.organizationTimeZone = resolveBPMOrganizationTimeZone(
       rootOptions?.organizationTimeZone,
     );
+    this.writeHook = rootOptions?.organizationWriteHook ?? null;
   }
 
   private readonly organizationTimeZone: string;
+  private readonly writeHook: BPMOrganizationWriteHook | null;
 
-  async createOrgUnit(input: CreateOrgUnitInput): Promise<OrgUnitEntity> {
+  async createOrgUnit(
+    input: CreateOrgUnitInput,
+    options: OrganizationWriteOptions = {},
+  ): Promise<OrgUnitEntity> {
     await this.assertOrgUnitCodeAvailable(input.code);
     const id = randomUUID();
     const parent = input.parentId
@@ -127,10 +138,15 @@ export class OrganizationService {
       type: input.type,
     });
 
-    return this.orgUnitRepository.save(entity);
+    return this.runWrite('createOrgUnit', options, (manager) =>
+      manager.getRepository(OrgUnitEntity).save(entity),
+    );
   }
 
-  async updateOrgUnit(input: UpdateOrgUnitInput): Promise<OrgUnitEntity> {
+  async updateOrgUnit(
+    input: UpdateOrgUnitInput,
+    options: OrganizationWriteOptions = {},
+  ): Promise<OrgUnitEntity> {
     const existing = await this.getOrgUnitOrThrow(input.id);
     const nextParentId =
       input.parentId === undefined ? existing.parentId : input.parentId;
@@ -167,7 +183,9 @@ export class OrganizationService {
       type: input.type ?? existing.type,
     });
 
-    return this.dataSource.transaction(
+    return this.runWrite(
+      'updateOrgUnit',
+      options,
       async (manager): Promise<OrgUnitEntity> => {
         const saved = await manager.getRepository(OrgUnitEntity).save(next);
 
@@ -202,6 +220,7 @@ export class OrganizationService {
 
   async commitOrgUnitTreeDraft(
     input: CommitOrgUnitTreeDraftInput,
+    options: OrganizationWriteOptions = {},
   ): Promise<OrgUnitTreeCommitResultObject> {
     if (!input.moves.length) {
       return { orgUnits: [] };
@@ -209,7 +228,9 @@ export class OrganizationService {
 
     this.assertUniqueOrgUnitTreeMoves(input.moves);
 
-    return this.dataSource.transaction(
+    return this.runWrite(
+      'commitOrgUnitTreeDraft',
+      options,
       async (manager): Promise<OrgUnitTreeCommitResultObject> => {
         const repository = manager.getRepository(OrgUnitEntity);
         const orgUnitIds = collectOrgUnitTreeDraftIds(input.moves);
@@ -346,11 +367,11 @@ export class OrganizationService {
    */
   async deleteOrgUnit(
     id: string,
-    { transferToOrgUnitId }: DeleteOrgUnitOptions = {},
+    { authContext, transferToOrgUnitId }: DeleteOrgUnitOptions = {},
   ): Promise<boolean> {
     await this.getOrgUnitOrThrow(id);
 
-    return this.dataSource.transaction(async (manager): Promise<boolean> => {
+    const write = async (manager: EntityManager): Promise<boolean> => {
       const orgUnitRepository = manager.getRepository(OrgUnitEntity);
       const membershipRepository = manager.getRepository(MembershipEntity);
       const managerResolutionRepository = manager.getRepository(
@@ -497,7 +518,9 @@ export class OrganizationService {
       await orgUnitRepository.softDelete(id);
 
       return true;
-    });
+    };
+
+    return this.runWrite('deleteOrgUnit', { authContext }, write);
   }
 
   async getOrgUnit(id: string): Promise<OrgUnitEntity> {
@@ -595,20 +618,28 @@ export class OrganizationService {
     });
   }
 
-  async createPosition(input: CreatePositionInput): Promise<PositionEntity> {
+  async createPosition(
+    input: CreatePositionInput,
+    options: OrganizationWriteOptions = {},
+  ): Promise<PositionEntity> {
     await this.assertPositionCodeAvailable(input.code);
 
-    return this.positionRepository.save(
-      this.positionRepository.create({
-        code: input.code,
-        level: input.level,
-        metadata: parseMetadataJson(input.metadataJson),
-        name: input.name,
-      }),
+    const entity = this.positionRepository.create({
+      code: input.code,
+      level: input.level,
+      metadata: parseMetadataJson(input.metadataJson),
+      name: input.name,
+    });
+
+    return this.runWrite('createPosition', options, (manager) =>
+      manager.getRepository(PositionEntity).save(entity),
     );
   }
 
-  async updatePosition(input: UpdatePositionInput): Promise<PositionEntity> {
+  async updatePosition(
+    input: UpdatePositionInput,
+    options: OrganizationWriteOptions = {},
+  ): Promise<PositionEntity> {
     const existing = await this.getPositionOrThrow(input.id);
     const nextCode = input.code ?? existing.code;
 
@@ -623,7 +654,9 @@ export class OrganizationService {
       name: input.name ?? existing.name,
     });
 
-    return this.positionRepository.save(next);
+    return this.runWrite('updatePosition', options, (manager) =>
+      manager.getRepository(PositionEntity).save(next),
+    );
   }
 
   /**
@@ -634,7 +667,10 @@ export class OrganizationService {
    * are therefore the only thing standing between a mistyped position and
    * memberships or manager resolutions left pointing at a row that is gone.
    */
-  async deletePosition(id: string): Promise<boolean> {
+  async deletePosition(
+    id: string,
+    options: OrganizationWriteOptions = {},
+  ): Promise<boolean> {
     await this.getPositionOrThrow(id);
 
     const membershipCount = await this.membershipRepository.count({
@@ -665,7 +701,9 @@ export class OrganizationService {
     await this.assertPositionUnreferencedByTemplates(id);
     await this.assertPositionUnreferencedByAdhocDirectives(id);
 
-    await this.positionRepository.delete(id);
+    await this.runWrite('deletePosition', options, (manager) =>
+      manager.getRepository(PositionEntity).delete(id),
+    );
 
     return true;
   }
@@ -815,6 +853,7 @@ export class OrganizationService {
 
   async createMembership(
     input: CreateMembershipInput,
+    options: OrganizationWriteOptions = {},
   ): Promise<MembershipEntity> {
     await this.assertMembershipReferences(input);
     await this.assertMembershipDateRange(
@@ -822,17 +861,20 @@ export class OrganizationService {
       input.effectiveTo,
     );
 
-    if (input.isPrimary) {
-      await this.clearPrimaryMemberships(input.memberId);
-    }
+    return this.runWrite('createMembership', options, async (manager) => {
+      const repository = manager.getRepository(MembershipEntity);
 
-    return this.membershipRepository.save(
-      this.membershipRepository.create(input),
-    );
+      if (input.isPrimary) {
+        await this.clearPrimaryMemberships(manager, input.memberId);
+      }
+
+      return repository.save(repository.create(input));
+    });
   }
 
   async updateMembership(
     input: UpdateMembershipInput,
+    options: OrganizationWriteOptions = {},
   ): Promise<MembershipEntity> {
     const existing = await this.getMembershipOrThrow(input.id);
     const nextMemberId = existing.memberId;
@@ -856,24 +898,33 @@ export class OrganizationService {
     });
     await this.assertMembershipDateRange(nextEffectiveFrom, nextEffectiveTo);
 
-    if (nextIsPrimary) {
-      await this.clearPrimaryMemberships(nextMemberId, existing.id);
-    }
+    return this.runWrite('updateMembership', options, async (manager) => {
+      const repository = manager.getRepository(MembershipEntity);
 
-    const next = this.membershipRepository.merge(existing, {
-      effectiveFrom: nextEffectiveFrom,
-      effectiveTo: nextEffectiveTo,
-      isPrimary: nextIsPrimary,
-      orgUnitId: nextOrgUnitId,
-      positionId: nextPositionId,
+      if (nextIsPrimary) {
+        await this.clearPrimaryMemberships(manager, nextMemberId, existing.id);
+      }
+
+      return repository.save(
+        repository.merge(existing, {
+          effectiveFrom: nextEffectiveFrom,
+          effectiveTo: nextEffectiveTo,
+          isPrimary: nextIsPrimary,
+          orgUnitId: nextOrgUnitId,
+          positionId: nextPositionId,
+        }),
+      );
     });
-
-    return this.membershipRepository.save(next);
   }
 
-  async deleteMembership(id: string): Promise<boolean> {
+  async deleteMembership(
+    id: string,
+    options: OrganizationWriteOptions = {},
+  ): Promise<boolean> {
     await this.getMembershipOrThrow(id);
-    await this.membershipRepository.delete(id);
+    await this.runWrite('deleteMembership', options, (manager) =>
+      manager.getRepository(MembershipEntity).delete(id),
+    );
 
     return true;
   }
@@ -934,6 +985,7 @@ export class OrganizationService {
 
   async createManagerResolution(
     input: CreateManagerResolutionInput,
+    options: OrganizationWriteOptions = {},
   ): Promise<ManagerResolutionEntity> {
     await this.assertManagerResolutionReferences(input);
     await this.assertMembershipDateRange(
@@ -941,13 +993,16 @@ export class OrganizationService {
       input.effectiveTo,
     );
 
-    return this.managerResolutionRepository.save(
-      this.managerResolutionRepository.create(input),
-    );
+    return this.runWrite('createManagerResolution', options, (manager) => {
+      const repository = manager.getRepository(ManagerResolutionEntity);
+
+      return repository.save(repository.create(input));
+    });
   }
 
   async updateManagerResolution(
     input: UpdateManagerResolutionInput,
+    options: OrganizationWriteOptions = {},
   ): Promise<ManagerResolutionEntity> {
     const existing = await this.getManagerResolutionOrThrow(input.id);
     const nextScopeType = input.scopeType ?? existing.scopeType;
@@ -979,12 +1034,19 @@ export class OrganizationService {
       scopeType: nextScopeType,
     });
 
-    return this.managerResolutionRepository.save(next);
+    return this.runWrite('updateManagerResolution', options, (manager) =>
+      manager.getRepository(ManagerResolutionEntity).save(next),
+    );
   }
 
-  async deleteManagerResolution(id: string): Promise<boolean> {
+  async deleteManagerResolution(
+    id: string,
+    options: OrganizationWriteOptions = {},
+  ): Promise<boolean> {
     await this.getManagerResolutionOrThrow(id);
-    await this.managerResolutionRepository.delete(id);
+    await this.runWrite('deleteManagerResolution', options, (manager) =>
+      manager.getRepository(ManagerResolutionEntity).delete(id),
+    );
 
     return true;
   }
@@ -1105,6 +1167,23 @@ export class OrganizationService {
       .sort((left, right) => this.compareManagerResolution(left, right));
 
     return active[0]?.managerMemberId ?? null;
+  }
+
+  /**
+   * The one way this service writes: a transaction in which the host's write
+   * hook, if any, runs before `write`. `write` must go through the `manager`
+   * it is given.
+   */
+  private async runWrite<T>(
+    operation: BPMOrganizationWriteOperation,
+    { authContext = null }: OrganizationWriteOptions,
+    write: (manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    return this.dataSource.transaction(async (manager): Promise<T> => {
+      await this.writeHook?.beforeWrite({ authContext, manager, operation });
+
+      return write(manager);
+    });
   }
 
   private assertUniqueOrgUnitTreeMoves(
@@ -1270,10 +1349,11 @@ export class OrganizationService {
   }
 
   private async clearPrimaryMemberships(
+    manager: EntityManager,
     memberId: string,
     exceptId?: string,
   ): Promise<void> {
-    await this.membershipRepository.update(
+    await manager.getRepository(MembershipEntity).update(
       {
         isPrimary: true,
         memberId,
@@ -1475,7 +1555,15 @@ function createPositionWhere({
   return [{ code: ILike(searchPattern) }, { name: ILike(searchPattern) }];
 }
 
-export interface DeleteOrgUnitOptions {
+export interface OrganizationWriteOptions {
+  /**
+   * The caller, handed to `BPMRootRuntimeOptions.organizationWriteHook` as it
+   * is. The service does not read it and checks no permission with it.
+   */
+  readonly authContext?: BPMAuthContext | null;
+}
+
+export interface DeleteOrgUnitOptions extends OrganizationWriteOptions {
   /**
    * The live org unit that takes over the retired unit's open memberships.
    * Required when any remain; see `OrganizationService.deleteOrgUnit`.

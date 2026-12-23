@@ -67,6 +67,25 @@ function createDataSourceWithWorkflowArtifacts({
 }
 
 /**
+ * `dataSource` with a `transaction` whose manager hands back the one stub
+ * repository the test writes to.
+ */
+function createDataSourceWritingTo(
+  repository: unknown,
+  dataSource: object = {},
+): DataSource {
+  return {
+    ...dataSource,
+    transaction: (
+      runInTransaction: (manager: {
+        readonly getRepository: () => unknown;
+      }) => Promise<unknown>,
+    ): Promise<unknown> =>
+      runInTransaction({ getRepository: () => repository }),
+  } as unknown as DataSource;
+}
+
+/**
  * Compile-time half of the BPM-1 fix. The runtime tests below prove the service
  * honours the three states; nothing but this stops someone changing
  * `parentId?` back to `parentId!`, which would again force every caller into
@@ -160,7 +179,7 @@ describe('OrganizationService', () => {
       }),
     } as unknown as Repository<OrgUnitEntity>;
     const service = new OrganizationService(
-      {} as DataSource,
+      createDataSourceWritingTo(orgUnitRepository),
       orgUnitRepository,
       {} as Repository<PositionEntity>,
       {} as Repository<MembershipEntity>,
@@ -571,7 +590,7 @@ describe('OrganizationService', () => {
       ),
     } as unknown as Repository<MembershipEntity>;
     const service = new OrganizationService(
-      {} as DataSource,
+      createDataSourceWritingTo(membershipRepository),
       orgUnitRepository,
       {} as Repository<PositionEntity>,
       membershipRepository,
@@ -640,7 +659,7 @@ describe('OrganizationService', () => {
       }),
     } as unknown as Repository<MembershipEntity>;
     const service = new OrganizationService(
-      {} as DataSource,
+      createDataSourceWritingTo(membershipRepository),
       orgUnitRepository,
       {} as Repository<PositionEntity>,
       membershipRepository,
@@ -693,7 +712,7 @@ describe('OrganizationService', () => {
       ),
     } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      {} as DataSource,
+      createDataSourceWritingTo(managerResolutionRepository),
       {} as Repository<OrgUnitEntity>,
       {} as Repository<PositionEntity>,
       {} as Repository<MembershipEntity>,
@@ -969,7 +988,10 @@ describe('OrganizationService', () => {
       count: jest.fn(() => Promise.resolve(0)),
     } as unknown as Repository<ManagerResolutionEntity>;
     const service = new OrganizationService(
-      createDataSourceWithoutWorkflowArtifacts(),
+      createDataSourceWritingTo(
+        positionRepository,
+        createDataSourceWithoutWorkflowArtifacts(),
+      ),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
       membershipRepository,
@@ -1124,7 +1146,7 @@ describe('OrganizationService', () => {
       ],
     });
     const service = new OrganizationService(
-      dataSource,
+      createDataSourceWritingTo(positionRepository, dataSource),
       {} as Repository<OrgUnitEntity>,
       positionRepository,
       {

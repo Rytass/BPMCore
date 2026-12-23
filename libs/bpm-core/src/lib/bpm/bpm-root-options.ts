@@ -20,6 +20,7 @@ import {
   BPMRootOrganizationOptions,
   resolveBPMOrganizationTimeZone,
 } from '../organization/organization-time-zone';
+import type { BPMOrganizationWriteHook } from '../organization/organization-write-hook';
 import { BPMRootSignatureOptions } from '../signature/signature-options';
 import { BPMInitiatorCustomFieldsResolver } from '../workflow-engine/initiator-custom-fields-resolver.token';
 import { BPMInstanceGuard } from '../workflow-engine/instance-guard.token';
@@ -215,6 +216,20 @@ export interface BPMRootRuntimeOptions
    * raw ids and member emails are empty.
    */
   readonly memberResolver?: BPMMemberResolver;
+
+  /**
+   * Host hook run inside the transaction of every organization write, as a
+   * ready instance. See {@link BPMOrganizationWriteHook}. When omitted,
+   * nothing runs.
+   *
+   * There is deliberately no wiring-time `organizationWriteHookProvider`.
+   * `OrganizationModule` is a static module that hosts may also import
+   * themselves; taking a provider would mean registering a dynamic version of
+   * it, which Nest treats as another module with a second
+   * `OrganizationService`. A hook that needs host providers is built in the
+   * `forRootAsync` factory from what it injects.
+   */
+  readonly organizationWriteHook?: BPMOrganizationWriteHook;
 
   /**
    * Lets a signer take back an approval they just gave while the next stage
