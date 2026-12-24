@@ -1,20 +1,26 @@
+import { Message } from '@mezzanine-ui/react';
 import { act, createRef, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { BPMGraphQLRequestError } from '@rytass/bpm-core-client';
 import { searchOrgUnitOptions } from '@rytass/bpm-core-client/organization';
 import {
+  cancelAdhocDirective,
   decideTask,
   listAdhocTargetCandidates,
   requestAdhocCountersign,
+  configureAdhocStageNotification,
+  requestAdhocPreApproval,
   searchAdhocTargetPositionOptions,
   searchMembers,
   type AdhocTargetCandidateListRecord,
   type ActivityLogRecord,
+  type AdhocDirectiveRecord,
   type ApprovalInstanceRecord,
   type TaskRecord,
 } from '@rytass/bpm-core-client/workflow';
 import {
   InstanceTasksSection,
+  type InstanceTasksSectionFill,
   type InstanceTasksSectionHandle,
 } from './InstanceTasksSection';
 
@@ -233,6 +239,7 @@ jest.mock('@mezzanine-ui/react', () => {
     Description,
     FormField,
     InlineMessage,
+    Message: { error: jest.fn(), warning: jest.fn() },
     Modal,
     Select,
     Table,
@@ -1623,6 +1630,765 @@ describe('InstanceTasksSection return to the last approved stage', () => {
         action: 'RETURNED',
         returnToNodeId: 'manager',
       }),
+    );
+  });
+});
+
+describe('InstanceTasksSection task already dealt with', () => {
+  const NOTICE = '這筆待辦已經處理過了';
+  const CHANGED_NOTICE = '這筆待辦的狀態已經變了';
+  const instance = {
+    id: 'instance-1',
+    workflowSnapshot: {
+      edges: [
+        { source: 'start', target: 'band-0' },
+        { source: 'band-0', target: 'band-1' },
+      ],
+      meta: { schemaVersion: 1 },
+      // The two stages return to different places, so a reload that moves the
+      // member on would change what the return window offers.
+      nodes: [
+        { data: { label: '起單' }, id: 'start', type: 'startEvent' },
+        ...[
+          { allowedTargets: 'INITIATOR', id: 'band-0' },
+          { allowedTargets: 'PREVIOUS', id: 'band-1' },
+        ].map(({ allowedTargets, id }) => ({
+          data: {
+            label: id,
+            returnBehavior: { allowReturn: true, allowedTargets },
+          },
+          id,
+          type: 'userTask',
+        })),
+      ],
+    },
+  } as unknown as ApprovalInstanceRecord;
+  const first = task({ id: 'task-1', nodeId: 'band-0' });
+  // What the reload brings: the same member now holds the next stage.
+  const next = task({ id: 'task-2', nodeId: 'band-1' });
+
+  let container: HTMLDivElement;
+  let root: Root;
+  let ref: React.RefObject<InstanceTasksSectionHandle | null>;
+
+  beforeEach((): void => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    ref = createRef<InstanceTasksSectionHandle>();
+    jest.mocked(decideTask).mockReset();
+    jest.mocked(searchMembers).mockResolvedValue([
+      { memberId: 'member-002', name: '接手人' },
+    ] as unknown as Awaited<ReturnType<typeof searchMembers>>);
+  });
+
+  afterEach((): void => {
+    act((): void => root.unmount());
+    container.remove();
+  });
+
+  function draw(
+    tasks: readonly TaskRecord[],
+    onChanged: () => Promise<void>,
+    fill: InstanceTasksSectionFill | null,
+    onFillApproveError?: () => boolean,
+  ): void {
+    root.render(
+      <InstanceTasksSection
+        adhocDirectives={[]}
+        currentMemberId="member-001"
+        fill={fill}
+        instance={instance}
+        memberProfilesById={new Map()}
+        onChanged={onChanged}
+        onFillApproveError={onFillApproveError}
+        ref={ref}
+        tasks={tasks}
+      />,
+    );
+  }
+
+  function refuse(code: string): void {
+    jest
+      .mocked(decideTask)
+      .mockRejectedValue(
+        new BPMGraphQLRequestError('Task task-1 is not pending', [], code),
+      );
+  }
+
+  async function click(selector: string): Promise<void> {
+    await act(async (): Promise<void> => {
+      container.querySelector<HTMLButtonElement>(selector)?.click();
+    });
+  }
+
+  async function type(title: string, text: string): Promise<void> {
+    const field = container.querySelector<HTMLTextAreaElement>(
+      `[data-modal="${title}"] textarea`,
+    );
+
+    await act(async (): Promise<void> => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )?.set?.call(field, text);
+      field?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  const modal = (title: string): HTMLElement | null =>
+    container.querySelector<HTMLElement>(`[data-modal="${title}"]`);
+
+  it.each([
+    {
+      confirm: '簽核意見',
+      code: 'TASK_NOT_PENDING',
+      open: (): void => ref.current?.handleApprove(),
+    },
+    {
+      confirm: '拒絕原因',
+      code: 'TASK_ALREADY_DECIDED_BY_MEMBER',
+      open: (): void => ref.current?.openRejectModal(),
+    },
+    {
+      confirm: '退回簽核',
+      code: 'TASK_NOT_PENDING',
+      open: (): void => ref.current?.openReturnModal(),
+    },
+    {
+      confirm: '轉派簽核',
+      code: 'TASK_NOT_PENDING',
+      open: (): void => ref.current?.openTransferModal(),
+    },
+  ])(
+    '$confirm: keeps the text and cannot sign the next task from the old window',
+    async ({ code, confirm: title, open }): Promise<void> => {
+      refuse(code);
+      const onChanged = jest.fn(async (): Promise<void> => {
+        draw([next], onChanged, null);
+      });
+
+      await act(async (): Promise<void> => draw([first], onChanged, null));
+      await act(async (): Promise<void> => open());
+      await type(title, '我的意見');
+
+      if (title === '轉派簽核') {
+        await click('[data-option="member-002"]');
+      }
+
+      await click(`[data-modal-confirm="${title}"]`);
+
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(modal(title)?.textContent).toContain(NOTICE);
+      expect(modal(title)?.textContent).toContain('這次沒有送出');
+      expect(container.textContent).not.toContain('is not pending');
+      expect(modal(title)?.querySelector('textarea')?.value).toBe('我的意見');
+
+      if (title === '退回簽核') {
+        expect(
+          modal(title)?.querySelector('[data-select-value]')?.textContent,
+        ).toBe('起單（開始）');
+      }
+
+      if (title === '轉派簽核') {
+        expect(
+          modal(title)?.querySelector('[data-chip="member-002"]'),
+        ).not.toBeNull();
+      }
+
+      expect(
+        container.querySelector<HTMLButtonElement>(
+          `[data-modal-confirm="${title}"]`,
+        )?.disabled,
+      ).toBe(true);
+
+      // A confirm that gets past the button (Enter) sends nothing either.
+      await click(`[data-modal-confirm-forced="${title}"]`);
+
+      expect(decideTask).toHaveBeenCalledTimes(1);
+
+      // Closing releases the lock: a fresh window acts on the new task.
+      await click(`[data-modal-close="${title}"]`);
+      expect(modal(title)).toBeNull();
+      await act(async (): Promise<void> => ref.current?.handleApprove());
+      await click('[data-modal-confirm="簽核意見"]');
+
+      expect(decideTask).toHaveBeenLastCalledWith(
+        expect.objectContaining({ taskId: 'task-2' }),
+      );
+    },
+  );
+
+  it.each([
+    { mode: 'COUNTERSIGN', title: '臨時會簽', code: 'TASK_NOT_PENDING' },
+    {
+      mode: 'PRE_APPROVAL',
+      title: '臨時加簽',
+      code: 'TASK_ALREADY_DECIDED_BY_MEMBER',
+    },
+    { mode: 'STAGE_NOTIFY', title: '階段完成通知', code: 'TASK_NOT_PENDING' },
+  ] as const)(
+    '$title: keeps what was picked and cannot send it for the next task',
+    async ({ code, mode, title }): Promise<void> => {
+      const send = jest.mocked(
+        {
+          COUNTERSIGN: requestAdhocCountersign,
+          PRE_APPROVAL: requestAdhocPreApproval,
+          STAGE_NOTIFY: configureAdhocStageNotification,
+        }[mode],
+      );
+
+      send.mockReset();
+      send.mockRejectedValue(
+        new BPMGraphQLRequestError('Task task-1 is not pending', [], code),
+      );
+      const onChanged = jest.fn(async (): Promise<void> => {
+        draw([next], onChanged, null);
+      });
+
+      await act(async (): Promise<void> => draw([first], onChanged, null));
+      await act(async (): Promise<void> => ref.current?.openAdhocModal(mode));
+      await click('[data-option="member-002"]');
+
+      if (mode !== 'STAGE_NOTIFY') {
+        await type(title, '請幫忙看');
+      }
+
+      await click(`[data-modal-confirm="${title}"]`);
+
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(modal(title)?.textContent).toContain(NOTICE);
+      expect(container.textContent).not.toContain('is not pending');
+      expect(modal(title)?.querySelector('[data-chip="member-002"]')).not.toBeNull();
+      expect(modal(title)?.querySelector('textarea')?.value).toBe(
+        mode === 'STAGE_NOTIFY' ? undefined : '請幫忙看',
+      );
+      expect(
+        container.querySelector<HTMLButtonElement>(
+          `[data-modal-confirm="${title}"]`,
+        )?.disabled,
+      ).toBe(true);
+
+      await click(`[data-modal-confirm-forced="${title}"]`);
+
+      expect(send).toHaveBeenCalledTimes(1);
+
+      await click(`[data-modal-close="${title}"]`);
+      expect(modal(title)).toBeNull();
+      await act(async (): Promise<void> => ref.current?.openAdhocModal(mode));
+      await click('[data-option="member-002"]');
+      await click(`[data-modal-confirm="${title}"]`);
+
+      expect(send).toHaveBeenLastCalledWith(
+        expect.objectContaining({ taskId: 'task-2' }),
+      );
+    },
+  );
+
+  // A webhook poll reloads the page on its own, and an older server refuses
+  // without a code, so the window compares its task before sending.
+  it.each([
+    {
+      title: '簽核意見',
+      send: decideTask,
+      open: (): void => ref.current?.handleApprove(),
+    },
+    {
+      title: '拒絕原因',
+      send: decideTask,
+      open: (): void => ref.current?.openRejectModal(),
+    },
+    {
+      title: '退回簽核',
+      send: decideTask,
+      open: (): void => ref.current?.openReturnModal(),
+    },
+    {
+      title: '轉派簽核',
+      send: decideTask,
+      open: (): void => ref.current?.openTransferModal(),
+    },
+    {
+      title: '臨時會簽',
+      send: requestAdhocCountersign,
+      open: (): void => ref.current?.openAdhocModal('COUNTERSIGN'),
+    },
+  ])(
+    '$title: sends nothing once the page has moved to the next task',
+    async ({ open, send, title }): Promise<void> => {
+      jest.mocked(send).mockReset();
+      let finishReload: () => void = (): void => undefined;
+      const onChanged = jest.fn(
+        (): Promise<void> =>
+          new Promise<void>((resolve): void => {
+            finishReload = resolve;
+          }),
+      );
+      const fill: InstanceTasksSectionFill = {
+        expectedFormDataFingerprint: 'fp',
+        formData: { amount: 100 },
+        summary: [{ fieldKey: 'amount', label: '金額', text: '100 元' }],
+      };
+
+      await act(async (): Promise<void> => draw([first], onChanged, fill));
+      await act(async (): Promise<void> => open());
+      // The adhoc window has no textarea until its people are picked.
+      await type(title, '我的意見');
+
+      if (title === '轉派簽核' || title === '臨時會簽') {
+        await click('[data-option="member-002"]');
+      }
+
+      // The reload drops the typed fill values along with the old task.
+      await act(async (): Promise<void> => draw([next], onChanged, null));
+      await click(`[data-modal-confirm="${title}"]`);
+
+      expect(send).not.toHaveBeenCalled();
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(modal(title)?.textContent).toContain(CHANGED_NOTICE);
+      expect(modal(title)?.textContent).not.toContain(NOTICE);
+      expect(
+        modal(title)?.querySelector('[data-description="金額"]')?.textContent,
+      ).toBe('100 元');
+
+      // Closed any earlier, the end of this reload would release the buttons
+      // of whichever window was opened next.
+      await click(`[data-modal-close="${title}"]`);
+      expect(modal(title)).not.toBeNull();
+      await act(async (): Promise<void> => finishReload());
+      await click(`[data-modal-close="${title}"]`);
+      expect(modal(title)).toBeNull();
+    },
+  );
+
+  it.each([
+    { title: '簽核意見', open: (): void => ref.current?.handleApprove() },
+    { title: '拒絕原因', open: (): void => ref.current?.openRejectModal() },
+    { title: '退回簽核', open: (): void => ref.current?.openReturnModal() },
+    { title: '轉派簽核', open: (): void => ref.current?.openTransferModal() },
+    {
+      title: '臨時會簽',
+      open: (): void => ref.current?.openAdhocModal('COUNTERSIGN'),
+    },
+  ])(
+    '$title: lists every cell of a filled table once refused',
+    async ({ open, title }): Promise<void> => {
+      refuse('TASK_NOT_PENDING');
+      jest
+        .mocked(requestAdhocCountersign)
+        .mockRejectedValue(
+          new BPMGraphQLRequestError('closed', [], 'TASK_NOT_PENDING'),
+        );
+      const onChanged = jest.fn(async (): Promise<void> => {
+        draw([next], onChanged, null);
+      });
+
+      await act(async (): Promise<void> =>
+        draw([first], onChanged, {
+          expectedFormDataFingerprint: 'fp',
+          formData: {},
+          summary: [
+            {
+              fieldKey: 'items',
+              label: '明細',
+              rows: [
+                [{ columnKey: 'name', label: '品名', text: '螺絲' }],
+                [{ columnKey: 'name', label: '品名', text: '墊片' }],
+              ],
+              text: '2 列',
+            },
+          ],
+        }),
+      );
+      await act(async (): Promise<void> => open());
+
+      // The ordinary approve window keeps the one-line summary.
+      if (title === '簽核意見') {
+        expect(modal(title)?.textContent).toContain('2 列');
+        expect(modal(title)?.textContent).not.toContain('螺絲');
+      }
+
+      await type(title, '意見');
+
+      if (title === '轉派簽核' || title === '臨時會簽') {
+        await click('[data-option="member-002"]');
+      }
+
+      await click(`[data-modal-confirm="${title}"]`);
+
+      expect(modal(title)?.textContent).toContain('明細第 1 列');
+      expect(modal(title)?.textContent).toContain('明細第 2 列');
+      expect(
+        [...(modal(title)?.querySelectorAll('[data-description="品名"]') ?? [])]
+          .map((node) => node.textContent),
+      ).toEqual(['螺絲', '墊片']);
+    },
+  );
+
+  // Looking up people is the first request the add-signer window makes, so
+  // it is often the one that finds the task closed.
+  it.each([
+    { mode: 'ORG_UNIT', lookup: listAdhocTargetCandidates },
+    { mode: 'POSITION', lookup: listAdhocTargetCandidates },
+    { mode: 'POSITION', lookup: searchAdhocTargetPositionOptions },
+  ] as const)(
+    '$mode lookup refused as closed takes the same path',
+    async ({ lookup, mode }): Promise<void> => {
+      jest.mocked(searchOrgUnitOptions).mockResolvedValue([
+        { code: 'A', id: 'group-1', name: '財務' },
+      ] as unknown as Awaited<ReturnType<typeof searchOrgUnitOptions>>);
+      jest
+        .mocked(searchAdhocTargetPositionOptions)
+        .mockReset()
+        .mockResolvedValue([{ code: 'A', id: 'group-1', name: '經理' }]);
+      jest
+        .mocked(lookup)
+        .mockReset()
+        .mockRejectedValue(
+          new BPMGraphQLRequestError(
+            'Task task-1 is not pending',
+            [],
+            'TASK_NOT_PENDING',
+          ),
+        );
+      const onChanged = jest.fn(async (): Promise<void> => {
+        draw([next], onChanged, null);
+      });
+
+      await act(async (): Promise<void> => draw([first], onChanged, null));
+      await act(async (): Promise<void> =>
+        ref.current?.openAdhocModal('COUNTERSIGN'),
+      );
+      await click(`[data-select-option="${mode}"]`);
+      await click(
+        mode === 'ORG_UNIT'
+          ? '[data-open="adhoc-org-unit-search"]'
+          : '[data-open="adhoc-position-search"]',
+      );
+
+      if (lookup === listAdhocTargetCandidates) {
+        await click('[data-option="group-1"]');
+        await click(
+          `[data-button="加入這個${mode === 'ORG_UNIT' ? '部門' : '職位'}的人"]`,
+        );
+      }
+
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(modal('臨時會簽')?.textContent).toContain(NOTICE);
+      expect(container.textContent).not.toContain('is not pending');
+    },
+  );
+
+  it('keeps the notice and the lock when the reload fails', async (): Promise<void> => {
+    refuse('TASK_NOT_PENDING');
+    // The page's `refreshInstance` reports its own failure and resolves, so
+    // the section keeps the tasks it had.
+    const onChanged = jest.fn((): Promise<void> => Promise.resolve());
+
+    await act(async (): Promise<void> => draw([first], onChanged, null));
+    await act(async (): Promise<void> => ref.current?.handleApprove());
+    await click('[data-modal-confirm="簽核意見"]');
+    await click('[data-modal-confirm-forced="簽核意見"]');
+
+    expect(modal('簽核意見')?.textContent).toContain(NOTICE);
+    expect(modal('簽核意見')?.textContent).not.toContain('is not pending');
+    expect(
+      container.querySelector<HTMLButtonElement>(
+        '[data-modal-confirm="簽核意見"]',
+      )?.disabled,
+    ).toBe(true);
+    expect(decideTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the filled values in view and does not hand the refusal to the fill handler', async (): Promise<void> => {
+    refuse('TASK_NOT_PENDING');
+    const onFillApproveError = jest.fn(() => true);
+    const onChanged = jest.fn(async (): Promise<void> => {
+      draw([], onChanged, null, onFillApproveError);
+    });
+
+    await act(async (): Promise<void> =>
+      draw(
+        [first],
+        onChanged,
+        {
+          expectedFormDataFingerprint: 'fp',
+          formData: { amount: 100 },
+          summary: [{ fieldKey: 'amount', label: '金額', text: '100 元' }],
+        },
+        onFillApproveError,
+      ),
+    );
+    await act(async (): Promise<void> => ref.current?.handleApprove());
+    await click('[data-modal-confirm="簽核意見"]');
+
+    expect(onFillApproveError).not.toHaveBeenCalled();
+    expect(
+      modal('簽核意見')?.querySelector('[data-description="金額"]')
+        ?.textContent,
+    ).toBe('100 元');
+    expect(modal('簽核意見')?.textContent).toContain(NOTICE);
+  });
+});
+
+describe('InstanceTasksSection answers that arrive after the case was left', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let ref: React.RefObject<InstanceTasksSectionHandle | null>;
+  let deciding: boolean;
+  const onChanged = jest.fn();
+  const onFillApproveError = jest.fn(() => true);
+
+  interface Deferred {
+    readonly promise: Promise<never>;
+    readonly reject: (reason: unknown) => void;
+    readonly resolve: () => void;
+  }
+
+  function deferred(): Deferred {
+    let reject: Deferred['reject'] = (): void => undefined;
+    let resolve: Deferred['resolve'] = (): void => undefined;
+    const promise = new Promise<never>((onResolve, onReject): void => {
+      reject = onReject;
+      resolve = (): void => onResolve(undefined as never);
+    });
+
+    return { promise, reject, resolve };
+  }
+
+  const caseOf = (id: string): ApprovalInstanceRecord =>
+    ({
+      id,
+      title: `${id} 的標題`,
+      workflowSnapshot: {
+        edges: [],
+        meta: { schemaVersion: 1 },
+        nodes: [
+          {
+            data: {
+              allowAddSigner: true,
+              allowReject: true,
+              label: '主管',
+              returnBehavior: { allowReturn: false },
+            },
+            id: 'band-0',
+            position: { x: 0, y: 0 },
+            type: 'userTask',
+          },
+        ],
+      },
+    }) as unknown as ApprovalInstanceRecord;
+
+  async function show(id: string): Promise<void> {
+    await act(async (): Promise<void> => {
+      root.render(
+        <InstanceTasksSection
+          adhocDirectives={[
+            {
+              createdByMemberId: 'member-001',
+              id: `directive-${id}`,
+              status: 'PENDING',
+              targetValueJson: '{}',
+            } as unknown as AdhocDirectiveRecord,
+          ]}
+          currentMemberId="member-001"
+          fill={{
+            expectedFormDataFingerprint: 'fp-1',
+            formData: {},
+            summary: [],
+          }}
+          instance={caseOf(id)}
+          memberProfilesById={new Map()}
+          onChanged={onChanged}
+          onDecidingChange={(value): void => {
+            deciding = value;
+          }}
+          onFillApproveError={onFillApproveError}
+          ref={ref}
+          tasks={[task({ id: `task-${id}`, instanceId: id })]}
+        />,
+      );
+    });
+  }
+
+  async function click(selector: string): Promise<void> {
+    await act(async (): Promise<void> => {
+      container.querySelector<HTMLButtonElement>(selector)?.click();
+    });
+  }
+
+  async function approve(): Promise<void> {
+    await act(async (): Promise<void> => ref.current?.handleApprove());
+    await click('[data-modal-confirm="簽核意見"]');
+  }
+
+  async function addSigner(): Promise<void> {
+    await act(async (): Promise<void> => {
+      ref.current?.openAdhocModal('COUNTERSIGN');
+    });
+    await click(
+      '[data-autocomplete="adhoc-member-search"] [data-option="m-a"]',
+    );
+  }
+
+  const modal = (title: string): HTMLElement | null =>
+    container.querySelector<HTMLElement>(`[data-modal="${title}"]`);
+  const confirmDisabled = (title: string): boolean | undefined =>
+    container.querySelector<HTMLButtonElement>(
+      `[data-modal-confirm="${title}"]`,
+    )?.disabled;
+
+  beforeEach((): void => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    ref = createRef<InstanceTasksSectionHandle>();
+    deciding = false;
+    jest.clearAllMocks();
+    jest.mocked(decideTask).mockReset();
+    jest.mocked(requestAdhocCountersign).mockReset();
+    jest.mocked(cancelAdhocDirective).mockReset();
+    jest.mocked(searchMembers).mockReset();
+    jest
+      .mocked(searchMembers)
+      .mockResolvedValue([
+        { memberId: 'm-a', name: '成員甲' },
+      ] as unknown as Awaited<ReturnType<typeof searchMembers>>);
+  });
+
+  afterEach((): void => {
+    act((): void => root.unmount());
+    container.remove();
+  });
+
+  it.each([
+    {
+      failure: new BPMGraphQLRequestError('gone', [], 'TASK_NOT_PENDING'),
+      name: 'a task already dealt with',
+      reason: '這筆待辦已經處理過了',
+    },
+    {
+      failure: new Error('server is down'),
+      name: 'an error',
+      reason: 'server is down',
+    },
+    {
+      failure: new Error('Form data has changed since it was read'),
+      name: 'a fill conflict',
+      reason: 'Form data has changed since it was read',
+    },
+  ])(
+    'keeps $name from the case left off the next one, and says so',
+    async ({ failure, reason }): Promise<void> => {
+      const late = deferred();
+
+      jest.mocked(decideTask).mockImplementation(() => late.promise);
+      await show('a');
+      await approve();
+      await show('b');
+      await act(async (): Promise<void> => ref.current?.handleApprove());
+      await act(async (): Promise<void> => late.reject(failure));
+
+      expect(confirmDisabled('簽核意見')).toBe(false);
+      expect(container.textContent).not.toContain(reason);
+      expect(onFillApproveError).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+      expect(Message.error).toHaveBeenCalledWith(
+        `「a 的標題」的簽核沒有完成：${reason}`,
+      );
+    },
+  );
+
+  it('leaves the next case its own open window when the decision goes through late', async (): Promise<void> => {
+    const late = deferred();
+
+    jest.mocked(decideTask).mockImplementation(() => late.promise);
+    await show('a');
+    await approve();
+    await show('b');
+    await act(async (): Promise<void> => ref.current?.handleApprove());
+    await act(async (): Promise<void> => late.resolve());
+
+    expect(modal('簽核意見')).not.toBeNull();
+    expect(Message.error).not.toHaveBeenCalled();
+  });
+
+  it.each(['resolves', 'fails'] as const)(
+    'stays busy with its own decision when the one left %s',
+    async (outcome): Promise<void> => {
+      const late = deferred();
+      const own = deferred();
+
+      jest
+        .mocked(decideTask)
+        .mockImplementationOnce(() => late.promise)
+        .mockImplementationOnce(() => own.promise);
+      await show('a');
+      await approve();
+      await show('b');
+
+      expect(deciding).toBe(false);
+
+      await approve();
+      await act(async (): Promise<void> =>
+        outcome === 'resolves'
+          ? late.resolve()
+          : late.reject(new Error('down')),
+      );
+
+      expect(decideTask).toHaveBeenCalledTimes(2);
+      expect(deciding).toBe(true);
+    },
+  );
+
+  it.each([
+    { name: 'goes through', settle: (late: Deferred): void => late.resolve() },
+    {
+      name: 'is refused as stale',
+      settle: (late: Deferred): void =>
+        late.reject(new BPMGraphQLRequestError('gone', [], 'TASK_NOT_PENDING')),
+    },
+    {
+      name: 'fails',
+      settle: (late: Deferred): void => late.reject(new Error('down')),
+    },
+  ])(
+    'neither closes nor locks the next case signer window when the one left $name',
+    async ({ name, settle }): Promise<void> => {
+      const late = deferred();
+
+      jest
+        .mocked(requestAdhocCountersign)
+        .mockImplementation(() => late.promise);
+      await show('a');
+      await addSigner();
+      await click('[data-modal-confirm="臨時會簽"]');
+      await show('b');
+      await addSigner();
+      await act(async (): Promise<void> => settle(late));
+
+      expect(confirmDisabled('臨時會簽')).toBe(false);
+      expect(container.querySelector('[data-chip="m-a"]')).not.toBeNull();
+      expect(container.textContent).not.toContain('down');
+      expect(onChanged).not.toHaveBeenCalled();
+      expect(Message.error).toHaveBeenCalledTimes(
+        name === 'goes through' ? 0 : 1,
+      );
+    },
+  );
+
+  it('keeps a failed signer withdrawal of the case left off the next one', async (): Promise<void> => {
+    const late = deferred();
+
+    jest.mocked(cancelAdhocDirective).mockImplementation(() => late.promise);
+    await show('a');
+    await click('[data-button="撤回"]');
+    await show('b');
+    await act(async (): Promise<void> => late.reject(new Error('down')));
+
+    expect(container.textContent).not.toContain('down');
+    expect(Message.error).toHaveBeenCalledWith(
+      '「a 的標題」的撤回加簽沒有完成：down',
     );
   });
 });

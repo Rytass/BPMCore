@@ -204,7 +204,9 @@ Task 相關欄位（`TaskRecord`／activity payload）：
   所以 client 與 server 必須同版升級，即同一個 release。
 - `candidateMemberIds`：task 上所有候選人（顯示用摘要，含尚未輪到者）。
 - `openCandidateMemberIds`：現在可以操作的候選人（候選狀態為 `PENDING` 或
-  `CLAIMED`），順序同 `candidateMemberIds`。判斷「某人是否能簽」請用這個欄位
+  `CLAIMED`），順序同 `candidateMemberIds`。判斷「某人是否能簽」請用這個欄位：
+  在 `candidateMemberIds` 裡的人只看它（會簽／任一人簽的第一位決定者會被寫進
+  `assigneeMemberId`，但已不能再簽），沒有候選列的直接指派才看 `assigneeMemberId`
   （`canMemberActOnTask` 在欄位缺席時才退回 `candidateMemberIds`，這只涵蓋自行撰寫
   查詢的 host；內建 client 一律選取此欄位，舊版 server 會直接拒絕整個查詢，所以
   client 與 server 必須同版升級，即同一個 release）；SEQUENTIAL
@@ -942,7 +944,8 @@ BPM 自己的發起頁與重送編輯狀態**不渲染、不驗證、不送出**
 
 | 情境 | 例外 | 訊息 |
 | --- | --- | --- |
-| 任務已不是待處理（含輸給鎖的並行核准；所有節點都適用） | `ConflictException` | `Task <taskId> is not pending` |
+| 任務已不是待處理（含輸給鎖的並行核准；所有節點都適用） | `ConflictException`（`code: 'TASK_NOT_PENDING'`） | `Task <taskId> is not pending` |
+| 這位成員已決定過這筆任務（任務還開著等其他人） | `ConflictException`（`code: 'TASK_ALREADY_DECIDED_BY_MEMBER'`） | `Task <taskId> was already decided by this member` |
 | 僅 GraphQL mutation：帶了 `formDataJson` 沒帶 `expectedFormDataFingerprint`（`'{}'` 也算有帶） | `BadRequestException` | `expectedFormDataFingerprint is required when formDataJson is set` |
 | `formDataJson` 搭配非 `APPROVED` | `BadRequestException` | `formDataJson can only be sent with an APPROVED decision` |
 | `formDataJson` 不是合法 JSON | `BadRequestException` | `JSON.parse` 的錯誤訊息（依 runtime 而定） |

@@ -377,10 +377,20 @@ export function canMemberActOnTask(
   }
 
   // `candidateMemberIds` lists everyone on the task, including SEQUENTIAL
-  // candidates whose turn has not come; `openCandidateMemberIds` is who may act
-  // now. The fallback only covers hosts that run their own task queries without
-  // the field; the bundled client always selects it, so client and server must
-  // be upgraded together (same release).
+  // candidates whose turn has not come and those who already decided;
+  // `openCandidateMemberIds` is who may act now. A candidate is judged by the
+  // open list alone: the server writes the first decider of a countersign or
+  // any-of task into `assigneeMemberId`, and refuses them from then on. The
+  // fallback only covers hosts that run their own task queries without the
+  // field; the bundled client always selects it, so client and server must be
+  // upgraded together (same release).
+  if (
+    task.openCandidateMemberIds &&
+    task.candidateMemberIds.includes(memberId)
+  ) {
+    return task.openCandidateMemberIds.includes(memberId);
+  }
+
   return (
     task.assigneeMemberId === memberId ||
     (task.openCandidateMemberIds ?? task.candidateMemberIds).includes(memberId)

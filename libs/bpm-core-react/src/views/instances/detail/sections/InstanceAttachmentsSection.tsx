@@ -1,7 +1,13 @@
 'use client';
 
 import { BPMResponsiveTable } from '../../../../lib/responsive';
-import { CSSProperties, ReactElement, useMemo, useState } from 'react';
+import {
+  CSSProperties,
+  ReactElement,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { Button, Typography } from '@mezzanine-ui/react';
 import { DownloadIcon, FileSearchIcon, PlusIcon } from '@mezzanine-ui/icons';
 import type { TableActions, TableColumn } from '@mezzanine-ui/core/table';
@@ -42,6 +48,11 @@ export interface InstanceAttachmentsSectionProps {
   readonly canSupplement?: boolean;
   /** The case supplement attachments are added to. */
   readonly instanceId?: string;
+  /**
+   * Whether the attachments have been read (default `loaded`). While `loading`
+   * or `failed`, an empty list is not reported as having none.
+   */
+  readonly loadState?: 'failed' | 'loaded' | 'loading';
   /** Names the uploader of each supplement attachment. */
   readonly memberProfilesById?: ReadonlyMap<string, MemberProfileRecord>;
   /** Called when the user clicks the download action for an attachment. */
@@ -63,12 +74,15 @@ export function InstanceAttachmentsSection({
   attachments,
   canSupplement = false,
   instanceId,
+  loadState = 'loaded',
   memberProfilesById = EMPTY_PROFILES,
   onDownload,
   onPreview,
   onSupplemented,
 }: InstanceAttachmentsSectionProps): ReactElement {
   const [supplementOpen, setSupplementOpen] = useState(false);
+  // A window opened for one case must not come back over another.
+  useEffect((): void => setSupplementOpen(false), [instanceId]);
   const supplementEnabled = canSupplement && Boolean(instanceId);
 
   const { formRows, supplementRows } = useMemo((): {
@@ -185,6 +199,12 @@ export function InstanceAttachmentsSection({
 
   const hasAny = formRows.length > 0 || supplementRows.length > 0;
   const showSupplementGroup = supplementRows.length > 0 || supplementEnabled;
+  const unreadText =
+    loadState === 'loaded'
+      ? null
+      : loadState === 'failed'
+        ? '附件讀取失敗'
+        : '附件載入中';
 
   return (
     <div style={SECTION_BODY_STYLE}>
@@ -203,12 +223,17 @@ export function InstanceAttachmentsSection({
           </Button>
         ) : null}
       </div>
-      {!hasAny && !supplementEnabled ? (
+      {!hasAny && (unreadText || !supplementEnabled) ? (
         <Typography color="text-neutral" variant="body">
-          尚無附件
+          {unreadText ?? '尚無附件'}
         </Typography>
       ) : (
         <>
+          {loadState === 'failed' ? (
+            <Typography color="text-error" variant="body">
+              附件讀取失敗，以下是上次讀到的清單。
+            </Typography>
+          ) : null}
           <div style={SECTION_BODY_STYLE}>
             <Typography component="h3" variant="label-primary-highlight">
               表單附件
@@ -221,7 +246,7 @@ export function InstanceAttachmentsSection({
               />
             ) : (
               <Typography color="text-neutral" variant="body">
-                沒有表單附件
+                {unreadText ?? '沒有表單附件'}
               </Typography>
             )}
           </div>
@@ -238,7 +263,7 @@ export function InstanceAttachmentsSection({
                 />
               ) : (
                 <Typography color="text-neutral" variant="body">
-                  尚無補充附件。
+                  {unreadText ?? '尚無補充附件。'}
                 </Typography>
               )}
             </div>
@@ -247,6 +272,8 @@ export function InstanceAttachmentsSection({
       )}
       {supplementEnabled && instanceId ? (
         <SupplementAttachmentModal
+          // A file and note picked for one case must not be sent to another.
+          key={instanceId}
           instanceId={instanceId}
           onClose={(): void => setSupplementOpen(false)}
           onSupplemented={(): void => {

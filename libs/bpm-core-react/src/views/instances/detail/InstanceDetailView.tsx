@@ -5,6 +5,7 @@ import {
   ReactElement,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -24,6 +25,8 @@ import {
 import '@xyflow/react/dist/style.css';
 import * as dagre from 'dagre';
 import {
+  Accordion,
+  AccordionTitle,
   Button,
   Message,
   Modal,
@@ -114,6 +117,7 @@ import {
   readErrorMessage,
   readInstanceStateLabel,
   readMemberProfilesForTimeline,
+  readMissingSignerProfiles,
   readNodeRuntimeState,
   readTaskDecisionsForTasks,
 } from './sections/container-helpers';
@@ -168,8 +172,26 @@ import {
 import { useFileUploadFieldStates } from '../../forms/renderer/file-upload-field';
 import type { FormRendererTableAccess } from '../../forms/renderer/FormRendererView';
 
+const TASKS_HISTORY_STYLE: CSSProperties = {
+  display: 'grid',
+  gap: 24,
+};
+
+// Keeps the first sub-title off the 「任務與歷程」 title row.
+const TASKS_HISTORY_FOLDABLE_STYLE: CSSProperties = {
+  ...TASKS_HISTORY_STYLE,
+  marginTop: 'var(--mzn-spacing-gap-calm)',
+};
+
+/** A section that reads on its own: not yet, read, or its last read failed. */
+type SectionLoadState = 'failed' | 'loaded' | 'loading';
+
 const FILL_TABLE_ROWS_LOCKED_MESSAGE =
   '補填時不能新增、刪除或調整明細列的順序，請只修改開放的欄位。';
+
+function readSettled<T>(result: PromiseSettledResult<T>): T | undefined {
+  return result.status === 'fulfilled' ? result.value : undefined;
+}
 
 /** Counts fields, not cells: a table with three bad cells is one field. */
 function readFillIncompleteMessage(
@@ -342,6 +364,15 @@ export function InstanceDetailView({
     [],
   );
   const [signatures, setSignatures] = useState<readonly SignatureRecord[]>([]);
+  const [attachmentsState, setAttachmentsState] =
+    useState<SectionLoadState>('loading');
+  const [signaturesState, setSignaturesState] =
+    useState<SectionLoadState>('loading');
+  // The case on screen, and the number of the latest read of it: an answer
+  // for a case that was left, or from a read since replaced, is dropped.
+  const viewedInstanceIdRef = useRef(instanceId);
+  const readSequenceRef = useRef(0);
+  const latestReadRef = useRef<Promise<void>>(Promise.resolve());
   const [webhookDeliveries, setWebhookDeliveries] = useState<
     readonly WorkflowWebhookDeliveryRecord[]
   >([]);
@@ -413,6 +444,15 @@ export function InstanceDetailView({
 
   const trimmedCancelComment = cancelComment.trim();
 
+  // 「任務與歷程」 folds only when it holds both halves.
+  const tasksHistoryCollapsible = showTasks && showHistory;
+  const [tasksHistoryExpanded, setTasksHistoryExpanded] = useState(true);
+  const tasksHistoryId = useId();
+  const expandTasksHistory = useCallback(
+    (): void => setTasksHistoryExpanded(true),
+    [],
+  );
+
   // Ref to the TasksSection imperative handle, used by PageHeader buttons.
   const tasksSectionRef = useRef<InstanceTasksSectionHandle>(null);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -426,6 +466,11 @@ export function InstanceDetailView({
   );
 
   useEffect((): void => {
+    if (viewedInstanceIdRef.current !== instanceId) {
+      viewedInstanceIdRef.current = instanceId;
+      clearCaseExtras();
+    }
+
     void refreshInstance();
   }, [currentMemberId, instanceId]);
 
@@ -870,35 +915,105 @@ export function InstanceDetailView({
     [instance],
   );
 
-  async function refreshInstance(): Promise<void> {
+  // What the previous case left behind: nothing of it may show, or be acted
+  // on, while the next one is read or when that read fails.
+  function clearCaseExtras(): void {
+    setInstance(null);
+    setTasks([]);
+    setActivityLogs([]);
+    setWorkflowTokens([]);
+    setResubmitFormErrors({});
+    // Windows opened for that case would otherwise send to this one.
+    setCancelModalOpen(false);
+    setCancelComment('');
+    setWorkflowModalOpen(false);
+    setPreviewAttachment(null);
+    setPreviewUrl(null);
+    setRecallWindowTaskId(null);
+    setInitiatorRecallWindowInstanceId(null);
+    setAttachments([]);
+    setAttachmentsState('loading');
+    setSignatures([]);
+    setSignatureVerification(null);
+    setSignaturesState('loading');
+    setAdhocDirectives([]);
+    setTaskDecisions([]);
+    setMemberProfiles([]);
+    setWebhookDeliveries([]);
+    setRecallableTaskId(null);
+    setCanInitiatorRecall(false);
+    setInitiatorOrgUnitScopeIds(null);
+  }
+
+  // Added to what is known, so a lookup that comes back short does not turn
+  // names already on the page back into codes.
+  function addMemberProfiles(profiles: readonly MemberProfileRecord[]): void {
+    setMemberProfiles((current) => [
+      ...new Map(
+        [...current, ...profiles].map((profile) => [profile.memberId, profile]),
+      ).values(),
+    ]);
+  }
+
+  // Resolves once the newest read has: a caller that waits for its own, such
+  // as a locked decision window, must not carry on with the old tasks because
+  // another read replaced it.
+  function refreshInstance(): Promise<void> {
+    // A handler from before the page moved to another case.
+    if (viewedInstanceIdRef.current !== instanceId) {
+      return latestReadRef.current;
+    }
+
+    readSequenceRef.current += 1;
+
+    const sequence = readSequenceRef.current;
+    const read = readCase(sequence).then((): Promise<void> | undefined =>
+      readSequenceRef.current === sequence ? undefined : latestReadRef.current,
+    );
+
+    latestReadRef.current = read;
+
+    return read;
+  }
+
+  async function readCase(sequence: number): Promise<void> {
+    const isLeft = (): boolean => readSequenceRef.current !== sequence;
+
     setLoading(true);
     setError(null);
 
     try {
       const nextRecord = await readApprovalInstance(instanceId);
+
+      if (isLeft()) {
+        return;
+      }
+
       setActivityLogs(nextRecord.activityLogs);
       setInstance(nextRecord.instance);
       setTasks(nextRecord.tasks);
       setWorkflowTokens(nextRecord.workflowTokens);
+      // From here each read stands on its own: one that fails keeps its last
+      // value and does not hold back the others.
       // Attachments come first: their uploaders are named in the page.
-      const [nextAdhocDirectives, nextAttachments] = await Promise.all([
+      const [directivesResult, attachmentsResult] = await Promise.allSettled([
         listAdhocDirectives(nextRecord.instance.id),
         listAttachments(nextRecord.instance.id),
       ]);
       const [
-        nextTaskDecisions,
-        nextMemberProfiles,
-        nextSignatures,
-        nextWebhookDeliveries,
-        nextRecallableTaskId,
-        nextCanInitiatorRecall,
-        nextInitiatorOrgUnitScopeIds,
-      ] = await Promise.all([
+        taskDecisionsResult,
+        memberProfilesResult,
+        signaturesResult,
+        webhookDeliveriesResult,
+        recallableTaskIdResult,
+        canInitiatorRecallResult,
+        orgUnitScopeResult,
+      ] = await Promise.allSettled([
         readTaskDecisionsForTasks(nextRecord.tasks),
         readMemberProfilesForTimeline({
           ...nextRecord,
-          adhocDirectives: nextAdhocDirectives,
-          attachments: nextAttachments,
+          adhocDirectives: readSettled(directivesResult) ?? [],
+          attachments: readSettled(attachmentsResult) ?? [],
         }),
         readInstanceSignatures(nextRecord.instance.id),
         readWebhookDeliveries(nextRecord.instance.id),
@@ -918,26 +1033,89 @@ export function InstanceDetailView({
           (): null => null,
         ),
       ]);
-      setTaskDecisions(nextTaskDecisions);
-      setMemberProfiles(nextMemberProfiles);
-      setAttachments(nextAttachments);
-      setSignatures(nextSignatures.signatures);
-      setSignatureVerification(nextSignatures.verification);
-      setAdhocDirectives(nextAdhocDirectives);
-      setWebhookDeliveries(nextWebhookDeliveries);
-      setRecallableTaskId(nextRecallableTaskId);
-      setCanInitiatorRecall(nextCanInitiatorRecall);
-      setInitiatorOrgUnitScopeIds(nextInitiatorOrgUnitScopeIds);
+
+      if (isLeft()) {
+        return;
+      }
+
+      if (taskDecisionsResult.status === 'fulfilled') {
+        setTaskDecisions(taskDecisionsResult.value);
+      }
+
+      if (memberProfilesResult.status === 'fulfilled') {
+        addMemberProfiles(memberProfilesResult.value);
+      }
+
+      if (attachmentsResult.status === 'fulfilled') {
+        setAttachments(attachmentsResult.value);
+        setAttachmentsState('loaded');
+      } else {
+        setAttachmentsState('failed');
+      }
+
+      if (signaturesResult.status === 'fulfilled') {
+        setSignatures(signaturesResult.value.signatures);
+        setSignatureVerification(signaturesResult.value.verification);
+        setSignaturesState('loaded');
+        // Not awaited: the page is drawn with codes, then the names land.
+        void readMissingSignerProfiles(
+          signaturesResult.value.signatures,
+          readSettled(memberProfilesResult) ?? [],
+        ).then((profiles): void => {
+          if (!isLeft()) {
+            addMemberProfiles(profiles);
+          }
+        });
+      } else {
+        setSignaturesState('failed');
+      }
+
+      if (directivesResult.status === 'fulfilled') {
+        setAdhocDirectives(directivesResult.value);
+      }
+
+      if (webhookDeliveriesResult.status === 'fulfilled') {
+        setWebhookDeliveries(webhookDeliveriesResult.value);
+      }
+
+      // These three answer for themselves when their query fails.
+      setRecallableTaskId(readSettled(recallableTaskIdResult) ?? null);
+      setCanInitiatorRecall(readSettled(canInitiatorRecallResult) ?? false);
+      setInitiatorOrgUnitScopeIds(readSettled(orgUnitScopeResult) ?? null);
+
+      const failed = [
+        directivesResult,
+        attachmentsResult,
+        taskDecisionsResult,
+        memberProfilesResult,
+        signaturesResult,
+      ].find(
+        (result): result is PromiseRejectedResult =>
+          result.status === 'rejected',
+      );
+
+      if (failed) {
+        setError(readErrorMessage(failed.reason));
+      }
     } catch (requestError: unknown) {
+      if (isLeft()) {
+        return;
+      }
+
       // The case may have moved on: a recall offered from the previous read
       // would only be refused, so hide both until a read succeeds.
       setRecallableTaskId(null);
       setCanInitiatorRecall(false);
       // Nor may the previous case's scope stay in the header.
       setInitiatorOrgUnitScopeIds(null);
+      // Neither section was read now: what it has, if anything, is older.
+      setAttachmentsState('failed');
+      setSignaturesState('failed');
       setError(readErrorMessage(requestError));
     } finally {
-      setLoading(false);
+      if (!isLeft()) {
+        setLoading(false);
+      }
     }
   }
 
@@ -968,7 +1146,13 @@ export function InstanceDetailView({
    * whole instance is refreshed so the timeline picks up the outcome.
    */
   async function pollWebhookDeliveries(): Promise<void> {
+    const sequence = readSequenceRef.current;
     const next = await readWebhookDeliveries(instanceId);
+
+    if (readSequenceRef.current !== sequence) {
+      return;
+    }
+
     const settled = !next.some(
       (delivery) =>
         delivery.status === 'PENDING' ||
@@ -1036,6 +1220,10 @@ export function InstanceDetailView({
       id: attachment.id,
     });
 
+    if (viewedInstanceIdRef.current !== instanceId) {
+      return;
+    }
+
     setPreviewAttachment(attachment);
     setPreviewUrl(url);
   }
@@ -1058,11 +1246,21 @@ export function InstanceDetailView({
         comment: trimmedCancelComment || null,
         instanceId: instance.id,
       });
-      setCancelComment('');
-      setCancelModalOpen(false);
+      // The window on screen may by now belong to another case.
+      if (viewedInstanceIdRef.current === instanceId) {
+        setCancelComment('');
+        setCancelModalOpen(false);
+      }
+
       await refreshInstance();
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      if (viewedInstanceIdRef.current === instanceId) {
+        setError(readErrorMessage(requestError));
+      } else {
+        Message.error(
+          `「${instance.title}」的取消沒有完成：${readErrorMessage(requestError)}`,
+        );
+      }
     } finally {
       setDeciding(false);
     }
@@ -1164,7 +1362,13 @@ export function InstanceDetailView({
       clearResubmitCommentAfterResubmit(instance.id);
       await refreshInstance();
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      if (viewedInstanceIdRef.current === instanceId) {
+        setError(readErrorMessage(requestError));
+      } else {
+        Message.error(
+          `「${instance.title}」的重新送出沒有完成：${readErrorMessage(requestError)}`,
+        );
+      }
     } finally {
       setDeciding(false);
     }
@@ -1571,6 +1775,7 @@ export function InstanceDetailView({
               attachments={attachments}
               canSupplement={Boolean(instance?.viewerCanSupplementAttachments)}
               {...(instance ? { instanceId: instance.id } : {})}
+              loadState={attachmentsState}
               memberProfilesById={memberProfilesById}
               onDownload={(attachment): void => {
                 void handleDownloadAttachment(attachment.id);
@@ -1585,27 +1790,11 @@ export function InstanceDetailView({
           </Section>
         ) : null}
 
-        {showTasks ? (
-          <Section>
-            <InstanceTasksSection
-              activityLogs={activityLogs}
-              adhocDirectives={adhocDirectives}
-              currentMemberId={currentMemberId}
-              fill={tasksSectionFill}
-              instance={instance}
-              memberProfilesById={memberProfilesById}
-              onChanged={refreshInstance}
-              onDecidingChange={setTaskSectionDeciding}
-              onFillApproveError={handleFillApproveError}
-              ref={tasksSectionRef}
-              tasks={tasks}
-            />
-          </Section>
-        ) : null}
-
         {showSignatures ? (
           <Section>
             <InstanceSignaturesSection
+              loadState={signaturesState}
+              memberProfilesById={memberProfilesById}
               signatureVerification={signatureVerification}
               signatures={signatures}
             />
@@ -1624,21 +1813,82 @@ export function InstanceDetailView({
           </Section>
         ) : null}
 
-        {showHistory ? (
+        {showTasks || showHistory ? (
           <Section>
-            <InstanceHistorySection
-              activityLogs={activityLogs}
-              formSchema={schemaSnapshot}
-              instanceState={instance?.state ?? 'RUNNING'}
-              memberProfilesById={memberProfilesById}
-              signatureVerification={signatureVerification}
-              signaturesById={signaturesById}
-              taskDecisions={taskDecisions}
-              taskDecisionsByTaskId={taskDecisionsByTaskId}
-              tasks={tasks}
-              workflowSnapshot={instance?.workflowSnapshot ?? null}
-              workflowTokens={workflowTokens}
-            />
+            {tasksHistoryCollapsible ? (
+              // The accordion draws `div`s, which an `h2` may not hold.
+              <div aria-level={2} role="heading">
+                <Accordion
+                  expanded={tasksHistoryExpanded}
+                  onChange={setTasksHistoryExpanded}
+                >
+                  <AccordionTitle id={tasksHistoryId}>
+                    任務與歷程
+                  </AccordionTitle>
+                </Accordion>
+              </div>
+            ) : null}
+            {/* Folding only hides: the decision windows and the ref the
+                header buttons use live in the tasks section. */}
+            <div
+              aria-labelledby={
+                tasksHistoryCollapsible ? tasksHistoryId : undefined
+              }
+              hidden={tasksHistoryCollapsible && !tasksHistoryExpanded}
+              id={`${tasksHistoryId}-content`}
+              role={tasksHistoryCollapsible ? 'region' : undefined}
+            >
+              <div
+                style={
+                  tasksHistoryCollapsible
+                    ? TASKS_HISTORY_FOLDABLE_STYLE
+                    : TASKS_HISTORY_STYLE
+                }
+              >
+                {showTasks ? (
+                  // One grid item: the section is a fragment, and the grid
+                  // gap must not come between its own parts.
+                  <div>
+                    <InstanceTasksSection
+                      activityLogs={activityLogs}
+                      adhocDirectives={adhocDirectives}
+                      currentMemberId={currentMemberId}
+                      fill={tasksSectionFill}
+                      instance={instance}
+                      memberProfilesById={memberProfilesById}
+                      onChanged={refreshInstance}
+                      onDecidingChange={setTaskSectionDeciding}
+                      onError={expandTasksHistory}
+                      onFillApproveError={handleFillApproveError}
+                      ref={tasksSectionRef}
+                      tasks={tasks}
+                      titleComponent={tasksHistoryCollapsible ? 'h3' : 'h2'}
+                    />
+                  </div>
+                ) : null}
+                {showHistory ? (
+                  <InstanceHistorySection
+                    activityLogs={activityLogs}
+                    formSchema={schemaSnapshot}
+                    instanceState={instance?.state ?? 'RUNNING'}
+                    memberProfilesById={memberProfilesById}
+                    // A result from an earlier read does not vouch for now.
+                    signatureVerification={
+                      signaturesState === 'failed'
+                        ? null
+                        : signatureVerification
+                    }
+                    signaturesById={signaturesById}
+                    taskDecisions={taskDecisions}
+                    taskDecisionsByTaskId={taskDecisionsByTaskId}
+                    tasks={tasks}
+                    titleComponent={tasksHistoryCollapsible ? 'h3' : 'h2'}
+                    workflowSnapshot={instance?.workflowSnapshot ?? null}
+                    workflowTokens={workflowTokens}
+                  />
+                ) : null}
+              </div>
+            </div>
           </Section>
         ) : null}
       </SectionGroup>

@@ -28364,6 +28364,63 @@ describe('administrator task reassignment', (): void => {
     });
   });
 
+  it('refuses a second decision on a finished task with TASK_NOT_PENDING', async (): Promise<void> => {
+    const { fixture } = createOpenTaskFixture({
+      candidates: [
+        createTaskCandidate({ id: 'cand-a', memberId: 'member-a' }),
+        createTaskCandidate({ id: 'cand-b', memberId: 'member-b' }),
+      ],
+      decisionPolicy: { type: 'PARALLEL_ANY' },
+    });
+    const decide = (memberId: string): Promise<unknown> =>
+      fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        comment: null,
+        decidedByMemberId: memberId,
+        taskId: 'task-1',
+      });
+
+    await decide('member-a');
+
+    await expect(decide('member-a')).rejects.toMatchObject({
+      response: {
+        code: 'TASK_NOT_PENDING',
+        message: 'Task task-1 is not pending',
+        statusCode: 409,
+      },
+      status: 409,
+    });
+  });
+
+  it('refuses a second decision by the same countersigner with TASK_ALREADY_DECIDED_BY_MEMBER', async (): Promise<void> => {
+    const { fixture } = createOpenTaskFixture({
+      candidates: [
+        createTaskCandidate({ id: 'cand-a', memberId: 'member-a' }),
+        createTaskCandidate({ id: 'cand-b', memberId: 'member-b' }),
+      ],
+      decisionPolicy: { type: 'PARALLEL_ALL' },
+      task: { assigneeMemberId: null },
+    });
+    const decide = (): Promise<unknown> =>
+      fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        comment: null,
+        decidedByMemberId: 'member-a',
+        taskId: 'task-1',
+      });
+
+    await decide();
+
+    await expect(decide()).rejects.toMatchObject({
+      response: {
+        code: 'TASK_ALREADY_DECIDED_BY_MEMBER',
+        message: 'Task task-1 was already decided by this member',
+        statusCode: 409,
+      },
+      status: 409,
+    });
+  });
+
   it('keeps the other PARALLEL_ANY candidates open and still cancels them on the first approval', async (): Promise<void> => {
     const seeds = [
       createTaskCandidate({ id: 'cand-a', memberId: 'member-a' }),
@@ -38111,6 +38168,39 @@ describe('instance event recording (ADR 27 P4)', (): void => {
         await expect(attempt).rejects.toThrow('is not pending');
       }
     });
+
+    it.each([
+      {
+        code: 'TASK_NOT_PENDING',
+        label: 'a closed task',
+        message: 'Task task-1 is not pending',
+        options: { task: { status: TaskStatusEnum.COMPLETED } },
+      },
+      {
+        code: 'TASK_ALREADY_DECIDED_BY_MEMBER',
+        label: 'a candidate who already decided',
+        message: 'Task task-1 was already decided by this member',
+        options: {
+          candidates: candidateOf(TaskCandidateStatusEnum.COMPLETED),
+          task: { assigneeMemberId: null },
+        },
+      },
+    ])(
+      'names $label with its code on the 403',
+      async ({ code, message, options }): Promise<void> => {
+        await expect(
+          lookup(createLookupFixture(options), 'member-candidate', false),
+        ).rejects.toMatchObject({
+          response: {
+            code,
+            error: 'Forbidden',
+            message,
+            statusCode: 403,
+          },
+          status: 403,
+        });
+      },
+    );
 
     it('refuses when the node does not allow added signers', async (): Promise<void> => {
       const attempt = lookup(

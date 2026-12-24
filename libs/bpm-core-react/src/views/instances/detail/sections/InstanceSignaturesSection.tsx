@@ -7,18 +7,28 @@ import {
 import { CSSProperties, ReactElement, useMemo } from 'react';
 import { Typography } from '@mezzanine-ui/react';
 import {
+  MemberProfileRecord,
   SignatureRecord,
   SignatureVerificationRecord,
 } from '@rytass/bpm-core-client/workflow';
 import { formatDateTime } from '../../../../lib/format-date-time';
-import { SignatureRow, readShortHash } from './shared';
+import { SignatureRow, readMemberDisplayText, readShortHash } from './shared';
 
 const SECTION_BODY_STYLE: CSSProperties = {
   display: 'grid',
   gap: 16,
 };
 
+const EMPTY_PROFILES: ReadonlyMap<string, MemberProfileRecord> = new Map();
+
 export interface InstanceSignaturesSectionProps {
+  /**
+   * Whether the signatures have been read (default `loaded`). While `loading`
+   * or `failed`, an empty list is not reported as having none.
+   */
+  readonly loadState?: 'failed' | 'loaded' | 'loading';
+  /** Names the signers; without it, or for an unknown one, the code shows. */
+  readonly memberProfilesById?: ReadonlyMap<string, MemberProfileRecord>;
   /** The list of signatures for this instance. */
   readonly signatures: readonly SignatureRecord[];
   /** The signature chain verification result, or null if not yet loaded. */
@@ -31,6 +41,8 @@ export interface InstanceSignaturesSectionProps {
  * signature records.
  */
 export function InstanceSignaturesSection({
+  loadState = 'loaded',
+  memberProfilesById = EMPTY_PROFILES,
   signatureVerification,
   signatures,
 }: InstanceSignaturesSectionProps): ReactElement {
@@ -42,9 +54,12 @@ export function InstanceSignaturesSection({
         key: signature.id,
         keyVersion: signature.keyVersion,
         signedAtLabel: formatDateTime(signature.signedAt),
-        signerMemberId: signature.signerMemberId,
+        signerMemberId: readMemberDisplayText(
+          signature.signerMemberId,
+          memberProfilesById,
+        ),
       })),
-    [signatures],
+    [memberProfilesById, signatures],
   );
 
   const signatureColumns = useMemo(
@@ -91,18 +106,28 @@ export function InstanceSignaturesSection({
       <Typography component="h2" variant="h3">
         簽章
       </Typography>
-      <Typography
-        color={
-          signatureVerification?.valid ? 'text-success' : 'text-error'
-        }
-        variant="body"
-      >
-        {signatureVerification
-          ? signatureVerification.valid
-            ? `簽章鏈已驗證，共 ${signatureVerification.checkedCount} 筆。`
-            : `簽章鏈驗證失敗：${signatureVerification.errors.join('、')}`
-          : '尚無簽章紀錄。'}
-      </Typography>
+      {loadState !== 'loaded' && signatures.length === 0 ? (
+        <Typography color="text-neutral" variant="body">
+          {loadState === 'failed' ? '簽章紀錄讀取失敗' : '簽章紀錄載入中'}
+        </Typography>
+      ) : loadState === 'failed' ? (
+        <Typography color="text-error" variant="body">
+          簽章紀錄讀取失敗，以下是上次讀到的內容。
+        </Typography>
+      ) : (
+        <Typography
+          color={
+            signatureVerification?.valid ? 'text-success' : 'text-error'
+          }
+          variant="body"
+        >
+          {signatureVerification
+            ? signatureVerification.valid
+              ? `簽章鏈已驗證，共 ${signatureVerification.checkedCount} 筆。`
+              : `簽章鏈驗證失敗：${signatureVerification.errors.join('、')}`
+            : '尚無簽章紀錄。'}
+        </Typography>
+      )}
       {signatureRows.length > 0 ? (
         <BPMResponsiveTable
           columns={signatureColumns}
