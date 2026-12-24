@@ -44,6 +44,7 @@ import {
   DEFAULT_QUORUM_THRESHOLD,
   EXCLUDE_FORM_MEMBERS_WHEN_EMPTY_VALUES,
   EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES,
+  SLA_TIMEOUT_ACTION_OPTIONS,
   WORKFLOW_NODE_TYPE_LABELS,
   composeQuorumThreshold,
   composeSlaDuration,
@@ -405,7 +406,8 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
     description:
       '設定簽核節點的時效與逾時處理。每次呼叫都會用你給的欄位整組取代原有時效，沒給的欄位用預設（期限 2 日、日曆日、逾時=REMIND 提醒、不預警）；只想改其中一項時，要連同其他欄位的原值一起傳（原值見 get_workflow_snapshot）。enabled=false 會移除整組時效設定。期限以「數量 + 單位」表示（DAY 日 / HOUR 小時），不接受 ISO duration 字串。' +
       'calendar=BUSINESS_DAY 時「日」會跳過非工作日（由 host 注入的行事曆決定，含國定假日與補班日），僅在 durationUnit=DAY 時有意義。' +
-      'onTimeout=ESCALATE 時可用 escalateLevelsUp 指定往上幾層主管。warningAt 為預警比例，必須大於 0 且小於 1，否則整個呼叫會失敗。',
+      'onTimeout=ESCALATE 時可用 escalateLevelsUp 指定往上幾層主管。warningAt 為預警比例，必須大於 0 且小於 1，否則整個呼叫會失敗。' +
+      'AUTO_APPROVE（自動核准）、ESCALATE（升級主管）、TERMINATE_INSTANCE（終止案件）要系統端有開啟才能選，沒開啟時會回傳原因；節點原本就是該值時可以照傳。',
     inputSchema: objectSchema(
       {
         nodeId: { type: 'string' },
@@ -1054,6 +1056,12 @@ export interface ExecuteWorkflowToolOptions extends WorkflowCommandOptions {
    */
   readonly initiatorOrgUnitScopeEnabled?: boolean;
   /**
+   * The SLA timeout actions the API host runs. A call that newly picks another
+   * is refused, as the designer does not offer it: the host would only remind.
+   * Left out, nothing is refused.
+   */
+  readonly enabledSlaTimeoutActions?: readonly SlaConfig['onTimeout'][];
+  /**
    * Host-injected expression lint / preview / catalog. Every tool call that
    * writes a free-text expression is linted through it first and refused on
    * an error finding; without it such a call is refused outright.
@@ -1140,7 +1148,8 @@ export async function executeWorkflowTool(
         readCommandResolver(command),
         readCurrentResolver(state, command),
         options,
-      );
+      ) ??
+      readSlaTimeoutRefusal(state, command, options);
 
     if (unmet !== null) {
       return { error: unmet, ok: false };
@@ -1184,6 +1193,35 @@ function readCommandPrecondition(
   return node?.type === 'userTask' && !node.data.returnBehavior.allowReturn
     ? '這一關目前不允許退回，先用 set_user_task_allow_return 開啟，再設定可退回到哪裡。'
     : null;
+}
+
+/** A stage that already stores the action keeps it, so its deadline can change. */
+function readSlaTimeoutRefusal(
+  state: WorkflowDesignerState,
+  command: WorkflowCommand,
+  { enabledSlaTimeoutActions }: ExecuteWorkflowToolOptions,
+): string | null {
+  if (
+    command.type !== 'setUserTaskSla' ||
+    !command.sla ||
+    !enabledSlaTimeoutActions
+  ) {
+    return null;
+  }
+
+  const { onTimeout } = command.sla;
+  const node = state.definition.nodes.find(({ id }) => id === command.nodeId);
+  const current = node?.type === 'userTask' ? node.data.sla?.onTimeout : null;
+
+  if (enabledSlaTimeoutActions.includes(onTimeout) || current === onTimeout) {
+    return null;
+  }
+
+  const name =
+    SLA_TIMEOUT_ACTION_OPTIONS.find(({ id }) => id === onTimeout)?.name ??
+    onTimeout;
+
+  return `系統端沒有開啟「${name}」，畫面上的「逾期後」選不到，無法設定；需要請使用者請系統管理員開啟。`;
 }
 
 /** The approvers or notify recipients a command writes, if it writes any. */

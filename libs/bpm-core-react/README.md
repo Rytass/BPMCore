@@ -119,6 +119,9 @@ environment variables. Set them in the host's `.env.local` or deployment config.
   and 同時寄 Email of a 知會 node then appear; otherwise they are hidden unless the
   template already stores the email channel. Off by default.
 
+The 逾期後 choices of an approval stage need no variable: the designer asks the
+API which SLA timeout actions it runs (`enabledSlaTimeoutActions`).
+
 For direct control, `TemplateDesignerView` accepts `showAiAssistant`,
 `aiAssistantAvailable`, and `showDryRun` props.
 

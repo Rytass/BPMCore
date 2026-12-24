@@ -16,6 +16,7 @@ import {
   readWorkflowSnapshot,
 } from '@rytass/bpm-core-shared';
 import { WorkflowDefinition } from '@rytass/bpm-core-shared/workflow';
+import type { EnabledSlaTimeoutActions } from './sla-timeout-options';
 
 /**
  * Bridges the pure, framework-agnostic workflow command layer
@@ -50,6 +51,11 @@ export interface UseWorkflowDesignerControllerOptions {
    * from turning 限送件歸屬範圍 on, as the screen does.
    */
   readonly initiatorOrgUnitScopeEnabled?: boolean;
+  /**
+   * The SLA timeout actions the API host runs; the assistant cannot newly pick
+   * another, as on the screen. `null` while not known: nothing is refused.
+   */
+  readonly enabledSlaTimeoutActions?: EnabledSlaTimeoutActions;
 }
 
 export interface WorkflowDesignerController {
@@ -81,6 +87,7 @@ export interface WorkflowDesignerController {
 
 export function useWorkflowDesignerController({
   directory,
+  enabledSlaTimeoutActions = null,
   expressionTools,
   initiatorOrgUnitScopeEnabled,
   initialState,
@@ -98,6 +105,8 @@ export function useWorkflowDesignerController({
   expressionToolsRef.current = expressionTools;
   const initiatorOrgUnitScopeEnabledRef = useRef(initiatorOrgUnitScopeEnabled);
   initiatorOrgUnitScopeEnabledRef.current = initiatorOrgUnitScopeEnabled;
+  const enabledSlaTimeoutActionsRef = useRef(enabledSlaTimeoutActions);
+  enabledSlaTimeoutActionsRef.current = enabledSlaTimeoutActions;
 
   const commit = useCallback(
     (result: WorkflowCommandResult): WorkflowCommandResult => {
@@ -147,6 +156,8 @@ export function useWorkflowDesignerController({
       const before = stateRef.current;
       const result = await executeWorkflowTool(before, toolName, input, {
         directory: directoryRef.current,
+        enabledSlaTimeoutActions:
+          enabledSlaTimeoutActionsRef.current ?? undefined,
         expressions: expressionToolsRef.current?.(before),
         initiatorOrgUnitScopeEnabled: initiatorOrgUnitScopeEnabledRef.current,
       });

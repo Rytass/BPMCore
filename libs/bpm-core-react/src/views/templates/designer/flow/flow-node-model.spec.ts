@@ -77,4 +77,21 @@ describe('flow node model', () => {
       '由「申請人的直屬主管」簽核，一人同意即通過；可退回給上一關；3 工作天未處理會提醒。',
     );
   });
+
+  it('says an overdue stage is only reminded when the host does not run its action', () => {
+    const node = {
+      ...USER_TASK,
+      data: {
+        ...(USER_TASK as { data: object }).data,
+        sla: { duration: 'P2D', onTimeout: 'TERMINATE_INSTANCE' },
+      },
+    } as unknown as WorkflowNode;
+
+    expect(readFlowNodeSentence(node, null, ['REMIND'])).toContain(
+      '2 日曆天未處理只會提醒（系統端未開啟終止案件）',
+    );
+    expect(readFlowNodeSentence(node, null)).toContain(
+      '2 日曆天未處理會終止案件',
+    );
+  });
 });

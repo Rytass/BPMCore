@@ -38,6 +38,8 @@ interface MockTemplateGraphQlOptions {
   // Binds the template draft to this form version from the start.
   readonly initialFormDefinitionVersionId?: string;
   readonly initialWorkflowDefinitionJson?: string;
+  // The SLA timeout actions the API host runs. Defaults to all of them.
+  readonly enabledSlaTimeoutActions?: readonly string[];
   // Lets a spec hold a `MemberOptions` response open until it deliberately
   // releases it, so response ordering between two in-flight searches can be
   // controlled deterministically instead of racing real network timing.
@@ -1248,6 +1250,73 @@ test.describe('M1 W3 template designer', () => {
     });
   });
 
+  test('offers only the timeout actions the host runs and keeps a stored one', async ({
+    page,
+  }): Promise<void> => {
+    const definition = readWorkflowDefinitionWithDecisionPolicy(null) as {
+      readonly nodes: readonly {
+        readonly data: Readonly<Record<string, unknown>>;
+        readonly type: string;
+      }[];
+    };
+    let savedData: Readonly<Record<string, unknown>> | null = null;
+
+    await page.setViewportSize({ height: 1200, width: 1440 });
+    await mockTemplateGraphQl(page, {
+      enabledSlaTimeoutActions: ['REMIND'],
+      initialWorkflowDefinitionJson: JSON.stringify({
+        ...definition,
+        nodes: definition.nodes.map((node) =>
+          node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  sla: { duration: 'P2D', onTimeout: 'AUTO_APPROVE' },
+                },
+              }
+            : node,
+        ),
+      }),
+      onDraftUpdate: (input): void => {
+        savedData = readFirstUserTaskData(input.workflowDefinitionJson);
+      },
+    });
+
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
+    await page
+      .locator('.react-flow__node')
+      .filter({ hasText: '簽核節點' })
+      .click();
+    await openInspectorTab(page, '時效');
+
+    // The stored action opens as it is, marked, with what happens instead.
+    const stored = page.getByRole('combobox', {
+      name: '自動核准（系統端未開啟）',
+    });
+
+    await expect(stored).toBeVisible();
+    await expect(page.getByText(/逾期時只會提醒/u)).toBeVisible();
+
+    // Another setting can change without touching it.
+    await page.locator('input[name="slaDurationValue"]').fill('3');
+    await saveDraftNow(page);
+    await expect.poll((): boolean => savedData !== null).toBe(true);
+    expect(savedData).toMatchObject({
+      sla: { duration: 'P3D', onTimeout: 'AUTO_APPROVE' },
+    });
+
+    await openSelectCentred(stored);
+    await expect(page.locator('[role="option"]')).toHaveText([
+      '提醒',
+      '自動核准（系統端未開啟）',
+    ]);
+    await page.locator('[role="option"]').filter({ hasText: '提醒' }).click();
+    await expect(
+      page.getByText('自動核准、升級主管、終止案件需由系統端開啟才能使用，目前未開啟。'),
+    ).toBeVisible();
+  });
+
   test('configures organization and position approver resolvers on approval nodes', async ({
     page,
   }): Promise<void> => {
@@ -1725,6 +1794,18 @@ async function mockTemplateGraphQl(
           ],
           valid: true,
         },
+      });
+      return;
+    }
+
+    if (query.includes('query EnabledSlaTimeoutActions')) {
+      await fulfillGraphQl(route, {
+        enabledSlaTimeoutActions: options.enabledSlaTimeoutActions ?? [
+          'REMIND',
+          'AUTO_APPROVE',
+          'ESCALATE',
+          'TERMINATE_INSTANCE',
+        ],
       });
       return;
     }

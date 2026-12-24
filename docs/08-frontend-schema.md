@@ -160,7 +160,8 @@ Shared schema 保留完整欄位；目前 designer UI 實際可編輯的是：
 - `requireApprovalComment`（核准時意見必填；`setUserTaskRequireApprovalComment` command，
   AI 工具 `set_user_task_require_approval_comment`；簽核畫面在送出同意前就要求意見）。
 - `sla`（期限、單位、`calendar` 計算方式、`onTimeout`、`escalateLevelsUp`、
-  `warningAt`）。
+  `warningAt`）。「逾期後」只列出服務端有開啟的動作（`enabledSlaTimeoutActions` query）；
+  範本已存但未開啟的動作會保留並標示「系統端未開啟」，逾期時只會提醒。
 - 多 incoming edge 時的 `triggerMode`。
 
 Designer 目前固定新建節點的 `decisionPolicy` 為 `{ type: 'SINGLE' }`；既有

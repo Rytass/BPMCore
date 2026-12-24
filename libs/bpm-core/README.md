@@ -1736,7 +1736,10 @@ auto-approved this task.`. The decision, its signature and the `TASK_DECIDED`
   completion notifications label it 逾期終止. An instance that an earlier version
   already ended by SLA remains `CANCELLED`.
 
-Enable them only after the host application's business policy is explicit.
+Enable them only after the host application's business policy is explicit. The
+template designer reads these switches through the designer-only
+`enabledSlaTimeoutActions` query and offers only the actions that are on, so no
+front-end setting has to mirror them.
 
 ### NOTIFY webhooks
 

@@ -1491,6 +1491,7 @@ async function handleOverdueTask(task) {
 
   // 3. 宿主有啟用該策略才執行動作；未啟用時只有步驟 1、2（活動紀錄仍會寫入，但動作不會執行）
   //    預設：REMIND 啟用；AUTO_APPROVE／ESCALATE／TERMINATE_INSTANCE 預設關閉
+  //    設計器用 enabledSlaTimeoutActions query 讀同一組設定，只列出有啟用的策略
   if (!isEnabledByHost(policy)) return;
 
   switch (policy) {
