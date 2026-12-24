@@ -1,0 +1,162 @@
+name: Release
+
+# Versions, tags and stages the four npm packages. Nothing is installable until
+# a maintainer approves each staged package with 2FA on npmjs.com.
+# Setup, approval and recovery: docs/api-reference.md → "Publish Procedure".
+#
+# npm trusted publishing matches this file's name: renaming it breaks every
+# release until the trusted publisher of each package is recreated.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact version, such as 0.32.0 (not a keyword like "minor")
+        required: true
+        type: string
+      dry_run:
+        description: Only run the checks and print the version and changelog
+        required: true
+        type: boolean
+        default: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CI: true
+  NX_DAEMON: false
+
+jobs:
+  version:
+    name: Version, changelog, tag, and GitHub release
+    if: github.ref == 'refs/heads/main'
+    # Not self-hosted: npm trusted publishing accepts GitHub-hosted runners only
+    # (see the next job), and one runner type keeps both jobs alike.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      # A keyword would be shifted down a level while the packages are on 0.x
+      # (CLAUDE.md → Releasing), so only an exact version is accepted.
+      - name: Check the version
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Give an exact version such as 0.32.0"
+            exit 1
+          fi
+
+      # The whole history and every tag: nx reads the current version from the
+      # latest tag and the changelog from the commits since.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.0
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Release without publishing
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          args=("$VERSION" --skip-publish)
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+
+          pnpm exec nx release "${args[@]}" < /dev/null
+
+  # A job of its own, so it can be re-run alone when npm refuses, and so the
+  # build starts from a fresh checkout of the tag: inside the process that
+  # bumps the version, nx restores a `dist` that still has the old one.
+  stage:
+    name: Stage on npm
+    needs: version
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.0
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm exec nx run-many -t build -p shared,bpm-core,bpm-core-client,bpm-core-react --skip-nx-cache
+
+      # `npm stage` needs npm 11.15; pnpm 10 is not used to publish here.
+      - name: Install an npm that can stage
+        run: npm install --global npm@^11.15.0
+
+      # The directories are each project's `nx-release-publish.packageRoot`.
+      # One refused package does not stop the others, but the job still fails.
+      - name: Stage the packages
+        run: |
+          failed=()
+
+          for root in dist/libs/shared dist/libs/bpm-core dist/libs/bpm-core-client libs/bpm-core-react; do
+            name=$(jq -r .name "$root/package.json")
+            built=$(jq -r .version "$root/package.json")
+
+            if [ "$built" != "$VERSION" ]; then
+              echo "::error::$name was built as $built, not $VERSION"
+              failed+=("$name")
+              continue
+            fi
+
+            status=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${name/\//%2F}/$VERSION")
+            if [ "$status" = "200" ]; then
+              echo "$name@$VERSION is already published"
+              continue
+            fi
+
+            (cd "$root" && npm stage publish --access public) || failed+=("$name")
+          done
+
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::Not staged: ${failed[*]}"
+            exit 1
+          fi
+
+          echo "Approve $VERSION of each package under Staged Packages on npmjs.com." >> "$GITHUB_STEP_SUMMARY"

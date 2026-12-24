@@ -53,6 +53,12 @@ seconds, which the earlier phases of a one-command release can outlast.
 unattended run). It is the form that left three packages off npm on v0.13.5 —
 see below — so it is documented here, not recommended.
 
+`.github/workflows/release.yml` runs the same sequence on GitHub-hosted runners
+and submits the packages with `npm stage publish`; a maintainer then approves
+them with 2FA on npmjs.com. Setup and recovery are in `docs/api-reference.md` →
+"Releasing from GitHub Actions". Keep the file name and the runner type: npm
+trusted publishing depends on both.
+
 A manual bump skips the changelog generation, so a release ships with a
 `CHANGELOG.md` that still ends at the previous version. That has happened; do
 not repeat it.

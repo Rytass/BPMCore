@@ -219,6 +219,38 @@ toward the bump and everything else is forced to `patch` — and this repo scope
 commits by domain (`feat(template)`, `fix(calendar)`), which made a three-feature
 release resolve to `patch`. Do not remove it.
 
+### Releasing from GitHub Actions — `release.yml`
+
+`.github/workflows/release.yml` runs the same sequence without an npm token or
+an OTP on the machine that starts it. It is started by hand (Actions → Release →
+Run workflow, on `main`) with an exact version. `dry_run` is on by default and
+only runs the checks and prints the version and changelog.
+
+With `dry_run` off, the first job runs `nx release <version> --skip-publish`
+(commit on `main`, tag, GitHub release); the second builds from that tag and
+submits the four packages with `npm stage publish`. **They are not installable
+until a maintainer approves each one with 2FA** under Staged Packages on
+npmjs.com. Then confirm the registry with the loop above.
+
+Setup, once per package, by an npm maintainer (npm 11.15 or later):
+
+```bash
+for p in shared nestjs-module client react; do
+  npm trust github @rytass/bpm-core-$p --repo Rytass/BPMCore \
+    --file release.yml --allow-stage-publish --yes; sleep 2
+done
+```
+
+- npm drops a new trusted publisher that has no successful publish within 2 days,
+  so do this right before a release, not ahead of time.
+- npm trusted publishing works on GitHub-hosted runners only, so this workflow
+  must not move to the self-hosted runners `ci.yml` uses.
+- The release commit is pushed with the workflow's own token, which starts no
+  other workflow: CI does not run on that commit.
+- If staging fails, re-run only the failed job; the version, tag and GitHub
+  release already exist. npm refuses a version that is already staged, so
+  approve or reject that one on npmjs.com first.
+
 ### Publishing — `nx release publish`
 
 ```bash
