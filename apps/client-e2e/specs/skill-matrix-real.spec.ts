@@ -654,8 +654,12 @@ async function verifyAttachmentSignatureAndReadability(
   await expect(
     attachmentPage.getByRole('heading', { name: '供應商請款：CNC 治具加工費' }),
   ).toBeVisible();
-  await expect(attachmentPage.getByText('任務')).toBeVisible();
-  await expect(attachmentPage.getByText('歷程')).toBeVisible();
+  await expect(
+    attachmentPage.getByRole('heading', { name: '任務', exact: true }),
+  ).toBeVisible();
+  await expect(
+    attachmentPage.getByRole('heading', { name: '歷程', exact: true }),
+  ).toBeVisible();
   await attachmentPage.close();
 
   const signaturePage = await browser.newPage({ baseURL: BASE_URL });

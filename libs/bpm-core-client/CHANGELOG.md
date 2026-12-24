@@ -1413,7 +1413,7 @@ No source change. Lockstep bump.
   import { configureBPMClient } from '@rytass/bpm-core-client';
 
   configureBPMClient({
-    baseUrl: 'https://api.shuttle.example.com',
+    baseUrl: 'https://api.example.com',
     headers: { 'X-Service-Token': process.env.BPM_SYNC_TOKEN ?? '' },
   });
   ```

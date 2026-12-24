@@ -271,6 +271,11 @@ export interface InstanceHistorySectionProps {
   readonly signaturesById: ReadonlyMap<string, SignatureRecord>;
   /** Signature chain verification result, or null. */
   readonly signatureVerification: SignatureVerificationRecord | null;
+  /**
+   * The element of the 「歷程」 title, `h2` by default. A container that puts
+   * its own `h2` over the section passes `h3`.
+   */
+  readonly titleComponent?: 'h2' | 'h3';
 }
 
 /**
@@ -288,6 +293,7 @@ export function InstanceHistorySection({
   taskDecisions = null,
   taskDecisionsByTaskId,
   tasks,
+  titleComponent = 'h2',
   workflowSnapshot,
   workflowTokens,
 }: InstanceHistorySectionProps): ReactElement {
@@ -330,7 +336,7 @@ export function InstanceHistorySection({
 
   return (
     <div style={SECTION_BODY_STYLE}>
-      <Typography component="h2" variant="h3">
+      <Typography component={titleComponent} variant="h3">
         歷程
       </Typography>
       {filteredDescriptionParts.length > 0 ? (

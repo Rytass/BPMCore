@@ -836,9 +836,17 @@ export function readFillServerErrors(
   );
 }
 
+export interface FillSummaryCell {
+  readonly columnKey: string;
+  readonly label: string;
+  readonly text: string;
+}
+
 export interface FillSummaryItem {
   readonly fieldKey: string;
   readonly label: string;
+  /** A table field's rows, every cell; absent on any other field. */
+  readonly rows?: readonly (readonly FillSummaryCell[])[];
   readonly text: string;
 }
 
@@ -944,12 +952,39 @@ function readFillValueText(
     .join('、');
 }
 
+function readFillTableRowCells(
+  field: FormFieldDefinition,
+  value: FormFieldValue | undefined,
+): readonly (readonly FillSummaryCell[])[] | null {
+  if (!isTableFieldDefinition(field)) {
+    return null;
+  }
+
+  return readFormTableRows(value).map((row) =>
+    field.columns.map(
+      (column): FillSummaryCell => ({
+        columnKey: column.fieldKey,
+        label: column.label || column.fieldKey,
+        // A column holds no member, org unit or file, so it needs no names.
+        text: readFillValueText(
+          column,
+          row[column.fieldKey],
+          new Map(),
+          new Map(),
+          new Map(),
+        ),
+      }),
+    ),
+  );
+}
+
 /**
  * One line per field `node` lets its approver fill, in form order, for the
  * approve dialog: what will be sent along with the approval. A member field
  * names each member found in `memberNames` and shows the id otherwise; an org
  * unit field names its unit from `orgUnitNames` and shows 「未知組織」 otherwise;
- * a `file_upload` field lists its file names from `attachmentNames`.
+ * a `file_upload` field lists its file names from `attachmentNames`. A table
+ * field's line is its row count and totals; `rows` holds each cell.
  */
 export function readFillSummary(
   schema: FormDefinitionSchema,
@@ -960,21 +995,27 @@ export function readFillSummary(
   attachmentNames: ReadonlyMap<string, string> = new Map(),
 ): readonly FillSummaryItem[] {
   return readFillValidationSchema(schema, node).fields.flatMap(
-    (field): readonly FillSummaryItem[] =>
-      hasOwn(values, field.fieldKey)
-        ? [
-            {
-              fieldKey: field.fieldKey,
-              label: field.label || field.fieldKey,
-              text: readFillValueText(
-                field,
-                values[field.fieldKey],
-                memberNames,
-                orgUnitNames,
-                attachmentNames,
-              ),
-            },
-          ]
-        : [],
+    (field): readonly FillSummaryItem[] => {
+      if (!hasOwn(values, field.fieldKey)) {
+        return [];
+      }
+
+      const rows = readFillTableRowCells(field, values[field.fieldKey]);
+
+      return [
+        {
+          fieldKey: field.fieldKey,
+          label: field.label || field.fieldKey,
+          text: readFillValueText(
+            field,
+            values[field.fieldKey],
+            memberNames,
+            orgUnitNames,
+            attachmentNames,
+          ),
+          ...(rows ? { rows } : {}),
+        },
+      ];
+    },
   );
 }

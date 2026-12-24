@@ -1988,10 +1988,10 @@ describe('@rytass/bpm-core-client/workflow', () => {
           caseWith({
             formData: { company: 'C01' },
             schema: { fields: [companyField], schemaVersion: 1 },
-            title: '員工費用 EX-20261210-001 王小明',
+            title: '費用申請 EX-001 王小明',
           }),
         ),
-      ).toBe('員工費用 EX-20261210-001 王小明');
+      ).toBe('費用申請 EX-001 王小明');
     });
 
     // A full-width colon inside a written title is not enough to treat it as
@@ -2002,10 +2002,10 @@ describe('@rytass/bpm-core-client/workflow', () => {
           caseWith({
             formData: { company: 'C01' },
             schema: { fields: [companyField], schemaVersion: 1 },
-            title: '稅費代墊單 DA-20261207-001：健鼎科技股份有限公司',
+            title: '請款單 PAY-001：範例科技股份有限公司',
           }),
         ),
-      ).toBe('稅費代墊單 DA-20261207-001：健鼎科技股份有限公司');
+      ).toBe('請款單 PAY-001：範例科技股份有限公司');
     });
 
     // The launch view stores "廠商：V-001" (it has no option snapshot yet);
@@ -2032,10 +2032,10 @@ describe('@rytass/bpm-core-client/workflow', () => {
             formData: { vendor: 'V-001' },
             optionSnapshot: { vendor: vendorSnapshot },
             schema: { fields: [vendorField], schemaVersion: 1 },
-            title: '廠商：健鼎 採購單 PO-001',
+            title: '廠商：範例公司 採購單 PO-001',
           }),
         ),
-      ).toBe('廠商：健鼎 採購單 PO-001');
+      ).toBe('廠商：範例公司 採購單 PO-001');
     });
 
     // A title stored as the snapshot label counts as built from the form too.

@@ -32,7 +32,7 @@ Generate separate random passwords for `bpm_core_develop` and
 
 ```bash
 PGPASSWORD="<dbfather-password>" psql \
-  -h 35.234.47.64 \
+  -h "<develop-db-host>" \
   -U dbfather \
   -d postgres \
   -v bpm_core_develop_password="'<develop-password>'" \
@@ -157,6 +157,6 @@ full feature and env reference.
 
 The Cloudflare DNS record should be:
 
-| Type | Name               | Content          | Proxied |
-| ---- | ------------------ | ---------------- | ------- |
-| A    | `bpm-core-staging` | `35.185.155.213` | `true`  |
+| Type | Name               | Content        | Proxied |
+| ---- | ------------------ | -------------- | ------- |
+| A    | `bpm-core-staging` | `<ingress-ip>` | `true`  |

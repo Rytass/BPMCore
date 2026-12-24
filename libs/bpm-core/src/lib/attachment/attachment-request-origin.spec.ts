@@ -14,7 +14,7 @@ describe('readAttachmentRequestOrigin', () => {
     expect(
       readAttachmentRequestOrigin({
         headers: {
-          host: '10.12.7.36:6001',
+          host: '10.0.0.5:6001',
           'x-forwarded-host': 'bpm.example.com, internal.local',
           'x-forwarded-proto': 'https, http',
         },

@@ -13,6 +13,8 @@ import {
   SIGNER_RECALL_ERROR_CODES,
   type SignerRecallErrorCode,
   INITIATOR_RECALL_ERROR_CODES,
+  TASK_ACTION_ERROR_CODES,
+  type TaskActionErrorCode,
   type InitiatorRecallErrorCode,
   type FieldAccessFillUnit,
   readFilterableValueProblems,
@@ -524,6 +526,32 @@ const SIGNER_RECALL_MESSAGES: Readonly<Record<SignerRecallErrorCode, string>> =
     [SIGNER_RECALL_ERROR_CODES.PASSED_JOIN]:
       'The approval passed a join the case cannot be rewound across',
   };
+
+/**
+ * The task is closed, or the member already decided it. Same body shape as
+ * {@link createSignerRecallRefusal}; `message` stays the sentence hosts have
+ * always seen.
+ */
+const createTaskActionRefusal = (
+  code: TaskActionErrorCode,
+  message: string,
+): ConflictException =>
+  new ConflictException({ code, error: 'Conflict', message, statusCode: 409 });
+
+/**
+ * A read that may not go ahead is a 403, not a 409. A refusal that had a task
+ * action code keeps it, so the client can tell the task is closed to it.
+ */
+const createTaskLookupRefusal = (
+  message: string,
+  code?: TaskActionErrorCode,
+): ForbiddenException =>
+  new ForbiddenException({
+    ...(code ? { code } : {}),
+    error: 'Forbidden',
+    message,
+    statusCode: 403,
+  });
 
 /**
  * The one body every refused recall carries, so a client reads `code` and
@@ -2566,7 +2594,10 @@ export class WorkflowEngineService {
           task.status !== TaskStatusEnum.PENDING &&
           task.status !== TaskStatusEnum.IN_PROGRESS
         ) {
-          throw new ConflictException(`Task ${task.id} is not pending`);
+          throw createTaskActionRefusal(
+            TASK_ACTION_ERROR_CODES.NOT_PENDING,
+            `Task ${task.id} is not pending`,
+          );
         }
 
         const { actorCandidate, taskCandidates } =
@@ -4845,7 +4876,8 @@ export class WorkflowEngineService {
       actorCandidate.status !== TaskCandidateStatusEnum.PENDING &&
       actorCandidate.status !== TaskCandidateStatusEnum.CLAIMED
     ) {
-      throw new ConflictException(
+      throw createTaskActionRefusal(
+        TASK_ACTION_ERROR_CODES.ALREADY_DECIDED,
         `Task ${task.id} was already decided by this member`,
       );
     }
@@ -4875,7 +4907,10 @@ export class WorkflowEngineService {
       task.status !== TaskStatusEnum.PENDING &&
       task.status !== TaskStatusEnum.IN_PROGRESS
     ) {
-      throw new ConflictException(`Task ${task.id} is not pending`);
+      throw createTaskActionRefusal(
+        TASK_ACTION_ERROR_CODES.NOT_PENDING,
+        `Task ${task.id} is not pending`,
+      );
     }
 
     await this.readTaskActorContext(manager, task, actingMemberId);
@@ -6514,7 +6549,10 @@ export class WorkflowEngineService {
       task.status !== TaskStatusEnum.PENDING &&
       task.status !== TaskStatusEnum.IN_PROGRESS
     ) {
-      throw new ForbiddenException(`Task ${task.id} is not pending`);
+      throw createTaskLookupRefusal(
+        `Task ${task.id} is not pending`,
+        TASK_ACTION_ERROR_CODES.NOT_PENDING,
+      );
     }
 
     if (!isAdmin) {
@@ -6526,7 +6564,12 @@ export class WorkflowEngineService {
         );
       } catch (error: unknown) {
         if (error instanceof ConflictException) {
-          throw new ForbiddenException(error.message);
+          // `code` is absent on the refusals that name none.
+          const { code } = error.getResponse() as Readonly<{
+            code?: TaskActionErrorCode;
+          }>;
+
+          throw createTaskLookupRefusal(error.message, code);
         }
 
         throw error;

@@ -23,7 +23,7 @@ const schema: FormDefinitionSchema = {
       label: '廠商',
       options: [
         { label: '甲廠商', value: 'v1' },
-        { label: '華碩', value: 'v2' },
+        { label: '乙廠商', value: 'v2' },
       ],
       required: false,
       type: 'select',
