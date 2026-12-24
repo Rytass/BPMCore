@@ -335,12 +335,20 @@ export function SettingsNotificationsView({
           }
         >
           {error ? (
-            <Typography color="text-error" variant="body">
+            <Typography
+              className={styles.message}
+              color="text-error"
+              variant="body"
+            >
               {error}
             </Typography>
           ) : null}
           {showEmailOffNote ? (
-            <Typography color="text-neutral" variant="body">
+            <Typography
+              className={styles.message}
+              color="text-neutral"
+              variant="body"
+            >
               {EMAIL_OFF_NOTE}
             </Typography>
           ) : null}
