@@ -2,7 +2,10 @@ import { act, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import * as workflowApi from '@rytass/bpm-core-client/workflow';
 import { BPMGraphQLRequestError } from '@rytass/bpm-core-client';
-import { SIGNER_RECALL_ERROR_CODES } from '@rytass/bpm-core-shared/status';
+import {
+  SIGNER_RECALL_ERROR_CODES,
+  SIGNER_RECALL_REFUSED_BY_HOST,
+} from '@rytass/bpm-core-shared/status';
 import { SignerRecallModal } from './SignerRecallModal';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -275,7 +278,7 @@ describe('SignerRecallModal', () => {
   it('has a sentence for every code the server can refuse with', async (): Promise<void> => {
     const codes = Object.values(SIGNER_RECALL_ERROR_CODES);
 
-    expect(codes).toHaveLength(13);
+    expect(codes).toHaveLength(12);
 
     const sentences = new Set<string>();
 
@@ -299,7 +302,7 @@ describe('SignerRecallModal', () => {
     }
 
     // Every code reads differently: no two share a sentence by accident.
-    expect(sentences.size).toBe(13);
+    expect(sentences.size).toBe(12);
   });
 
   it('shows what the host said when the host refuses', async (): Promise<void> => {
@@ -310,7 +313,7 @@ describe('SignerRecallModal', () => {
           { message: '憑證已鎖定', path: '', reason: 'HOST_RULE' },
           { message: '額度已占用', path: '', reason: 'HOST_RULE' },
         ],
-        SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST,
+        SIGNER_RECALL_REFUSED_BY_HOST,
       ),
     );
     await render();

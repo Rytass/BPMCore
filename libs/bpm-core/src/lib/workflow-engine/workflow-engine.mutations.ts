@@ -3,6 +3,7 @@ import { Args, ID, Mutation, Resolver } from '@nestjs/graphql';
 import {
   INITIATOR_RECALL_ERROR_CODES,
   SIGNER_RECALL_ERROR_CODES,
+  SIGNER_RECALL_REFUSED_BY_HOST,
 } from '@rytass/bpm-core-shared/status';
 import {
   BPMAdminOnly,
@@ -127,7 +128,7 @@ export class WorkflowEngineMutations {
       '`extensions.originalError.code` is one of: ' +
       `${Object.values(SIGNER_RECALL_ERROR_CODES).join(', ')}. The ` +
       '`message` is English, for logs, except for ' +
-      `${SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST}: the host refused, and ` +
+      `${SIGNER_RECALL_REFUSED_BY_HOST}, a further code: the host refused, and ` +
       '`extensions.originalError.formDataErrors` carries its own messages.',
   })
   async recallTaskApproval(

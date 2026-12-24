@@ -32479,7 +32479,7 @@ describe('signer recall', (): void => {
         expect(refusal).toBeInstanceOf(ConflictException);
         expect(refusal).toMatchObject({
           response: {
-            code: SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST,
+            code: 'SIGNER_RECALL_REFUSED_BY_HOST',
             formDataErrors: [HOST_ISSUE],
             message: HOST_ISSUE.message,
             statusCode: 409,
@@ -33657,14 +33657,9 @@ describe('signer recall', (): void => {
 
       it('covers every code', (): void => {
         expect(
-          [
-            ...refusals.map(
-              ({ code }): keyof typeof SIGNER_RECALL_ERROR_CODES => code,
-            ),
-            // The host's own refusal has another body; it is covered in
-            // "when the host has an instance guard" above.
-            'REFUSED_BY_HOST',
-          ].sort(),
+          refusals
+            .map(({ code }): keyof typeof SIGNER_RECALL_ERROR_CODES => code)
+            .sort(),
         ).toEqual(Object.keys(SIGNER_RECALL_ERROR_CODES).sort());
       });
 

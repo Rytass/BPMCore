@@ -1256,7 +1256,7 @@ planner 依下表順序檢查，第一條不過就回它的碼；全部通過才
 | 15 | R8：整張單開著（`PENDING`／`IN_PROGRESS`）的任務只有一張：非臨時、`tokenId = T`、`nodeId = N` | `NEXT_STAGE_NOT_SINGLE` | 擋 N 正在臨時加簽：會簽在 N 建任務時就生出臨時任務，它的 `TASK_CREATED` 在白名單內，所以靠這條擋 |
 | 16 | R9：T 經過的節點（含 N，扣掉 M）沒有 serviceTask；在快照裡找不到的節點也當不准 | `PASSED_SERVICE_TASK` | WEBHOOK 已送出、撤不回，而且它的結果紀錄在 commit 之後才寫，不能靠紀錄判斷；`SET_FORM_FIELD` 改過表單，取回不還原。知會節點（`NOTIFY`）不會出現在 T 的路徑上：它不能接出線，只能是從某一關岔出去的側支，所以 M 後面接知會時 T 已因分流被 consume，由 R7 先擋。被跳過的服務任務其實沒有副作用，仍擋是保守的做法 |
 | 17 | R10：`T.parentTokenId === null`，或 T 經過的節點（含 N）都沒有兩條以上的入邊 | `PASSED_JOIN` | 子 token 走過匯流點時，兄弟已被 consume、不留紀錄；OR 匯流還會取消別條分支的任務，取回救不回來。同分支內的互斥匯合也會被擋 |
-| 18 | 宿主的 `BPMInstanceGuard.checkSignerRecall`（選用）沒有回傳 issue；不在 planner 裡，由寫入側在寫任何東西之前問 | `REFUSED_BY_HOST` | 核准在宿主那邊已產生副作用（例如憑證鎖定、額度占用）時，只有宿主知道。body 另帶 `formDataErrors`，畫面直接顯示宿主的 `message`。宿主沒實作這個方法時不問，見 docs/10 |
+| 18 | 宿主的 `BPMInstanceGuard.checkSignerRecall`（選用）沒有回傳 issue；不在 planner 裡，由寫入側在寫任何東西之前問 | 獨立常數 `SIGNER_RECALL_REFUSED_BY_HOST` | 核准在宿主那邊已產生副作用（例如憑證鎖定、額度占用）時，只有宿主知道。body 另帶 `formDataErrors`，畫面直接顯示宿主的 `message`。宿主沒實作這個方法時不問，見 docs/10 |
 
 **T 經過的節點**：`seq > s0`、`payload.tokenId === T` 的 `TOKEN_ADVANCED` 紀錄裡出現的 `nodeId`、`payload.fromNodeId`、`payload.toNodeId`，扣掉 M。
 

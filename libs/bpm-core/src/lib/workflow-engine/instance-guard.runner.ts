@@ -4,7 +4,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { FormDataIssue } from '@rytass/bpm-core-shared/form';
-import { SIGNER_RECALL_ERROR_CODES } from '@rytass/bpm-core-shared/status';
+import { SIGNER_RECALL_REFUSED_BY_HOST } from '@rytass/bpm-core-shared/status';
 import {
   createFormDataBadRequest,
   readFormDataIssueMessage,
@@ -196,7 +196,7 @@ export async function runSignerRecallGuard(
 
   throw markInstanceGuardError(
     new ConflictException({
-      code: SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST,
+      code: SIGNER_RECALL_REFUSED_BY_HOST,
       error: 'Conflict',
       formDataErrors,
       message: readFormDataIssueMessage(formDataErrors),

@@ -47,5 +47,5 @@ export class TaskDecisionEntity {
    */
   @Column('timestamptz', { name: 'recalled_at', nullable: true })
   @Field(() => Date, { nullable: true })
-  recalledAt!: Date | null;
+  recalledAt?: Date | null;
 }

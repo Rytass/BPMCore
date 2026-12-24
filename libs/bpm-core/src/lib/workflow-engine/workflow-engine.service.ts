@@ -526,8 +526,6 @@ const SIGNER_RECALL_MESSAGES: Readonly<Record<SignerRecallErrorCode, string>> =
       'The approval passed a service task, which cannot be undone',
     [SIGNER_RECALL_ERROR_CODES.PASSED_JOIN]:
       'The approval passed a join the case cannot be rewound across',
-    [SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST]:
-      'The host system refused to take this approval back',
   };
 
 /**
