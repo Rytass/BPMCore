@@ -48,6 +48,7 @@ import {
 } from '../approver-filled-form';
 import { formatDateTime } from '../../../lib/format-date-time';
 import { useAuth } from '../../../lib/auth-provider';
+import { useBPMLanguage } from '../../../lib/language-provider';
 import { useReadFormDateRuleClock } from '../../../lib/use-form-date-rule-clock';
 import { useRouterAdapter } from '../../../lib/router-adapter';
 import { useBPMRoutes } from '../../../lib/routes-config';
@@ -128,6 +129,7 @@ function NewApprovalInstanceContent({
   readonly initiatorOrgUnitScopeIds: readonly string[] | null;
   readonly templateId?: string;
 }): ReactElement {
+  const language = useBPMLanguage();
   const router = useRouterAdapter();
   const routes = useBPMRoutes();
   const { member } = useAuth();
@@ -307,7 +309,7 @@ function NewApprovalInstanceContent({
     try {
       setTemplates(await listLaunchableTemplates());
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       setLoading(false);
     }
@@ -322,7 +324,7 @@ function NewApprovalInstanceContent({
     try {
       setContext(await readLaunchContext(nextTemplateId));
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       setLoading(false);
     }
@@ -406,7 +408,7 @@ function NewApprovalInstanceContent({
 
       router.push(routes.caseDetail(instanceId));
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       setSubmitting(false);
     }

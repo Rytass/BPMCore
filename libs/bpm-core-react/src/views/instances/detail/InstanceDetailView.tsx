@@ -28,6 +28,7 @@ import {
   Accordion,
   AccordionTitle,
   Button,
+  Empty,
   Message,
   Modal,
   PageHeader,
@@ -107,11 +108,16 @@ import {
 } from '../../../lib/responsive';
 import { InstanceActionBar } from './InstanceActionBar';
 import { useAuth } from '../../../lib/auth-provider';
+import { useBPMLanguage } from '../../../lib/language-provider';
 import { useReadFormDateRuleClock } from '../../../lib/use-form-date-rule-clock';
 import { isBPMAdminMember } from '../../../lib/use-bpm-member';
 import { useOrgUnitNames } from '../../../lib/use-org-unit-names';
 import { readLatestTaskDecisionsByTaskId } from '../../../lib/task-decision';
 import { PDFPreview } from '../../../components/pdf-preview';
+import {
+  INSTANCE_NOT_FOUND_MESSAGES,
+  isInstanceNotFoundError,
+} from '../instance-error-message';
 import {
   readActingTask,
   readErrorMessage,
@@ -348,6 +354,7 @@ export function InstanceDetailView({
   showTasks = true,
   showWebhookDeliveries = true,
 }: InstanceDetailViewProps): ReactElement {
+  const language = useBPMLanguage();
   const { member } = useAuth();
   const readFormDateRuleClock = useReadFormDateRuleClock();
   const currentMemberId = member?.memberId ?? null;
@@ -357,6 +364,7 @@ export function InstanceDetailView({
     readonly ActivityLogRecord[]
   >([]);
   const [instance, setInstance] = useState<ApprovalInstanceRecord | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [taskDecisions, setTaskDecisions] = useState<
     readonly TaskDecisionRecord[]
   >([]);
@@ -801,7 +809,7 @@ export function InstanceDetailView({
         wholeForm: { schema: schemaSnapshot, values: fillValues },
       })
         .catch((validationError: unknown): null => {
-          Message.error(readErrorMessage(validationError));
+          Message.error(readErrorMessage(validationError, language));
 
           return null;
         })
@@ -919,6 +927,7 @@ export function InstanceDetailView({
   // on, while the next one is read or when that read fails.
   function clearCaseExtras(): void {
     setInstance(null);
+    setNotFound(false);
     setTasks([]);
     setActivityLogs([]);
     setWorkflowTokens([]);
@@ -991,6 +1000,7 @@ export function InstanceDetailView({
 
       setActivityLogs(nextRecord.activityLogs);
       setInstance(nextRecord.instance);
+      setNotFound(false);
       setTasks(nextRecord.tasks);
       setWorkflowTokens(nextRecord.workflowTokens);
       // From here each read stands on its own: one that fails keeps its last
@@ -1095,7 +1105,7 @@ export function InstanceDetailView({
       );
 
       if (failed) {
-        setError(readErrorMessage(failed.reason));
+        setError(readErrorMessage(failed.reason, language));
       }
     } catch (requestError: unknown) {
       if (isLeft()) {
@@ -1111,7 +1121,8 @@ export function InstanceDetailView({
       // Neither section was read now: what it has, if anything, is older.
       setAttachmentsState('failed');
       setSignaturesState('failed');
-      setError(readErrorMessage(requestError));
+      setNotFound(isInstanceNotFoundError(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       if (!isLeft()) {
         setLoading(false);
@@ -1205,7 +1216,7 @@ export function InstanceDetailView({
 
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (requestError: unknown) {
-      Message.error(readErrorMessage(requestError));
+      Message.error(readErrorMessage(requestError, language));
     }
   }
 
@@ -1255,10 +1266,10 @@ export function InstanceDetailView({
       await refreshInstance();
     } catch (requestError: unknown) {
       if (viewedInstanceIdRef.current === instanceId) {
-        setError(readErrorMessage(requestError));
+        setError(readErrorMessage(requestError, language));
       } else {
         Message.error(
-          `「${instance.title}」的取消沒有完成：${readErrorMessage(requestError)}`,
+          `「${instance.title}」的取消沒有完成：${readErrorMessage(requestError, language)}`,
         );
       }
     } finally {
@@ -1363,10 +1374,10 @@ export function InstanceDetailView({
       await refreshInstance();
     } catch (requestError: unknown) {
       if (viewedInstanceIdRef.current === instanceId) {
-        setError(readErrorMessage(requestError));
+        setError(readErrorMessage(requestError, language));
       } else {
         Message.error(
-          `「${instance.title}」的重新送出沒有完成：${readErrorMessage(requestError)}`,
+          `「${instance.title}」的重新送出沒有完成：${readErrorMessage(requestError, language)}`,
         );
       }
     } finally {
@@ -1536,6 +1547,21 @@ export function InstanceDetailView({
         ]
       : []),
   ];
+
+  // Nothing was ever read of this case, so there are no sections to draw. One
+  // that was read before stays on screen with the error above it.
+  if (notFound && !instance) {
+    return (
+      <BPMPageContainer ref={pageRef}>
+        <PageHeader>
+          <ContentHeader title="簽核案件" />
+        </PageHeader>
+        <Section>
+          <Empty title={INSTANCE_NOT_FOUND_MESSAGES[language]} type="result" />
+        </Section>
+      </BPMPageContainer>
+    );
+  }
 
   return (
     <BPMPageContainer ref={pageRef}>
