@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Message } from '@mezzanine-ui/react';
 import type { MemberProfileRecord } from '@rytass/bpm-core-client/workflow';
 import * as workflowApi from '@rytass/bpm-core-client/workflow';
+import { BPMLanguageProvider } from '../../../lib/language-provider';
 import { InstanceDetailView } from './InstanceDetailView';
 import { InstanceAttachmentsSection } from './sections/InstanceAttachmentsSection';
 import { InstanceSignaturesSection } from './sections/InstanceSignaturesSection';
@@ -39,6 +40,9 @@ jest.mock('@mezzanine-ui/react', () => {
       <button onClick={props.onClick} type="button">
         {props.children}
       </button>
+    ),
+    Empty: (props: Readonly<{ title: string }>): ReactElement => (
+      <p data-empty>{props.title}</p>
     ),
     Message: { error: (): string => 'message' },
     Modal: (
@@ -517,6 +521,67 @@ describe('InstanceDetailView when a read fails', () => {
     expect(error()).toContain('case is down');
     expect(text()).toContain('附件讀取失敗');
     expect(text()).toContain('簽章紀錄讀取失敗');
+  });
+
+  describe('when the case is not found', () => {
+    const NOT_FOUND = '找不到這個案件，或你沒有權限查看。';
+    const refuse = (id: string): Promise<never> =>
+      Promise.reject(new Error(`Approval instance ${id} was not found`));
+    const empty = (): string | null | undefined =>
+      container.querySelector('[data-empty]')?.textContent;
+
+    it('says so once instead of drawing empty sections', async (): Promise<void> => {
+      api.readApprovalInstance.mockImplementation(refuse);
+      await renderPage();
+
+      expect(empty()).toBe(NOT_FOUND);
+      expect(text()).not.toContain('was not found');
+      expect(text()).not.toContain('讀取失敗');
+      expect(text()).not.toContain('載入');
+      expect(container.querySelector('[data-error]')).toBeNull();
+      expect(container.querySelector('[data-history]')).toBeNull();
+    });
+
+    it('says so on a page without the form section', async (): Promise<void> => {
+      api.readApprovalInstance.mockImplementation(refuse);
+      await render(
+        <InstanceDetailView instanceId="instance-a" showForm={false} />,
+      );
+
+      expect(empty()).toBe(NOT_FOUND);
+    });
+
+    it('follows the language of the page', async (): Promise<void> => {
+      api.readApprovalInstance.mockImplementation(refuse);
+      await render(
+        <BPMLanguageProvider language="en">
+          <InstanceDetailView instanceId="instance-a" />
+        </BPMLanguageProvider>,
+      );
+
+      expect(empty()).toBe(
+        'This case was not found, or you do not have permission to view it.',
+      );
+    });
+
+    it('draws the next case that can be read', async (): Promise<void> => {
+      api.readApprovalInstance.mockImplementationOnce(refuse);
+      await renderPage();
+      await renderPage('instance-b');
+
+      expect(empty()).toBeUndefined();
+      expect(rows()).toContain('a.txt');
+    });
+
+    it('keeps a case read before, with the reason above it', async (): Promise<void> => {
+      await renderPage();
+      api.readApprovalInstance.mockImplementation(refuse);
+      await reread();
+
+      expect(empty()).toBeUndefined();
+      expect(error()).toBe(NOT_FOUND);
+      expect(rows()).toContain('a.txt');
+    });
   });
 
   it('carries nothing over to another case', async (): Promise<void> => {

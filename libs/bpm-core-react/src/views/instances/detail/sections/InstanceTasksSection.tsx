@@ -91,6 +91,7 @@ import {
   readTaskStatusLabel,
   readUniqueMemberOption,
 } from './shared';
+import { useBPMLanguage } from '../../../../lib/language-provider';
 import { useStableCallback } from '../../../../lib/use-stable-callback';
 
 const REJECT_REASON_FORM_STYLE: CSSProperties = {
@@ -363,6 +364,7 @@ export const InstanceTasksSection = forwardRef<
   }: InstanceTasksSectionProps,
   ref,
 ): ReactElement {
+  const language = useBPMLanguage();
   const [deciding, setDeciding] = useState(false);
   const [error, setShownError] = useState<string | null>(null);
   // Set until the refused window closes. The reload may give this member the
@@ -783,7 +785,7 @@ export const InstanceTasksSection = forwardRef<
       `「${caseTitle}」的${action}沒有完成：${
         isStaleTaskError(requestError)
           ? STALE_TASK_MESSAGE
-          : readErrorMessage(requestError)
+          : readErrorMessage(requestError, language)
       }`,
     );
   }
@@ -879,7 +881,7 @@ export const InstanceTasksSection = forwardRef<
         return false;
       }
 
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
 
       return false;
     }
@@ -888,7 +890,7 @@ export const InstanceTasksSection = forwardRef<
       await onChanged();
     } catch (requestError: unknown) {
       if (!isCaseLeft()) {
-        setError(readErrorMessage(requestError));
+        setError(readErrorMessage(requestError, language));
       }
     } finally {
       if (!isCaseLeft()) {
@@ -1087,7 +1089,7 @@ export const InstanceTasksSection = forwardRef<
           .map(readMemberOption),
       );
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       setTransferMemberLoading(false);
     }
@@ -1195,7 +1197,7 @@ export const InstanceTasksSection = forwardRef<
         (await searchMembers(searchText)).map(readMemberOption),
       );
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       setAdhocMemberLoading(false);
     }
@@ -1241,7 +1243,7 @@ export const InstanceTasksSection = forwardRef<
       if (adhocOrgUnitSearchRef.current === requestId) {
         setAdhocLookupNotice({
           severity: 'error',
-          text: readErrorMessage(requestError),
+          text: readErrorMessage(requestError, language),
         });
       }
     } finally {
@@ -1457,7 +1459,7 @@ export const InstanceTasksSection = forwardRef<
       } else if (isStaleTaskError(requestError)) {
         await showStaleDecision();
       } else {
-        setError(readErrorMessage(requestError));
+        setError(readErrorMessage(requestError, language));
       }
     } finally {
       if (!isCaseLeft()) {
@@ -1480,7 +1482,7 @@ export const InstanceTasksSection = forwardRef<
       await onChanged();
     } catch (requestError: unknown) {
       if (!isCaseLeft()) {
-        setError(readErrorMessage(requestError));
+        setError(readErrorMessage(requestError, language));
       } else if (!sent) {
         reportUnfinished(caseTitle, '撤回加簽', requestError);
       }

@@ -10,6 +10,7 @@ import {
   supplementInstanceAttachment,
 } from '@rytass/bpm-core-client/workflow';
 import { BPMFormField } from '../../../../components/bpm-form-field';
+import { useBPMLanguage } from '../../../../lib/language-provider';
 import { readErrorMessage } from './shared';
 
 // Mirrors the server: `note` is capped at 2000 characters; past it the server
@@ -49,6 +50,7 @@ export function SupplementAttachmentModal({
   onSupplemented,
   open,
 }: SupplementAttachmentModalProps): ReactElement {
+  const language = useBPMLanguage();
   const [file, setFile] = useState<File | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -91,7 +93,7 @@ export function SupplementAttachmentModal({
       reset();
       onSupplemented();
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       setBusy(false);
     }
