@@ -557,6 +557,11 @@ export class NotificationService {
     return result.affected ?? 0;
   }
 
+  /** `notificationEmailEnabled` as resolved, `auto` included. */
+  isEmailEnabled(): boolean {
+    return this.notificationOptions.emailEnabled;
+  }
+
   async getPreference(
     memberId: string,
     manager?: EntityManager,

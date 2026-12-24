@@ -124,6 +124,7 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | Tasks and history as one section on the instance page. **Behaviour change (screen order in every host):** 任務 and 歷程 move to the end of the page, after signatures and webhook deliveries, in one section titled 「任務與歷程」 that can be folded and starts open. Folding only hides: the decision windows and the header buttons keep working, and an error from the tasks section unfolds it. With only one of `showTasks` / `showHistory` on, that part is drawn under its own title with nothing to fold. `InstanceTasksSectionProps` adds `onError?: () => void`; it and `InstanceHistorySectionProps` add `titleComponent?: 'h2' \| 'h3'` | Not yet released |
 | Signer names and independent reads on the instance page. `InstanceSignaturesSection` takes optional `memberProfilesById` (names the signers; without it, or for an unknown signer, the member code shows) and `loadState`; `InstanceAttachmentsSection` takes optional `loadState` (`'loading' \| 'loaded' \| 'failed'`, default `'loaded'`): an empty section then reads 載入中 or 讀取失敗 instead of 尚無. **Behaviour change:** in `InstanceDetailView` a failed read of attachments, ad-hoc directives, task decisions or signatures no longer stops the others from being shown; it keeps its last value for the same case and the first error still shows; an older signature list or attachment list is labelled as the last one read (also when the case itself cannot be read again), and no signature reads as verified meanwhile. In `InstanceTasksSection` a decision, ad-hoc request or withdrawal that answers after the case was left touches nothing on the new one; a failed one is announced with a `Message.error` naming the case. A read replaced by a newer one is ignored. Moving to another case clears the previous one at once (title, tasks, history, buttons) and closes its open windows, including in `InstanceTasksSection` and the supplement window of `InstanceAttachmentsSection` when their case changes. No new export, no server or client-package change | Not yet released |
 | Case not found on the instance page (issue #160): a case that does not exist or that the member may not read shows one empty state, 「找不到這個案件，或你沒有權限查看。」 or its English wording per `<BPMLanguageProvider>`, instead of the server's sentence above empty sections; `InstanceDetailView`, `InstanceTasksSection`, the 補充附件 window and `InstanceNewView` translate that refusal the same way. A case already on screen stays, with the message above it. The PDF preview's 上一頁 / 下一頁 / 縮小 / 放大 buttons draw their icons (issue #159). No export changes | Not yet released |
+| Notification settings page: 勿擾時段 has inputs (`quietHoursStart` / `quietHoursEnd`, saved with their own button), and a note says when the API host sends no email, so Email 通知 and Email 頻率 have no effect there: new GraphQL query `notificationEmailEnabled` (any signed-in member; `NotificationService.isEmailEnabled()`), client `readNotificationEmailEnabled()`. Nothing to set on upgrade: the Email choices stay on every host, and an API older than the query shows no note. `SettingsNotificationsView` takes an optional `emailNotificationsEnabled?: boolean` (new export `SettingsNotificationsViewProps`): `false` hides the choices, `true` shows them without the note. The view brings its own calendar provider, so it still renders without `Providers`. No migration | Not yet released |
 
 ### Upgrading from 0.25.x to 0.26.0
 
@@ -1096,7 +1097,7 @@ Task notification payloads (`TASK_ASSIGNED`, `TASK_TRANSFERRED`) carry `hasFilla
 
 The same payloads carry `requireApprovalComment: true` when the node has `UserTaskNodeData.requireApprovalComment` on, and the key is **absent** otherwise (never written as `false`, so the payload of every other node is unchanged). Unlike `hasFillableFields` it also follows an ad-hoc task, because that task runs on the main node and its approval needs the comment too. Hosts reading `payloadJson` should treat `true` as "the recipient must open the case to write the approval comment" and not offer a one-tap approve; the built-in `NotificationDrawer` does that: 同意 becomes 開啟案件. A notification created before this release has no such key, so the drawer still offers 同意 for it and the engine's refusal (「此節點要求同意時填寫意見，請輸入意見後再同意。」) is the only guard, shown inside the approve dialog.
 
-`listNotifications({ ... })` (accepts `includeArchived`, `beforeId` keyset paging and `changedSince`; records carry `NotificationRecord.updatedAt`), `readUnreadNotificationCount(memberId)`, `readNotificationSummary()` (`NotificationSummaryRecord` — `{ unreadCount, latestUpdatedAt }`), `markNotificationRead({ ... })`, `markNotificationsRead({ ids })` (resolves to the ids that changed), `markAllNotificationsRead({ ... })`, `archiveNotifications({ ids })`, `unarchiveNotifications({ ids })`, `readNotificationPreference(memberId)`, `updateNotificationPreference({ ... })`.
+`listNotifications({ ... })` (accepts `includeArchived`, `beforeId` keyset paging and `changedSince`; records carry `NotificationRecord.updatedAt`), `readUnreadNotificationCount(memberId)`, `readNotificationEmailEnabled()` (whether the API host sends email; rejects on an API older than the query), `readNotificationSummary()` (`NotificationSummaryRecord` — `{ unreadCount, latestUpdatedAt }`), `markNotificationRead({ ... })`, `markNotificationsRead({ ids })` (resolves to the ids that changed), `markAllNotificationsRead({ ... })`, `archiveNotifications({ ids })`, `unarchiveNotifications({ ids })`, `readNotificationPreference(memberId)`, `updateNotificationPreference({ ... })`.
 
 ### Pure helpers
 
@@ -2830,7 +2831,7 @@ Server route handler for the template-designer LLM assistant. The host wires it 
 | `views/workflow` | `InboxView`, `SentView`, `CcView`, `SearchView` |
 | `views/instances` | `InstanceNewView` (detail stays isolated due to weight) |
 | `views/templates` | `TemplatesView`, `TemplateCategoriesView`, `TemplateVersionsView` (designer isolated) |
-| `views/settings` | `SettingsNotificationsView` |
+| `views/settings` | `SettingsNotificationsView`, `SettingsNotificationsViewProps` |
 | `views/admin` | `AdminUsersView`, `AdminOrgsView`, `AdminDelegationsView`, `AdminWebhookEndpointsView`, `AdminStuckInstancesView`, `StuckInstanceCancelModal` |
 
 ### Leaf subpaths (one view each)
@@ -2849,7 +2850,7 @@ Server route handler for the template-designer LLM assistant. The host wires it 
 | `views/admin/delegations` | `AdminDelegationsView` |
 | `views/admin/webhook-endpoints` | `AdminWebhookEndpointsView` |
 | `views/admin/stuck-instances` | `AdminStuckInstancesView`, `StuckInstanceCancelModal` |
-| `views/settings/notifications` | `SettingsNotificationsView` |
+| `views/settings/notifications` | `SettingsNotificationsView`, `SettingsNotificationsViewProps` |
 | ~~`views/root`~~ | `RootView` exists in the source but has **no `exports` entry and no Vite entry** — it is not importable and not published. It is a null placeholder; the root path is served by `pages/root`, which redirects to `/dashboard` on the server. |
 
 ### `InboxView` settings
@@ -2898,7 +2899,7 @@ and `@mezzanine-ui/core` also carries the styles — see
 | `views/admin/users` / `orgs` / `delegations` | `AdminUsersView` / `AdminOrgsView` / `AdminDelegationsView` | orgs carries `OrgUnitTreeDraftEditor` |
 | `views/admin/webhook-endpoints` | `AdminWebhookEndpointsView` (database-managed notify webhook endpoints: create / edit / new version / disable / rotate secret / test send / change history; values write-only) | — |
 | `views/admin/stuck-instances` | `AdminStuckInstancesView` (instances that could not move on to their next stage, one row each with the reason and who has to press again; the only action is cancel, through `StuckInstanceCancelModal` — a required reason, and a notice that the applicant is notified with it), `StuckInstanceCancelModal` | — |
-| `views/settings/notifications` | `SettingsNotificationsView` | normal |
+| `views/settings/notifications` | `SettingsNotificationsView`, `SettingsNotificationsViewProps` (`emailNotificationsEnabled?: boolean`: left out, Email 通知 and Email 頻率 are shown and the page asks the API with `readNotificationEmailEnabled()`, adding a note when it sends no email; `true` shows them without asking; `false` hides them and keeps the stored values). 勿擾時段 edits `quietHoursStart` / `quietHoursEnd` and saves with its own button; one empty field or two equal times are refused | normal |
 
 ## Pages (Next.js Server Component shims)
 
