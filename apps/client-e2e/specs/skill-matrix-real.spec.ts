@@ -1378,11 +1378,21 @@ async function verifyNotificationReadAndPreference(
   }
 
   await page.goto('/settings/notifications');
-  // `apps/api` sends no email, so the page leaves the Email choices out.
   await expect(
-    page.locator('input[name="inAppEnabled"][value="ON"]'),
+    page.locator('input[name="emailDigestMode"][value="DAILY"]'),
   ).toBeEnabled();
-  await expect(page.locator('input[name="emailEnabled"]')).toHaveCount(0);
+  await page
+    .locator('input[name="emailDigestMode"][value="DAILY"]')
+    .check({ force: true });
+  await expect(
+    page.locator('input[name="emailEnabled"][value="OFF"]'),
+  ).toBeEnabled();
+  await page
+    .locator('input[name="emailEnabled"][value="OFF"]')
+    .check({ force: true });
+  await expect(
+    page.locator('input[name="emailEnabled"][value="OFF"]'),
+  ).toBeEnabled();
   await saveQuietHours(page, '2200', '0800');
 
   const notificationData = await requestGraphQl<NotificationData>(
@@ -1423,6 +1433,8 @@ async function verifyNotificationReadAndPreference(
     }),
   );
   expect(notificationData.notificationPreference).toMatchObject({
+    emailDigestMode: 'DAILY',
+    emailEnabled: false,
     inAppEnabled: true,
     memberId: 'member-101',
     quietHoursEnd: expect.stringMatching(/^08:00/),

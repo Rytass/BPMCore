@@ -20,6 +20,7 @@ import {
   TimePicker,
   Typography,
 } from '@mezzanine-ui/react';
+import { CalendarConfigProviderMoment } from '@mezzanine-ui/react/moment';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import { BPMFormField } from '../../../components/bpm-form-field';
@@ -44,11 +45,11 @@ import {
 
 export interface SettingsNotificationsViewProps {
   /**
-   * Whether to offer the Email choices (Email 通知, Email 頻率). Left out, the
-   * page asks the API whether it sends email, and offers them when the API
-   * cannot answer (one older than that query). Pass `true` when the host sends
-   * its own emails from these preferences while BPM's are off. Hidden choices
-   * keep the member's stored values.
+   * Whether this host sends notification emails. Left out, the Email choices
+   * (Email 通知, Email 頻率) are shown, with a note when the API answers that it
+   * sends no email. `true` shows them without asking, for a host that sends its
+   * own emails from these preferences while BPM's are off. `false` hides them
+   * and keeps the member's stored values.
    */
   readonly emailNotificationsEnabled?: boolean;
 }
@@ -94,9 +95,9 @@ export function SettingsNotificationsView({
     useState<NotificationPreferenceRecord>(DEFAULT_PREFERENCE);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
-  // `false` until the API has answered, so a host without email never shows
-  // the choices for a moment.
-  const [apiSendsEmail, setApiSendsEmail] = useState(false);
+  // Only a plain "no" counts: an API that cannot answer is not one without
+  // email.
+  const [apiEmailOff, setApiEmailOff] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Unsaved quiet hours; `null` while the fields show what is stored. Two
@@ -140,7 +141,7 @@ export function SettingsNotificationsView({
       .catch((): boolean => true)
       .then((enabled): void => {
         if (active) {
-          setApiSendsEmail(enabled);
+          setApiEmailOff(!enabled);
         }
       });
 
@@ -149,7 +150,9 @@ export function SettingsNotificationsView({
     };
   }, [currentMemberId, emailNotificationsEnabled]);
 
-  const showEmailChoices = emailNotificationsEnabled ?? apiSendsEmail;
+  const showEmailChoices = emailNotificationsEnabled ?? true;
+  const showEmailOffNote =
+    emailNotificationsEnabled === undefined && apiEmailOff;
 
   async function handlePreferenceChange(
     nextPreference: NotificationPreferenceRecord,
@@ -336,63 +339,72 @@ export function SettingsNotificationsView({
               {error}
             </Typography>
           ) : null}
+          {showEmailOffNote ? (
+            <Typography color="text-neutral" variant="body">
+              {EMAIL_OFF_NOTE}
+            </Typography>
+          ) : null}
           <div className={styles.quietHours}>
             <Typography component="h2" variant="h3">
               勿擾時段
             </Typography>
             <Typography color="text-neutral" variant="body">
-              {showEmailChoices
+              {showEmailChoices && !showEmailOffNote
                 ? QUIET_HOURS_DESCRIPTION_WITH_EMAIL
                 : QUIET_HOURS_DESCRIPTION}
             </Typography>
-            <div className={styles.quietHoursFields}>
-              <BPMFormField
-                disabled={controlsDisabled}
-                label="開始時間"
-                layout={FormFieldLayout.VERTICAL}
-                name="quietHoursStart"
-                severity={quietHoursError ? 'error' : 'info'}
-              >
-                <TimePicker
+            {/* Its own provider: a host may render this view without
+                <Providers>, and the time pickers throw without one. */}
+            <CalendarConfigProviderMoment>
+              <div className={styles.quietHoursFields}>
+                <BPMFormField
                   disabled={controlsDisabled}
-                  error={Boolean(quietHoursError)}
-                  fullWidth
-                  hideSecond
-                  inputProps={{ 'aria-label': '勿擾開始時間' }}
-                  onChange={(value): void =>
-                    setQuietHoursDraft({
-                      ...quietHours,
-                      start: readPickedTimeOfDay(value),
-                    })
-                  }
-                  placeholder="未設定"
-                  value={readTimePickerValue(quietHours.start)}
-                />
-              </BPMFormField>
-              <BPMFormField
-                disabled={controlsDisabled}
-                label="結束時間"
-                layout={FormFieldLayout.VERTICAL}
-                name="quietHoursEnd"
-                severity={quietHoursError ? 'error' : 'info'}
-              >
-                <TimePicker
+                  label="開始時間"
+                  layout={FormFieldLayout.VERTICAL}
+                  name="quietHoursStart"
+                  severity={quietHoursError ? 'error' : 'info'}
+                >
+                  <TimePicker
+                    disabled={controlsDisabled}
+                    error={Boolean(quietHoursError)}
+                    fullWidth
+                    hideSecond
+                    inputProps={{ 'aria-label': '勿擾開始時間' }}
+                    onChange={(value): void =>
+                      setQuietHoursDraft({
+                        ...quietHours,
+                        start: readPickedTimeOfDay(value),
+                      })
+                    }
+                    placeholder="未設定"
+                    value={readTimePickerValue(quietHours.start)}
+                  />
+                </BPMFormField>
+                <BPMFormField
                   disabled={controlsDisabled}
-                  error={Boolean(quietHoursError)}
-                  fullWidth
-                  hideSecond
-                  inputProps={{ 'aria-label': '勿擾結束時間' }}
-                  onChange={(value): void =>
-                    setQuietHoursDraft({
-                      ...quietHours,
-                      end: readPickedTimeOfDay(value),
-                    })
-                  }
-                  placeholder="未設定"
-                  value={readTimePickerValue(quietHours.end)}
-                />
-              </BPMFormField>
-            </div>
+                  label="結束時間"
+                  layout={FormFieldLayout.VERTICAL}
+                  name="quietHoursEnd"
+                  severity={quietHoursError ? 'error' : 'info'}
+                >
+                  <TimePicker
+                    disabled={controlsDisabled}
+                    error={Boolean(quietHoursError)}
+                    fullWidth
+                    hideSecond
+                    inputProps={{ 'aria-label': '勿擾結束時間' }}
+                    onChange={(value): void =>
+                      setQuietHoursDraft({
+                        ...quietHours,
+                        end: readPickedTimeOfDay(value),
+                      })
+                    }
+                    placeholder="未設定"
+                    value={readTimePickerValue(quietHours.end)}
+                  />
+                </BPMFormField>
+              </div>
+            </CalendarConfigProviderMoment>
             {quietHoursError ? (
               <Typography color="text-error" variant="body">
                 {quietHoursError}
@@ -420,6 +432,9 @@ export function SettingsNotificationsView({
     </BPMPageContainer>
   );
 }
+
+const EMAIL_OFF_NOTE =
+  '系統端目前未開啟 Email 通知。這裡的 Email 設定會保留，等系統端開啟後才會生效。';
 
 const QUIET_HOURS_DESCRIPTION =
   '這段時間的站內通知仍會留在通知中心，只是不主動提醒。結束時間早於開始時間代表跨到隔天，例如 22:00 到 08:00；時間以系統設定的時區計算。兩欄都清空並儲存即可關閉。';

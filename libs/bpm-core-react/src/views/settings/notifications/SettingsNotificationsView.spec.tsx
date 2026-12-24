@@ -196,27 +196,33 @@ describe('SettingsNotificationsView', () => {
     ).length;
   }
 
-  it('leaves the Email choices out when the API sends no email', async () => {
+  const EMAIL_OFF_NOTE = '系統端目前未開啟 Email 通知';
+
+  it('keeps the Email choices, with a note, when the API sends no email', async () => {
     await render();
 
-    expect(container.querySelector('[data-radio="inAppEnabled"]')).toBeTruthy();
-    expect(container.textContent).not.toContain('Email');
+    expect(emailControls()).toBe(2);
+    expect(container.textContent).toContain(EMAIL_OFF_NOTE);
+    expect(container.textContent).not.toContain('Email 會延到時段結束後');
   });
 
-  it('offers the Email choices, with no prop, when the API sends email', async () => {
+  it('offers them without a note when the API sends email', async () => {
     readEmailEnabled.mockResolvedValue(true);
     await render();
 
     expect(emailControls()).toBe(2);
+    expect(container.textContent).not.toContain(EMAIL_OFF_NOTE);
+    expect(container.textContent).toContain('Email 會延到時段結束後');
   });
 
-  it('offers them as before when the API is too old to answer', async () => {
+  it('offers them without a note when the API is too old to answer', async () => {
     readEmailEnabled.mockRejectedValue(
       new Error('Cannot query field "notificationEmailEnabled"'),
     );
     await render();
 
     expect(emailControls()).toBe(2);
+    expect(container.textContent).not.toContain(EMAIL_OFF_NOTE);
     expect(container.textContent).not.toContain('Cannot query field');
   });
 
@@ -227,6 +233,7 @@ describe('SettingsNotificationsView', () => {
     await render({ emailNotificationsEnabled: enabled });
 
     expect(emailControls()).toBe(controls);
+    expect(container.textContent).not.toContain(EMAIL_OFF_NOTE);
     expect(readEmailEnabled).not.toHaveBeenCalled();
   });
 
