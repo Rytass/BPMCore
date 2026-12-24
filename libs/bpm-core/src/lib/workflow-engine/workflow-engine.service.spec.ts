@@ -1476,7 +1476,7 @@ describe('WorkflowEngineService', () => {
     });
 
     describe('form options', (): void => {
-      // Shuttle's shape: only the host's backend may submit, by passing a
+      // A stricter host: only the host's backend may submit, by passing a
       // snapshot of its own; the GraphQL mutation never accepts one.
       const HOST_ONLY_POLICY = 'has(initiator.customFields.hostSubmitted)';
       // `has()` on a map key is a cel-v2 macro; the default dialect rejects it.
