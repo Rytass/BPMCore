@@ -59,6 +59,7 @@ import {
   listApprovalTemplates,
 } from '@rytass/bpm-core-client/template';
 import { formatMemberLabel } from '../../../lib/format-member-label';
+import { useStableCallback } from '../../../lib/use-stable-callback';
 
 type MemberOption = Readonly<{
   displayName: string;
@@ -345,6 +346,8 @@ export function AdminDelegationsView(): ReactElement {
       setMemberLoading(false);
     }
   }
+
+  const stableSearchTemplates = useStableCallback(handleSearchTemplates);
 
   async function handleSearchTemplates(
     searchText: string,
@@ -644,7 +647,7 @@ export function AdminDelegationsView(): ReactElement {
                       mergeTemplateOptions(selectedTemplates, currentOptions),
                     );
                   }}
-                  onSearch={handleSearchTemplates}
+                  onSearch={stableSearchTemplates}
                   onVisibilityChange={(open): void => {
                     if (open) {
                       void handleSearchTemplates('');
@@ -731,6 +734,7 @@ function MemberAutoCompleteField({
   readonly size?: 'main' | 'sub';
   readonly value: MemberOption | null;
 }): ReactElement {
+  const stableSearch = useStableCallback(onSearch);
   const autoComplete = (
     <AutoComplete
       asyncData
@@ -746,7 +750,7 @@ function MemberAutoCompleteField({
       loadingText="搜尋成員中..."
       mode="single"
       onChange={(option): void => onChange(readMemberOptionFromValue(option))}
-      onSearch={onSearch}
+      onSearch={stableSearch}
       onSearchTextChange={(searchText): void =>
         onChange(readUniqueMemberOption(searchText, options))
       }

@@ -71,3 +71,7 @@ apps/client/next-env.d.ts
 /playwright-report
 
 .nx/migrate-runs
+
+# Merge / patch leftovers
+*.orig
+*.rej

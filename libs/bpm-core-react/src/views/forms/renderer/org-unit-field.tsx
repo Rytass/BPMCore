@@ -17,6 +17,7 @@ import {
   type OrgUnitFieldOption,
 } from './org-unit-field-options';
 import { FORM_CONTROL_MENU_MAX_HEIGHT } from './form-control-menu';
+import { useStableCallback } from '../../../lib/use-stable-callback';
 
 export interface OrgUnitFieldControlProps {
   readonly name: string;
@@ -94,6 +95,8 @@ export function OrgUnitFieldControl({
     };
   }, [unresolvedId]);
 
+  const stableSearch = useStableCallback(handleSearch);
+
   async function handleSearch(searchText: string): Promise<void> {
     const requestId = latestSearchRef.current + 1;
 
@@ -154,7 +157,7 @@ export function OrgUnitFieldControl({
         onChange={(nextOption): void =>
           onChange(readOrgUnitFieldValue(nextOption ?? null))
         }
-        onSearch={handleSearch}
+        onSearch={stableSearch}
         onVisibilityChange={(open: boolean): void => {
           if (open) {
             setSearchResults([]);
