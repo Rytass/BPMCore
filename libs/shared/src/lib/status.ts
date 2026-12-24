@@ -34,7 +34,9 @@ export type DelegationScopeType = 'ALL' | 'TEMPLATE_LIST' | 'CONDITION_BASED';
  * `{ code, error: 'Conflict', message, statusCode: 409 }`: over GraphQL that
  * body is `extensions.originalError`, so `code` is one of these values and
  * `statusCode` is 409. `message` is English, for logs; a client maps each
- * `code` to its own wording. Defined here so the server and the React package
+ * `code` to its own wording. A host's own
+ * refusal has a code outside this list, {@link SIGNER_RECALL_REFUSED_BY_HOST}.
+ * Defined here so the server and the React package
  * read the same list.
  */
 export const SIGNER_RECALL_ERROR_CODES = {
@@ -56,6 +58,17 @@ export const SIGNER_RECALL_ERROR_CODES = {
 
 export type SignerRecallErrorCode =
   (typeof SIGNER_RECALL_ERROR_CODES)[keyof typeof SIGNER_RECALL_ERROR_CODES];
+
+/**
+ * The `code` of the 409 when the host's `BPMInstanceGuard.checkSignerRecall`
+ * refuses a recall. The body also carries `formDataErrors`, whose `message`s
+ * are the host's own words and are meant to be shown.
+ *
+ * Kept out of `SIGNER_RECALL_ERROR_CODES` on purpose: a consumer that maps
+ * every `SignerRecallErrorCode` with a `Record` would stop compiling on
+ * upgrade, and only a host that implements the check can ever see this code.
+ */
+export const SIGNER_RECALL_REFUSED_BY_HOST = 'SIGNER_RECALL_REFUSED_BY_HOST';
 
 /**
  * Why an initiator may not take back a case they submitted. Refused the same

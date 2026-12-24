@@ -355,6 +355,11 @@ BPM 可在案件狀態改變時寫入事件（outbox），也可在狀態寫入�
 檢查逾時（`instanceGuardTimeoutMs`，預設 5000 ms）回 503 `BPM_INSTANCE_GUARD_TIMEOUT`，採 fail closed；
 其他錯誤回 503 `BPM_INSTANCE_GUARD_FAILED`。完整契約見 `docs/api-reference.md`。
 
+開啟 `signerRecallEnabled` 的宿主，可另外實作選用的 `checkSignerRecall(input)`，在簽核者取回自己的核准時否決，
+例如該次核准已經鎖住憑證或占用額度。回傳非空陣列即拒絕，回 409 `SIGNER_RECALL_REFUSED_BY_HOST`，案件狀態不變；
+`message` 會原樣顯示在「取回重辦」視窗，請寫成簽核者看得懂的句子。逾時與其他錯誤的處理同上。
+它是獨立的方法，不是 `check` 的新 `kind`：沒有實作的既有 guard 不會被問到，取回行為不變。
+
 ### SLA 自動核准被擋下
 
 SLA 逾時的自動核准若被 guard 擋下，系統會：

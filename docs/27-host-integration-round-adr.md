@@ -139,6 +139,9 @@
 | 例外      | `check` 丟出 `HttpException` 時原樣往外拋；其他錯誤也視為拒絕，回 503                                                                                                                                                                                          |
 | `manager` | 讓 host 在同一個交易快照內讀資料。JSDoc 會寫明**不得寫入**：寫入會隨決策一起 commit 或回滾，而且逾時後無法撤回                                                                                                                                                 |
 
+> 後續（issue #182）：簽核者取回由另一個選用方法 `checkSignerRecall` 檢查，不是 `check` 的新 `kind`。
+> 既有 guard 若對所有 `kind` 套同一套規則，或遇到不認得的 `kind` 就丟錯，加新 `kind` 會讓升級後的取回突然被擋。
+
 ### 2.3 逾時的限制
 
 逾時後引擎不再等待結果，但 JavaScript 無法中斷 host 那邊還在執行的 Promise。host 若已經做了外部寫入，例如呼叫 ERP，要自己處理冪等。JSDoc 與 [10 — 嵌入式模組](./10-bpm-embedding-auth.md) 都會寫明這點。

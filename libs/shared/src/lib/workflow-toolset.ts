@@ -405,7 +405,8 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
     description:
       '設定簽核節點的時效與逾時處理。每次呼叫都會用你給的欄位整組取代原有時效，沒給的欄位用預設（期限 2 日、日曆日、逾時=REMIND 提醒、不預警）；只想改其中一項時，要連同其他欄位的原值一起傳（原值見 get_workflow_snapshot）。enabled=false 會移除整組時效設定。期限以「數量 + 單位」表示（DAY 日 / HOUR 小時），不接受 ISO duration 字串。' +
       'calendar=BUSINESS_DAY 時「日」會跳過非工作日（由 host 注入的行事曆決定，含國定假日與補班日），僅在 durationUnit=DAY 時有意義。' +
-      'onTimeout=ESCALATE 時可用 escalateLevelsUp 指定往上幾層主管。warningAt 為預警比例，必須大於 0 且小於 1，否則整個呼叫會失敗。',
+      'onTimeout=ESCALATE 時可用 escalateLevelsUp 指定往上幾層主管。warningAt 為預警比例，必須大於 0 且小於 1，否則整個呼叫會失敗。' +
+      'AUTO_APPROVE（自動核准）、ESCALATE（升級主管）、TERMINATE_INSTANCE（終止案件）都可以設定，但要執行逾期掃描的系統端有開啟才會執行，否則逾期只會提醒。',
     inputSchema: objectSchema(
       {
         nodeId: { type: 'string' },

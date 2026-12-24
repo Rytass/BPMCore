@@ -77,6 +77,7 @@ import {
   BPMResolvedNotificationOptions,
   DEFAULT_BPM_NOTIFICATION_OPTIONS,
 } from './notification-options';
+import { isSlaTimeoutActionEnabled } from './sla-timeout-actions';
 import {
   BPMNotificationObserver,
   BPM_NOTIFICATION_OBSERVER,
@@ -555,6 +556,11 @@ export class NotificationService {
     );
 
     return result.affected ?? 0;
+  }
+
+  /** `notificationEmailEnabled` as resolved, `auto` included. */
+  isEmailEnabled(): boolean {
+    return this.notificationOptions.emailEnabled;
   }
 
   async getPreference(
@@ -1890,25 +1896,6 @@ function hasSlaEscalationStep(task: TaskEntity): boolean {
   return task.delegationChain.some(
     (step) => step['reason'] === SLA_ESCALATION_DELEGATION_REASON,
   );
-}
-
-function isSlaTimeoutActionEnabled(
-  action: NonNullable<UserTaskNode['data']['sla']>['onTimeout'],
-  options: BPMResolvedNotificationOptions,
-): boolean {
-  if (action === 'AUTO_APPROVE') {
-    return options.slaTimeoutAutoApproveEnabled;
-  }
-
-  if (action === 'ESCALATE') {
-    return options.slaTimeoutEscalateEnabled;
-  }
-
-  if (action === 'TERMINATE_INSTANCE') {
-    return options.slaTimeoutTerminateInstanceEnabled;
-  }
-
-  return options.slaTimeoutRemindEnabled;
 }
 
 function createNotificationEntity({

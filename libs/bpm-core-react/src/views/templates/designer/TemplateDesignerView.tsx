@@ -367,6 +367,7 @@ import {
   updateApprovalTemplate,
   readWorkflowLintMessage,
   resolveMemberOptions,
+  listEnabledSlaTimeoutActions,
   listWorkflowWebhookEndpoints,
   searchMemberOptions,
   searchPublishedFormVersionOptions,
@@ -443,6 +444,12 @@ import {
   withNotifyPosition,
   withNotifyRecipients,
 } from './notify-recipient-options';
+import {
+  type EnabledSlaTimeoutActions,
+  readEnabledSlaTimeoutActions,
+  readReportedOffSlaTimeoutActionNames,
+  readSlaTimeoutChoice,
+} from './sla-timeout-options';
 import {
   readStageNotificationChannels,
   readStageNotificationChoice,
@@ -1143,6 +1150,27 @@ export function TemplateDesignerView({
     }),
     [],
   );
+
+  // Which timeout actions the API reports as on. Stays `null` (nothing marked)
+  // when an older API cannot answer.
+  const [enabledSlaTimeoutActions, setEnabledSlaTimeoutActions] =
+    useState<EnabledSlaTimeoutActions>(null);
+
+  useEffect((): (() => void) => {
+    let active = true;
+
+    listEnabledSlaTimeoutActions()
+      .then((actions): void => {
+        if (active) {
+          setEnabledSlaTimeoutActions(readEnabledSlaTimeoutActions(actions));
+        }
+      })
+      .catch((): void => undefined);
+
+    return (): void => {
+      active = false;
+    };
+  }, []);
 
   // The pure command reducer (shared with the LLM toolset) owns the workflow
   // graph, selection, form binding, and initiator policy. Every logical
@@ -4048,6 +4076,9 @@ export function TemplateDesignerView({
           readSupplementAttachmentsPolicy(state.definition),
           positions,
         ),
+        slaTimeoutActionsOffOnApi: readReportedOffSlaTimeoutActionNames(
+          enabledSlaTimeoutActions,
+        ),
       },
       status: draft ? 'DRAFT' : 'PUBLISHED',
       tab: workspaceTab,
@@ -5748,7 +5779,11 @@ export function TemplateDesignerView({
             orgUnits,
             positions,
           )}可以發起，${readLaunchModeOption(launchMode).name}。`
-        : readFlowNodeSentence(node, approverSummary);
+        : readFlowNodeSentence(
+            node,
+            approverSummary,
+            enabledSlaTimeoutActions,
+          );
     const fieldCounts =
       node.type === 'userTask' ? readFieldAccessNodeCounts(node) : null;
     const duplicable =
@@ -6293,6 +6328,9 @@ export function TemplateDesignerView({
     const slaDurationParts = sla ? readSlaDurationParts(sla.duration) : null;
     const slaDurationUnit = slaDurationParts?.unit ?? 'DAY';
     const slaWarningAtOption = readSlaWarningAtOption(sla?.warningAt ?? null);
+    const slaTimeoutChoice = sla
+      ? readSlaTimeoutChoice(sla.onTimeout, enabledSlaTimeoutActions)
+      : null;
     const slaEscalateLevel = readManagerLevelOption(sla?.escalateLevelsUp ?? 1);
     // The schema types `decisionPolicy` as required, but templates authored
     // before the field existed carry no such key at runtime, so every read goes
@@ -7334,7 +7372,12 @@ export function TemplateDesignerView({
           </BPMFormField>
         ) : null}
         {sla ? (
-          <BPMFormField label="逾期後" name="slaOnTimeout" required>
+          <BPMFormField
+            hintText={slaTimeoutChoice?.hint}
+            label="逾期後"
+            name="slaOnTimeout"
+            required
+          >
             <Select
               clearable={false}
               onChange={(option): void =>
@@ -7345,11 +7388,8 @@ export function TemplateDesignerView({
                   ),
                 )
               }
-              options={[...SLA_TIMEOUT_ACTION_OPTIONS]}
-              value={readSelectOption(
-                SLA_TIMEOUT_ACTION_OPTIONS,
-                sla.onTimeout,
-              )}
+              options={[...(slaTimeoutChoice?.options ?? [])]}
+              value={slaTimeoutChoice?.selected ?? null}
             />
           </BPMFormField>
         ) : null}

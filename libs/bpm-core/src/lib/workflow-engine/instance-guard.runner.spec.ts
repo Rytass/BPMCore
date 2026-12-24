@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
@@ -7,11 +8,13 @@ import {
   BPM_INSTANCE_GUARD_TIMEOUT_CODE,
   isInstanceGuardError,
   runInstanceGuard,
+  runSignerRecallGuard,
 } from './instance-guard.runner';
 import type {
   BPMInstanceGuard,
   BPMInstanceGuardInput,
   BPMInstanceGuardIssue,
+  BPMSignerRecallGuardInput,
 } from './instance-guard.token';
 
 const input = {
@@ -165,5 +168,97 @@ describe('runInstanceGuard', () => {
   it('does not mark an ordinary error as a guard error', () => {
     expect(isInstanceGuardError(new Error('plain'))).toBe(false);
     expect(isInstanceGuardError(undefined)).toBe(false);
+  });
+});
+
+describe('runSignerRecallGuard', () => {
+  const recallInput = {
+    actorMemberId: 'member-1',
+  } as unknown as BPMSignerRecallGuardInput;
+
+  function recallGuardAnswering(
+    answer: () => Promise<unknown>,
+  ): BPMInstanceGuard {
+    return {
+      check: jest.fn(),
+      checkSignerRecall: (): Promise<readonly BPMInstanceGuardIssue[]> =>
+        answer() as Promise<readonly BPMInstanceGuardIssue[]>,
+    };
+  }
+
+  it('refuses with a 409 carrying the refusal code and the host issues', async () => {
+    const guard = recallGuardAnswering(async () => [
+      { code: 'VOUCHER_LOCKED', message: '憑證已鎖定', path: '', reason: 'HOST_RULE' },
+      { message: '額度已占用', path: '', reason: 'HOST_RULE' },
+    ]);
+
+    const error = await captureError(
+      runSignerRecallGuard(guard, recallInput, 1000),
+    );
+
+    expect(error).toBeInstanceOf(ConflictException);
+    expect(isInstanceGuardError(error)).toBe(true);
+    expect((error as ConflictException).getResponse()).toEqual({
+      code: 'SIGNER_RECALL_REFUSED_BY_HOST',
+      error: 'Conflict',
+      formDataErrors: [
+        { code: 'VOUCHER_LOCKED', message: '憑證已鎖定', path: '', reason: 'HOST_RULE' },
+        { message: '額度已占用', path: '', reason: 'HOST_RULE' },
+      ],
+      message: '憑證已鎖定；額度已占用',
+      statusCode: 409,
+    });
+    expect(guard.check).not.toHaveBeenCalled();
+  });
+
+  it('lets the recall through on an empty answer', async () => {
+    await expect(
+      runSignerRecallGuard(
+        recallGuardAnswering(async () => []),
+        recallInput,
+        1000,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('never asks a guard without checkSignerRecall', async () => {
+    const check = jest.fn();
+
+    await expect(
+      runSignerRecallGuard({ check }, recallInput, 1000),
+    ).resolves.toBeUndefined();
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it('keeps `this`, so a class guard can use its own fields', async () => {
+    class HostGuard implements BPMInstanceGuard {
+      private readonly message = '宿主規則';
+
+      check(): Promise<readonly BPMInstanceGuardIssue[]> {
+        return Promise.resolve([]);
+      }
+
+      checkSignerRecall(): Promise<readonly BPMInstanceGuardIssue[]> {
+        return Promise.resolve([
+          { message: this.message, path: '', reason: 'HOST_RULE' },
+        ]);
+      }
+    }
+
+    expect(
+      await captureError(
+        runSignerRecallGuard(new HostGuard(), recallInput, 1000),
+      ),
+    ).toMatchObject({ response: { message: '宿主規則' } });
+  });
+
+  it('fails closed with a 503 when the host does not answer in time', async () => {
+    const guard = recallGuardAnswering(() => new Promise(() => undefined));
+
+    expect(
+      await captureError(runSignerRecallGuard(guard, recallInput, 5)),
+    ).toMatchObject({
+      response: { code: BPM_INSTANCE_GUARD_TIMEOUT_CODE, statusCode: 503 },
+    });
   });
 });

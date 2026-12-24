@@ -91,4 +91,13 @@ export class NotificationQueries {
   ): Promise<NotificationPreferenceEntity> {
     return this.notificationService.getPreference(currentMemberId ?? memberId);
   }
+
+  @Query(() => Boolean, {
+    description:
+      'Whether this host sends notification emails. When it does not, the ' +
+      'emailEnabled and emailDigestMode preferences have no effect.',
+  })
+  notificationEmailEnabled(): boolean {
+    return this.notificationService.isEmailEnabled();
+  }
 }

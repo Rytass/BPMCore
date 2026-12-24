@@ -2888,6 +2888,22 @@ export async function readNotificationPreference(
   return data.notificationPreference;
 }
 
+/**
+ * Whether the API host sends notification emails. Rejects on an API older than
+ * the query.
+ */
+export async function readNotificationEmailEnabled(): Promise<boolean> {
+  const data = await requestGraphQl<{
+    readonly notificationEmailEnabled: boolean;
+  }>(
+    `query NotificationEmailEnabled {
+      notificationEmailEnabled
+    }`,
+  );
+
+  return data.notificationEmailEnabled;
+}
+
 export async function updateNotificationPreference(input: {
   readonly emailDigestMode: NotificationDigestMode;
   readonly emailEnabled: boolean;
