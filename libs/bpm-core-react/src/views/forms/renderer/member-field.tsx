@@ -19,6 +19,7 @@ import {
   type MemberFieldOption,
 } from './member-field-options';
 import { FORM_CONTROL_MENU_MAX_HEIGHT } from './form-control-menu';
+import { useStableCallback } from '../../../lib/use-stable-callback';
 
 export interface MemberFieldControlProps {
   readonly multiple: boolean;
@@ -118,6 +119,8 @@ export function MemberFieldControl({
     };
   }, [unresolvedKey]);
 
+  const stableSearch = useStableCallback(handleSearch);
+
   async function handleSearch(searchText: string): Promise<void> {
     const requestId = latestSearchRef.current + 1;
 
@@ -166,7 +169,7 @@ export function MemberFieldControl({
     loading,
     loadingText: '搜尋成員中...',
     menuMaxHeight: FORM_CONTROL_MENU_MAX_HEIGHT,
-    onSearch: handleSearch,
+    onSearch: stableSearch,
     onVisibilityChange: (open: boolean): void => {
       if (open) {
         setSearchResults([]);

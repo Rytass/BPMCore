@@ -57,6 +57,7 @@ import {
   listApprovalTemplates,
 } from '@rytass/bpm-core-client/template';
 import styles from './delegations.module.scss';
+import { useStableCallback } from '../../lib/use-stable-callback';
 
 type DelegationStatusTabKey = 'ALL' | DelegationRuleStatus;
 
@@ -314,6 +315,8 @@ export function DelegationsView(): ReactElement {
       setMemberLoading(false);
     }
   }
+
+  const stableSearchTemplates = useStableCallback(handleSearchTemplates);
 
   async function handleSearchTemplates(
     searchText: string,
@@ -573,7 +576,7 @@ export function DelegationsView(): ReactElement {
                     mergeTemplateOptions(selectedTemplates, currentOptions),
                   );
                 }}
-                onSearch={handleSearchTemplates}
+                onSearch={stableSearchTemplates}
                 onVisibilityChange={(open): void => {
                   if (open) {
                     void handleSearchTemplates('');
@@ -638,6 +641,7 @@ function MemberAutoCompleteField({
   readonly options: readonly MemberOption[];
   readonly value: MemberOption | null;
 }): ReactElement {
+  const stableSearch = useStableCallback(onSearch);
   return (
     <BPMFormField
       label={label}
@@ -659,7 +663,7 @@ function MemberAutoCompleteField({
         loadingText="搜尋成員中..."
         mode="single"
         onChange={(option): void => onChange(readMemberOptionFromValue(option))}
-        onSearch={onSearch}
+        onSearch={stableSearch}
         onSearchTextChange={(searchText): void =>
           onChange(readUniqueMemberOption(searchText, options))
         }

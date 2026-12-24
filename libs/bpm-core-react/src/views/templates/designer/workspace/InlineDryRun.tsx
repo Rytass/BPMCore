@@ -24,6 +24,7 @@ import type { FormRendererValues } from '@rytass/bpm-core-client/form';
 import { FormRenderer } from '../../../forms/renderer/FormRendererView';
 import type { MemberSelectOption } from '../approver-resolver-model';
 import { readDryRunSampleFormData } from '../dry-run-sample-data';
+import { useStableCallback } from '../../../../lib/use-stable-callback';
 
 /** How one stage of the dry run ended, already worded for display. */
 export interface DryRunStepView {
@@ -122,6 +123,8 @@ export function InlineDryRun({
     runButtonRef.current?.focus();
   }, [focusSignal]);
 
+  const stableSearch = useStableCallback(handleSearch);
+
   async function handleSearch(query: string): Promise<void> {
     setSearching(true);
 
@@ -169,7 +172,7 @@ export function InlineDryRun({
             setInitiator(picked);
           }
         }}
-        onSearch={handleSearch}
+        onSearch={stableSearch}
         onVisibilityChange={(open): void => {
           if (open) {
             void handleSearch('');

@@ -8,6 +8,7 @@ import {
   isIncompleteConditionEdge,
   readDesignerWorkflowIssue,
   readEdgeCanvasLabel,
+  readEdgeEndpointsLabel,
 } from './designer-workflow-issue';
 
 /** `undefined` leaves `direction` out, as a definition that skipped the type would. */
@@ -404,5 +405,15 @@ describe('a split and join diamond', () => {
     expect(
       isIncompleteConditionEdge(readEdge(diamond, 'join-end'), diamond),
     ).toBe(false);
+  });
+});
+
+describe('readEdgeEndpointsLabel', () => {
+  it('names the nodes a line joins and never shows their ids', (): void => {
+    const edge = { source: 'gw', target: 'missing' };
+
+    expect(
+      readEdgeEndpointsLabel(edge, [gatewayNode('exclusiveGateway', 'split')]),
+    ).toBe('閘道 → 未命名節點');
   });
 });
