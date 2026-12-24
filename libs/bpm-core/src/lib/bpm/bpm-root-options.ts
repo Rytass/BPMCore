@@ -180,6 +180,10 @@ export interface BPMRootRuntimeOptions
    * back as a 503. The guard runs inside the engine transaction, so a refusal
    * rolls the whole change back.
    *
+   * With `signerRecallEnabled` on, a guard that also implements the optional
+   * `checkSignerRecall` can refuse a signer taking an approval back (409
+   * `SIGNER_RECALL_REFUSED_BY_HOST`).
+   *
    * `instanceGuardProvider` takes precedence when both are given. When omitted,
    * no guard runs.
    */

@@ -38,6 +38,7 @@ import { TemplateUpdatedBy0000000035000 } from './0000000035000-template-updated
 import { TemplateVersionReleaseNote0000000036000 } from './0000000036000-template-version-release-note';
 import { AttachmentSource0000000037000 } from './0000000037000-attachment-source';
 import { ApprovalInstanceInitiatorOrgUnitScope0000000038000 } from './0000000038000-approval-instance-initiator-org-unit-scope';
+import { TaskDecisionRecalledAt0000000039000 } from './0000000039000-task-decision-recalled-at';
 
 export const BPM_CORE_MIGRATIONS: readonly (new () => MigrationInterface)[] = [
   EnablePostgresExtensions0000000000001,
@@ -79,6 +80,7 @@ export const BPM_CORE_MIGRATIONS: readonly (new () => MigrationInterface)[] = [
   TemplateVersionReleaseNote0000000036000,
   AttachmentSource0000000037000,
   ApprovalInstanceInitiatorOrgUnitScope0000000038000,
+  TaskDecisionRecalledAt0000000039000,
 ];
 
 export * from './0000000000001-enable-postgres-extensions';
@@ -120,3 +122,4 @@ export * from './0000000035000-template-updated-by';
 export * from './0000000036000-template-version-release-note';
 export * from './0000000037000-attachment-source';
 export * from './0000000038000-approval-instance-initiator-org-unit-scope';
+export * from './0000000039000-task-decision-recalled-at';

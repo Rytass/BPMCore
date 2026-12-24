@@ -1256,6 +1256,7 @@ planner 依下表順序檢查，第一條不過就回它的碼；全部通過才
 | 15 | R8：整張單開著（`PENDING`／`IN_PROGRESS`）的任務只有一張：非臨時、`tokenId = T`、`nodeId = N` | `NEXT_STAGE_NOT_SINGLE` | 擋 N 正在臨時加簽：會簽在 N 建任務時就生出臨時任務，它的 `TASK_CREATED` 在白名單內，所以靠這條擋 |
 | 16 | R9：T 經過的節點（含 N，扣掉 M）沒有 serviceTask；在快照裡找不到的節點也當不准 | `PASSED_SERVICE_TASK` | WEBHOOK 已送出、撤不回，而且它的結果紀錄在 commit 之後才寫，不能靠紀錄判斷；`SET_FORM_FIELD` 改過表單，取回不還原。知會節點（`NOTIFY`）不會出現在 T 的路徑上：它不能接出線，只能是從某一關岔出去的側支，所以 M 後面接知會時 T 已因分流被 consume，由 R7 先擋。被跳過的服務任務其實沒有副作用，仍擋是保守的做法 |
 | 17 | R10：`T.parentTokenId === null`，或 T 經過的節點（含 N）都沒有兩條以上的入邊 | `PASSED_JOIN` | 子 token 走過匯流點時，兄弟已被 consume、不留紀錄；OR 匯流還會取消別條分支的任務，取回救不回來。同分支內的互斥匯合也會被擋 |
+| 18 | 宿主的 `BPMInstanceGuard.checkSignerRecall`（選用）沒有回傳 issue；不在 planner 裡，由寫入側在寫任何東西之前問 | 獨立常數 `SIGNER_RECALL_REFUSED_BY_HOST` | 核准在宿主那邊已產生副作用（例如憑證鎖定、額度占用）時，只有宿主知道。body 另帶 `formDataErrors`，畫面直接顯示宿主的 `message`。宿主沒實作這個方法時不問，見 docs/10 |
 
 **T 經過的節點**：`seq > s0`、`payload.tokenId === T` 的 `TOKEN_ADVANCED` 紀錄裡出現的 `nodeId`、`payload.fromNodeId`、`payload.toNodeId`，扣掉 M。
 
@@ -1334,6 +1335,8 @@ host 經 `DecideTaskOptions.transferReason` 傳的**任何自訂 reason，包括
    開關開著而找不到任務，回 404（`NotFoundException`）。
 2. 先讀任務取得 `instanceId`，拿 `pg_advisory_xact_lock(hashtext(instanceId))`，鎖後 planner 會把任務與案件重讀一次再判，所以判的是鎖後的狀態。不過就丟 `ConflictException`，body 是
    `{ code, error: 'Conflict', message, statusCode: 409 }`；`message` 是英文，給 log 用，畫面文案請 client 依 `code` 自己對照。
+   planner 通過後，宿主的 guard 有實作 `checkSignerRecall` 就在這裡問（同一個交易、鎖內）；被擋時整個交易回滾，什麼都沒寫。
+   通過後把 D 的 `recalledAt` 設成本次的時間，查決定列就能直接分辨哪筆同意已被取回。
 3. 把整張單開著的 token 設成 `CONSUMED`，開著的任務（只會有 N 的那一張）設成 `CANCELLED`，候選人跟著 `CANCELLED`。
    planner 已保證整張單沒有別的開著狀態。
 4. 把這張單上尚未處理的待簽通知作廢：`resolution` 設成 `SUPERSEDED`、狀態設成 `READ`，不分管道，也不只限 N 的；
@@ -1350,13 +1353,13 @@ host 經 `DecideTaskOptions.transferReason` 傳的**任何自訂 reason，包括
    - 寫 `TASK_CREATED`（payload 多一個 `recalledTaskId`，`actorMemberId` 是取回者）。**必須寫**：主管鏈與其他「上一輪是建任務還是跳過」的判斷，都拿 `TASK_CREATED` 的 `seq` 比。
    - 寫案件事件 `NODE_ACTIVATED { nodeId: M, taskIds: [新任務] }`，並對取回者發 `TASK_ASSIGNED` 通知。
 8. **不做**：`processRunningInstance`（M 不重新進關）、`spawnCountersignTasksForNode`、`dispatchAdhocStageNotifications`、`cancelPendingAdhocDirectives`（只剩結案通知指令，保留）、
-   host 的決策前檢查（instance guard）、簽章。也不包 `ADVANCE_FAILED` 的記錄：取回不解析簽核人，沒有「往下走失敗」可記。
+   host 的決策前檢查（instance guard 的 `check`；取回只問 `checkSignerRecall`）、簽章。也不包 `ADVANCE_FAILED` 的記錄：取回不解析簽核人，沒有「往下走失敗」可記。
 
 M 的節點在案件快照裡找不到 userTask 時，寫入側會丟 409（訊息是 `Workflow node … was not found`），**這個 409 不帶 `SIGNER_RECALL_` 碼**。
 planner 不檢查 M 的型別；這條走不到靠的是資料不變式：非臨時任務只建在 userTask 上（建任務的函式只在 userTask 分支呼叫；其餘建任務的路徑都沿用既有任務的 `nodeId`：轉簽、取回，以及臨時前加簽被駁回後重開原任務）。
 保留它只是型別守衛與 fail closed。
 
-X 維持 `COMPLETED`，D 與它的簽章原樣保留。歷程呈現「核准、取回、新任務」；簽核歷史列表仍會把 X 顯示成已核准。
+X 維持 `COMPLETED`，D 除了 `recalledAt` 之外，與它的簽章都原樣保留。歷程呈現「核准、取回、新任務」；簽核歷史列表仍會把 X 顯示成已核准。
 
 #### 5.6.5 刻意重疊的縱深
 

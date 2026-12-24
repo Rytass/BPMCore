@@ -1,8 +1,9 @@
 import { InjectionToken } from '@nestjs/common';
-import type { WorkflowNode } from '@rytass/bpm-core-shared';
+import type { UserTaskNode, WorkflowNode } from '@rytass/bpm-core-shared';
 import type { EntityManager } from 'typeorm';
 import type { BPMAuthContext } from '../bpm-auth';
 import type { ApprovalInstanceEntity } from './approval-instance.entity';
+import type { TaskDecisionEntity } from './task-decision.entity';
 import type { TaskEntity } from './task.entity';
 import type { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
 
@@ -74,8 +75,43 @@ export interface BPMInstanceGuardInput {
 }
 
 /**
+ * What the engine hands {@link BPMInstanceGuard.checkSignerRecall}: a signer is
+ * taking back an approval they gave (`signerRecallEnabled`). Asked inside the
+ * engine transaction, after the case lock is taken and every rule of the
+ * engine's own has passed, and before anything is written, so every value is
+ * the state before the recall. Read-only, like {@link BPMInstanceGuardInput}.
+ */
+export interface BPMSignerRecallGuardInput {
+  /** The member taking their own approval back. */
+  readonly actorMemberId: string;
+
+  /** The caller's auth context, when the path has one. */
+  readonly authContext: BPMAuthContext | null;
+
+  /** The approval being taken back. */
+  readonly decision: Readonly<TaskDecisionEntity>;
+
+  /** The running case; its `formData` is not changed by a recall. */
+  readonly instance: Readonly<ApprovalInstanceEntity>;
+
+  /** The stage the case would return to: the one `task` was approved on. */
+  readonly node: UserTaskNode;
+
+  /** The task `decision` was given on. */
+  readonly task: Readonly<TaskEntity>;
+
+  /** The published template version the case runs on. */
+  readonly templateVersion: Readonly<ApprovalTemplateVersionEntity>;
+
+  /** The engine's transaction manager, for reads only. */
+  readonly manager: EntityManager;
+}
+
+/**
  * One rule the guard refuses on. A non-empty list is returned to the caller as
- * a 400 `createFormDataBadRequest` carrying `formDataErrors`.
+ * a 400 `createFormDataBadRequest` carrying `formDataErrors`; from
+ * `checkSignerRecall`, as a 409 `SIGNER_RECALL_REFUSED_BY_HOST` carrying the
+ * same `formDataErrors`.
  *
  * - `path` is the form field the rule is about, or `''` for the whole case.
  * - `reason` is always `HOST_RULE` for guard issues.
@@ -94,7 +130,8 @@ export interface BPMInstanceGuardIssue {
 /**
  * Host hook that can refuse a case before the engine commits a state change.
  *
- * The engine calls `check` on three paths: submit, resubmit and decide. It is
+ * The engine calls `check` on three paths: submit, resubmit and decide, and
+ * the optional `checkSignerRecall` when a signer takes an approval back. It is
  * called inside the transaction, so a refusal rolls the whole change back. An
  * empty array means pass; a non-empty array becomes a 400. A thrown
  * `HttpException` is returned to the caller unchanged; any other error and a
@@ -110,12 +147,26 @@ export interface BPMInstanceGuard {
   check(
     input: BPMInstanceGuardInput,
   ): Promise<readonly BPMInstanceGuardIssue[]>;
+
+  /**
+   * Refuses a signer taking back their own approval, for example because the
+   * approval already produced something in the host that cannot be undone.
+   *
+   * Optional, and a method of its own rather than another `kind` of `check`: a
+   * guard written before it existed is never asked about a recall, so its
+   * recalls keep working as they did. Same contract as `check` (empty array
+   * passes, same timeout, same 503s), except that a refusal is a 409 whose
+   * `code` is `SIGNER_RECALL_REFUSED_BY_HOST`. Each issue's `message` is shown
+   * to the signer as it is; use `path: ''` for the whole case.
+   */
+  checkSignerRecall?(
+    input: BPMSignerRecallGuardInput,
+  ): Promise<readonly BPMInstanceGuardIssue[]>;
 }
 
 /**
- * Optional host binding for {@link BPMInstanceGuard}. Without one, the three
+ * Optional host binding for {@link BPMInstanceGuard}. Without one, the
  * engine paths behave exactly as before the guard existed.
  */
-export const BPM_INSTANCE_GUARD: InjectionToken<BPMInstanceGuard> = Symbol(
-  'BPM_INSTANCE_GUARD',
-);
+export const BPM_INSTANCE_GUARD: InjectionToken<BPMInstanceGuard> =
+  Symbol('BPM_INSTANCE_GUARD');
