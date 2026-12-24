@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import {
+  Button,
   Filter,
   FilterArea,
   FilterLine,
@@ -16,10 +17,12 @@ import {
   RadioGroup,
   Section,
   SectionGroup,
+  TimePicker,
   Typography,
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
+import { BPMFormField } from '../../../components/bpm-form-field';
 import { useAuth } from '../../../lib/auth-provider';
 import { BPMPageContainer } from '../../../lib/responsive';
 import {
@@ -29,6 +32,23 @@ import {
   updateNotificationPreference,
 } from '@rytass/bpm-core-client/workflow';
 import styles from './notification-settings.module.scss';
+import {
+  QuietHours,
+  isSameQuietHours,
+  readPickedTimeOfDay,
+  readQuietHoursError,
+  readTimeOfDay,
+  readTimePickerValue,
+} from './quiet-hours';
+
+export interface SettingsNotificationsViewProps {
+  /**
+   * Whether the API host sends notification emails (`BPMRootModule`
+   * `notificationEmailEnabled`). Default `false`: the Email choices (Email 通知,
+   * Email 頻率) are left out and the member's stored values stay as they are.
+   */
+  readonly emailNotificationsEnabled?: boolean;
+}
 
 interface DigestOption {
   readonly id: NotificationDigestMode;
@@ -62,8 +82,9 @@ const DEFAULT_PREFERENCE: NotificationPreferenceRecord = {
   updatedAt: '',
 };
 
-
-export function SettingsNotificationsView(): ReactElement {
+export function SettingsNotificationsView({
+  emailNotificationsEnabled = false,
+}: SettingsNotificationsViewProps = {}): ReactElement {
   const { member } = useAuth();
   const currentMemberId = member?.memberId ?? null;
   const [preference, setPreference] =
@@ -71,6 +92,11 @@ export function SettingsNotificationsView(): ReactElement {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Unsaved quiet hours; `null` while the fields show what is stored. Two
+  // fields make one setting, so they are saved by a button, not on change.
+  const [quietHoursDraft, setQuietHoursDraft] = useState<QuietHours | null>(
+    null,
+  );
 
   useEffect((): void => {
     if (!currentMemberId) {
@@ -79,6 +105,7 @@ export function SettingsNotificationsView(): ReactElement {
 
     setLoading(true);
     setError(null);
+    setQuietHoursDraft(null);
 
     readNotificationPreference(currentMemberId)
       .then((nextPreference): void => {
@@ -94,14 +121,15 @@ export function SettingsNotificationsView(): ReactElement {
 
   async function handlePreferenceChange(
     nextPreference: NotificationPreferenceRecord,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (!currentMemberId || saving) {
-      return;
+      return false;
     }
 
     const previousPreference = preference;
     setPreference(nextPreference);
     setSaving(true);
+    setError(null);
 
     try {
       setPreference(
@@ -114,28 +142,58 @@ export function SettingsNotificationsView(): ReactElement {
           quietHoursStart: nextPreference.quietHoursStart,
         }),
       );
+
+      return true;
     } catch (requestError: unknown) {
       setPreference(previousPreference);
       setError(readErrorMessage(requestError));
+
+      return false;
     } finally {
       setSaving(false);
     }
   }
 
-  const controlsDisabled = loading || saving;
+  const storedQuietHours: QuietHours = {
+    end: readTimeOfDay(preference.quietHoursEnd),
+    start: readTimeOfDay(preference.quietHoursStart),
+  };
+  const quietHours = quietHoursDraft ?? storedQuietHours;
+  const quietHoursChanged = !isSameQuietHours(quietHours, storedQuietHours);
+  const quietHoursError = quietHoursChanged
+    ? readQuietHoursError(quietHours)
+    : null;
+
+  async function handleQuietHoursSave(): Promise<void> {
+    const saved = await handlePreferenceChange({
+      ...preference,
+      quietHoursEnd: quietHours.end,
+      quietHoursStart: quietHours.start,
+    });
+
+    if (saved) {
+      setQuietHoursDraft(null);
+    }
+  }
+
+  // Every save sends the whole preference, so nothing may be saved before the
+  // stored one is read: it would overwrite the rest with the defaults here.
+  const controlsDisabled =
+    loading || saving || preference.memberId !== currentMemberId;
 
   return (
     <BPMPageContainer>
-        <PageHeader>
-          <ContentHeader title="通知設定" />
-        </PageHeader>
+      <PageHeader>
+        <ContentHeader title="通知設定" />
+      </PageHeader>
 
-        <SectionGroup>
-          <Section
-            filterArea={
-              <FilterArea className={styles.preferenceFilter} isDirty={false}>
-                <FilterLine>
-                  <Filter minWidth={190} span={2}>
+      <SectionGroup>
+        <Section
+          filterArea={
+            <FilterArea className={styles.preferenceFilter} isDirty={false}>
+              <FilterLine>
+                {[
+                  <Filter key="inAppEnabled" minWidth={190} span={2}>
                     <FormField
                       layout={FormFieldLayout.VERTICAL}
                       name="inAppEnabled"
@@ -167,86 +225,176 @@ export function SettingsNotificationsView(): ReactElement {
                         />
                       </div>
                     </FormField>
-                  </Filter>
-                  <Filter minWidth={200} span={2}>
-                    <FormField
-                      layout={FormFieldLayout.VERTICAL}
-                      name="emailEnabled"
-                      style={FILTER_FIELD_STYLE}
-                    >
-                      <div className={styles.segmentFilterControl}>
-                        <span className={styles.segmentFilterLabel}>
-                          Email 通知
-                        </span>
-                        <RadioGroup
-                          disabled={controlsDisabled}
-                          name="emailEnabled"
-                          onChange={(
-                            event: ChangeEvent<HTMLInputElement>,
-                          ): void => {
-                            void handlePreferenceChange({
-                              ...preference,
-                              emailEnabled: readEnabledSegmentValue(
-                                event.target.value,
-                              ),
-                            });
-                          }}
-                          options={[...ENABLED_SEGMENT_OPTIONS]}
-                          size="sub"
-                          type="segment"
-                          value={readEnabledSegmentValueId(
-                            preference.emailEnabled,
-                          )}
-                        />
-                      </div>
-                    </FormField>
-                  </Filter>
-                  <Filter minWidth={280} span={2}>
-                    <FormField
-                      fullWidth
-                      layout={FormFieldLayout.VERTICAL}
-                      name="emailDigestMode"
-                      style={FILTER_FIELD_STYLE}
-                    >
-                      <div className={styles.segmentFilterControl}>
-                        <span className={styles.segmentFilterLabel}>
-                          Email 頻率
-                        </span>
-                        <RadioGroup
-                          disabled={controlsDisabled}
-                          name="emailDigestMode"
-                          onChange={(
-                            event: ChangeEvent<HTMLInputElement>,
-                          ): void => {
-                            void handlePreferenceChange({
-                              ...preference,
-                              emailDigestMode: readDigestMode(
-                                event.target.value,
-                              ),
-                            });
-                          }}
-                          options={[...DIGEST_OPTIONS]}
-                          size="sub"
-                          type="segment"
-                          value={preference.emailDigestMode}
-                        />
-                      </div>
-                    </FormField>
-                  </Filter>
-                </FilterLine>
-              </FilterArea>
-            }
-          >
-            {error ? (
+                  </Filter>,
+                  ...(emailNotificationsEnabled
+                    ? [
+                        <Filter key="emailEnabled" minWidth={200} span={2}>
+                          <FormField
+                            layout={FormFieldLayout.VERTICAL}
+                            name="emailEnabled"
+                            style={FILTER_FIELD_STYLE}
+                          >
+                            <div className={styles.segmentFilterControl}>
+                              <span className={styles.segmentFilterLabel}>
+                                Email 通知
+                              </span>
+                              <RadioGroup
+                                disabled={controlsDisabled}
+                                name="emailEnabled"
+                                onChange={(
+                                  event: ChangeEvent<HTMLInputElement>,
+                                ): void => {
+                                  void handlePreferenceChange({
+                                    ...preference,
+                                    emailEnabled: readEnabledSegmentValue(
+                                      event.target.value,
+                                    ),
+                                  });
+                                }}
+                                options={[...ENABLED_SEGMENT_OPTIONS]}
+                                size="sub"
+                                type="segment"
+                                value={readEnabledSegmentValueId(
+                                  preference.emailEnabled,
+                                )}
+                              />
+                            </div>
+                          </FormField>
+                        </Filter>,
+                        <Filter key="emailDigestMode" minWidth={280} span={2}>
+                          <FormField
+                            fullWidth
+                            layout={FormFieldLayout.VERTICAL}
+                            name="emailDigestMode"
+                            style={FILTER_FIELD_STYLE}
+                          >
+                            <div className={styles.segmentFilterControl}>
+                              <span className={styles.segmentFilterLabel}>
+                                Email 頻率
+                              </span>
+                              <RadioGroup
+                                disabled={controlsDisabled}
+                                name="emailDigestMode"
+                                onChange={(
+                                  event: ChangeEvent<HTMLInputElement>,
+                                ): void => {
+                                  void handlePreferenceChange({
+                                    ...preference,
+                                    emailDigestMode: readDigestMode(
+                                      event.target.value,
+                                    ),
+                                  });
+                                }}
+                                options={[...DIGEST_OPTIONS]}
+                                size="sub"
+                                type="segment"
+                                value={preference.emailDigestMode}
+                              />
+                            </div>
+                          </FormField>
+                        </Filter>,
+                      ]
+                    : []),
+                ]}
+              </FilterLine>
+            </FilterArea>
+          }
+        >
+          {error ? (
+            <Typography color="text-error" variant="body">
+              {error}
+            </Typography>
+          ) : null}
+          <div className={styles.quietHours}>
+            <Typography component="h2" variant="h3">
+              勿擾時段
+            </Typography>
+            <Typography color="text-neutral" variant="body">
+              {emailNotificationsEnabled
+                ? QUIET_HOURS_DESCRIPTION_WITH_EMAIL
+                : QUIET_HOURS_DESCRIPTION}
+            </Typography>
+            <div className={styles.quietHoursFields}>
+              <BPMFormField
+                disabled={controlsDisabled}
+                label="開始時間"
+                layout={FormFieldLayout.VERTICAL}
+                name="quietHoursStart"
+                severity={quietHoursError ? 'error' : 'info'}
+              >
+                <TimePicker
+                  disabled={controlsDisabled}
+                  error={Boolean(quietHoursError)}
+                  fullWidth
+                  hideSecond
+                  inputProps={{ 'aria-label': '勿擾開始時間' }}
+                  onChange={(value): void =>
+                    setQuietHoursDraft({
+                      ...quietHours,
+                      start: readPickedTimeOfDay(value),
+                    })
+                  }
+                  placeholder="未設定"
+                  value={readTimePickerValue(quietHours.start)}
+                />
+              </BPMFormField>
+              <BPMFormField
+                disabled={controlsDisabled}
+                label="結束時間"
+                layout={FormFieldLayout.VERTICAL}
+                name="quietHoursEnd"
+                severity={quietHoursError ? 'error' : 'info'}
+              >
+                <TimePicker
+                  disabled={controlsDisabled}
+                  error={Boolean(quietHoursError)}
+                  fullWidth
+                  hideSecond
+                  inputProps={{ 'aria-label': '勿擾結束時間' }}
+                  onChange={(value): void =>
+                    setQuietHoursDraft({
+                      ...quietHours,
+                      end: readPickedTimeOfDay(value),
+                    })
+                  }
+                  placeholder="未設定"
+                  value={readTimePickerValue(quietHours.end)}
+                />
+              </BPMFormField>
+            </div>
+            {quietHoursError ? (
               <Typography color="text-error" variant="body">
-                {error}
+                {quietHoursError}
               </Typography>
             ) : null}
-          </Section>
-        </SectionGroup>
-      </BPMPageContainer>
+            <div>
+              <Button
+                disabled={
+                  controlsDisabled ||
+                  !quietHoursChanged ||
+                  Boolean(quietHoursError)
+                }
+                onClick={(): void => {
+                  void handleQuietHoursSave();
+                }}
+                type="button"
+                variant="base-primary"
+              >
+                儲存勿擾時段
+              </Button>
+            </div>
+          </div>
+        </Section>
+      </SectionGroup>
+    </BPMPageContainer>
   );
 }
+
+const QUIET_HOURS_DESCRIPTION =
+  '這段時間的站內通知仍會留在通知中心，只是不主動提醒。結束時間早於開始時間代表跨到隔天，例如 22:00 到 08:00；時間以系統設定的時區計算。兩欄都清空並儲存即可關閉。';
+
+const QUIET_HOURS_DESCRIPTION_WITH_EMAIL =
+  '這段時間的站內通知仍會留在通知中心，只是不主動提醒；Email 會延到時段結束後才寄出。結束時間早於開始時間代表跨到隔天，例如 22:00 到 08:00；時間以系統設定的時區計算。兩欄都清空並儲存即可關閉。';
 
 const FILTER_FIELD_STYLE = {
   minWidth: 0,

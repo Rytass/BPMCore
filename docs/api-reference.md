@@ -123,6 +123,7 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | Deciding a task that was already dealt with: `TASK_ACTION_ERROR_CODES` / `TaskActionErrorCode` in `@rytass/bpm-core-shared`; the 409 refusals `Task <id> is not pending` and `Task <id> was already decided by this member` (from `decideTask` and the ad-hoc signer operations) now carry `code` (`message` and status unchanged). On the instance page, 同意 / 拒絕 / 退回 / 轉派 and the 會簽 / 加簽 / 通知設定 windows refused with one of these show 「這筆待辦已經處理過了」 and reload the case; the window stays open with what was typed (and the filled values it listed), and its send button stays locked until it is closed. A window also refuses itself, sending nothing, when the page has moved to another task since it was opened; it then says 「這筆待辦的狀態已經變了」, since that task may have been withdrawn or moved rather than dealt with. `listAdhocTargetCandidates` and the position search refuse with the same `code` on their 403 (status and `message` unchanged), and the add-signer window treats it the same way. After a refusal every one of those windows lists the values filled on the page, table rows cell by cell. A member who already signed a countersign or any-of task is no longer offered it: the buttons read `openCandidateMemberIds` for a candidate, and `assigneeMemberId` only for someone with no candidate row | Not yet released |
 | Tasks and history as one section on the instance page. **Behaviour change (screen order in every host):** 任務 and 歷程 move to the end of the page, after signatures and webhook deliveries, in one section titled 「任務與歷程」 that can be folded and starts open. Folding only hides: the decision windows and the header buttons keep working, and an error from the tasks section unfolds it. With only one of `showTasks` / `showHistory` on, that part is drawn under its own title with nothing to fold. `InstanceTasksSectionProps` adds `onError?: () => void`; it and `InstanceHistorySectionProps` add `titleComponent?: 'h2' \| 'h3'` | Not yet released |
 | Signer names and independent reads on the instance page. `InstanceSignaturesSection` takes optional `memberProfilesById` (names the signers; without it, or for an unknown signer, the member code shows) and `loadState`; `InstanceAttachmentsSection` takes optional `loadState` (`'loading' \| 'loaded' \| 'failed'`, default `'loaded'`): an empty section then reads 載入中 or 讀取失敗 instead of 尚無. **Behaviour change:** in `InstanceDetailView` a failed read of attachments, ad-hoc directives, task decisions or signatures no longer stops the others from being shown; it keeps its last value for the same case and the first error still shows; an older signature list or attachment list is labelled as the last one read (also when the case itself cannot be read again), and no signature reads as verified meanwhile. In `InstanceTasksSection` a decision, ad-hoc request or withdrawal that answers after the case was left touches nothing on the new one; a failed one is announced with a `Message.error` naming the case. A read replaced by a newer one is ignored. Moving to another case clears the previous one at once (title, tasks, history, buttons) and closes its open windows, including in `InstanceTasksSection` and the supplement window of `InstanceAttachmentsSection` when their case changes. No new export, no server or client-package change | Not yet released |
+| Notification settings page: 勿擾時段 has inputs (`quietHoursStart` / `quietHoursEnd`, saved with their own button), and `SettingsNotificationsView` takes `emailNotificationsEnabled?: boolean` (new export `SettingsNotificationsViewProps`). **Behaviour change:** Email 通知 and Email 頻率 are hidden by default; a host that sends email sets `BPM_EMAIL_NOTIFICATION_ENABLED=true` on the Next.js host (the page shim reads it per request, as the designer page does) or passes the prop. Nothing on the page can be changed until the stored preference has been read | Not yet released |
 
 ### Upgrading from 0.25.x to 0.26.0
 
@@ -2829,7 +2830,7 @@ Server route handler for the template-designer LLM assistant. The host wires it 
 | `views/workflow` | `InboxView`, `SentView`, `CcView`, `SearchView` |
 | `views/instances` | `InstanceNewView` (detail stays isolated due to weight) |
 | `views/templates` | `TemplatesView`, `TemplateCategoriesView`, `TemplateVersionsView` (designer isolated) |
-| `views/settings` | `SettingsNotificationsView` |
+| `views/settings` | `SettingsNotificationsView`, `SettingsNotificationsViewProps` |
 | `views/admin` | `AdminUsersView`, `AdminOrgsView`, `AdminDelegationsView`, `AdminWebhookEndpointsView`, `AdminStuckInstancesView`, `StuckInstanceCancelModal` |
 
 ### Leaf subpaths (one view each)
@@ -2848,7 +2849,7 @@ Server route handler for the template-designer LLM assistant. The host wires it 
 | `views/admin/delegations` | `AdminDelegationsView` |
 | `views/admin/webhook-endpoints` | `AdminWebhookEndpointsView` |
 | `views/admin/stuck-instances` | `AdminStuckInstancesView`, `StuckInstanceCancelModal` |
-| `views/settings/notifications` | `SettingsNotificationsView` |
+| `views/settings/notifications` | `SettingsNotificationsView`, `SettingsNotificationsViewProps` |
 | ~~`views/root`~~ | `RootView` exists in the source but has **no `exports` entry and no Vite entry** — it is not importable and not published. It is a null placeholder; the root path is served by `pages/root`, which redirects to `/dashboard` on the server. |
 
 ### `InboxView` settings
@@ -2897,7 +2898,7 @@ and `@mezzanine-ui/core` also carries the styles — see
 | `views/admin/users` / `orgs` / `delegations` | `AdminUsersView` / `AdminOrgsView` / `AdminDelegationsView` | orgs carries `OrgUnitTreeDraftEditor` |
 | `views/admin/webhook-endpoints` | `AdminWebhookEndpointsView` (database-managed notify webhook endpoints: create / edit / new version / disable / rotate secret / test send / change history; values write-only) | — |
 | `views/admin/stuck-instances` | `AdminStuckInstancesView` (instances that could not move on to their next stage, one row each with the reason and who has to press again; the only action is cancel, through `StuckInstanceCancelModal` — a required reason, and a notice that the applicant is notified with it), `StuckInstanceCancelModal` | — |
-| `views/settings/notifications` | `SettingsNotificationsView` | normal |
+| `views/settings/notifications` | `SettingsNotificationsView`, `SettingsNotificationsViewProps` (`emailNotificationsEnabled?: boolean`, default `false`: Email 通知 and Email 頻率 are left out, the stored values are kept). 勿擾時段 edits `quietHoursStart` / `quietHoursEnd` and saves with its own button; one empty field or two equal times are refused | normal |
 
 ## Pages (Next.js Server Component shims)
 
@@ -2924,7 +2925,7 @@ export { default, metadata } from '@rytass/bpm-core-react/pages/<feature>';
 | `pages/templates/compose` | `/templates/compose` | Yes | Redirect only (BREAKING in the next release): the compose wizard was removed, and the page answers `redirect('/templates?create=1')`, where the template list opens its 建立模板 modal. Kept so hosts that still mount it and old links keep working |
 | `pages/templates/designer` | `/templates/[id]/designer` | Yes | `params.id` → `templateId` |
 | `pages/templates/versions` | `/templates/[id]/versions` | Yes | `params.id` → `templateId` |
-| `pages/settings/notifications` | `/settings/notifications` | No | — |
+| `pages/settings/notifications` | `/settings/notifications` | Yes | Rendered per request; `BPM_EMAIL_NOTIFICATION_ENABLED=true` → `emailNotificationsEnabled` |
 | `pages/admin/users` | `/admin/users` | No | — |
 | `pages/admin/orgs` | `/admin/orgs` | No | — |
 | `pages/admin/delegations` | `/admin/delegations` | No | — |

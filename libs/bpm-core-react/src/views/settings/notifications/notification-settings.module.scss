@@ -53,3 +53,14 @@
   font-size: 13px;
   line-height: 16px;
 }
+
+.quietHours {
+  display: grid;
+  gap: 16px;
+}
+
+.quietHoursFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 240px));
+  gap: 16px;
+}

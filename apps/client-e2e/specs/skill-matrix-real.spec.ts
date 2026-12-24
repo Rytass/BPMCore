@@ -145,6 +145,8 @@ interface NotificationData {
     readonly emailEnabled: boolean;
     readonly inAppEnabled: boolean;
     readonly memberId: string;
+    readonly quietHoursEnd: string | null;
+    readonly quietHoursStart: string | null;
   };
   readonly notifications: readonly {
     readonly id: string;
@@ -1376,21 +1378,12 @@ async function verifyNotificationReadAndPreference(
   }
 
   await page.goto('/settings/notifications');
+  // `apps/api` sends no email, so the page leaves the Email choices out.
   await expect(
-    page.locator('input[name="emailDigestMode"][value="DAILY"]'),
+    page.locator('input[name="inAppEnabled"][value="ON"]'),
   ).toBeEnabled();
-  await page
-    .locator('input[name="emailDigestMode"][value="DAILY"]')
-    .check({ force: true });
-  await expect(
-    page.locator('input[name="emailEnabled"][value="OFF"]'),
-  ).toBeEnabled();
-  await page
-    .locator('input[name="emailEnabled"][value="OFF"]')
-    .check({ force: true });
-  await expect(
-    page.locator('input[name="emailEnabled"][value="OFF"]'),
-  ).toBeEnabled();
+  await expect(page.locator('input[name="emailEnabled"]')).toHaveCount(0);
+  await saveQuietHours(page, '2200', '0800');
 
   const notificationData = await requestGraphQl<NotificationData>(
     page,
@@ -1410,6 +1403,8 @@ async function verifyNotificationReadAndPreference(
         emailEnabled
         inAppEnabled
         memberId
+        quietHoursEnd
+        quietHoursStart
       }
       unreadNotificationCount(recipientMemberId: "member-101")
     }`,
@@ -1428,13 +1423,44 @@ async function verifyNotificationReadAndPreference(
     }),
   );
   expect(notificationData.notificationPreference).toMatchObject({
-    emailDigestMode: 'DAILY',
-    emailEnabled: false,
     inAppEnabled: true,
     memberId: 'member-101',
+    quietHoursEnd: expect.stringMatching(/^08:00/),
+    quietHoursStart: expect.stringMatching(/^22:00/),
   });
   expect(notificationData.unreadNotificationCount).toBeGreaterThanOrEqual(0);
   await page.context().close();
+}
+
+/** Types over whatever a run before this one left stored. */
+async function saveQuietHours(
+  page: Page,
+  start: string,
+  end: string,
+): Promise<void> {
+  const saveButton = page.getByRole('button', { name: '儲存勿擾時段' });
+
+  // Cleared first, so there is something to save on a repeated run too.
+  for (const [label, digits] of [
+    ['勿擾開始時間', start],
+    ['勿擾結束時間', end],
+  ] as const) {
+    const input = page.getByLabel(label);
+
+    await input.click();
+    await input.press('ControlOrMeta+a');
+    await input.press('Backspace');
+    await input.press('Home');
+    await input.pressSequentially(digits);
+    await input.press('Enter');
+  }
+
+  if (await saveButton.isEnabled()) {
+    await saveButton.click();
+  }
+
+  await expect(saveButton).toBeDisabled();
+  await expect(page.getByLabel('勿擾開始時間')).toBeEnabled();
 }
 
 async function verifyDelegationCreateAndRevoke(
