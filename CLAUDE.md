@@ -482,6 +482,4 @@ Next.js server env (the client host, not `apps/api`), in `apps/client/.env.local
   (`BPMRootModule` `notificationEmailEnabled`), so the designer offers 通知方式 on
   approval stages and 同時寄 Email on 知會 nodes; otherwise hidden unless the
   template already stores the email channel (default off).
-  `TemplateDesignerView` takes `emailNotificationsEnabled`. The notification
-  settings page reads the same variable to show Email 通知 / Email 頻率
-  (`SettingsNotificationsView` takes the same-named prop).
+  `TemplateDesignerView` takes `emailNotificationsEnabled`.

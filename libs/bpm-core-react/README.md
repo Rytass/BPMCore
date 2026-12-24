@@ -117,9 +117,7 @@ environment variables. Set them in the host's `.env.local` or deployment config.
 - `BPM_EMAIL_NOTIFICATION_ENABLED=true`: set it only when the API host sends email
   (`BPMRootModule` `notificationEmailEnabled`). The 通知方式 of an approval stage
   and 同時寄 Email of a 知會 node then appear; otherwise they are hidden unless the
-  template already stores the email channel. Off by default. The notification
-  settings page (`pages/settings/notifications`) reads the same variable: without
-  it Email 通知 and Email 頻率 are hidden and the member's stored values are kept.
+  template already stores the email channel. Off by default.
 
 For direct control, `TemplateDesignerView` accepts `showAiAssistant`,
 `aiAssistantAvailable`, and `showDryRun` props.

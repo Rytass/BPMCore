@@ -28,6 +28,7 @@ import { BPMPageContainer } from '../../../lib/responsive';
 import {
   NotificationDigestMode,
   NotificationPreferenceRecord,
+  readNotificationEmailEnabled,
   readNotificationPreference,
   updateNotificationPreference,
 } from '@rytass/bpm-core-client/workflow';
@@ -43,9 +44,11 @@ import {
 
 export interface SettingsNotificationsViewProps {
   /**
-   * Whether the API host sends notification emails (`BPMRootModule`
-   * `notificationEmailEnabled`). Default `false`: the Email choices (Email 通知,
-   * Email 頻率) are left out and the member's stored values stay as they are.
+   * Whether to offer the Email choices (Email 通知, Email 頻率). Left out, the
+   * page asks the API whether it sends email, and offers them when the API
+   * cannot answer (one older than that query). Pass `true` when the host sends
+   * its own emails from these preferences while BPM's are off. Hidden choices
+   * keep the member's stored values.
    */
   readonly emailNotificationsEnabled?: boolean;
 }
@@ -83,13 +86,17 @@ const DEFAULT_PREFERENCE: NotificationPreferenceRecord = {
 };
 
 export function SettingsNotificationsView({
-  emailNotificationsEnabled = false,
+  emailNotificationsEnabled,
 }: SettingsNotificationsViewProps = {}): ReactElement {
   const { member } = useAuth();
   const currentMemberId = member?.memberId ?? null;
   const [preference, setPreference] =
     useState<NotificationPreferenceRecord>(DEFAULT_PREFERENCE);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  // `false` until the API has answered, so a host without email never shows
+  // the choices for a moment.
+  const [apiSendsEmail, setApiSendsEmail] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Unsaved quiet hours; `null` while the fields show what is stored. Two
@@ -104,12 +111,14 @@ export function SettingsNotificationsView({
     }
 
     setLoading(true);
+    setLoaded(false);
     setError(null);
     setQuietHoursDraft(null);
 
     readNotificationPreference(currentMemberId)
       .then((nextPreference): void => {
         setPreference(nextPreference);
+        setLoaded(true);
       })
       .catch((requestError: unknown): void => {
         setError(readErrorMessage(requestError));
@@ -118,6 +127,29 @@ export function SettingsNotificationsView({
         setLoading(false);
       });
   }, [currentMemberId]);
+
+  useEffect((): (() => void) | undefined => {
+    if (!currentMemberId || emailNotificationsEnabled !== undefined) {
+      return undefined;
+    }
+
+    let active = true;
+
+    // A request of its own: an older API refuses the whole document it is in.
+    readNotificationEmailEnabled()
+      .catch((): boolean => true)
+      .then((enabled): void => {
+        if (active) {
+          setApiSendsEmail(enabled);
+        }
+      });
+
+    return (): void => {
+      active = false;
+    };
+  }, [currentMemberId, emailNotificationsEnabled]);
+
+  const showEmailChoices = emailNotificationsEnabled ?? apiSendsEmail;
 
   async function handlePreferenceChange(
     nextPreference: NotificationPreferenceRecord,
@@ -178,8 +210,7 @@ export function SettingsNotificationsView({
 
   // Every save sends the whole preference, so nothing may be saved before the
   // stored one is read: it would overwrite the rest with the defaults here.
-  const controlsDisabled =
-    loading || saving || preference.memberId !== currentMemberId;
+  const controlsDisabled = loading || saving || !loaded;
 
   return (
     <BPMPageContainer>
@@ -226,7 +257,7 @@ export function SettingsNotificationsView({
                       </div>
                     </FormField>
                   </Filter>,
-                  ...(emailNotificationsEnabled
+                  ...(showEmailChoices
                     ? [
                         <Filter key="emailEnabled" minWidth={200} span={2}>
                           <FormField
@@ -310,7 +341,7 @@ export function SettingsNotificationsView({
               勿擾時段
             </Typography>
             <Typography color="text-neutral" variant="body">
-              {emailNotificationsEnabled
+              {showEmailChoices
                 ? QUIET_HOURS_DESCRIPTION_WITH_EMAIL
                 : QUIET_HOURS_DESCRIPTION}
             </Typography>

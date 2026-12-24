@@ -98,10 +98,12 @@ jest.mock('../../../lib/responsive', () => ({
   ): ReactElement => <main>{props.children as ReactNode}</main>,
 }));
 jest.mock('@rytass/bpm-core-client/workflow', () => ({
+  readNotificationEmailEnabled: jest.fn(),
   readNotificationPreference: jest.fn(),
   updateNotificationPreference: jest.fn(),
 }));
 
+const readEmailEnabled = jest.mocked(workflowApi.readNotificationEmailEnabled);
 const readPreference = jest.mocked(workflowApi.readNotificationPreference);
 const updatePreference = jest.mocked(workflowApi.updateNotificationPreference);
 
@@ -120,6 +122,7 @@ describe('SettingsNotificationsView', () => {
   let root: Root;
 
   beforeEach(() => {
+    readEmailEnabled.mockReset().mockResolvedValue(false);
     readPreference.mockReset().mockResolvedValue(STORED);
     updatePreference
       .mockReset()
@@ -187,18 +190,51 @@ describe('SettingsNotificationsView', () => {
     await act(async (): Promise<void> => button?.click());
   }
 
-  it('leaves the Email choices out unless the host sends email', async () => {
+  function emailControls(): number {
+    return container.querySelectorAll(
+      '[data-radio="emailEnabled"], [data-radio="emailDigestMode"]',
+    ).length;
+  }
+
+  it('leaves the Email choices out when the API sends no email', async () => {
     await render();
 
     expect(container.querySelector('[data-radio="inAppEnabled"]')).toBeTruthy();
     expect(container.textContent).not.toContain('Email');
+  });
 
-    await render({ emailNotificationsEnabled: true });
+  it('offers the Email choices, with no prop, when the API sends email', async () => {
+    readEmailEnabled.mockResolvedValue(true);
+    await render();
 
-    expect(container.querySelector('[data-radio="emailEnabled"]')).toBeTruthy();
-    expect(
-      container.querySelector('[data-radio="emailDigestMode"]'),
-    ).toBeTruthy();
+    expect(emailControls()).toBe(2);
+  });
+
+  it('offers them as before when the API is too old to answer', async () => {
+    readEmailEnabled.mockRejectedValue(
+      new Error('Cannot query field "notificationEmailEnabled"'),
+    );
+    await render();
+
+    expect(emailControls()).toBe(2);
+    expect(container.textContent).not.toContain('Cannot query field');
+  });
+
+  it.each([
+    [true, 2],
+    [false, 0],
+  ])('follows the prop %s without asking', async (enabled, controls) => {
+    await render({ emailNotificationsEnabled: enabled });
+
+    expect(emailControls()).toBe(controls);
+    expect(readEmailEnabled).not.toHaveBeenCalled();
+  });
+
+  it('stays usable when the API writes the member id its own way', async () => {
+    readPreference.mockResolvedValue({ ...STORED, memberId: 'MEMBER-001' });
+    await render();
+
+    expect(timeInput('勿擾開始時間').disabled).toBe(false);
   });
 
   it('keeps the stored Email values when another setting is saved', async () => {
