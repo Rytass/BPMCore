@@ -1,8 +1,10 @@
 import {
+  ConflictException,
   HttpException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { FormDataIssue } from '@rytass/bpm-core-shared/form';
+import { SIGNER_RECALL_ERROR_CODES } from '@rytass/bpm-core-shared/status';
 import {
   createFormDataBadRequest,
   readFormDataIssueMessage,
@@ -11,6 +13,7 @@ import type {
   BPMInstanceGuard,
   BPMInstanceGuardInput,
   BPMInstanceGuardIssue,
+  BPMSignerRecallGuardInput,
 } from './instance-guard.token';
 
 /** Default for `instanceGuardTimeoutMs` (ADR 27 §2.2). */
@@ -20,8 +23,9 @@ export const BPM_INSTANCE_GUARD_TIMEOUT_CODE = 'BPM_INSTANCE_GUARD_TIMEOUT';
 export const BPM_INSTANCE_GUARD_FAILED_CODE = 'BPM_INSTANCE_GUARD_FAILED';
 
 /**
- * Every error the guard path raises: the 400 for refused issues, the 503 for a
- * timeout or a failing guard, and an `HttpException` the host threw itself.
+ * Every error the guard path raises: the 400 for refused issues (409 for a
+ * signer recall), the 503 for a timeout or a failing guard, and an
+ * `HttpException` the host threw itself.
  * Lets a caller tell a guard refusal apart from any other failure without
  * matching on messages.
  */
@@ -82,22 +86,16 @@ function readIssueFormDataErrors(
 }
 
 /**
- * Runs the host guard for one engine path and throws if the path must stop.
+ * Asks the host and returns its issues, `[]` when it let the path through.
  *
- * Returns normally only when the guard answered with an empty list in time.
- * Call it inside the engine transaction, after the case lock is taken, so a
- * throw rolls the whole change back.
- *
- * - non-empty issues: 400 `createFormDataBadRequest`
  * - no answer within `timeoutMs`: 503 `BPM_INSTANCE_GUARD_TIMEOUT` (fail closed)
  * - a thrown `HttpException`: rethrown unchanged
  * - any other error, or a malformed answer: 503 `BPM_INSTANCE_GUARD_FAILED`
  */
-export async function runInstanceGuard(
-  guard: BPMInstanceGuard,
-  input: BPMInstanceGuardInput,
+async function readGuardIssues(
+  ask: () => Promise<readonly BPMInstanceGuardIssue[]>,
   timeoutMs: number,
-): Promise<void> {
+): Promise<readonly FormDataIssue[]> {
   const timeoutError = markInstanceGuardError(
     new Error(`BPM_INSTANCE_GUARD_TIMEOUT_${timeoutMs}MS`),
   );
@@ -107,9 +105,7 @@ export async function runInstanceGuard(
 
   try {
     issues = await Promise.race([
-      Promise.resolve().then((): Promise<readonly BPMInstanceGuardIssue[]> =>
-        guard.check(input),
-      ),
+      Promise.resolve().then(ask),
       new Promise<never>((_resolve, reject): void => {
         timer = setTimeout((): void => {
           reject(timeoutError);
@@ -145,16 +141,66 @@ export async function runInstanceGuard(
     );
   }
 
-  if (issues.length === 0) {
+  return readIssueFormDataErrors(issues);
+}
+
+/**
+ * Runs the host guard for one engine path and throws if the path must stop.
+ *
+ * Returns normally only when the guard answered with an empty list in time.
+ * Call it inside the engine transaction, after the case lock is taken, so a
+ * throw rolls the whole change back. Non-empty issues are a 400
+ * `createFormDataBadRequest`; see {@link readGuardIssues} for the rest.
+ */
+export async function runInstanceGuard(
+  guard: BPMInstanceGuard,
+  input: BPMInstanceGuardInput,
+  timeoutMs: number,
+): Promise<void> {
+  const formDataErrors = await readGuardIssues(
+    (): Promise<readonly BPMInstanceGuardIssue[]> => guard.check(input),
+    timeoutMs,
+  );
+
+  if (formDataErrors.length === 0) {
     return;
   }
-
-  const formDataErrors = readIssueFormDataErrors(issues);
 
   throw markInstanceGuardError(
     createFormDataBadRequest(
       readFormDataIssueMessage(formDataErrors),
       formDataErrors,
     ),
+  );
+}
+
+/**
+ * Runs the host's `checkSignerRecall`, when it has one. Same as
+ * {@link runInstanceGuard}, except that non-empty issues are the 409 every
+ * other refused signer recall is, with the host's issues beside the `code`.
+ */
+export async function runSignerRecallGuard(
+  guard: BPMInstanceGuard,
+  input: BPMSignerRecallGuardInput,
+  timeoutMs: number,
+): Promise<void> {
+  const formDataErrors = await readGuardIssues(
+    async (): Promise<readonly BPMInstanceGuardIssue[]> =>
+      guard.checkSignerRecall ? guard.checkSignerRecall(input) : [],
+    timeoutMs,
+  );
+
+  if (formDataErrors.length === 0) {
+    return;
+  }
+
+  throw markInstanceGuardError(
+    new ConflictException({
+      code: SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST,
+      error: 'Conflict',
+      formDataErrors,
+      message: readFormDataIssueMessage(formDataErrors),
+      statusCode: 409,
+    }),
   );
 }

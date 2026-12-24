@@ -126,13 +126,17 @@ export class WorkflowEngineMutations {
       '(`extensions.originalError.statusCode` is 409) whose ' +
       '`extensions.originalError.code` is one of: ' +
       `${Object.values(SIGNER_RECALL_ERROR_CODES).join(', ')}. The ` +
-      '`message` is English, for logs.',
+      '`message` is English, for logs, except for ' +
+      `${SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST}: the host refused, and ` +
+      '`extensions.originalError.formDataErrors` carries its own messages.',
   })
   async recallTaskApproval(
     @Args('input') input: RecallTaskApprovalInput,
     @BPMCurrentMemberId() currentMemberId: string,
+    @BPMCurrentAuthContext() authContext: BPMAuthContext,
   ): Promise<TaskEntity> {
     return this.workflowEngineService.recallTaskApproval({
+      authContext,
       ...(typeof input.comment === 'string' ? { comment: input.comment } : {}),
       // Never read from the input: whoever is signed in is the one taking
       // their own approval back, so a client cannot recall for someone else.

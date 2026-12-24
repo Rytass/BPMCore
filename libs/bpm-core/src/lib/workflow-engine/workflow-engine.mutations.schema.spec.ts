@@ -121,7 +121,7 @@ describe('WorkflowEngineMutations schema', () => {
       schema.getMutationType()?.getFields()['recallTaskApproval']
         ?.description ?? '';
 
-    expect(Object.values(SIGNER_RECALL_ERROR_CODES)).toHaveLength(12);
+    expect(Object.values(SIGNER_RECALL_ERROR_CODES)).toHaveLength(13);
     Object.values(SIGNER_RECALL_ERROR_CODES).forEach((code): void => {
       expect(description).toContain(code);
     });

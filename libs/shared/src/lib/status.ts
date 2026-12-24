@@ -34,7 +34,9 @@ export type DelegationScopeType = 'ALL' | 'TEMPLATE_LIST' | 'CONDITION_BASED';
  * `{ code, error: 'Conflict', message, statusCode: 409 }`: over GraphQL that
  * body is `extensions.originalError`, so `code` is one of these values and
  * `statusCode` is 409. `message` is English, for logs; a client maps each
- * `code` to its own wording. Defined here so the server and the React package
+ * `code` to its own wording. `REFUSED_BY_HOST` is the exception: its body also
+ * carries `formDataErrors`, whose `message`s are the host's own words and are
+ * meant to be shown. Defined here so the server and the React package
  * read the same list.
  */
 export const SIGNER_RECALL_ERROR_CODES = {
@@ -52,6 +54,11 @@ export const SIGNER_RECALL_ERROR_CODES = {
   NEXT_STAGE_NOT_SINGLE: 'SIGNER_RECALL_NEXT_STAGE_NOT_SINGLE',
   PASSED_SERVICE_TASK: 'SIGNER_RECALL_PASSED_SERVICE_TASK',
   PASSED_JOIN: 'SIGNER_RECALL_PASSED_JOIN',
+  /**
+   * The host's `BPMInstanceGuard.checkSignerRecall` refused. The reasons are in
+   * the body's `formDataErrors`.
+   */
+  REFUSED_BY_HOST: 'SIGNER_RECALL_REFUSED_BY_HOST',
 } as const;
 
 export type SignerRecallErrorCode =

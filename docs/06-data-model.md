@@ -427,6 +427,7 @@ return_to_node_id           text (nullable) -- action = RETURNED 時
 transfer_to_member_id       text (nullable) -- action = TRANSFERRED 時
 signature_id                uuid FK → signatures.id (nullable)
 decided_at                  timestamptz
+recalled_at                 timestamptz (nullable) -- 簽核者取回這筆同意的時間（docs/07 §5.6）；null = 仍有效
 
 INDEX (task_id)                                      -- idx_task_decisions_task
 INDEX (decided_by_member_id, decided_at)             -- idx_task_decisions_decider

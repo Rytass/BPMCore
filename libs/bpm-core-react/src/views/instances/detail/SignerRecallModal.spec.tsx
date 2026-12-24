@@ -275,7 +275,7 @@ describe('SignerRecallModal', () => {
   it('has a sentence for every code the server can refuse with', async (): Promise<void> => {
     const codes = Object.values(SIGNER_RECALL_ERROR_CODES);
 
-    expect(codes).toHaveLength(12);
+    expect(codes).toHaveLength(13);
 
     const sentences = new Set<string>();
 
@@ -299,7 +299,36 @@ describe('SignerRecallModal', () => {
     }
 
     // Every code reads differently: no two share a sentence by accident.
-    expect(sentences.size).toBe(12);
+    expect(sentences.size).toBe(13);
+  });
+
+  it('shows what the host said when the host refuses', async (): Promise<void> => {
+    api.recallTaskApproval.mockRejectedValue(
+      new BPMGraphQLRequestError(
+        '憑證已鎖定；額度已占用',
+        [
+          { message: '憑證已鎖定', path: '', reason: 'HOST_RULE' },
+          { message: '額度已占用', path: '', reason: 'HOST_RULE' },
+        ],
+        SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST,
+      ),
+    );
+    await render();
+    await click('確認取回');
+
+    expect(errorText()).toBe('憑證已鎖定；額度已占用');
+    expect(button('確認取回').disabled).toBe(true);
+  });
+
+  it('can be retried when the host check did not answer in time', async (): Promise<void> => {
+    api.recallTaskApproval.mockRejectedValue(
+      refusal('BPM_INSTANCE_GUARD_TIMEOUT', 'Instance guard did not answer'),
+    );
+    await render();
+    await click('確認取回');
+
+    expect(errorText()).toBe(GENERIC_MESSAGE);
+    expect(button('確認取回').disabled).toBe(false);
   });
 
   it('treats a code it does not know as a refusal all the same', async (): Promise<void> => {

@@ -40,4 +40,12 @@ export class TaskDecisionEntity {
   @Column('timestamptz', { name: 'decided_at' })
   @Field()
   decidedAt!: Date;
+
+  /**
+   * When the member took this approval back (`recallTaskApproval`); `null`
+   * while it stands. Only an `APPROVED` decision is ever recalled.
+   */
+  @Column('timestamptz', { name: 'recalled_at', nullable: true })
+  @Field(() => Date, { nullable: true })
+  recalledAt!: Date | null;
 }

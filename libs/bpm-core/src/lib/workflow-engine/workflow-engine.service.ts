@@ -288,6 +288,7 @@ import {
 import {
   BPM_INSTANCE_GUARD_DEFAULT_TIMEOUT_MS,
   runInstanceGuard,
+  runSignerRecallGuard,
 } from './instance-guard.runner';
 import {
   BPM_WORKFLOW_READ_POLICY,
@@ -525,6 +526,8 @@ const SIGNER_RECALL_MESSAGES: Readonly<Record<SignerRecallErrorCode, string>> =
       'The approval passed a service task, which cannot be undone',
     [SIGNER_RECALL_ERROR_CODES.PASSED_JOIN]:
       'The approval passed a join the case cannot be rewound across',
+    [SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST]:
+      'The host system refused to take this approval back',
   };
 
 /**
@@ -838,6 +841,11 @@ export interface AdminCancelApprovalInstanceCommand {
 
 /** Input of {@link WorkflowEngineService.recallTaskApproval}. */
 export interface RecallTaskApprovalCommand {
+  /**
+   * The signer's own auth context, handed to the host's
+   * `BPMInstanceGuard.checkSignerRecall`. Left out, the guard gets `null`.
+   */
+  readonly authContext?: BPMAuthContext;
   /** Why the signer takes it back; kept on the record, optional. */
   readonly comment?: string;
   /** The member taking their own approval back. */
@@ -4453,13 +4461,16 @@ export class WorkflowEngineService {
   /**
    * Takes back the approval `recalledByMemberId` gave on `taskId`: the next
    * stage's open task is cancelled and the member gets a fresh task of their
-   * own on the stage they approved. The decision, its signature and the form
-   * are left as they were; the record shows approval, recall, new task. Mails
+   * own on the stage they approved. The decision only gets its
+   * `recalledAt` set; its signature and the form are left as they were. The
+   * record shows approval, recall, new task. Mails
    * and webhooks already sent cannot be called back.
    *
    * Refused with a `ConflictException` whose body carries one of
    * `SIGNER_RECALL_ERROR_CODES` and `statusCode: 409`. Off, it refuses before
-   * it looks at the task or takes the lock.
+   * it looks at the task or takes the lock. The host's
+   * `BPMInstanceGuard.checkSignerRecall`, when there is one, is asked last,
+   * once every rule of the engine's own has passed.
    */
   async recallTaskApproval(
     command: RecallTaskApprovalCommand,
@@ -4700,11 +4711,37 @@ export class WorkflowEngineService {
       throw new ConflictException(`Workflow node ${task.nodeId} was not found`);
     }
 
+    // Nothing is written yet. The version is read only for a guard that asks
+    // about recalls, so any other host issues the queries it did before.
+    if (this.instanceGuard?.checkSignerRecall) {
+      await runSignerRecallGuard(
+        this.instanceGuard,
+        {
+          actorMemberId: command.recalledByMemberId,
+          authContext: command.authContext ?? null,
+          decision,
+          instance,
+          manager,
+          node,
+          task,
+          templateVersion: await this.readBoundTemplateVersionOrThrow(
+            manager,
+            instance,
+          ),
+        },
+        this.instanceGuardTimeoutMs,
+      );
+    }
+
     const activityRepository = manager.getRepository(ActivityLogEntity);
     const tokenRepository = manager.getRepository(WorkflowTokenEntity);
     const taskRepository = manager.getRepository(TaskEntity);
     const taskCandidateRepository = manager.getRepository(TaskCandidateEntity);
     const now = new Date();
+
+    await manager
+      .getRepository(TaskDecisionEntity)
+      .save({ ...decision, recalledAt: now });
 
     // The next stage's token and its open task, and nothing else: the planner
     // saw to it that nothing else is open on the instance.

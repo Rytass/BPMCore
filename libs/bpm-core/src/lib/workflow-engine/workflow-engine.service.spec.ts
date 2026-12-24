@@ -168,6 +168,7 @@ import type {
   BPMInstanceGuard,
   BPMInstanceGuardInput,
   BPMInstanceGuardIssue,
+  BPMSignerRecallGuardInput,
 } from './instance-guard.token';
 import {
   BPM_INSTANCE_GUARD_FAILED_CODE,
@@ -32282,9 +32283,12 @@ describe('signer recall', (): void => {
       expect(tasks.find(({ id }): boolean => id === 'task-1')?.status).toBe(
         TaskStatusEnum.COMPLETED,
       );
-      expect(await readDecisionsOfTask(fixture, 'task-1')).toEqual(
-        decisionsBefore,
-      );
+      // Marked as taken back, and otherwise as it was given.
+      expect(decisionsBefore).toHaveLength(1);
+      expect(decisionsBefore[0]?.recalledAt ?? null).toBeNull();
+      expect(await readDecisionsOfTask(fixture, 'task-1')).toEqual([
+        { ...decisionsBefore[0], recalledAt: recalled.createdAt },
+      ]);
       expect(tasks.filter(isOpenTask).map(({ id }): string => id)).toEqual([
         recalled.id,
       ]);
@@ -32434,6 +32438,120 @@ describe('signer recall', (): void => {
           )
         )?.state,
       ).toBe(ApprovalInstanceStateEnum.RUNNING);
+    });
+
+    describe('when the host has an instance guard', (): void => {
+      const HOST_ISSUE: BPMInstanceGuardIssue = {
+        code: 'VOUCHER_LOCKED',
+        message: '憑證附件已鎖定，不能取回',
+        path: '',
+        reason: 'HOST_RULE',
+      };
+
+      it('refuses with the host message and writes nothing', async (): Promise<void> => {
+        const checkSignerRecall = jest.fn(
+          (
+            _input: BPMSignerRecallGuardInput,
+          ): Promise<readonly BPMInstanceGuardIssue[]> =>
+            Promise.resolve([HOST_ISSUE]),
+        );
+        const fixture = await buildApprovedState({
+          rootOptions: {
+            instanceGuard: { check: async () => [], checkSignerRecall },
+            signerRecallEnabled: true,
+          },
+        });
+        const before = await snapshotWrites(fixture);
+        const [decision] = await readDecisionsOfTask(fixture, 'task-1');
+        const authContext = {
+          memberId: SIGNER,
+        } as unknown as BPMAuthContext;
+        const outcomes = recordTransactionOutcomes(fixture);
+
+        const refusal = await captureRefusal(
+          fixture.service.recallTaskApproval({
+            authContext,
+            recalledByMemberId: SIGNER,
+            taskId: 'task-1',
+          }),
+        );
+
+        expect(refusal).toBeInstanceOf(ConflictException);
+        expect(refusal).toMatchObject({
+          response: {
+            code: SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST,
+            formDataErrors: [HOST_ISSUE],
+            message: HOST_ISSUE.message,
+            statusCode: 409,
+          },
+        });
+        expect(outcomes).toEqual(['rollback']);
+        expect(await snapshotWrites(fixture)).toEqual(before);
+        expect(checkSignerRecall).toHaveBeenCalledTimes(1);
+        expect(checkSignerRecall.mock.calls[0]?.[0]).toMatchObject({
+          actorMemberId: SIGNER,
+          authContext,
+          decision: { id: decision?.id },
+          instance: { id: 'instance-1' },
+          node: { id: 'task_finance', type: 'userTask' },
+          task: { id: 'task-1' },
+          templateVersion: { id: 'template-version-1' },
+        });
+      });
+
+      it('recalls when the host has nothing against it', async (): Promise<void> => {
+        const fixture = await buildApprovedState({
+          rootOptions: {
+            instanceGuard: {
+              check: async () => [],
+              checkSignerRecall: async () => [],
+            },
+            signerRecallEnabled: true,
+          },
+        });
+
+        await expect(recall(fixture)).resolves.toMatchObject({
+          assigneeMemberId: SIGNER,
+          status: TaskStatusEnum.PENDING,
+        });
+      });
+
+      // Compatibility: a guard written before `checkSignerRecall` existed.
+      it('does not ask a guard that only implements check', async (): Promise<void> => {
+        const check = jest.fn(
+          (
+            input: BPMInstanceGuardInput,
+          ): Promise<readonly BPMInstanceGuardIssue[]> =>
+            Promise.resolve(input.kind === 'DECIDE' ? [] : [HOST_ISSUE]),
+        );
+        const fixture = await buildApprovedState({
+          rootOptions: { instanceGuard: { check }, signerRecallEnabled: true },
+        });
+
+        check.mockClear();
+
+        await expect(recall(fixture)).resolves.toMatchObject({
+          status: TaskStatusEnum.PENDING,
+        });
+        expect(check).not.toHaveBeenCalled();
+      });
+
+      it('is not asked about a recall the engine itself refuses', async (): Promise<void> => {
+        const checkSignerRecall = jest.fn();
+        const fixture = await buildApprovedState({
+          rootOptions: {
+            instanceGuard: { check: async () => [], checkSignerRecall },
+            signerRecallEnabled: true,
+          },
+        });
+
+        expect(
+          await captureRefusal(recall(fixture, { memberId: NEXT_APPROVER })),
+        ).toMatchObject({
+          response: { code: SIGNER_RECALL_ERROR_CODES.NOT_THE_SIGNER },
+        });
+        expect(checkSignerRecall).not.toHaveBeenCalled();
+      });
     });
 
     it('the new token keeps the parent of the one it replaces', async (): Promise<void> => {
@@ -33036,12 +33154,18 @@ describe('signer recall', (): void => {
           'task_finance',
         ]);
         expect(openTasks[0]?.id).not.toBe(earlierTaskId);
-        // The first approval of the stage and its task are untouched by all of this.
+        // The first approval of the stage and its task are untouched by all of
+        // this, apart from the approval being marked as taken back.
         expect(readLatestTask(fixture, stageTaskId)?.status).toBe(
           TaskStatusEnum.COMPLETED,
         );
         expect(await readDecisionsOfTask(fixture, stageTaskId)).toEqual(
-          decisionsBefore,
+          decisionsBefore.map(
+            (decision): Partial<TaskDecisionEntity> => ({
+              ...decision,
+              recalledAt: expect.any(Date) as Date,
+            }),
+          ),
         );
       });
 
@@ -33533,9 +33657,14 @@ describe('signer recall', (): void => {
 
       it('covers every code', (): void => {
         expect(
-          refusals
-            .map(({ code }): keyof typeof SIGNER_RECALL_ERROR_CODES => code)
-            .sort(),
+          [
+            ...refusals.map(
+              ({ code }): keyof typeof SIGNER_RECALL_ERROR_CODES => code,
+            ),
+            // The host's own refusal has another body; it is covered in
+            // "when the host has an instance guard" above.
+            'REFUSED_BY_HOST',
+          ].sort(),
         ).toEqual(Object.keys(SIGNER_RECALL_ERROR_CODES).sort());
       });
 
@@ -34651,7 +34780,11 @@ function createServiceFixture({
       ),
       save: jest.fn((entity: TaskDecisionEntity) => {
         savedDecision = entity;
-        processTaskDecisionRows = [...processTaskDecisionRows, entity];
+        // A row that is already there is updated, as TypeORM does by id.
+        processTaskDecisionRows = [
+          ...processTaskDecisionRows.filter(({ id }) => id !== entity.id),
+          entity,
+        ];
 
         return Promise.resolve(entity);
       }),

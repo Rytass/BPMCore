@@ -523,6 +523,17 @@ BPMRootModule.forRoot({ signerRecallEnabled: true }); // 預設 false
 - 表單欄位不還原；取回者重簽時可以改值。
 - 被拒時，依 `extensions.originalError.code` 對照自己的文案；碼的常數可從 shared 套件的 `status` subpath import
   （`SIGNER_RECALL_ERROR_CODES`）。`message` 是英文，給 log 用。
+- 核准後宿主若已產生收不回的副作用，在 `instanceGuard` 實作選用的 `checkSignerRecall` 就能否決取回，回 409
+  `SIGNER_RECALL_REFUSED_BY_HOST`，畫面顯示宿主回傳的 `message`：
+
+  ```ts
+  checkSignerRecall: async ({ decision, instance, node }) =>
+    (await isVoucherLocked(instance.id, node.id, decision.id))
+      ? [{ message: '憑證附件已鎖定，不能取回', path: '', reason: 'HOST_RULE' }]
+      : [],
+  ```
+
+- 被取回的決定列帶 `recalledAt`（GraphQL `TaskDecision.recalledAt`），仍有效的是 `null`。
 - 開關關著時，`recallableTaskId` query 一律回 `null`；直接呼叫 `recallTaskApproval` mutation 會得到 `SIGNER_RECALL_DISABLED`。
 
 ### 2g. 限縮 read-all（選用）

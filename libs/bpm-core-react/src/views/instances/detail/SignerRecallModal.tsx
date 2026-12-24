@@ -2,7 +2,10 @@
 
 import { ChangeEvent, ReactElement, useEffect, useRef, useState } from 'react';
 import { Input, Modal, Typography } from '@mezzanine-ui/react';
-import { readRequestErrorCode } from '@rytass/bpm-core-client';
+import {
+  readFormDataIssues,
+  readRequestErrorCode,
+} from '@rytass/bpm-core-client';
 import { recallTaskApproval } from '@rytass/bpm-core-client/workflow';
 import {
   SIGNER_RECALL_ERROR_CODES,
@@ -19,7 +22,8 @@ const GENERIC_FAILURE_MESSAGE = '取回失敗，請重新整理後再試。';
 /**
  * What the signer reads when the server refuses a recall. The server's own
  * `message` is English prose for logs, so it is never shown; the code picks
- * the sentence here. `Record` over the code union makes a code the shared
+ * the sentence here. A host's refusal is shown in the host's words instead,
+ * see {@link readRefusalMessage}. `Record` over the code union makes a code the shared
  * package adds a compile error until it gets a sentence.
  */
 const REFUSAL_MESSAGES: Readonly<Record<SignerRecallErrorCode, string>> = {
@@ -44,7 +48,13 @@ const REFUSAL_MESSAGES: Readonly<Record<SignerRecallErrorCode, string>> = {
     '你同意後，流程已經過知會節點，那裡執行的動作無法撤回，無法取回。',
   [SIGNER_RECALL_ERROR_CODES.PASSED_JOIN]:
     '你同意後，流程已經和其他平行分支會合，無法取回。',
+  // Only when the host's own sentences could not be read.
+  [SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST]:
+    '這筆同意已經在其他系統生效，無法取回。',
 };
+
+/** Every code that judges the approval itself starts with this. */
+const REFUSAL_CODE_PREFIX = 'SIGNER_RECALL_';
 
 type RecallOutcome =
   | { readonly recalled: true }
@@ -52,6 +62,26 @@ type RecallOutcome =
 
 function isKnownRefusalCode(code: string): code is SignerRecallErrorCode {
   return Object.prototype.hasOwnProperty.call(REFUSAL_MESSAGES, code);
+}
+
+function readRefusalMessage(
+  code: string | null,
+  requestError: unknown,
+): string {
+  if (code === null || !isKnownRefusalCode(code)) {
+    return GENERIC_FAILURE_MESSAGE;
+  }
+
+  if (code === SIGNER_RECALL_ERROR_CODES.REFUSED_BY_HOST) {
+    const hostMessage = readFormDataIssues(requestError)
+      .map(({ message }): string => message.trim())
+      .filter((message): boolean => message.length > 0)
+      .join('；');
+
+    return hostMessage || REFUSAL_MESSAGES[code];
+  }
+
+  return REFUSAL_MESSAGES[code];
 }
 
 /**
@@ -155,12 +185,9 @@ export function SignerRecallModal({
     const code = readRequestErrorCode(outcome.requestError);
 
     setRefused(true);
-    setRefusedByCode(code !== null);
-    setError(
-      code !== null && isKnownRefusalCode(code)
-        ? REFUSAL_MESSAGES[code]
-        : GENERIC_FAILURE_MESSAGE,
-    );
+    // Any other code (the host's check timed out, say) may pass next time.
+    setRefusedByCode(code?.startsWith(REFUSAL_CODE_PREFIX) ?? false);
+    setError(readRefusalMessage(code, outcome.requestError));
   }
 
   return (
