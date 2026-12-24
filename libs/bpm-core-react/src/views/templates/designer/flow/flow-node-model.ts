@@ -6,7 +6,7 @@ import type {
 import { readSlaDurationParts } from '@rytass/bpm-core-shared/workflow-graph';
 import {
   type EnabledSlaTimeoutActions,
-  isSlaTimeoutActionAvailable,
+  isSlaTimeoutActionReportedOff,
 } from '../sla-timeout-options';
 
 /** The label shown above a node's name on the canvas and in the panel. */
@@ -76,7 +76,7 @@ export function readDecisionPolicySentence(
 /**
  * The one-sentence plain-language summary at the top of a node's panel, e.g.
  * 「由「申請人的直屬主管」簽核，一人同意即通過；可退回給申請人；3 工作天未處理會提醒。」
- * A timeout action the host does not run is written as what happens instead.
+ * A timeout action the API reports as off is marked, not denied.
  */
 export function readFlowNodeSentence(
   node: WorkflowNode,
@@ -123,12 +123,14 @@ export function readFlowNodeSentence(
   const slaPart =
     node.data.sla && slaChip
       ? [
-          isSlaTimeoutActionAvailable(
-            node.data.sla.onTimeout,
-            enabledSlaTimeoutActions,
-          )
-            ? `${slaChip}未處理會${TIMEOUT_ACTION_TEXT[node.data.sla.onTimeout]}`
-            : `${slaChip}未處理只會提醒（系統端未開啟${TIMEOUT_ACTION_TEXT[node.data.sla.onTimeout]}）`,
+          `${slaChip}未處理會${TIMEOUT_ACTION_TEXT[node.data.sla.onTimeout]}${
+            isSlaTimeoutActionReportedOff(
+              node.data.sla.onTimeout,
+              enabledSlaTimeoutActions,
+            )
+              ? '（此 API 未開啟，以執行逾期掃描的程序為準）'
+              : ''
+          }`,
         ]
       : [];
 

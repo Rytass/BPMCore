@@ -78,7 +78,7 @@ describe('flow node model', () => {
     );
   });
 
-  it('says an overdue stage is only reminded when the host does not run its action', () => {
+  it('marks a timeout action the API reports as off without denying it', () => {
     const node = {
       ...USER_TASK,
       data: {
@@ -88,10 +88,10 @@ describe('flow node model', () => {
     } as unknown as WorkflowNode;
 
     expect(readFlowNodeSentence(node, null, ['REMIND'])).toContain(
-      '2 日曆天未處理只會提醒（系統端未開啟終止案件）',
+      '2 日曆天未處理會終止案件（此 API 未開啟，以執行逾期掃描的程序為準）',
     );
     expect(readFlowNodeSentence(node, null)).toContain(
-      '2 日曆天未處理會終止案件',
+      '2 日曆天未處理會終止案件。',
     );
   });
 });

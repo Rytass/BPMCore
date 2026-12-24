@@ -446,8 +446,9 @@ import {
 } from './notify-recipient-options';
 import {
   type EnabledSlaTimeoutActions,
+  readEnabledSlaTimeoutActions,
+  readReportedOffSlaTimeoutActionNames,
   readSlaTimeoutChoice,
-  readUnavailableSlaTimeoutActionNames,
 } from './sla-timeout-options';
 import {
   readStageNotificationChannels,
@@ -1150,7 +1151,7 @@ export function TemplateDesignerView({
     [],
   );
 
-  // Which timeout actions the API host runs. Stays `null` (nothing held back)
+  // Which timeout actions the API reports as on. Stays `null` (nothing marked)
   // when an older API cannot answer.
   const [enabledSlaTimeoutActions, setEnabledSlaTimeoutActions] =
     useState<EnabledSlaTimeoutActions>(null);
@@ -1161,7 +1162,7 @@ export function TemplateDesignerView({
     listEnabledSlaTimeoutActions()
       .then((actions): void => {
         if (active) {
-          setEnabledSlaTimeoutActions(actions);
+          setEnabledSlaTimeoutActions(readEnabledSlaTimeoutActions(actions));
         }
       })
       .catch((): void => undefined);
@@ -1177,7 +1178,6 @@ export function TemplateDesignerView({
   // are injected here so the pure layer stays free of DOM concerns.
   const controller = useWorkflowDesignerController({
     directory,
-    enabledSlaTimeoutActions,
     expressionTools: createWorkflowExpressionTools,
     initiatorOrgUnitScopeEnabled,
     initialState: {
@@ -4076,7 +4076,7 @@ export function TemplateDesignerView({
           readSupplementAttachmentsPolicy(state.definition),
           positions,
         ),
-        unavailableSlaTimeoutActions: readUnavailableSlaTimeoutActionNames(
+        slaTimeoutActionsOffOnApi: readReportedOffSlaTimeoutActionNames(
           enabledSlaTimeoutActions,
         ),
       },

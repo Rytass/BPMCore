@@ -1737,9 +1737,10 @@ auto-approved this task.`. The decision, its signature and the `TASK_DECIDED`
   already ended by SLA remains `CANCELLED`.
 
 Enable them only after the host application's business policy is explicit. The
-template designer reads these switches through the designer-only
-`enabledSlaTimeoutActions` query and offers only the actions that are on, so no
-front-end setting has to mirror them.
+template designer reads the API process's switches through the designer-only
+`enabledSlaTimeoutActions` query and marks the actions that are off there. They
+can still be picked, because a dedicated worker that runs the SLA scan follows
+its own switches.
 
 ### NOTIFY webhooks
 

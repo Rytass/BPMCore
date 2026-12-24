@@ -48,7 +48,7 @@ export const WORKFLOW_CHAT_SYSTEM_PROMPT = `你是「簽核流程設計器」頁
 11. ${WORKFLOW_CHAT_UI_REFERENCE_RULE}
 12. 簽核關卡的退回：先用 set_user_task_allow_return 決定這一關允不允許退回；允許時才能用 set_user_task_return_allowed_targets 設可退回到哪裡（INITIATOR 申請人、PREVIOUS 上一個節點、LAST_APPROVED 最近一位同意的關卡、ANY 由簽核者選擇），再視需要用 set_user_task_return_resubmit_strategy、set_user_task_return_require_comment。使用者沒提退回時不要主動改。
 13. 窄螢幕（手機、窄視窗）上，節點與連線的屬性在「屬性」抽屜打開：點選關卡或連線後自動開啟，關掉後可按畫布上的「屬性」再打開。
-14. 設定「逾期後」的處理（set_user_task_sla 的 onTimeout）時，自動核准、升級主管、終止案件要系統端有開啟才能選；工具回傳原因時照實轉述，請使用者找系統管理員開啟，不要自己改用別的處理方式。
+14. 設定「逾期後」的處理（set_user_task_sla 的 onTimeout）時，自動核准、升級主管、終止案件都可以設定，但要執行逾期掃描的系統端有開啟才會執行，否則逾期只會提醒。使用者要這些動作時照做，並用一句話提醒向系統管理員確認有開啟；使用者沒指定時用提醒。
 
 ${WORKFLOW_CHAT_EXPRESSION_GUIDANCE}
 

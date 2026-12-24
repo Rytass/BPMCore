@@ -7,7 +7,7 @@ import {
   DEFAULT_BPM_NOTIFICATION_OPTIONS,
 } from './notification-options';
 import {
-  listDesignableSlaTimeoutActions,
+  listReportedSlaTimeoutActions,
   SlaTimeoutAction,
 } from './sla-timeout-actions';
 
@@ -23,8 +23,9 @@ const SlaTimeoutActionEnum: Readonly<
 registerEnumType(SlaTimeoutActionEnum, { name: 'BPMSlaTimeoutAction' });
 
 /**
- * Lets the template designer read which timeout actions this host runs, from
- * the same options the SLA scan checks.
+ * Lets the template designer read which timeout actions this process has on.
+ * A host may run the SLA scan in a separate worker whose options differ, so
+ * the answer is a hint for the designer, never a reason to refuse an action.
  */
 @Resolver()
 @BPMDesignerOnly()
@@ -37,10 +38,10 @@ export class SlaTimeoutActionQueries {
 
   @Query(() => [SlaTimeoutActionEnum], {
     description:
-      'The SLA timeout actions this host runs. An overdue task whose stage ' +
-      'names any other action is only reminded.',
+      'The SLA timeout actions switched on in this API process. An SLA scan ' +
+      'run by another process follows its own options.',
   })
   enabledSlaTimeoutActions(): readonly SlaTimeoutAction[] {
-    return listDesignableSlaTimeoutActions(this.notificationOptions);
+    return listReportedSlaTimeoutActions(this.notificationOptions);
   }
 }

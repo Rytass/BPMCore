@@ -1042,8 +1042,8 @@ export interface ScreenContextInput {
     /** 主管只從這些組織找: `null` when the screen would not offer it. */
     readonly managerOrgScope: boolean | null;
     readonly supplementAttachments: string;
-    /** 逾期後 choices the API host does not run, by their name on screen. */
-    readonly unavailableSlaTimeoutActions: readonly string[];
+    /** 逾期後 choices the API reports as off, by their name on screen. */
+    readonly slaTimeoutActionsOffOnApi: readonly string[];
   };
   readonly status: 'DRAFT' | 'PUBLISHED';
   readonly tab: WorkspaceTabKey;

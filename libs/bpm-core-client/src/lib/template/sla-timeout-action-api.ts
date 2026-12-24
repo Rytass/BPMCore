@@ -6,8 +6,8 @@ interface EnabledSlaTimeoutActionsQueryData {
 }
 
 /**
- * The SLA timeout actions the API host runs. Designer-only. An overdue task
- * whose stage names any other action is only reminded.
+ * The SLA timeout actions switched on in the API process. Designer-only. An SLA
+ * scan run by another process (a dedicated worker) follows its own options.
  */
 export async function listEnabledSlaTimeoutActions(): Promise<
   readonly SlaConfig['onTimeout'][]

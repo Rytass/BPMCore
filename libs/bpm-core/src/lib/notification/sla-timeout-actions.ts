@@ -31,11 +31,11 @@ export function isSlaTimeoutActionEnabled(
 }
 
 /**
- * The timeout actions a template designer can offer on this host. `REMIND` is
+ * The timeout actions reported to the template designer as on. `REMIND` is
  * always one of them: the overdue notice is created before the timeout action
  * runs, so it goes out even with `notificationSlaTimeoutRemindEnabled: false`.
  */
-export function listDesignableSlaTimeoutActions(
+export function listReportedSlaTimeoutActions(
   options: BPMResolvedNotificationOptions,
 ): readonly SlaTimeoutAction[] {
   return SLA_TIMEOUT_ACTIONS.filter(

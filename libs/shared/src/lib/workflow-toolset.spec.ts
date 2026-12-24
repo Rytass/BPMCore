@@ -650,57 +650,6 @@ describe('SLA and return-comment tools', () => {
     });
   });
 
-  describe('while the host does not run a timeout action', () => {
-    const HOST = { enabledSlaTimeoutActions: ['REMIND', 'ESCALATE'] as const };
-
-    it('refuses to pick it and accepts one the host runs', async () => {
-      const state = await stateWithUserTask();
-      const nodeId = String(
-        state.definition.nodes.find((node) => node.type === 'userTask')?.id,
-      );
-
-      expect(
-        await executeWorkflowTool(
-          state,
-          'set_user_task_sla',
-          { nodeId, onTimeout: 'AUTO_APPROVE' },
-          HOST,
-        ),
-      ).toMatchObject({
-        error: expect.stringContaining('自動核准'),
-        ok: false,
-      });
-      expect(
-        await executeWorkflowTool(
-          state,
-          'set_user_task_sla',
-          { nodeId, onTimeout: 'ESCALATE' },
-          HOST,
-        ),
-      ).toMatchObject({ ok: true });
-    });
-
-    it('lets a stage that already stores it change its deadline', async () => {
-      const state = await stateWithUserTask();
-      const nodeId = String(
-        state.definition.nodes.find((node) => node.type === 'userTask')?.id,
-      );
-      const stored = await runTool(state, 'set_user_task_sla', {
-        nodeId,
-        onTimeout: 'AUTO_APPROVE',
-      });
-
-      expect(
-        await executeWorkflowTool(
-          stored,
-          'set_user_task_sla',
-          { durationValue: 5, nodeId, onTimeout: 'AUTO_APPROVE' },
-          HOST,
-        ),
-      ).toMatchObject({ ok: true });
-    });
-  });
-
   it('forces CALENDAR mode for an hour-based SLA', async () => {
     const state = await stateWithUserTask();
     const nodeId = String(

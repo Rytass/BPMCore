@@ -38,8 +38,9 @@ interface MockTemplateGraphQlOptions {
   // Binds the template draft to this form version from the start.
   readonly initialFormDefinitionVersionId?: string;
   readonly initialWorkflowDefinitionJson?: string;
-  // The SLA timeout actions the API host runs. Defaults to all of them.
-  readonly enabledSlaTimeoutActions?: readonly string[];
+  // The SLA timeout actions the API reports as on. Defaults to all of them;
+  // `null` leaves the field out of the response.
+  readonly enabledSlaTimeoutActions?: readonly string[] | null;
   // Lets a spec hold a `MemberOptions` response open until it deliberately
   // releases it, so response ordering between two in-flight searches can be
   // controlled deterministically instead of racing real network timing.
@@ -1250,7 +1251,7 @@ test.describe('M1 W3 template designer', () => {
     });
   });
 
-  test('offers only the timeout actions the host runs and keeps a stored one', async ({
+  test('marks the timeout actions the API has off and still offers them', async ({
     page,
   }): Promise<void> => {
     const definition = readWorkflowDefinitionWithDecisionPolicy(null) as {
@@ -1290,13 +1291,13 @@ test.describe('M1 W3 template designer', () => {
       .click();
     await openInspectorTab(page, '時效');
 
-    // The stored action opens as it is, marked, with what happens instead.
+    // The stored action opens as it is, marked, with what decides it.
     const stored = page.getByRole('combobox', {
-      name: '自動核准（系統端未開啟）',
+      name: '自動核准（此 API 未開啟）',
     });
 
     await expect(stored).toBeVisible();
-    await expect(page.getByText(/逾期時只會提醒/u)).toBeVisible();
+    await expect(page.getByText(/以該程序的設定為準/u)).toBeVisible();
 
     // Another setting can change without touching it.
     await page.locator('input[name="slaDurationValue"]').fill('3');
@@ -1309,11 +1310,34 @@ test.describe('M1 W3 template designer', () => {
     await openSelectCentred(stored);
     await expect(page.locator('[role="option"]')).toHaveText([
       '提醒',
-      '自動核准（系統端未開啟）',
+      '自動核准（此 API 未開啟）',
+      '升級主管（此 API 未開啟）',
+      '終止案件（此 API 未開啟）',
     ]);
+
+    // Moving away from the stored action and back must stay possible.
     await page.locator('[role="option"]').filter({ hasText: '提醒' }).click();
+    await expect(page.getByText(/以該程序的設定為準/u)).toHaveCount(0);
+    await openSelectCentred(
+      page.getByRole('combobox', { exact: true, name: '提醒' }),
+    );
+    await page
+      .locator('[role="option"]')
+      .filter({ hasText: '自動核准' })
+      .click();
+    await expect(stored).toBeVisible();
+  });
+
+  test('opens a stage when the response lacks the timeout actions', async ({
+    page,
+  }): Promise<void> => {
+    await mockTemplateGraphQl(page, { enabledSlaTimeoutActions: null });
+    await page.goto(`/templates/${TEMPLATE_ID}/designer?tab=flow`);
+    await addStage(page, '簽核關卡');
+    await openInspectorTab(page, '時效');
+    await page.locator('label[for="slaEnabled"]').click();
     await expect(
-      page.getByText('自動核准、升級主管、終止案件需由系統端開啟才能使用，目前未開啟。'),
+      page.getByRole('combobox', { exact: true, name: '提醒' }),
     ).toBeVisible();
   });
 
@@ -1798,7 +1822,10 @@ async function mockTemplateGraphQl(
       return;
     }
 
-    if (query.includes('query EnabledSlaTimeoutActions')) {
+    if (
+      query.includes('query EnabledSlaTimeoutActions') &&
+      options.enabledSlaTimeoutActions !== null
+    ) {
       await fulfillGraphQl(route, {
         enabledSlaTimeoutActions: options.enabledSlaTimeoutActions ?? [
           'REMIND',

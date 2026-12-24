@@ -120,7 +120,8 @@ environment variables. Set them in the host's `.env.local` or deployment config.
   template already stores the email channel. Off by default.
 
 The 逾期後 choices of an approval stage need no variable: the designer asks the
-API which SLA timeout actions it runs (`enabledSlaTimeoutActions`).
+API which SLA timeout actions it has on (`enabledSlaTimeoutActions`) and marks
+the others without holding them back.
 
 For direct control, `TemplateDesignerView` accepts `showAiAssistant`,
 `aiAssistantAvailable`, and `showDryRun` props.
