@@ -35,6 +35,7 @@ import {
   type WorkspaceIssue,
   type WorkspaceTabKey,
 } from './workspace-issues';
+import { readEdgeEndpointsLabel } from '../designer-workflow-issue';
 
 /** The result of reading a tool's input: a value, or why it is not usable. */
 export type ToolInputResult<T> =
@@ -1094,7 +1095,9 @@ export function buildWorkspaceScreenContext(
         ? {
             id: edge.id,
             kind: 'edge',
-            label: edge.data.label ?? `${edge.source} → ${edge.target}`,
+            label:
+              edge.data.label ??
+              readEdgeEndpointsLabel(edge, input.definition.nodes),
           }
         : input.tab === 'form' && field
           ? { id: field.fieldKey, kind: 'field', label: field.label }

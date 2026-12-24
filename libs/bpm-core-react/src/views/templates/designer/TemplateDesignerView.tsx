@@ -333,6 +333,7 @@ import {
   isIncompleteConditionEdge,
   readDesignerWorkflowIssue,
   readEdgeCanvasLabel,
+  readEdgeEndpointsLabel,
 } from './designer-workflow-issue';
 import { readMinPositionLevelOptions } from './position-level-options';
 import {
@@ -8567,7 +8568,7 @@ export function TemplateDesignerView({
           {isConditionPath ? '條件設定' : '線段屬性'}
         </Typography>
         <Typography color="text-neutral" variant="body">
-          {edge.source} → {edge.target}
+          {readEdgeEndpointsLabel(edge, workflowDefinition.nodes)}
         </Typography>
         {isConditionPath ? (
           renderConditionEdgeSettingsForm(edge)

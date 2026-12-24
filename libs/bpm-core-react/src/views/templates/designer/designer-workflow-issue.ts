@@ -68,6 +68,20 @@ export function readEdgeCanvasLabel(
   return undefined;
 }
 
+/** `條件分流 1 → 結束`: a line named by the nodes it joins, never by their ids. */
+export function readEdgeEndpointsLabel(
+  edge: Pick<WorkflowEdge, 'source' | 'target'>,
+  nodes: WorkflowDefinition['nodes'],
+): string {
+  return [edge.source, edge.target]
+    .map(
+      (nodeId) =>
+        nodes.find((node) => node.id === nodeId)?.data.label?.trim() ||
+        '未命名節點',
+    )
+    .join(' → ');
+}
+
 function readExclusiveGatewayPathLabel(
   edge: WorkflowEdge,
   definition: Pick<WorkflowDefinition, 'edges' | 'nodes'>,
