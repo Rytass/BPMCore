@@ -123,7 +123,26 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | Deciding a task that was already dealt with: `TASK_ACTION_ERROR_CODES` / `TaskActionErrorCode` in `@rytass/bpm-core-shared`; the 409 refusals `Task <id> is not pending` and `Task <id> was already decided by this member` (from `decideTask` and the ad-hoc signer operations) now carry `code` (`message` and status unchanged). On the instance page, 同意 / 拒絕 / 退回 / 轉派 and the 會簽 / 加簽 / 通知設定 windows refused with one of these show 「這筆待辦已經處理過了」 and reload the case; the window stays open with what was typed (and the filled values it listed), and its send button stays locked until it is closed. A window also refuses itself, sending nothing, when the page has moved to another task since it was opened; it then says 「這筆待辦的狀態已經變了」, since that task may have been withdrawn or moved rather than dealt with. `listAdhocTargetCandidates` and the position search refuse with the same `code` on their 403 (status and `message` unchanged), and the add-signer window treats it the same way. After a refusal every one of those windows lists the values filled on the page, table rows cell by cell. A member who already signed a countersign or any-of task is no longer offered it: the buttons read `openCandidateMemberIds` for a candidate, and `assigneeMemberId` only for someone with no candidate row | Not yet released |
 | Tasks and history as one section on the instance page. **Behaviour change (screen order in every host):** 任務 and 歷程 move to the end of the page, after signatures and webhook deliveries, in one section titled 「任務與歷程」 that can be folded and starts open. Folding only hides: the decision windows and the header buttons keep working, and an error from the tasks section unfolds it. With only one of `showTasks` / `showHistory` on, that part is drawn under its own title with nothing to fold. `InstanceTasksSectionProps` adds `onError?: () => void`; it and `InstanceHistorySectionProps` add `titleComponent?: 'h2' \| 'h3'` | Not yet released |
 | Signer names and independent reads on the instance page. `InstanceSignaturesSection` takes optional `memberProfilesById` (names the signers; without it, or for an unknown signer, the member code shows) and `loadState`; `InstanceAttachmentsSection` takes optional `loadState` (`'loading' \| 'loaded' \| 'failed'`, default `'loaded'`): an empty section then reads 載入中 or 讀取失敗 instead of 尚無. **Behaviour change:** in `InstanceDetailView` a failed read of attachments, ad-hoc directives, task decisions or signatures no longer stops the others from being shown; it keeps its last value for the same case and the first error still shows; an older signature list or attachment list is labelled as the last one read (also when the case itself cannot be read again), and no signature reads as verified meanwhile. In `InstanceTasksSection` a decision, ad-hoc request or withdrawal that answers after the case was left touches nothing on the new one; a failed one is announced with a `Message.error` naming the case. A read replaced by a newer one is ignored. Moving to another case clears the previous one at once (title, tasks, history, buttons) and closes its open windows, including in `InstanceTasksSection` and the supplement window of `InstanceAttachmentsSection` when their case changes. No new export, no server or client-package change | Not yet released |
-| Host refusal of a signer recall (issue #182, opt-in): optional `BPMInstanceGuard.checkSignerRecall(input: BPMSignerRecallGuardInput)`, asked inside the recall transaction after the engine's own rules pass. Issues become a 409 with the code `SIGNER_RECALL_REFUSED_BY_HOST` (new const of that name in shared `status`; `SIGNER_RECALL_ERROR_CODES` is unchanged, so exhaustive maps keep compiling) and `formDataErrors`, and the 取回重辦 window shows the host's own messages; a timed-out or failing check can be pressed again there. It is a method of its own, not a new `kind` of `check`, so a guard without it is never asked and its recalls behave as before. `RecallTaskApprovalCommand` gains the optional `authContext`. A recalled decision is marked: nullable `TaskDecisionEntity.recalledAt` (GraphQL `TaskDecision.recalledAt`, column `task_decisions.recalled_at`), migration `TaskDecisionRecalledAt0000000039000`, which also fills in earlier recalls; run it with the host's usual deploy-time migration step, before the new API serves traffic; the previous API version keeps working on the migrated schema | Not yet released |
+| Host refusal of a signer recall (issue #182, opt-in): optional `BPMInstanceGuard.checkSignerRecall(input: BPMSignerRecallGuardInput)`, asked inside the recall transaction after the engine's own rules pass. Issues become a 409 with the code `SIGNER_RECALL_REFUSED_BY_HOST` (new const of that name in shared `status`; `SIGNER_RECALL_ERROR_CODES` is unchanged, so exhaustive maps keep compiling) and `formDataErrors`, and the 取回重辦 window shows the host's own messages; a timed-out or failing check can be pressed again there. It is a method of its own, not a new `kind` of `check`, so a guard without it is never asked and its recalls behave as before. `RecallTaskApprovalCommand` gains the optional `authContext`. A recalled decision is marked: nullable `TaskDecisionEntity.recalledAt` (GraphQL `TaskDecision.recalledAt`, column `task_decisions.recalled_at`), migration `TaskDecisionRecalledAt0000000039000`, which also fills in earlier recalls; run it with the host's usual deploy-time migration step, before the new API serves traffic (see [Upgrading from 0.31.x](#upgrading-from-031x)) | Not yet released |
+
+### Upgrading from 0.31.x
+
+No host code changes are needed. There is one deploy step, which is required:
+
+1. **Run migration `TaskDecisionRecalledAt0000000039000` before the new API serves traffic.** It is in `BPM_CORE_MIGRATIONS`, so a host whose deploy step calls `runMigrations()` (see `docs/11-consumer-quickstart.md` § 4) needs nothing extra. **A host that keeps its own migration list must add it.** The previous API version keeps working on the migrated schema.
+
+   If it is skipped, the new API still boots without a warning, but every read and write of `task_decisions` fails with `Internal server error`: approving, rejecting, returning, transferring and the task-decision queries. This hits every host, also one with `signerRecallEnabled` off. Running the migration fixes it.
+2. **Rolling deploys with `signerRecallEnabled` on (optional).** A recall handled by an API instance of the previous version after the migration ran leaves `recalled_at` NULL, and the migration's backfill runs only once. When the last old instance is gone, run the same statement again; it only touches rows that are still NULL, so it can be repeated:
+
+   ```sql
+   UPDATE "task_decisions" AS "decision"
+   SET "recalled_at" = "log"."created_at"
+   FROM "activity_logs" AS "log"
+   WHERE "log"."event_type" = 'TASK_RECALLED'
+     AND "log"."task_id" = "decision"."task_id"
+     AND "log"."payload" ->> 'decisionId' = "decision"."id"::text
+     AND "decision"."recalled_at" IS NULL;
+   ```
 
 ### Upgrading from 0.25.x to 0.26.0
 
@@ -1124,7 +1143,7 @@ NestJS module, entities, services, migrations. Embedded via `BPMRootModule`.
 | `BPM_ROOT_OPTIONS` | injection token | The resolved `BPMRootRuntimeOptions`. BPM resolves the host `useFactory` **once** and publishes it here; every BPM sub-module reads this one token. Previously each sub-module called the host factory itself (five times per boot), so an instance-constructing factory handed a different instance to each consumer. |
 | `BPMRootOptionsModule` / `BPMRootOptionsModuleAsyncOptions` | Module / interface | Global module publishing `BPM_ROOT_OPTIONS`; wired for you by `BPMRootModule` |
 | `buildTypeOrmModuleOptions(config)` | function | Build TypeORM options including migrations |
-| `BPM_CORE_MIGRATIONS` | const | 39-class migration array |
+| `BPM_CORE_MIGRATIONS` | const | 40-class migration array |
 | `AllExceptionsFilter` | ExceptionFilter | Unified GraphQL/REST exception filter |
 
 ## `@rytass/bpm-core-nestjs-module/bpm-auth`
@@ -2641,7 +2660,7 @@ window as the backstop.
 | Name | Purpose |
 |---|---|
 | `buildTypeOrmModuleOptions(config)` | Wire BPM entities + migrations into host TypeORM |
-| `BPM_CORE_MIGRATIONS` | Full 39-class migration list |
+| `BPM_CORE_MIGRATIONS` | Full 40-class migration list |
 
 ## `@rytass/bpm-core-nestjs-module/migrations`
 

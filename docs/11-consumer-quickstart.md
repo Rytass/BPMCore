@@ -51,7 +51,9 @@ pnpm add -D @rytass/secret-adapter-vault-nestjs        # 型別需要，見下�
 
 ### 1a. 版本對照
 
-> 從既有版本升級：每次跨版的必要步驟（migration、宿主設定、被移除的匯出）列在 [`api-reference.md` 的升版清單](./api-reference.md#upgrading-from-025x-to-0260)。
+> 從既有版本升級：每次跨版的必要步驟（migration、宿主設定、被移除的匯出）列在 `api-reference.md` 的升版清單：
+> [從 0.31.x 升級](./api-reference.md#upgrading-from-031x)（必須先跑 migration，否則所有簽核決定都會失敗）、
+> [從 0.25.x 升到 0.26.0](./api-reference.md#upgrading-from-025x-to-0260)。
 
 四個套件的 peer range 是刻意放寬的（`@nestjs/core: >=10.0.0`、`graphql: >=16.0.0` 等），
 讓不同版本的 host 都接得上。代價是 **pnpm 的 `autoInstallPeers` 會把每個 peer 解析到當下最新版**，
