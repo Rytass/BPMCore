@@ -1,7 +1,17 @@
 import { AutoComplete } from '@mezzanine-ui/react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { ReactElement } from 'react';
+import { act, ReactElement } from 'react';
+import { createRoot, Root } from 'react-dom/client';
 import { useStableCallback } from './use-stable-callback';
+
+(
+  globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+class ResizeObserverStub {
+  observe = jest.fn();
+  unobserve = jest.fn();
+  disconnect = jest.fn();
+}
 
 function SearchBox({
   onSearch,
@@ -27,37 +37,51 @@ function SearchBox({
   );
 }
 
-class ResizeObserverStub {
-  observe = jest.fn();
-  unobserve = jest.fn();
-  disconnect = jest.fn();
+function typeInto(input: HTMLInputElement, value: string): void {
+  Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 describe('useStableCallback', () => {
-  beforeAll((): void => {
-    globalThis.ResizeObserver =
-      ResizeObserverStub as unknown as typeof ResizeObserver;
-  });
+  let host: HTMLDivElement;
+  let root: Root;
 
   beforeEach((): void => {
     jest.useFakeTimers();
+    globalThis.ResizeObserver =
+      ResizeObserverStub as unknown as typeof ResizeObserver;
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
   });
 
   afterEach((): void => {
+    act((): void => root.unmount());
+    host.remove();
     jest.useRealTimers();
   });
 
   it('keeps a pending search when the page re-renders within the debounce', (): void => {
     const onSearch = jest.fn();
-    const { rerender } = render(<SearchBox onSearch={onSearch} tick={1} />);
 
-    fireEvent.change(screen.getByPlaceholderText('搜尋'), {
-      target: { value: 'chen' },
-    });
+    act((): void => root.render(<SearchBox onSearch={onSearch} tick={1} />));
+
+    const input = host.querySelector<HTMLInputElement>(
+      'input[placeholder="搜尋"]',
+    );
+
+    if (!input) {
+      throw new Error('The search input was not rendered.');
+    }
+
+    act((): void => typeInto(input, 'chen'));
     act((): void => {
       jest.advanceTimersByTime(100);
     });
-    rerender(<SearchBox onSearch={onSearch} tick={2} />);
+    act((): void => root.render(<SearchBox onSearch={onSearch} tick={2} />));
     act((): void => {
       jest.advanceTimersByTime(300);
     });
