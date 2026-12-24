@@ -16,6 +16,7 @@ import {
   readPositionOption,
 } from './admin-picker-options';
 import styles from './admin-pickers.module.scss';
+import { useStableCallback } from '../lib/use-stable-callback';
 
 export {
   type OrgUnitOption,
@@ -81,6 +82,8 @@ export function MemberPicker({
     value ? [value] : [],
   );
 
+  const stableSearch = useStableCallback(handleSearch);
+
   async function handleSearch(searchText: string): Promise<void> {
     setLoading(true);
     try {
@@ -108,7 +111,7 @@ export function MemberPicker({
         menuMaxHeight={PICKER_MENU_MAX_HEIGHT}
         mode="single"
         onChange={(option): void => onChange(readMemberOptionFromValue(option))}
-        onSearch={handleSearch}
+        onSearch={stableSearch}
         onSearchTextChange={(searchText): void =>
           onChange(readUniqueOption(searchText, options))
         }

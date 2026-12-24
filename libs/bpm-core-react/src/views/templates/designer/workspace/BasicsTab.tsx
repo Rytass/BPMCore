@@ -53,6 +53,7 @@ import { InitiatorScopeCheckbox } from './InitiatorScopeCheckbox';
 import { TemplateInfoSection } from './TemplateInfoSection';
 import type { TemplateInfoDraft } from './use-template-info-draft';
 import type { WorkflowExpressionDialect } from '@rytass/bpm-core-shared/workflow';
+import { useStableCallback } from '../../../../lib/use-stable-callback';
 
 export type InitiatorChoice =
   'ALL' | 'CUSTOM' | 'ORG_UNIT' | 'ORG_UNIT_POSITION';
@@ -359,6 +360,10 @@ export function BasicsTab({
   initiatorRecall,
   template,
 }: BasicsTabProps): ReactElement {
+  const stableSearchFormVersions = useStableCallback(
+    async (searchText: string): Promise<void> =>
+      advanced.onFormVersionSearch(searchText),
+  );
   const compactViewport = useCompactViewport();
   const activeChoice = readInitiatorChoice(initiator.draft);
   const legacyDialect = advanced.dialect === 'cel-legacy';
@@ -465,9 +470,7 @@ export function BasicsTab({
                     onChange={(option): void =>
                       advanced.onFormVersionChange(option ?? null)
                     }
-                    onSearch={async (searchText): Promise<void> =>
-                      advanced.onFormVersionSearch(searchText)
-                    }
+                    onSearch={stableSearchFormVersions}
                     onVisibilityChange={(open): void => {
                       if (open) {
                         advanced.onFormVersionSearch('');

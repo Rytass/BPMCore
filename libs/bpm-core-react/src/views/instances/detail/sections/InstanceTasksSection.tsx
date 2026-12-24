@@ -88,6 +88,7 @@ import {
   readTaskStatusLabel,
   readUniqueMemberOption,
 } from './shared';
+import { useStableCallback } from '../../../../lib/use-stable-callback';
 
 const REJECT_REASON_FORM_STYLE: CSSProperties = {
   display: 'grid',
@@ -818,6 +819,8 @@ export const InstanceTasksSection = forwardRef<
     setTransferMember(null);
   }
 
+  const stableSearchTransferMembers = useStableCallback(handleSearchTransferMembers);
+
   async function handleSearchTransferMembers(
     searchText: string,
   ): Promise<void> {
@@ -924,6 +927,8 @@ export const InstanceTasksSection = forwardRef<
     resetAdhocModalState();
   }
 
+  const stableSearchAdhocMembers = useStableCallback(handleSearchAdhocMembers);
+
   async function handleSearchAdhocMembers(searchText: string): Promise<void> {
     setAdhocMemberLoading(true);
 
@@ -952,6 +957,8 @@ export const InstanceTasksSection = forwardRef<
     resetAdhocLookupState();
     setAdhocLookupMode(nextMode);
   }
+
+  const stableSearchAdhocOrgUnits = useStableCallback(handleSearchAdhocOrgUnits);
 
   async function handleSearchAdhocOrgUnits(searchText: string): Promise<void> {
     const requestId = adhocOrgUnitSearchRef.current + 1;
@@ -985,6 +992,8 @@ export const InstanceTasksSection = forwardRef<
       }
     }
   }
+
+  const stableSearchAdhocPositions = useStableCallback(handleSearchAdhocPositions);
 
   async function handleSearchAdhocPositions(searchText: string): Promise<void> {
     if (!currentTask) {
@@ -1409,7 +1418,7 @@ export const InstanceTasksSection = forwardRef<
               onChange={(option): void =>
                 setTransferMember(readMemberOptionFromValue(option))
               }
-              onSearch={handleSearchTransferMembers}
+              onSearch={stableSearchTransferMembers}
               onSearchTextChange={(searchText): void =>
                 setTransferMember(
                   readUniqueMemberOption(searchText, transferMemberOptions),
@@ -1593,7 +1602,7 @@ export const InstanceTasksSection = forwardRef<
                   onChange={(option): void =>
                     setAdhocOrgUnit(readAdhocGroupOptionFromValue(option))
                   }
-                  onSearch={handleSearchAdhocOrgUnits}
+                  onSearch={stableSearchAdhocOrgUnits}
                   onVisibilityChange={(open): void => {
                     if (open) {
                       void handleSearchAdhocOrgUnits('');
@@ -1637,7 +1646,7 @@ export const InstanceTasksSection = forwardRef<
                   onChange={(option): void =>
                     setAdhocPosition(readAdhocGroupOptionFromValue(option))
                   }
-                  onSearch={handleSearchAdhocPositions}
+                  onSearch={stableSearchAdhocPositions}
                   onVisibilityChange={(open): void => {
                     if (open) {
                       void handleSearchAdhocPositions('');
@@ -1703,7 +1712,7 @@ export const InstanceTasksSection = forwardRef<
                       .filter(isPresentMemberOption),
                   )
                 }
-                onSearch={handleSearchAdhocMembers}
+                onSearch={stableSearchAdhocMembers}
                 onVisibilityChange={(open): void => {
                   if (open) {
                     void handleSearchAdhocMembers('');

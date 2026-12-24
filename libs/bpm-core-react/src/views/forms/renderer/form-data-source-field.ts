@@ -30,6 +30,7 @@ import {
   readFormFieldOptions,
   resolveFormFieldOptions,
 } from '@rytass/bpm-core-client/form';
+import { useStableCallback } from '../../../lib/use-stable-callback';
 
 export type FormRendererDataSourceContext =
   | { readonly kind: 'preview' }
@@ -939,6 +940,7 @@ export function useFormDataSourceField(
     },
     [loadOptions],
   );
+  const stableOnSearch = useStableCallback(onSearch);
   const onOpen = useCallback((): void => {
     // A field that loads by itself, or that cannot query, has nothing to do.
     if (autoQueries || !effectiveContext || input.readonly) {
@@ -990,7 +992,7 @@ export function useFormDataSourceField(
     invalidValues,
     onOpen,
     onReachBottom,
-    onSearch,
+    onSearch: stableOnSearch,
     options: mergedOptions,
     retry,
     selectionExpired,

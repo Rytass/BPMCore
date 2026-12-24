@@ -489,6 +489,7 @@ import {
   readPublishDefaultValueNotices,
   type PublishDefaultValueNotice,
 } from './publish-default-value-check';
+import { useStableCallback } from '../../../lib/use-stable-callback';
 
 type FlowNodeHandle = Omit<FlowHandle, 'nodeId'>;
 type FlowEdgeData = Readonly<WorkflowEdgeData>;
@@ -2265,6 +2266,8 @@ export function TemplateDesignerView({
     }
   }
 
+  const stableSearchFormVersions = useStableCallback(handleSearchFormVersions);
+
   async function handleSearchFormVersions(searchText: string): Promise<void> {
     setFormVersionLoading(true);
     setError(null);
@@ -2283,6 +2286,8 @@ export function TemplateDesignerView({
       setFormVersionLoading(false);
     }
   }
+
+  const stableSearchMembers = useStableCallback(handleSearchMembers);
 
   async function handleSearchMembers(searchText: string): Promise<void> {
     setMemberLoading(true);
@@ -4766,7 +4771,7 @@ export function TemplateDesignerView({
                             setFormDefinitionVersionId(null);
                           }
                         }}
-                        onSearch={handleSearchFormVersions}
+                        onSearch={stableSearchFormVersions}
                         onVisibilityChange={(open): void => {
                           if (open && !formVersionBindingLocked) {
                             void handleSearchFormVersions('');
@@ -6479,7 +6484,7 @@ export function TemplateDesignerView({
                   type: 'DIRECT',
                 })
               }
-              onSearch={handleSearchMembers}
+              onSearch={stableSearchMembers}
               onVisibilityChange={(open): void => {
                 if (open) {
                   // Clear synchronously so the window between opening and the
@@ -7556,7 +7561,7 @@ export function TemplateDesignerView({
                         }),
                       )
                     }
-                    onSearch={handleSearchMembers}
+                    onSearch={stableSearchMembers}
                     onVisibilityChange={(open): void => {
                       if (open) {
                         // Clear synchronously so the window between opening
@@ -8151,7 +8156,7 @@ export function TemplateDesignerView({
                   type: 'DIRECT',
                 })
               }
-              onSearch={handleSearchMembers}
+              onSearch={stableSearchMembers}
               onVisibilityChange={(open): void => {
                 if (open) {
                   // Clear synchronously so the window between opening and the
@@ -8455,7 +8460,7 @@ export function TemplateDesignerView({
                   withNotifySubstitute(recipients, option?.id ?? null),
                 )
               }
-              onSearch={handleSearchMembers}
+              onSearch={stableSearchMembers}
               onVisibilityChange={(open): void => {
                 if (open) {
                   // Cleared for the same reason as in the 知會對象 picker.
