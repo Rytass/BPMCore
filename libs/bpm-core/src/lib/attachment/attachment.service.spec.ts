@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Logger,
 } from '@nestjs/common';
 import {
   EntityManager,
@@ -767,6 +768,35 @@ describe('AttachmentService', () => {
         requestedByMemberId: 'member-unrelated',
       }),
     ).resolves.toEqual([]);
+  });
+
+  it('fails the list when a permission read fails, instead of leaving attachments out', async (): Promise<void> => {
+    const instanceId = '8e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
+    const failure = new Error('connection terminated');
+    const logError = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    const service = new AttachmentService(
+      createAttachmentRepository([
+        createAttachment({ instanceId, uploaderMemberId: 'member-uploader' }),
+      ]),
+      createRepository<ApprovalInstanceEntity>({
+        findOne: (): Promise<ApprovalInstanceEntity> => Promise.reject(failure),
+      }),
+      createRepository<TaskEntity>({}),
+      createRepository<TaskCandidateEntity>({}),
+      createRepository<TaskDecisionEntity>({}),
+      createStorage(),
+    );
+
+    await expect(
+      service.listAttachments({
+        instanceId,
+        requestedByMemberId: 'member-candidate',
+      }),
+    ).rejects.toBe(failure);
+    expect(logError).toHaveBeenCalledTimes(1);
+    logError.mockRestore();
   });
 });
 

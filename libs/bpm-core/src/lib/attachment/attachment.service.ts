@@ -11,7 +11,6 @@ import {
   NotFoundException,
   Optional,
   PayloadTooLargeException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { UnknownElementException } from '@nestjs/core/errors/exceptions/unknown-element.exception.js';
@@ -678,16 +677,25 @@ export class AttachmentService {
 
           return attachment;
         } catch (error: unknown) {
-          // The read policy could not answer about a granted case: that is
-          // not the same as "not readable", so the read fails.
-          if (error instanceof ServiceUnavailableException) {
-            throw error;
+          // Only the refusal leaves the attachment out. Any other error (the
+          // database, a read policy that cannot answer) says nothing about who
+          // may read it, so the whole read fails.
+          if (error instanceof NotFoundException) {
+            return null;
           }
 
-          return null;
+          throw error;
         }
       }),
-    );
+    ).catch((error: unknown): never => {
+      // GraphQL answers a bare "Internal server error" and logs nothing.
+      this.logger.error(
+        `Attachments of instance ${instanceId} could not be read`,
+        error instanceof Error ? error.stack : String(error),
+      );
+
+      throw error;
+    });
 
     return readableAttachments.filter(
       (attachment): attachment is AttachmentEntity => attachment !== null,

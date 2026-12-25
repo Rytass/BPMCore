@@ -61,10 +61,8 @@ export interface TemplateViewerGrantsSectionProps {
 const SECTION_TITLE = '可查看的部門與職位';
 const UNKNOWN_POSITION_NAME = '已不存在的職位';
 
-const NOTES: readonly string[] = [
-  '儲存後立刻生效，不用重新發布，以前的案件也看得到',
-  '職位不分部門，選了就是全公司擔任這個職位的人',
-  '只能查看，不能簽核或上傳',
+/** What an administrator cannot see from the controls and may leak data. */
+const WARNINGS: readonly string[] = [
   '表單上設為隱藏的欄位仍可能被取得，含敏感欄位的範本請不要開放',
   '能修改人員部門歸屬的人，可以把人加進名單上的部門',
 ];
@@ -93,8 +91,6 @@ const ACTIONS_STYLE: CSSProperties = {
   flexWrap: 'wrap',
   gap: 'var(--mzn-spacing-gap-base)',
 };
-
-const NOTES_STYLE: CSSProperties = { margin: 0 };
 
 function readErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '發生未知錯誤';
@@ -716,15 +712,9 @@ export function TemplateViewerGrantsSection({
   return (
     <Section contentHeader={<ContentHeader title={SECTION_TITLE} />}>
       <div style={STACK_STYLE}>
-        <ul style={NOTES_STYLE}>
-          {NOTES.map((note) => (
-            <li key={note}>
-              <Typography color="text-neutral" variant="caption">
-                {note}
-              </Typography>
-            </li>
-          ))}
-        </ul>
+        {WARNINGS.map((warning) => (
+          <InlineMessage content={warning} key={warning} severity="warning" />
+        ))}
         {templateId === null ? (
           <InlineMessage content="範本儲存後才能設定。" severity="info" />
         ) : (
