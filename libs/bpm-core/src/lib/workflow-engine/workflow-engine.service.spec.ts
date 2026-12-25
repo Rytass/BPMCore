@@ -68,6 +68,9 @@ import {
 import { BPMAuthContext } from '../bpm-auth';
 import { BPMRootRuntimeOptions } from '../bpm/bpm-root-options';
 import type { BPMWorkflowReadPolicy } from './workflow-read-policy';
+import { ApprovalTemplateViewerGrantEntity } from './approval-template-viewer-grant.entity';
+import { TemplateViewerGrantTargetTypeEnum } from './template-viewer-grant.enums';
+import { TemplateViewerGrantReader } from './template-viewer-grant.reader';
 import { AttachmentService } from '../attachment/attachment.service';
 import { BPMSlaScheduleService } from '../calendar/sla-schedule.service';
 import { BPMWeekdayBusinessCalendar } from '../calendar/weekday-business-calendar';
@@ -155,6 +158,7 @@ import {
   StuckApprovalInstanceRecord,
   TaskReassignmentResult,
   WorkflowEngineService,
+  type WorkflowReadScope,
   readImpersonatorActivityPayload,
 } from './workflow-engine.service';
 import { readUnresolvedInstanceFailures } from './stuck-approval-instance.query';
@@ -33900,6 +33904,336 @@ interface OrgUnitQueryBuilderMock {
   readonly where: jest.Mock<OrgUnitQueryBuilderMock, []>;
 }
 
+describe('WorkflowEngineService template viewer grants', () => {
+  const GRANTED_ID = '2f6a1c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+  const OTHER_ID = 'c0a80101-0000-4000-8000-000000000001';
+  const VIEWER = 'member-viewer';
+
+  /** The real reader, over one position grant per template the viewer holds. */
+  function grantReader(
+    ...templateIds: readonly string[]
+  ): TemplateViewerGrantReader {
+    return new TemplateViewerGrantReader(
+      {
+        find: (): Promise<readonly ApprovalTemplateViewerGrantEntity[]> =>
+          Promise.resolve(
+            templateIds.map((templateId) =>
+              Object.assign(new ApprovalTemplateViewerGrantEntity(), {
+                revokedAt: null,
+                targetId: 'position-auditor',
+                targetType: TemplateViewerGrantTargetTypeEnum.POSITION,
+                templateId,
+              }),
+            ),
+          ),
+      } as unknown as Repository<ApprovalTemplateViewerGrantEntity>,
+      {
+        find: (options: {
+          readonly where: { readonly memberId: string };
+        }): Promise<readonly MembershipEntity[]> =>
+          Promise.resolve(
+            [VIEWER, 'member-admin', 'member-001'].includes(
+              options.where.memberId,
+            )
+              ? [
+                  Object.assign(new MembershipEntity(), {
+                    effectiveFrom: '2000-01-01',
+                    effectiveTo: null,
+                    memberId: options.where.memberId,
+                    orgUnitId: 'unit-1',
+                    positionId: 'position-auditor',
+                  }),
+                ]
+              : [],
+          ),
+      } as unknown as Repository<MembershipEntity>,
+      {
+        find: (): Promise<readonly OrgUnitEntity[]> => Promise.resolve([]),
+      } as unknown as Repository<OrgUnitEntity>,
+    );
+  }
+
+  function createGrantFixture({
+    excluded,
+    granted = [GRANTED_ID],
+    policyFails = false,
+    decisionTask,
+  }: {
+    readonly decisionTask?: TaskEntity;
+    readonly excluded?: readonly string[];
+    readonly granted?: readonly string[];
+    readonly policyFails?: boolean;
+  } = {}): ReturnType<typeof createServiceFixture> {
+    const policy: BPMWorkflowReadPolicy | undefined =
+      excluded || policyFails
+        ? {
+            readAllExcludedTemplateIds: (): Promise<readonly string[]> =>
+              policyFails
+                ? Promise.reject(new Error('policy down'))
+                : Promise.resolve(excluded ?? []),
+          }
+        : undefined;
+
+    return createServiceFixture({
+      currentVersionId: 'template-version-1',
+      decisionTask,
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processTemplateId: GRANTED_ID,
+      rootOptions: policy ? { workflowReadPolicy: policy } : undefined,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateViewerGrantReader: grantReader(...granted),
+    });
+  }
+
+  function reader(
+    memberId: string,
+    includeTemplateViewerGrants: boolean,
+    roles: readonly string[] = [],
+  ): WorkflowReadScope {
+    return {
+      includeTemplateViewerGrants,
+      memberId,
+      metadata: {},
+      permissions: [],
+      roles,
+    };
+  }
+
+  const viewer = reader(VIEWER, true);
+  const NOT_FOUND = 'Approval instance instance-1 was not found';
+
+  function readableFilters(
+    fixture: ReturnType<typeof createServiceFixture>,
+  ): readonly (readonly unknown[])[] {
+    return fixture.rootInstanceQueryBuilder.andWhere.mock.calls.filter(
+      ([sql]) => String(sql).includes(':readableMemberId'),
+    );
+  }
+
+  it('opens a case of a granted template to a member who takes no part', async (): Promise<void> => {
+    const { service } = createGrantFixture();
+
+    await expect(
+      service.getApprovalInstance('instance-1', viewer),
+    ).resolves.toBeDefined();
+    await expect(
+      service.listTasks('instance-1', viewer),
+    ).resolves.toBeDefined();
+  });
+
+  it('ignores grants without the flag', async (): Promise<void> => {
+    const fixture = createGrantFixture();
+
+    for (const scope of [reader(VIEWER, false), createAuthContext(VIEWER)]) {
+      await expect(
+        fixture.service.getApprovalInstance('instance-1', scope),
+      ).rejects.toThrow(NOT_FOUND);
+    }
+
+    await fixture.service.listApprovalInstances(createAuthContext(VIEWER), {
+      view: ApprovalInstanceListViewEnum.ALL,
+    });
+
+    expect(readableFilters(fixture)[0]?.[1]).toEqual({
+      readableMemberId: VIEWER,
+    });
+  });
+
+  it('changes nothing when there is no grant', async (): Promise<void> => {
+    const fixture = createGrantFixture({ granted: [] });
+
+    await expect(
+      fixture.service.getApprovalInstance('instance-1', viewer),
+    ).rejects.toThrow(NOT_FOUND);
+    await fixture.service.listApprovalInstances(viewer, {
+      view: ApprovalInstanceListViewEnum.ALL,
+    });
+
+    expect(readableFilters(fixture)[0]?.[1]).toEqual({
+      readableMemberId: VIEWER,
+    });
+  });
+
+  it('adds the same granted templates to the list, the count and the page', async (): Promise<void> => {
+    const fixture = createGrantFixture();
+    const options = { view: ApprovalInstanceListViewEnum.ALL };
+
+    await fixture.service.listApprovalInstances(viewer, options);
+    await fixture.service.countApprovalInstances(viewer, options);
+    await fixture.service.readApprovalInstancePageInfo(viewer, options);
+
+    const filters = readableFilters(fixture);
+
+    expect(filters).toHaveLength(3);
+    filters.forEach(([sql, params]): void => {
+      expect(String(sql)).toContain(
+        'OR "approvalInstance"."template_id" IN (:...viewerGrantedTemplateIds)',
+      );
+      expect(params).toEqual({
+        readableMemberId: VIEWER,
+        viewerGrantedTemplateIds: [GRANTED_ID],
+      });
+    });
+  });
+
+  it.each([
+    ApprovalInstanceListViewEnum.SENT,
+    ApprovalInstanceListViewEnum.CC,
+  ])('leaves the %s view alone', async (view): Promise<void> => {
+    const fixture = createGrantFixture();
+
+    await fixture.service.listApprovalInstances(viewer, { view });
+
+    expect(
+      fixture.rootInstanceQueryBuilder.andWhere.mock.calls.some(([sql]) =>
+        String(sql).includes('viewerGrantedTemplateIds'),
+      ),
+    ).toBe(false);
+  });
+
+  it('keeps grants out of the dashboard summary', async (): Promise<void> => {
+    const fixture = createGrantFixture();
+
+    await fixture.service.readWorkflowDashboardSummary(viewer);
+
+    expect(readableFilters(fixture)[0]?.[1]).toEqual({
+      readableMemberId: VIEWER,
+    });
+  });
+
+  it('keeps the case in a batch read, on both of its paths', async (): Promise<void> => {
+    const fixture = createGrantFixture();
+    const id = 'a0000000-0000-4000-8000-000000000001';
+
+    fixture.rootInstanceFind.mockResolvedValue([
+      createApprovalInstance({ id, templateId: GRANTED_ID }),
+    ]);
+    // The prefilter answers nothing, so the case is judged on its own.
+    fixture.rootInstanceQueryBuilder.getRawMany.mockResolvedValue([]);
+
+    const instances = await fixture.service.listApprovalInstancesByIds(
+      [id],
+      viewer,
+    );
+
+    expect(instances.map((instance) => instance.id)).toEqual([id]);
+    expect(readableFilters(fixture)[0]?.[1]).toMatchObject({
+      viewerGrantedTemplateIds: [GRANTED_ID],
+    });
+  });
+
+  it('gives nothing for a template the policy excludes', async (): Promise<void> => {
+    const fixture = createGrantFixture({ excluded: [GRANTED_ID] });
+    const id = 'a0000000-0000-4000-8000-000000000001';
+
+    await expect(
+      fixture.service.getApprovalInstance('instance-1', viewer),
+    ).rejects.toThrow(NOT_FOUND);
+    await fixture.service.listApprovalInstances(viewer, {
+      view: ApprovalInstanceListViewEnum.ALL,
+    });
+    expect(readableFilters(fixture)[0]?.[1]).toEqual({
+      readableMemberId: VIEWER,
+    });
+
+    fixture.rootInstanceFind.mockResolvedValue([
+      createApprovalInstance({ id, templateId: GRANTED_ID }),
+    ]);
+    fixture.rootInstanceQueryBuilder.getRawMany.mockResolvedValue([]);
+
+    await expect(
+      fixture.service.listApprovalInstancesByIds([id], viewer),
+    ).resolves.toEqual([]);
+  });
+
+  describe('when the policy cannot answer', () => {
+    it('answers 503 on a granted case the reader takes no part in', async (): Promise<void> => {
+      const { service } = createGrantFixture({ policyFails: true });
+
+      await expect(
+        service.getApprovalInstance('instance-1', viewer),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    });
+
+    it('answers 404 on an unrelated case', async (): Promise<void> => {
+      const { service } = createGrantFixture({
+        granted: [OTHER_ID],
+        policyFails: true,
+      });
+
+      await expect(
+        service.getApprovalInstance('instance-1', viewer),
+      ).rejects.toThrow(NOT_FOUND);
+    });
+
+    it('still opens a case to someone who takes part', async (): Promise<void> => {
+      const { service } = createGrantFixture({ policyFails: true });
+
+      await expect(
+        service.getApprovalInstance('instance-1', reader('member-001', true)),
+      ).resolves.toBeDefined();
+    });
+
+    it('leaves grants out of the list, the count and the batch read', async (): Promise<void> => {
+      const fixture = createGrantFixture({ policyFails: true });
+      const id = 'a0000000-0000-4000-8000-000000000001';
+      const options = { view: ApprovalInstanceListViewEnum.ALL };
+
+      await fixture.service.listApprovalInstances(viewer, options);
+      await fixture.service.countApprovalInstances(viewer, options);
+
+      readableFilters(fixture).forEach(([, params]): void => {
+        expect(params).toEqual({ readableMemberId: VIEWER });
+      });
+
+      fixture.rootInstanceFind.mockResolvedValue([
+        createApprovalInstance({ id, templateId: GRANTED_ID }),
+      ]);
+      fixture.rootInstanceQueryBuilder.getRawMany.mockResolvedValue([]);
+
+      await expect(
+        fixture.service.listApprovalInstancesByIds([id], viewer),
+      ).resolves.toEqual([]);
+    });
+  });
+
+  it('gives a granted reader no write: not decide, cancel or administrator cancel', async (): Promise<void> => {
+    const { service } = createGrantFixture({
+      decisionTask: createTask({ status: TaskStatusEnum.PENDING }),
+    });
+
+    await expect(
+      service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        decidedByMemberId: VIEWER,
+        taskId: 'task-1',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.cancelApprovalInstance({
+        cancelledByMemberId: VIEWER,
+        comment: null,
+        instanceId: 'instance-1',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('does not let a read-all administrator with a grant cancel a case of an excluded template', async (): Promise<void> => {
+    const { service } = createGrantFixture({ excluded: [GRANTED_ID] });
+
+    await expect(
+      service.adminCancelApprovalInstance(
+        {
+          cancelledByMemberId: 'member-admin',
+          instanceId: 'instance-1',
+          reason: 'clean up',
+        },
+        reader('member-admin', true, ['BPM_ADMIN']),
+      ),
+    ).rejects.toThrow(NOT_FOUND);
+  });
+});
+
 function createServiceFixture({
   additionalProcessInstances = [],
   additionalProcessTasks = [],
@@ -33947,6 +34281,7 @@ function createServiceFixture({
   templateLaunchMode = ApprovalTemplateLaunchModeEnum.OPEN,
   templateVersionStatus,
   templateWorkflowDefinition,
+  templateViewerGrantReader,
   transactionalInstanceUpdatedAt,
   webhookDeliveryService,
 }: {
@@ -34024,6 +34359,7 @@ function createServiceFixture({
   readonly templateIsActive?: boolean;
   readonly templateVersionStatus: ApprovalTemplateVersionStatusEnum;
   // The published template version's workflow; defaults to start -> end.
+  readonly templateViewerGrantReader?: TemplateViewerGrantReader;
   readonly templateWorkflowDefinition?: WorkflowDefinition;
   readonly transactionalInstanceUpdatedAt?: Date;
   readonly formDataSourceValueResolver?: BPMFormDataSourceValueResolver;
@@ -35293,6 +35629,9 @@ function createServiceFixture({
       new InstanceEventWriter(
         new InstanceEventService(instanceEventObserver, undefined),
       ),
+      undefined,
+      undefined,
+      templateViewerGrantReader,
     ),
     notificationService,
   };

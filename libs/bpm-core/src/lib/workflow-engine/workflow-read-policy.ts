@@ -31,8 +31,16 @@ import type { BPMAuthContext } from '../bpm-auth';
  * read-all is not refused on a template the policy does not name, and a policy
  * that answers `[]` refuses nothing.
  *
+ * A template named here also takes nothing from a viewer grant
+ * (`ApprovalTemplateViewerGrantEntity`): the engine takes the exclusions off
+ * the granted set, for cases and their attachments alike, so for a reader who
+ * holds a grant the policy is asked whether or not they have read-all. When it
+ * fails there, the lists and the batch read leave grants out, and the single
+ * case read answers 503 only for a case of a granted template the reader takes
+ * no part in.
+ *
  * Not covered, because they never relied on read-all: attachment downloads,
- * which already check participation only. Also not covered:
+ * which check participation (and viewer grants) only. Also not covered:
  *
  * - administrator maintenance lists (`memberOpenTasks`,
  *   `stuckApprovalInstances`, `inactiveMembersWithOpenTasks`,
@@ -55,10 +63,11 @@ import type { BPMAuthContext } from '../bpm-auth';
 export interface BPMWorkflowReadPolicy {
   /**
    * Ids of the templates whose cases `scope`'s read-all role or permission does
-   * not open. Asked for a reader who has read-all, and by
-   * `adminCancelApprovalInstance` for any operator who passed the
+   * not open. Asked for a reader who has read-all, for a reader a template
+   * viewer grant names (whose granted templates these ids are taken off), and
+   * by `adminCancelApprovalInstance` for any operator who passed the
    * administrator guard, read-all or not, so do not assume `scope` has
-   * read-all. Return `[]` to leave read-all as it is.
+   * read-all. Return `[]` to leave read-all and grants as they are.
    *
    * Asked once for each service read, so a single GraphQL request may ask
    * several times (a case page reads the instance, its tasks, tokens and

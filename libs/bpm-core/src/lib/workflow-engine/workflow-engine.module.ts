@@ -22,6 +22,8 @@ import { InboxTaskPageQueries } from './inbox-task-page.queries';
 import { InboxTaskPageService } from './inbox-task-page.service';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
 import { ApprovalInstanceEntity } from './approval-instance.entity';
+import { ApprovalTemplateViewerGrantEntity } from './approval-template-viewer-grant.entity';
+import { TemplateViewerGrantReader } from './template-viewer-grant.reader';
 import { TaskDecisionEntity } from './task-decision.entity';
 import { TaskCandidateEntity } from './task-candidate.entity';
 import { TaskEntity } from './task.entity';
@@ -59,6 +61,7 @@ export interface WorkflowEngineModuleOptions extends Pick<
       ApprovalInstanceEntity,
       ApprovalTemplateEntity,
       ApprovalTemplateVersionEntity,
+      ApprovalTemplateViewerGrantEntity,
       FormDefinitionVersionEntity,
       ManagerResolutionEntity,
       MembershipEntity,
@@ -74,6 +77,7 @@ export interface WorkflowEngineModuleOptions extends Pick<
     ApprovalInstanceCaseTitleFields,
     InboxTaskPageQueries,
     InboxTaskPageService,
+    TemplateViewerGrantReader,
     WorkflowEngineMutations,
     WorkflowEngineQueries,
     WorkflowEngineService,
