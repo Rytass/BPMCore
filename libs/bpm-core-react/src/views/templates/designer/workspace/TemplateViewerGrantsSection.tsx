@@ -5,6 +5,7 @@ import {
   type ReactElement,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -506,14 +507,27 @@ function ViewerGrantsPanel({
     (grants ?? []).map((grant) => grant.createdByMemberId),
   );
 
+  const listLoadSequenceRef = useRef(0);
+  // Every add and remove reads the list again, so reads can overlap: only the
+  // one asked for last may show, or a removed entry could come back.
   const loadGrants = useCallback(async (): Promise<void> => {
+    const loadSequence = ++listLoadSequenceRef.current;
+
     setListError(null);
 
     try {
       const next = await listApprovalTemplateViewerGrants(templateId);
 
+      if (loadSequence !== listLoadSequenceRef.current) {
+        return;
+      }
+
       setGrants(next.filter((grant) => grant.revokedAt === null));
     } catch (requestError: unknown) {
+      if (loadSequence !== listLoadSequenceRef.current) {
+        return;
+      }
+
       // A list that may be out of date must not feed the count.
       setGrants(null);
       setListError(readErrorMessage(requestError));

@@ -382,6 +382,44 @@ describe('TemplateViewerGrantsSection', (): void => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ['answer', async () => [LIVE_GRANT]],
+    [
+      'failure',
+      async (): Promise<never> => {
+        throw new Error('stale failure');
+      },
+    ],
+  ])(
+    'ignores the late %s of an older list read',
+    async (_name, settle): Promise<void> => {
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve): void => {
+        release = resolve;
+      });
+
+      await render();
+      list.mockImplementationOnce(() => held.then(settle));
+      list.mockResolvedValueOnce([]);
+
+      // The first removal's reload is held; the second one answers at once.
+      for (let removal = 0; removal < 2; removal += 1) {
+        await click(findButton('移除'));
+        await click(
+          container.querySelector<HTMLElement>('[data-role="confirm"]'),
+        );
+      }
+
+      expect(container.textContent).toContain('目前沒有設定任何部門或職位');
+
+      await act(async (): Promise<void> => release());
+
+      expect(list).toHaveBeenCalledTimes(3);
+      expect(container.textContent).toContain('目前沒有設定任何部門或職位');
+      expect(container.textContent).not.toContain('stale failure');
+    },
+  );
+
   it('shows who added and removed the revoked entries', async (): Promise<void> => {
     list.mockImplementation(async (_templateId, options) =>
       options?.includeRevoked ? [REVOKED_GRANT, LIVE_GRANT] : [LIVE_GRANT],
