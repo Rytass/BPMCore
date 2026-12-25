@@ -11,7 +11,10 @@ import {
   NotFoundException,
   Optional,
   PayloadTooLargeException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { UnknownElementException } from '@nestjs/core/errors/exceptions/unknown-element.exception.js';
 import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -24,6 +27,11 @@ import { readDistinctSubmitterMemberId } from '../workflow-engine/instance-submi
 import { TaskCandidateEntity } from '../workflow-engine/task-candidate.entity';
 import { TaskDecisionEntity } from '../workflow-engine/task-decision.entity';
 import { TaskEntity } from '../workflow-engine/task.entity';
+import type {
+  WorkflowEngineService,
+  WorkflowReadScope,
+} from '../workflow-engine/workflow-engine.service';
+import { BPM_WORKFLOW_ENGINE_SERVICE } from '../workflow-engine/workflow-engine.tokens';
 import {
   ATTACHMENT_STORAGE,
   AttachmentStorage,
@@ -87,6 +95,9 @@ interface UploadSourceWatch {
   readonly promise: Promise<UploadInterruption>;
 }
 
+/** Whether a viewer grant opens the case an attachment belongs to. */
+type ViewerGrantCheck = (instance: ApprovalInstanceEntity) => Promise<boolean>;
+
 interface AttachmentTokenPayload {
   readonly disposition: AttachmentDisposition;
   readonly expiresAt: number;
@@ -121,6 +132,9 @@ export class AttachmentService {
     @Optional()
     @Inject(InstanceEventWriter)
     private readonly instanceEventWriter: InstanceEventWriter | null = null,
+    @Optional()
+    @Inject(ModuleRef)
+    private readonly moduleRef: ModuleRef | null = null,
   ) {}
 
   async uploadAttachment(
@@ -622,11 +636,18 @@ export class AttachmentService {
     formFieldPath = null,
     instanceId,
     requestedByMemberId = null,
+    scope,
     taskId = null,
   }: {
     readonly formFieldPath?: string | null;
     readonly instanceId: string;
     readonly requestedByMemberId?: string | null;
+    /**
+     * Who is reading, for template viewer grants: without it, or without
+     * `includeTemplateViewerGrants` on it, only participation counts. Its
+     * `memberId` must be `requestedByMemberId`.
+     */
+    readonly scope?: WorkflowReadScope;
     readonly taskId?: string | null;
   }): Promise<readonly AttachmentEntity[]> {
     const attachments = await this.attachmentRepository.find({
@@ -642,16 +663,27 @@ export class AttachmentService {
       return attachments;
     }
 
+    const openedByViewerGrant = this.createViewerGrantCheck(
+      scope,
+      requestedByMemberId,
+    );
     const readableAttachments = await Promise.all(
       attachments.map(async (attachment): Promise<AttachmentEntity | null> => {
         try {
           await this.assertAttachmentReadableByMember(
             attachment,
             requestedByMemberId,
+            openedByViewerGrant,
           );
 
           return attachment;
-        } catch {
+        } catch (error: unknown) {
+          // The read policy could not answer about a granted case: that is
+          // not the same as "not readable", so the read fails.
+          if (error instanceof ServiceUnavailableException) {
+            throw error;
+          }
+
           return null;
         }
       }),
@@ -880,6 +912,7 @@ export class AttachmentService {
     id,
     requestOrigin = null,
     requestedByMemberId,
+    scope,
   }: {
     readonly disposition: AttachmentDisposition;
     readonly id: string;
@@ -889,12 +922,15 @@ export class AttachmentService {
      */
     readonly requestOrigin?: string | null;
     readonly requestedByMemberId: string;
+    /** As in {@link listAttachments}. */
+    readonly scope?: WorkflowReadScope;
   }): Promise<string> {
     const attachment = await this.readAttachmentOrThrow(id);
 
     await this.assertAttachmentReadableByMember(
       attachment,
       requestedByMemberId,
+      this.createViewerGrantCheck(scope, requestedByMemberId),
     );
 
     if (disposition === 'inline' && attachment.mimeType !== 'application/pdf') {
@@ -964,9 +1000,68 @@ export class AttachmentService {
     return attachment;
   }
 
+  /**
+   * The engine's single-case grant decision, asked once per case for one
+   * service call; `undefined` when `scope` did not ask for grants. The engine
+   * is resolved through `ModuleRef` because `WorkflowEngineModule` imports the
+   * attachment service (see `SignatureQueries`); with no engine registered,
+   * grants open nothing.
+   */
+  private createViewerGrantCheck(
+    scope: WorkflowReadScope | undefined,
+    memberId: string,
+  ): ViewerGrantCheck | undefined {
+    const moduleRef = this.moduleRef;
+
+    if (
+      scope?.includeTemplateViewerGrants !== true ||
+      scope.memberId !== memberId ||
+      !moduleRef
+    ) {
+      return undefined;
+    }
+
+    const decisions = new Map<string, Promise<boolean>>();
+
+    return (instance): Promise<boolean> => {
+      const decision =
+        decisions.get(instance.id) ??
+        this.askViewerGrant(moduleRef, instance, scope);
+
+      decisions.set(instance.id, decision);
+
+      return decision;
+    };
+  }
+
+  private async askViewerGrant(
+    moduleRef: ModuleRef,
+    instance: ApprovalInstanceEntity,
+    scope: WorkflowReadScope,
+  ): Promise<boolean> {
+    try {
+      return await moduleRef
+        .get<WorkflowEngineService>(BPM_WORKFLOW_ENGINE_SERVICE, {
+          strict: false,
+        })
+        .isApprovalInstanceOpenedByViewerGrant(instance, scope);
+    } catch (error: unknown) {
+      if (error instanceof UnknownElementException) {
+        return false;
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * Participation first. `openedByViewerGrant` is left out on a path that
+   * writes (upload binding), where only participation counts.
+   */
   private async assertAttachmentReadableByMember(
     attachment: AttachmentEntity,
     requestedByMemberId: string,
+    openedByViewerGrant?: ViewerGrantCheck,
   ): Promise<void> {
     if (attachment.uploaderMemberId === requestedByMemberId) {
       return;
@@ -1048,6 +1143,14 @@ export class AttachmentService {
       ).some((candidateTask) =>
         isTaskDirectlyReadableByMember(candidateTask, requestedByMemberId),
       )
+    ) {
+      return;
+    }
+
+    if (
+      instance &&
+      openedByViewerGrant &&
+      (await openedByViewerGrant(instance))
     ) {
       return;
     }

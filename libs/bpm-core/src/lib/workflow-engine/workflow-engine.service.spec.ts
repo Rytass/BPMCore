@@ -68,6 +68,8 @@ import {
 import { BPMAuthContext } from '../bpm-auth';
 import { BPMRootRuntimeOptions } from '../bpm/bpm-root-options';
 import type { BPMWorkflowReadPolicy } from './workflow-read-policy';
+import { AttachmentEntity } from '../attachment/attachment.entity';
+import type { AttachmentStorage } from '../attachment/attachment-storage.token';
 import { ApprovalTemplateViewerGrantEntity } from './approval-template-viewer-grant.entity';
 import { TemplateViewerGrantTargetTypeEnum } from './template-viewer-grant.enums';
 import { TemplateViewerGrantReader } from './template-viewer-grant.reader';
@@ -34216,6 +34218,127 @@ describe('WorkflowEngineService template viewer grants', () => {
         instanceId: 'instance-1',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  describe('attachments', () => {
+    const CASE_ID = 'instance-1';
+    const attachment = Object.assign(new AttachmentEntity(), {
+      id: '9dd3f2e8-6d7e-4f28-8801-f6859b25669e',
+      instanceId: CASE_ID,
+      mimeType: 'application/pdf',
+      taskId: null,
+      uploaderMemberId: 'member-uploader',
+    });
+
+    // The real attachment service asks the real engine, the way the running
+    // module hands it over through `ModuleRef`.
+    function createAttachments(
+      options?: Parameters<typeof createGrantFixture>[0],
+    ): AttachmentService {
+      const fixture = createGrantFixture(options);
+      const empty = { find: (): Promise<readonly never[]> => Promise.resolve([]) };
+
+      return new AttachmentService(
+        {
+          create: (value: Partial<AttachmentEntity>): AttachmentEntity =>
+            Object.assign(new AttachmentEntity(), value),
+          find: (): Promise<readonly AttachmentEntity[]> =>
+            Promise.resolve([attachment]),
+          findOne: (): Promise<AttachmentEntity> =>
+            Promise.resolve(attachment),
+        } as unknown as Repository<AttachmentEntity>,
+        {
+          findOne: (): Promise<ApprovalInstanceEntity> =>
+            Promise.resolve(
+              createApprovalInstance({ id: CASE_ID, templateId: GRANTED_ID }),
+            ),
+        } as unknown as Repository<ApprovalInstanceEntity>,
+        empty as unknown as Repository<TaskEntity>,
+        empty as unknown as Repository<TaskCandidateEntity>,
+        empty as unknown as Repository<TaskDecisionEntity>,
+        {} as unknown as AttachmentStorage,
+        undefined,
+        undefined,
+        undefined,
+        { get: (): unknown => fixture.service } as unknown as ModuleRef,
+      );
+    }
+
+    const list = (
+      service: AttachmentService,
+      scope?: WorkflowReadScope,
+    ): Promise<readonly AttachmentEntity[]> =>
+      service.listAttachments({
+        instanceId: CASE_ID,
+        requestedByMemberId: VIEWER,
+        scope,
+      });
+    const sign = (
+      service: AttachmentService,
+      scope?: WorkflowReadScope,
+    ): Promise<string> =>
+      service.createSignedUrl({
+        disposition: 'attachment',
+        id: attachment.id,
+        requestedByMemberId: VIEWER,
+        scope,
+      });
+
+    it('lists and signs for a granted reader', async (): Promise<void> => {
+      const service = createAttachments();
+
+      await expect(list(service, viewer)).resolves.toEqual([attachment]);
+      await expect(sign(service, viewer)).resolves.toContain('/download');
+    });
+
+    it('ignores grants without a scope that asks for them', async (): Promise<void> => {
+      const service = createAttachments();
+
+      for (const scope of [undefined, reader(VIEWER, false)]) {
+        await expect(list(service, scope)).resolves.toEqual([]);
+        await expect(sign(service, scope)).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+      }
+    });
+
+    it('gives nothing for a template the policy excludes', async (): Promise<void> => {
+      const service = createAttachments({ excluded: [GRANTED_ID] });
+
+      await expect(list(service, viewer)).resolves.toEqual([]);
+      await expect(sign(service, viewer)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('lets the policy failure through instead of listing nothing', async (): Promise<void> => {
+      const service = createAttachments({ policyFails: true });
+
+      await expect(list(service, viewer)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+      await expect(sign(service, viewer)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+    });
+
+    it('does not let a granted reader bind an upload to the case', async (): Promise<void> => {
+      const service = createAttachments();
+
+      await expect(
+        service.uploadAttachment({
+          checksumSha256: null,
+          contentBase64: Buffer.from('hello').toString('base64'),
+          filename: 'hello.pdf',
+          formFieldPath: null,
+          instanceId: CASE_ID,
+          mimeType: 'application/pdf',
+          sizeBytes: 5,
+          taskId: null,
+          uploaderMemberId: VIEWER,
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
   });
 
   it('does not let a read-all administrator with a grant cancel a case of an excluded template', async (): Promise<void> => {
