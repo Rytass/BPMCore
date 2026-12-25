@@ -23,4 +23,11 @@ export class OrgUnitRetirementImpactObject {
   /** Open `ORG_UNIT`-scoped manager rules for this unit, which are ended. */
   @Field(() => Int)
   openManagerResolutionCount!: number;
+
+  /**
+   * Live template viewer grants naming this unit. These block the delete;
+   * revoke them first.
+   */
+  @Field(() => Int)
+  templateViewerGrantCount!: number;
 }

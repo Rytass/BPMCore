@@ -6,6 +6,9 @@ import {
   UpdateOrgUnitInput,
 } from './dto/org-unit.input';
 import { ManagerResolutionEntity } from './manager-resolution.entity';
+import { ApprovalTemplateViewerGrantEntity } from '../workflow-engine/approval-template-viewer-grant.entity';
+import { TemplateViewerGrantTargetTypeEnum } from '../workflow-engine/template-viewer-grant.enums';
+import { ApprovalTemplateEntity } from '../template/approval-template.entity';
 import { MembershipEntity } from './membership.entity';
 import { OrgUnitEntity } from './org-unit.entity';
 import {
@@ -63,7 +66,8 @@ function createDataSourceWithWorkflowArtifacts({
           ? adhocQueryBuilder
           : versionQueryBuilder,
     }),
-    hasMetadata: (): boolean => true,
+    hasMetadata: (entity: unknown): boolean =>
+      entity !== ApprovalTemplateViewerGrantEntity,
   } as unknown as DataSource;
 }
 
@@ -1050,6 +1054,43 @@ describe('OrganizationService', () => {
     expect(positionDelete).toHaveBeenCalledWith('position-1');
   });
 
+  it('refuses to delete a position a live viewer grant names', async (): Promise<void> => {
+    const positionDelete = jest.fn(() => Promise.resolve({ affected: 1 }));
+    const positionRepository = {
+      delete: positionDelete,
+      findOne: jest.fn(() =>
+        Promise.resolve({ id: 'position-1' } as PositionEntity),
+      ),
+    } as unknown as Repository<PositionEntity>;
+    const none = { count: jest.fn(() => Promise.resolve(0)) };
+    const grantFind = jest.fn(() =>
+      Promise.resolve([{ templateId: 'template-1' }]),
+    );
+    const service = new OrganizationService(
+      createDataSourceForPositionDelete(
+        {
+          hasMetadata: (entity: unknown): boolean =>
+            entity === ApprovalTemplateViewerGrantEntity,
+        } as unknown as DataSource,
+        new Map<unknown, unknown>([
+          [PositionEntity, positionRepository],
+          [MembershipEntity, none],
+          [ManagerResolutionEntity, none],
+          [ApprovalTemplateViewerGrantEntity, { find: grantFind }],
+        ]),
+      ),
+      {} as Repository<OrgUnitEntity>,
+      positionRepository,
+      none as unknown as Repository<MembershipEntity>,
+      none as unknown as Repository<ManagerResolutionEntity>,
+    );
+
+    await expect(service.deletePosition('position-1')).rejects.toThrow(
+      'Position is still named by the viewer grants of 1 approval template(s) (template-1) and cannot be deleted',
+    );
+    expect(positionDelete).not.toHaveBeenCalled();
+  });
+
   it('refuses to delete a position that memberships still reference', async (): Promise<void> => {
     const positionDelete = jest.fn(() => Promise.resolve({ affected: 1 }));
     const positionRepository = {
@@ -1705,9 +1746,18 @@ describe('OrganizationService.deleteOrgUnit', () => {
     id: value.id ?? `rule-${Math.random()}`,
   });
 
+  const viewerGrant = (value: Row): Row => ({
+    revokedAt: null,
+    targetId: RETIRING_ID,
+    targetType: TemplateViewerGrantTargetTypeEnum.ORG_UNIT,
+    templateId: 'template-1',
+    ...value,
+  });
+
   const setUp = ({
     managerRules = [],
     memberships = [],
+    viewerGrants = [],
     orgUnits = [
       createOrgUnitFixture({ code: 'OLD', id: RETIRING_ID }) as unknown as Row,
       createOrgUnitFixture({ code: 'NEW', id: SUCCESSOR_ID }) as unknown as Row,
@@ -1716,6 +1766,7 @@ describe('OrganizationService.deleteOrgUnit', () => {
     readonly managerRules?: Row[];
     readonly memberships?: Row[];
     readonly orgUnits?: Row[];
+    readonly viewerGrants?: Row[];
   }): {
     readonly managerRules: Row[];
     readonly memberships: Row[];
@@ -1726,13 +1777,23 @@ describe('OrganizationService.deleteOrgUnit', () => {
       [OrgUnitEntity, createStoreRepository(orgUnits)],
       [MembershipEntity, createStoreRepository(memberships)],
       [ManagerResolutionEntity, createStoreRepository(managerRules)],
+      [ApprovalTemplateViewerGrantEntity, createStoreRepository(viewerGrants)],
+      [
+        ApprovalTemplateEntity,
+        {
+          find: (): Promise<readonly Row[]> =>
+            Promise.resolve([{ id: 'template-1', name: 'Purchase request' }]),
+        } as unknown as Repository<ObjectLiteralRow>,
+      ],
     ]);
     const manager = {
       query: (): Promise<void> => Promise.resolve(),
       getRepository: (entity: unknown): unknown => repositories.get(entity),
     };
     const dataSource = {
+      hasMetadata: (): boolean => true,
       manager: {
+        getRepository: manager.getRepository,
         transaction: (
           callback: (value: typeof manager) => Promise<unknown>,
         ): Promise<unknown> => callback(manager),
@@ -1999,7 +2060,38 @@ describe('OrganizationService.deleteOrgUnit', () => {
       childUnitCount: 0,
       openManagerResolutionCount: 1,
       openMembershipCount: 2,
+      templateViewerGrantCount: 0,
     });
+  });
+
+  it.each([undefined, SUCCESSOR_ID])(
+    'refuses a unit a live viewer grant names, successor %p',
+    async (transferToOrgUnitId): Promise<void> => {
+      const { orgUnits, service } = setUp({
+        viewerGrants: [viewerGrant({ id: 'grant-1' })],
+      });
+
+      await expect(
+        service.deleteOrgUnit(RETIRING_ID, { transferToOrgUnitId }),
+      ).rejects.toThrow(
+        'Org unit is still named by the viewer grants of 1 approval template(s) (Purchase request) and cannot be deleted',
+      );
+      expect(isRetired(orgUnits)).toBe(false);
+      await expect(
+        service.readOrgUnitRetirementImpact(RETIRING_ID),
+      ).resolves.toHaveProperty('templateViewerGrantCount', 1);
+    },
+  );
+
+  it('retires a unit whose viewer grants are all revoked', async (): Promise<void> => {
+    const { service } = setUp({
+      viewerGrants: [
+        viewerGrant({ id: 'grant-1', revokedAt: new Date() }),
+        viewerGrant({ id: 'grant-2', targetId: SUCCESSOR_ID }),
+      ],
+    });
+
+    await expect(service.deleteOrgUnit(RETIRING_ID)).resolves.toBe(true);
   });
 });
 
