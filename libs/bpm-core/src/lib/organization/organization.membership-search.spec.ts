@@ -153,7 +153,7 @@ function createHarness({
   const identityService = new IdentityService(
     {
       find: async (): Promise<readonly MemberMetadataCacheEntity[]> => [],
-      save: async (): Promise<void> => undefined,
+      upsert: async (): Promise<void> => undefined,
     } as unknown as Repository<MemberMetadataCacheEntity>,
     resolver,
   );

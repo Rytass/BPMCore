@@ -531,7 +531,7 @@ describe('WorkflowEngineQueries.adhocTargetCandidates', () => {
       const identityService = new IdentityService(
         {
           find: jest.fn(() => Promise.resolve([])),
-          save: jest.fn((entity: unknown) => Promise.resolve(entity)),
+          upsert: jest.fn(() => Promise.resolve()),
         } as unknown as Repository<MemberMetadataCacheEntity>,
         {
           resolve: jest.fn(),

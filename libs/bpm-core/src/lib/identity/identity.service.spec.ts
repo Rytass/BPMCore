@@ -46,7 +46,7 @@ function createCacheRepository(): Repository<MemberMetadataCacheEntity> {
       Promise.resolve([]),
     ),
     findOne: jest.fn(),
-    save: jest.fn((entity: unknown): Promise<unknown> => Promise.resolve(entity)),
+    upsert: jest.fn((): Promise<void> => Promise.resolve()),
   } as unknown as Repository<MemberMetadataCacheEntity>;
 }
 
@@ -68,7 +68,7 @@ describe('IdentityService', () => {
           metadata: cachedMetadata,
         }),
       ),
-      save: jest.fn(),
+      upsert: jest.fn(),
     } as unknown as Repository<MemberMetadataCacheEntity>;
     const resolver: MemberResolver = {
       resolve: jest.fn(),
@@ -91,7 +91,7 @@ describe('IdentityService', () => {
     const cacheRepository = {
       find: jest.fn(),
       findOne: jest.fn(),
-      save: jest.fn(),
+      upsert: jest.fn(),
     } as unknown as Repository<MemberMetadataCacheEntity>;
     const resolver: MemberResolver = {
       resolve: jest.fn(),
@@ -211,30 +211,21 @@ describe('IdentityService', () => {
     await expect(service.countMembers('')).resolves.toBe(50);
   });
 
-  it('backfills the per-id cache from a paged search, deduping ids and reusing existing rows', async (): Promise<void> => {
+  it('backfills the per-id cache from a paged search, deduping ids and leaving row ids alone', async (): Promise<void> => {
     // A page that repeats member-0001 — the backfill must collapse it to one row.
     const pageItems: readonly MemberMetadata[] = [
       readMemberMetadata('member-0001'),
       readMemberMetadata('member-0002'),
       readMemberMetadata('member-0001'),
     ];
-    const existingRow = {
-      expiresAt: new Date(Date.now() - 60_000),
-      fetchedAt: new Date(Date.now() - 120_000),
-      id: 'existing-cache-row',
-      memberId: 'member-0001',
-      metadata: readMemberMetadata('member-0001'),
-    } as MemberMetadataCacheEntity;
-    const find = jest.fn<Promise<MemberMetadataCacheEntity[]>, []>(() =>
-      Promise.resolve([existingRow]),
-    );
-    const save = jest.fn(
-      (entities: unknown): Promise<unknown> => Promise.resolve(entities),
-    );
+    const upsert = jest.fn<
+      Promise<void>,
+      [readonly MemberMetadataCacheEntity[], readonly string[]]
+    >(() => Promise.resolve());
     const cacheRepository = {
-      find,
+      find: jest.fn(),
       findOne: jest.fn(),
-      save,
+      upsert,
     } as unknown as Repository<MemberMetadataCacheEntity>;
     const resolver: MemberResolver = {
       resolve: jest.fn(),
@@ -247,28 +238,27 @@ describe('IdentityService', () => {
 
     await service.searchMembers('', { page: 1, pageSize: 50 });
 
-    expect(save).toHaveBeenCalledTimes(1);
-    const savedEntities = save.mock.calls[0]?.[0] as MemberMetadataCacheEntity[];
+    expect(upsert).toHaveBeenCalledTimes(1);
+    const [savedRows, conflictPaths] = upsert.mock.calls[0];
+    expect(conflictPaths).toEqual(['memberId']);
     // Duplicate member-0001 collapsed → exactly two rows written.
-    expect(savedEntities).toHaveLength(2);
-    expect(savedEntities.map((entity) => entity.memberId)).toEqual([
+    expect(savedRows.map((row) => row.memberId)).toEqual([
       'member-0001',
       'member-0002',
     ]);
-    // Existing row reused by id (update, not insert); the new id has none.
-    expect(savedEntities[0]?.id).toBe('existing-cache-row');
-    expect(savedEntities[1]?.id).toBeUndefined();
+    // An id here would overwrite the id of a row that already exists.
+    savedRows.forEach((row) => expect(row).not.toHaveProperty('id'));
   });
 
   it('skips cache backfill entirely when a paged search returns no items', async (): Promise<void> => {
     const find = jest.fn<Promise<MemberMetadataCacheEntity[]>, []>(() =>
       Promise.resolve([]),
     );
-    const save = jest.fn();
+    const upsert = jest.fn();
     const cacheRepository = {
       find,
       findOne: jest.fn(),
-      save,
+      upsert,
     } as unknown as Repository<MemberMetadataCacheEntity>;
     const resolver: MemberResolver = {
       resolve: jest.fn(),
@@ -282,7 +272,7 @@ describe('IdentityService', () => {
     ).resolves.toEqual([]);
 
     expect(find).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
+    expect(upsert).not.toHaveBeenCalled();
   });
 
   it('uses configured member metadata cache TTL for refreshed members', async (): Promise<void> => {
@@ -290,13 +280,9 @@ describe('IdentityService', () => {
       findOne: jest.fn<Promise<MemberMetadataCacheEntity | null>, []>(() =>
         Promise.resolve(null),
       ),
-      save: jest.fn(
-        (
-          entity: MemberMetadataCacheEntity,
-        ): Promise<MemberMetadataCacheEntity> => Promise.resolve(entity),
-      ),
+      upsert: jest.fn((): Promise<void> => Promise.resolve()),
     } as unknown as Repository<MemberMetadataCacheEntity> & {
-      readonly save: jest.Mock;
+      readonly upsert: jest.Mock;
     };
     const resolver: MemberResolver = {
       resolve: jest.fn<Promise<MemberMetadata>, [string]>((memberId) =>
@@ -310,10 +296,10 @@ describe('IdentityService', () => {
 
     await service.resolveMember('member-1');
 
-    const savedEntity = cacheRepository.save.mock
-      .calls[0]?.[0] as MemberMetadataCacheEntity;
+    const [savedRow] = cacheRepository.upsert.mock
+      .calls[0]?.[0] as MemberMetadataCacheEntity[];
     expect(
-      savedEntity.expiresAt.getTime() - savedEntity.fetchedAt.getTime(),
+      savedRow.expiresAt.getTime() - savedRow.fetchedAt.getTime(),
     ).toBe(1_000);
   });
 });
@@ -326,6 +312,145 @@ function readMemberMetadata(memberId: string): MemberMetadata {
     name: memberId,
   };
 }
+
+/**
+ * An empty cache table with its unique `member_id`: `save` of an entity without
+ * an id is a plain insert, as in TypeORM, and is refused when the member already
+ * has a row; `upsert` is not. Reads answer only once `readers` of them have
+ * come in, so every request sees the table before any of them has written.
+ */
+function createContendedCache(readers: number): {
+  readonly repository: Repository<MemberMetadataCacheEntity>;
+  readonly rows: Map<string, MemberMetadataCacheEntity>;
+} {
+  const rows = new Map<string, MemberMetadataCacheEntity>();
+  let waiting = 0;
+  let release: () => void = () => undefined;
+  const allRead = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = async <T>(empty: T): Promise<T> => {
+    waiting += 1;
+
+    if (waiting === readers) {
+      release();
+    }
+
+    await allRead;
+
+    return empty;
+  };
+  const toList = (
+    input: MemberMetadataCacheEntity | readonly MemberMetadataCacheEntity[],
+  ): readonly MemberMetadataCacheEntity[] =>
+    Array.isArray(input) ? input : [input as MemberMetadataCacheEntity];
+
+  return {
+    repository: {
+      find: () => read([]),
+      findOne: () => read(null),
+      save: async (
+        input: MemberMetadataCacheEntity | readonly MemberMetadataCacheEntity[],
+      ): Promise<void> => {
+        toList(input).forEach((row) => {
+          if (rows.has(row.memberId)) {
+            throw new Error(
+              'duplicate key value violates unique constraint "member_metadata_cache_member_id_key"',
+            );
+          }
+
+          rows.set(row.memberId, row);
+        });
+      },
+      upsert: async (
+        input: MemberMetadataCacheEntity | readonly MemberMetadataCacheEntity[],
+      ): Promise<void> => {
+        toList(input).forEach((row) => rows.set(row.memberId, row));
+      },
+    } as unknown as Repository<MemberMetadataCacheEntity>,
+    rows,
+  };
+}
+
+describe('IdentityService cache writes by requests that overlap', () => {
+  const pageItems = [
+    readMemberMetadata('member-2'),
+    readMemberMetadata('member-1'),
+  ];
+  const resolver: MemberResolver = {
+    resolve: (memberId) => Promise.resolve(readMemberMetadata(memberId)),
+    resolveMany: (memberIds) =>
+      Promise.resolve(
+        new Map(
+          memberIds.map((memberId): readonly [string, MemberMetadata] => [
+            memberId,
+            readMemberMetadata(memberId),
+          ]),
+        ),
+      ),
+    searchPaged: () => Promise.resolve({ items: pageItems, total: 2 }),
+  };
+
+  it('answers both when they look up the same new member at once', async (): Promise<void> => {
+    const { repository, rows } = createContendedCache(2);
+    const service = new IdentityService(repository, resolver);
+
+    await expect(
+      Promise.all([
+        service.resolveMember('member-1'),
+        service.resolveMember('member-1'),
+      ]),
+    ).resolves.toEqual([
+      readMemberMetadata('member-1'),
+      readMemberMetadata('member-1'),
+    ]);
+    expect([...rows.keys()]).toEqual(['member-1']);
+  });
+
+  it('answers both when their batches share new members', async (): Promise<void> => {
+    const { repository, rows } = createContendedCache(2);
+    const service = new IdentityService(repository, resolver);
+
+    await expect(
+      Promise.all([
+        service.resolveMembers(['member-1', 'member-2']),
+        service.resolveMembers(['member-3', 'member-2']),
+      ]),
+    ).resolves.toEqual([
+      [readMemberMetadata('member-1'), readMemberMetadata('member-2')],
+      [readMemberMetadata('member-3'), readMemberMetadata('member-2')],
+    ]);
+    expect([...rows.keys()].sort()).toEqual([
+      'member-1',
+      'member-2',
+      'member-3',
+    ]);
+  });
+
+  it('answers a paged search while a lookup caches the same member', async (): Promise<void> => {
+    // The search writes without reading the table first, so it is not counted.
+    const { repository, rows } = createContendedCache(1);
+    const service = new IdentityService(repository, resolver);
+
+    const [page, member] = await Promise.all([
+      service.searchMembers('', { page: 1, pageSize: 2 }),
+      service.resolveMember('member-1'),
+    ]);
+
+    expect(page).toEqual(pageItems);
+    expect(member).toEqual(readMemberMetadata('member-1'));
+    expect([...rows.keys()].sort()).toEqual(['member-1', 'member-2']);
+  });
+
+  it('writes rows in member id order, whatever order they were asked in', async (): Promise<void> => {
+    const { repository, rows } = createContendedCache(1);
+    const service = new IdentityService(repository, resolver);
+
+    await service.resolveMembers(['member-3', 'member-1', 'member-2']);
+
+    expect([...rows.keys()]).toEqual(['member-1', 'member-2', 'member-3']);
+  });
+});
 
 describe('IdentityService.resolveInactiveMembers', () => {
   it('returns nothing, without asking, when the host resolver cannot tell', async (): Promise<void> => {
@@ -364,7 +489,7 @@ describe('IdentityService.resolveInactiveMembers', () => {
       service.resolveInactiveMembers(['member-1', '', 'member-2', 'member-1']),
     ).resolves.toEqual([readMemberMetadata('member-1')]);
     expect(resolveInactive).toHaveBeenCalledWith(['member-1', 'member-2']);
-    expect(cacheRepository.save).not.toHaveBeenCalled();
+    expect(cacheRepository.upsert).not.toHaveBeenCalled();
     expect(cacheRepository.findOne).not.toHaveBeenCalled();
   });
 
@@ -414,7 +539,7 @@ describe('IdentityService.resolveSelectableMemberIds', () => {
     ).resolves.toEqual(['member-1']);
     expect(resolveSelectable).toHaveBeenCalledWith(['member-1', 'member-2']);
     expect(cacheRepository.find).not.toHaveBeenCalled();
-    expect(cacheRepository.save).not.toHaveBeenCalled();
+    expect(cacheRepository.upsert).not.toHaveBeenCalled();
   });
 
   it('does not ask the host for an empty list', async (): Promise<void> => {
