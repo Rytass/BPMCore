@@ -5336,6 +5336,11 @@ export function TemplateDesignerView({
           positions,
         }}
         template={record?.template ?? null}
+        viewerGrants={{
+          orgUnits,
+          positions,
+          templateId: embedded ? null : (templateId ?? null),
+        }}
       />
     );
   }

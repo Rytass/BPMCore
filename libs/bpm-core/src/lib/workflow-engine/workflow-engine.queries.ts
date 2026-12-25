@@ -54,6 +54,7 @@ import {
 } from './workflow-engine.enums';
 import { WorkflowEngineService } from './workflow-engine.service';
 import { WorkflowTokenEntity } from './workflow-token.entity';
+import { withTemplateViewerGrants } from './template-viewer-grant.scope';
 
 @Resolver()
 @BPMAuthenticated()
@@ -100,7 +101,7 @@ export class WorkflowEngineQueries {
     @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
   ): Promise<readonly ApprovalInstanceEntity[]> {
     return this.workflowEngineService.listApprovalInstances(
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
       {
         fieldFilters: toApprovalInstanceFieldFilters(fieldFilters),
         page: page ?? undefined,
@@ -146,7 +147,7 @@ export class WorkflowEngineQueries {
     @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
   ): Promise<number> {
     return this.workflowEngineService.countApprovalInstances(
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
       {
         fieldFilters: toApprovalInstanceFieldFilters(fieldFilters),
         searchText: searchText ?? undefined,
@@ -195,7 +196,7 @@ export class WorkflowEngineQueries {
     @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
   ): Promise<ApprovalInstancePageInfoObject> {
     return this.workflowEngineService.readApprovalInstancePageInfo(
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
       {
         fieldFilters: toApprovalInstanceFieldFilters(fieldFilters),
         page: page ?? undefined,
@@ -232,7 +233,7 @@ export class WorkflowEngineQueries {
   ): Promise<ApprovalInstanceEntity> {
     return this.workflowEngineService.getApprovalInstance(
       id,
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
     );
   }
 
@@ -246,7 +247,7 @@ export class WorkflowEngineQueries {
   ): Promise<readonly ApprovalInstanceEntity[]> {
     return this.workflowEngineService.listApprovalInstancesByIds(
       ids,
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
     );
   }
 
@@ -257,7 +258,7 @@ export class WorkflowEngineQueries {
   ): Promise<readonly WorkflowTokenEntity[]> {
     return this.workflowEngineService.listWorkflowTokens(
       instanceId,
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
     );
   }
 
@@ -266,7 +267,10 @@ export class WorkflowEngineQueries {
     @Args('instanceId', { type: () => String }) instanceId: string,
     @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
   ): Promise<readonly TaskEntity[]> {
-    return this.workflowEngineService.listTasks(instanceId, currentAuthContext);
+    return this.workflowEngineService.listTasks(
+      instanceId,
+      withTemplateViewerGrants(currentAuthContext),
+    );
   }
 
   @Query(() => [TaskEntity])
@@ -502,7 +506,7 @@ export class WorkflowEngineQueries {
   ): Promise<readonly TaskDecisionEntity[]> {
     return this.workflowEngineService.listTaskDecisions(
       taskId,
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
     );
   }
 
@@ -516,7 +520,7 @@ export class WorkflowEngineQueries {
   ): Promise<readonly TaskDecisionEntity[]> {
     return this.workflowEngineService.listTaskDecisionsByTaskIds(
       taskIds,
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
     );
   }
 
@@ -527,7 +531,7 @@ export class WorkflowEngineQueries {
   ): Promise<readonly TaskCandidateEntity[]> {
     return this.workflowEngineService.listTaskCandidates(
       taskId,
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
     );
   }
 
@@ -538,7 +542,7 @@ export class WorkflowEngineQueries {
   ): Promise<readonly AdhocDirectiveEntity[]> {
     return this.workflowEngineService.listAdhocDirectives(
       instanceId,
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
     );
   }
 
@@ -706,7 +710,7 @@ export class WorkflowEngineQueries {
     return this.workflowEngineService.readRecallableTaskId(
       instanceId,
       currentMemberId,
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
     );
   }
 
@@ -727,7 +731,7 @@ export class WorkflowEngineQueries {
     return this.workflowEngineService.canRecallApprovalInstance(
       instanceId,
       currentMemberId,
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
       { endUserSubmission: true },
     );
   }
@@ -739,7 +743,7 @@ export class WorkflowEngineQueries {
   ): Promise<readonly ActivityLogEntity[]> {
     return this.workflowEngineService.listActivityLogs(
       instanceId,
-      currentAuthContext,
+      withTemplateViewerGrants(currentAuthContext),
     );
   }
 

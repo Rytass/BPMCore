@@ -223,6 +223,7 @@ import {
   InstanceAdvanceFailure,
   type InstanceAdvanceFailureContext,
 } from './instance-advance-failure';
+import { TemplateViewerGrantReader } from './template-viewer-grant.reader';
 import { readDistinctSubmitterMemberId } from './instance-submitter';
 import { TaskDecisionEntity } from './task-decision.entity';
 import {
@@ -1146,7 +1147,16 @@ interface WorkflowDashboardSummaryOptions {
   readonly to?: Date;
 }
 
-type WorkflowReadScope = BPMAuthContext;
+/**
+ * Who is reading. `includeTemplateViewerGrants` also opens the cases of the
+ * templates whose viewer grants name the reader (see
+ * `ApprovalTemplateViewerGrantEntity`), to read only. Off or absent, grants are
+ * ignored. The library's GraphQL queries set it; never take it from data the
+ * host put on its auth context, and never set it on a path that writes.
+ */
+export interface WorkflowReadScope extends BPMAuthContext {
+  readonly includeTemplateViewerGrants?: boolean;
+}
 type FormConditionOperator =
   | 'equals'
   | 'greaterThan'
@@ -1184,7 +1194,7 @@ async function answerValueNotResolved<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The cases a member reads without read-all on the approval-instance list:
+ * The cases a member takes part in, as the approval-instance list counts them:
  * the ones they filed or submitted, and the ones holding a task, candidate seat
  * or decision of theirs. Takes `:readableMemberId`.
  */
@@ -1234,6 +1244,22 @@ const WORKFLOW_READ_ALL_PERMISSIONS = new Set([
 type ReadAllExclusions =
   | Readonly<{ failed: false; templateIds: readonly string[] }>
   | Readonly<{ error: unknown; failed: true }>;
+
+/**
+ * What viewer grants open for one reader in one service call: the granted
+ * templates less the read policy's exclusions. When the policy cannot answer,
+ * the granted ones are kept so the single read can tell a case it might have
+ * opened from one it never could.
+ */
+type ViewerGrants =
+  | Readonly<{ failed: false; templateIds: readonly string[] }>
+  | Readonly<{
+      error: unknown;
+      failed: true;
+      grantedTemplateIds: readonly string[];
+    }>;
+
+const NO_VIEWER_GRANTS: ViewerGrants = { failed: false, templateIds: [] };
 
 @Injectable()
 export class WorkflowEngineService {
@@ -1301,6 +1327,8 @@ export class WorkflowEngineService {
     @Optional()
     @Inject(BPM_WORKFLOW_READ_POLICY)
     injectedWorkflowReadPolicy?: BPMWorkflowReadPolicy,
+    @Optional()
+    private readonly templateViewerGrantReader?: TemplateViewerGrantReader,
   ) {
     // A binding under the token wins: that is either the host's own provider
     // or `workflowServiceTaskDispatcherProvider`, both of them deliberate. The
@@ -1388,8 +1416,9 @@ export class WorkflowEngineService {
 
   /**
    * Asks the bound policy without looking at the reader's read-all first, for
-   * a path that is not gated by read-all (the administrator cancel). Same
-   * runner as the read path, so the timeout, the 503 and the uuid filter are
+   * what read-all does not gate: the administrator cancel, viewer grants (on
+   * reads and in grant administration), and `readReadAllExcludedTemplateIds`,
+   * which has checked read-all itself. Same runner as the read path, so the timeout, the 503 and the uuid filter are
    * the same. Empty, and nothing is called, when no policy is bound.
    */
   private async askWorkflowReadPolicy(
@@ -1405,6 +1434,108 @@ export class WorkflowEngineService {
       this.workflowReadPolicyTimeoutMs,
       this.logger,
     );
+  }
+
+  /**
+   * Whether the read policy keeps viewer grants of `templateId` from giving
+   * `authContext` anything, for the grant administration. Throws the policy's
+   * 503 when it cannot answer.
+   */
+  async isTemplateExcludedByReadPolicy(
+    templateId: string,
+    authContext: BPMAuthContext,
+  ): Promise<boolean> {
+    const excluded = await this.askWorkflowReadPolicy(authContext);
+
+    return excluded.includes(templateId.toLowerCase());
+  }
+
+  /**
+   * Nothing, and nothing read, unless `scope` asked for grants. The policy is
+   * asked directly whenever the reader is granted anything, read-all or not,
+   * since read-all's own exclusions answer `[]` without asking for a reader
+   * who has none.
+   */
+  private async readViewerGrants(
+    scope: WorkflowReadScope,
+  ): Promise<ViewerGrants> {
+    if (
+      scope.includeTemplateViewerGrants !== true ||
+      !this.templateViewerGrantReader
+    ) {
+      return NO_VIEWER_GRANTS;
+    }
+
+    const granted = await this.templateViewerGrantReader.readGrantedTemplateIds(
+      scope.memberId,
+      this.readOrganizationToday(),
+    );
+
+    if (!granted.length) {
+      return NO_VIEWER_GRANTS;
+    }
+
+    try {
+      const excluded = await this.askWorkflowReadPolicy(scope);
+
+      return {
+        failed: false,
+        templateIds: granted.filter((id) => !excluded.includes(id)),
+      };
+    } catch (error: unknown) {
+      return { error, failed: true, grantedTemplateIds: granted };
+    }
+  }
+
+  /**
+   * The granted templates the lists and the batch read add. None for a reader
+   * with read-all, whose lists already hold every template the policy leaves
+   * open; none, with a log line, when the policy cannot answer.
+   */
+  private async readListedViewerGrantTemplateIds(
+    scope: WorkflowReadScope,
+  ): Promise<readonly string[]> {
+    if (canReadAllWorkflows(scope)) {
+      return [];
+    }
+
+    const grants = await this.readViewerGrants(scope);
+
+    if (grants.failed) {
+      this.logger.warn(
+        'The workflow read policy failed; template viewer grants are left out of this read',
+      );
+
+      return [];
+    }
+
+    return grants.templateIds;
+  }
+
+  /**
+   * Whether a viewer grant opens `instance` to `scope`, and nothing else: the
+   * caller has already refused to let the member in by taking part. It is how a
+   * read outside this service (attachments) reuses the single-case decision.
+   * Unlike a case read it does look grants up for a reader with read-all,
+   * whose read-all does not open attachments. Fails with the policy's 503 when
+   * the policy cannot answer for a template the reader is granted.
+   */
+  async isApprovalInstanceOpenedByViewerGrant(
+    instance: Pick<ApprovalInstanceEntity, 'templateId'>,
+    scope: WorkflowReadScope,
+  ): Promise<boolean> {
+    const grants = await this.readViewerGrants(scope);
+    const templateId = instance.templateId.toLowerCase();
+
+    if (grants.failed) {
+      if (grants.grantedTemplateIds.includes(templateId)) {
+        throw grants.error;
+      }
+
+      return false;
+    }
+
+    return grants.templateIds.includes(templateId);
   }
 
   /** ADR 27 §3; see `BPMRootRuntimeOptions.expressionMissingFormFieldsAsNull`. */
@@ -6395,16 +6526,24 @@ export class WorkflowEngineService {
 
     // Asked once for the whole list, failure included.
     const exclusions = await this.readReadAllExclusions(scope);
+    const grantedTemplateIds =
+      await this.readListedViewerGrantTemplateIds(scope);
     const listedIds = await this.readListedInstanceIds(
       instances.map((instance) => instance.id),
       scope,
       exclusions,
+      grantedTemplateIds,
     );
     const readable = await Promise.all(
       instances.map(
         async (instance): Promise<boolean> =>
           listedIds.has(instance.id) ||
-          this.canReadApprovalInstance(instance, scope, exclusions),
+          this.canReadApprovalInstance(
+            instance,
+            scope,
+            exclusions,
+            grantedTemplateIds,
+          ),
       ),
     );
 
@@ -6416,6 +6555,7 @@ export class WorkflowEngineService {
     ids: readonly string[],
     scope: WorkflowReadScope,
     exclusions: ReadAllExclusions,
+    grantedTemplateIds: readonly string[],
   ): Promise<ReadonlySet<string>> {
     if (exclusions.failed) {
       // The policy could not answer: `canReadApprovalInstance` decides each
@@ -6435,6 +6575,7 @@ export class WorkflowEngineService {
       scope,
       {},
       exclusions.templateIds,
+      grantedTemplateIds,
     );
 
     const rows = await queryBuilder.getRawMany<{ readonly id: string }>();
@@ -6449,11 +6590,16 @@ export class WorkflowEngineService {
    * read-all and cannot take participation away; anyone else gets the 503, so
    * a failure never opens a case. A successful read asks exactly what it did
    * before.
+   *
+   * A reader without read-all who takes no part may still be named by a viewer
+   * grant, judged last; a reader with read-all never needs one, and a template
+   * the policy excludes is not granted either.
    */
   private async canReadApprovalInstance(
     instance: ApprovalInstanceEntity,
     scope: WorkflowReadScope,
     knownExclusions?: ReadAllExclusions,
+    knownGrantedTemplateIds?: readonly string[],
   ): Promise<boolean> {
     if (canReadAllWorkflows(scope)) {
       const exclusions =
@@ -6477,9 +6623,19 @@ export class WorkflowEngineService {
       ) {
         return true;
       }
+
+      return this.isApprovalInstanceReadableByMember(instance, scope.memberId);
     }
 
-    return this.isApprovalInstanceReadableByMember(instance, scope.memberId);
+    if (
+      await this.isApprovalInstanceReadableByMember(instance, scope.memberId)
+    ) {
+      return true;
+    }
+
+    return knownGrantedTemplateIds
+      ? knownGrantedTemplateIds.includes(instance.templateId.toLowerCase())
+      : this.isApprovalInstanceOpenedByViewerGrant(instance, scope);
   }
 
   /**
@@ -7145,6 +7301,7 @@ export class WorkflowEngineService {
     scope: WorkflowReadScope | undefined,
     options: Omit<ListApprovalInstancesOptions, 'page' | 'pageSize'>,
     knownExcludedTemplateIds?: readonly string[],
+    knownGrantedTemplateIds?: readonly string[],
   ): Promise<boolean> {
     if (!scope) {
       return true;
@@ -7210,9 +7367,28 @@ export class WorkflowEngineService {
       return true;
     }
 
-    queryBuilder.andWhere(READABLE_INSTANCE_PARTICIPANT_SQL, {
-      readableMemberId: scope.memberId,
-    });
+    const grantedTemplateIds =
+      knownGrantedTemplateIds ??
+      (await this.readListedViewerGrantTemplateIds(scope));
+
+    if (!grantedTemplateIds.length) {
+      queryBuilder.andWhere(READABLE_INSTANCE_PARTICIPANT_SQL, {
+        readableMemberId: scope.memberId,
+      });
+
+      return true;
+    }
+
+    queryBuilder.andWhere(
+      `(
+          ${READABLE_INSTANCE_PARTICIPANT_SQL}
+          OR "approvalInstance"."template_id" IN (:...viewerGrantedTemplateIds)
+        )`,
+      {
+        readableMemberId: scope.memberId,
+        viewerGrantedTemplateIds: [...grantedTemplateIds],
+      },
+    );
 
     return true;
   }
@@ -7228,10 +7404,14 @@ export class WorkflowEngineService {
     readonly rejectedInstanceCount: number;
     readonly totalInstanceCount: number;
   }> {
+    // The counters describe the member's own work, so viewer grants stay out.
     const instances = (
-      await this.listApprovalInstances(scope, {
-        view: ApprovalInstanceListViewEnum.ALL,
-      })
+      await this.listApprovalInstances(
+        scope?.includeTemplateViewerGrants
+          ? { ...scope, includeTemplateViewerGrants: false }
+          : scope,
+        { view: ApprovalInstanceListViewEnum.ALL },
+      )
     ).filter((instance) => isInstanceWithinRange(instance, options));
     const instanceIds = instances.map((instance) => instance.id);
     // The task counters answer "what is waiting on me", not "what is open on

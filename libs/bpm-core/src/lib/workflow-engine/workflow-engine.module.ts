@@ -12,6 +12,7 @@ import { ManagerResolutionEntity } from '../organization/manager-resolution.enti
 import { NotificationEntity } from '../notification/notification.entity';
 import { NotificationModule } from '../notification/notification.module';
 import { OrgUnitEntity } from '../organization/org-unit.entity';
+import { PositionEntity } from '../organization/position.entity';
 import { SignatureModule } from '../signature/signature.module';
 import { MembershipEntity } from '../organization/membership.entity';
 import { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
@@ -22,6 +23,11 @@ import { InboxTaskPageQueries } from './inbox-task-page.queries';
 import { InboxTaskPageService } from './inbox-task-page.service';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
 import { ApprovalInstanceEntity } from './approval-instance.entity';
+import { ApprovalTemplateViewerGrantEntity } from './approval-template-viewer-grant.entity';
+import { TemplateViewerGrantMutations } from './template-viewer-grant.mutations';
+import { TemplateViewerGrantQueries } from './template-viewer-grant.queries';
+import { TemplateViewerGrantReader } from './template-viewer-grant.reader';
+import { TemplateViewerGrantService } from './template-viewer-grant.service';
 import { TaskDecisionEntity } from './task-decision.entity';
 import { TaskCandidateEntity } from './task-candidate.entity';
 import { TaskEntity } from './task.entity';
@@ -59,11 +65,13 @@ export interface WorkflowEngineModuleOptions extends Pick<
       ApprovalInstanceEntity,
       ApprovalTemplateEntity,
       ApprovalTemplateVersionEntity,
+      ApprovalTemplateViewerGrantEntity,
       FormDefinitionVersionEntity,
       ManagerResolutionEntity,
       MembershipEntity,
       NotificationEntity,
       OrgUnitEntity,
+      PositionEntity,
       TaskCandidateEntity,
       TaskDecisionEntity,
       TaskEntity,
@@ -74,6 +82,10 @@ export interface WorkflowEngineModuleOptions extends Pick<
     ApprovalInstanceCaseTitleFields,
     InboxTaskPageQueries,
     InboxTaskPageService,
+    TemplateViewerGrantMutations,
+    TemplateViewerGrantQueries,
+    TemplateViewerGrantReader,
+    TemplateViewerGrantService,
     WorkflowEngineMutations,
     WorkflowEngineQueries,
     WorkflowEngineService,
@@ -82,7 +94,11 @@ export interface WorkflowEngineModuleOptions extends Pick<
       useExisting: WorkflowEngineService,
     },
   ],
-  exports: [BPM_WORKFLOW_ENGINE_SERVICE, WorkflowEngineService],
+  exports: [
+    BPM_WORKFLOW_ENGINE_SERVICE,
+    TemplateViewerGrantService,
+    WorkflowEngineService,
+  ],
 })
 export class WorkflowEngineModule {
   static forRoot(options: WorkflowEngineModuleOptions = {}): DynamicModule {

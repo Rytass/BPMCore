@@ -291,8 +291,8 @@ Authentication 只回答「誰登入」。BPM domain authorization 仍要在 BPM
 - instance initiator 才能 cancel / resubmit。
 - template designer 才能 publish template。
 - attachment preview/download 會檢查 uploader、initiator、直接/原始 assignee、
-  candidate/original candidate，以及已決策者；目前 signed URL query 以
-  authenticated `BPMAuthContext.memberId` 為準，不接受前端指定 reader。
+  candidate/original candidate，以及已決策者；範本的檢視授權（見下方〈案件可讀性〉）指到的人也能開。
+  目前 signed URL query 以 authenticated `BPMAuthContext.memberId` 為準，不接受前端指定 reader。
 - delegation admin 可管理所有代理；一般使用者只能管理自己的個人代理。
 - `processApprovalInstance` 是 system/admin 操作；一般送出與簽核決策會在 service
   內部推進流程，不需要 client 額外呼叫。
@@ -306,15 +306,20 @@ Authentication 只回答「誰登入」。BPM domain authorization 仍要在 BPM
   以及持有可補件職位的人；案件列表（`approvalInstances`、筆數、儀表板）不認這兩種。
 - **read-all**：role `BPM_ADMIN`，或 permission `bpm:*`、`bpm.workflow.read_all`、`bpm:workflow:read_all`、`workflow.read_all`。
   這是完整集合。`bpm:admin`、`bpm.admin`、`bpm:admin:*` 能通過管理員 guard（`@BPMAdminOnly()`），但**不是** read-all。
+- **檢視授權**：管理員把讀者所在的部門或職位設進該範本的名單，讀者就能唯讀開啟那張範本的所有案件與附件。
+  套件自己的 GraphQL 查詢會套用；宿主直接呼叫引擎時要在 read scope 開 `includeTemplateViewerGrants`。儀表板、收件匣與表單資料來源查詢不套用。
 
 宿主可以用 `workflowReadPolicy`（執行期選項）或 `workflowReadPolicyProvider`（接線選項，綁 `BPM_WORKFLOW_READ_POLICY`）
-指定一批範本，在這些範本的案件上 read-all 不放行，讀者改走關係人判斷。policy 每次 service 讀取問一次（一個 GraphQL 請求可能問好幾次），
-失敗、逾時（`workflowReadPolicyTimeoutMs`，預設 5000 ms）或回傳格式錯誤一律回 503
-`BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`（fail closed；單筆案件讀取的關係人例外見 §2g）。用法與限制見 `docs/11-consumer-quickstart.md` §2g。
+指定一批範本，在這些範本的案件上 read-all 不放行、檢視授權也不生效，讀者改走關係人判斷。policy 除了 read-all 讀者，
+被檢視授權指到的讀者、管理員撤銷與授權管理也會問，所以**不可以只因為讀者沒有 read-all 就回 `[]`**。
+policy 每次 service 讀取問一次（一個 GraphQL 請求可能問好幾次），失敗、逾時（`workflowReadPolicyTimeoutMs`，預設 5000 ms）
+或回傳格式錯誤是 fail closed：回 503 `BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`，
+或（只靠檢視授權的讀者的列表）不套用授權。各情況見 `docs/11-consumer-quickstart.md` §2g。
 
 policy **不涵蓋**管理員維護列表（`stuckApprovalInstances` 等，只露標題與 id，且仍會列出被排除範本的案件，按撤銷則回 404）、
 `workflowWebhookDeliveries`（`lastErrorDetail` 可能回顯接收端回應），也擋不住管理員替自己取得關係人身分
-（把待辦改派給自己，或用 `createDelegationRule` 替任何人建代理規則）。附件下載只認關係人，不受 read-all 影響。
+（把待辦改派給自己，或用 `createDelegationRule` 替任何人建代理規則），或把自己所在的部門／職位設進某範本的檢視授權
+（唯讀；被 policy 排除的範本設不了）。附件下載只認關係人與檢視授權，不受 read-all 影響。
 
 ## 案件事件與決策前檢查
 

@@ -555,7 +555,7 @@ BPMRootModule.forRoot({
   但**不是** read-all。
 - 有些表單的內容連管理員都不該看（例如員工關懷紀錄）。宿主綁了 `workflowReadPolicy` 之後，這些範本的案件上，讀者的 read-all 不再放行，
   改走一般關係人判斷：申請人、代送人、處理人（含原處理人）、候選人（含原候選人）、決策人。單筆讀取另外認通知收件人與可補件職位，
-  案件列表不認這兩種。
+  案件列表不認這兩種。這些範本的檢視授權（管理員指定可查看的部門與職位）同樣不生效。
 - 涵蓋：案件列表、筆數、儀表板，以及所有「先開案件」的讀取（tasks、決策、tokens、活動紀錄、臨時指示、表單資料來源查詢、
   `signatures`、`verifySignatureChain`），還有管理員撤銷 `adminCancelApprovalInstance`（撤銷會把整份案件回傳）。讀不到一律回 404。
   撤銷只擋「policy 點名的範本、而且操作者不是關係人」：管理員有沒有 read-all 都一樣，沒被點名的範本照常能撤，policy 回 `[]` 時什麼都不擋。
@@ -565,13 +565,22 @@ BPMRootModule.forRoot({
      卡住案件列表（`stuckApprovalInstances`）仍會列出被排除範本的案件，但管理員不是關係人時按撤銷會得到 404。
   2. `workflowWebhookDeliveries`：管理員查詢，`lastErrorDetail` 可能回顯接收端的回應內容。
   3. 管理員可以替自己取得關係人身分：把待辦改派給自己，或用 `createDelegationRule` 替任何人建代理規則（之後產生的待辦會落到代理人身上），
-     都會讓他成為關係人。附件下載本來就只認關係人，不受影響。
-- policy 只在讀者持有 read-all 時才會被問；沒綁 policy 時行為與以前完全相同。
+     都會讓他成為關係人。
+  4. 管理員可以把自己所在的部門或職位設進某範本的檢視授權，取得該範本案件與附件的唯讀存取（附件本來不受 read-all 影響，
+     這條路會開）。被 policy 排除的範本設不了，排除前設的也不生效。
+- policy 在這些時候被問：讀者持有 read-all；讀者被某個檢視授權指到（套用授權的讀取，含附件，有沒有 read-all 都一樣）；
+  管理員撤銷（不論操作者有沒有 read-all）；檢視授權的管理（以操作的管理員身分）。授權管理只有新增、複製與
+  「這張範本能不能設授權」會問；列出、撤銷授權與人數計算不問，所以 policy 掛掉時仍可撤銷授權。所以**不可以只因為 `scope` 沒有 read-all
+  就回 `[]`**，否則被授權的讀者會打開本來該排除的範本。沒綁 policy 時 read-all 放行所有範本。
 - **每次 service 讀取問一次**；同一個 GraphQL 請求可能問好幾次（案件頁一次會讀 instance、tasks、tokens、activity）。
   引擎不快取答案，成本高請在宿主端做 request 級快取。
 - **失敗一律 fail closed**：丟錯（連 `HttpException` 也是）、超過 `workflowReadPolicyTimeoutMs`、或回傳不是字串陣列，該次讀取回
   503 `BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`，不會退回成看得到。原始錯誤只進 log，不回給呼叫端。
-  唯一的例外是單筆案件讀取：讀者本來就是關係人時照常回案件（policy 只會縮小 read-all，拿不走關係人身分）；列表，以及不是關係人的讀者，仍回 503。
+  例外一：單筆案件讀取，讀者本來就是關係人時照常回案件（policy 拿不走關係人身分）；read-all 讀者的列表，以及不是關係人的
+  read-all 讀者，仍回 503。例外二：沒有 read-all、只靠檢視授權的讀者，列表、筆數與批次讀取不回 503，而是不套用授權（記一筆 log）；
+  單筆讀取只有在「這張案件的範本有授權給他、而且他不是關係人」時回 503，其他案件照樣 404。
+  附件（列表、下載、預覽）只有在「這張案件的範本有授權給讀者、而且他不是關係人」時回 503，有沒有 read-all 都一樣；
+  其他情況照原本的規則。
   不是 UUID 的值會被忽略（並記一筆 warning）；id 比對不分大小寫。
 
 ### 3. Bootstrap（**不要** 用 `setGlobalPrefix`）

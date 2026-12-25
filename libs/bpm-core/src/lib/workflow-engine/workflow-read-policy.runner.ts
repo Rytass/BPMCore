@@ -69,14 +69,15 @@ function describeCause(error: unknown): string {
 }
 
 /**
- * Asks the host policy which templates `scope`'s read-all does not open, and
- * returns their ids ready to compare with `approval_instances.template_id` and
- * to bind to a `NOT IN` list: lower case, unique, every one a uuid.
+ * Asks the host policy which templates `scope`'s read-all (or viewer grant)
+ * does not open, and returns their ids ready to compare with
+ * `approval_instances.template_id` and to bind to a `NOT IN` list: lower case,
+ * unique, every one a uuid.
  *
- * Fails closed. A read-all reader must never see a case because the policy
- * could not answer, so every way of not getting a usable answer is a 503, and
- * the cause goes to the log only (a host error message can carry its own
- * internals):
+ * Fails closed. Nobody may see a case because the policy could not answer, so
+ * every way of not getting a usable answer is a 503 (which the caller may turn
+ * into leaving viewer grants out), and the cause goes to the log only (a host
+ * error message can carry its own internals):
  *
  * - no answer within `timeoutMs`: `BPM_WORKFLOW_READ_POLICY_TIMEOUT`
  * - any thrown error, including an `HttpException` (unlike the instance guard,

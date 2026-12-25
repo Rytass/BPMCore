@@ -34,7 +34,7 @@ export class OrganizationQueries {
 
   @Query(() => OrgUnitRetirementImpactObject, {
     description:
-      'What deleteOrgUnit would have to deal with: live child units (always blocking), and open memberships and ORG_UNIT manager rules (blocking unless a successor unit is given).',
+      'What deleteOrgUnit would have to deal with: live child units and live template viewer grants (always blocking), and open memberships and ORG_UNIT manager rules (blocking unless a successor unit is given).',
   })
   async orgUnitRetirementImpact(
     @Args('id', { type: () => String }) id: string,

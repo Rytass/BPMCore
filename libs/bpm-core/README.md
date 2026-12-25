@@ -554,18 +554,34 @@ decisions, tokens, activity, ad-hoc directives, form data-source lookups,
   `bpm.workflow.read_all`, `bpm:workflow:read_all` or `workflow.read_all`. That
   is the whole set. The admin guard strings `bpm:admin`, `bpm.admin` and
   `bpm:admin:*` pass `@BPMAdminOnly()` but are **not** read-all.
+- **A viewer grant**: an administrator named the reader's org unit or position
+  on the case's template. Read only; see "Template viewer grants" below. The
+  form data-source lookups are the exception among the reads above: they do not
+  apply viewer grants.
 
-A host can name templates on which read-all does not open the case, so the
-reader is held to taking part: `workflowReadPolicy` (runtime option) or
+A host can name templates on which neither read-all nor a viewer grant opens
+the case, so the reader is held to taking part: `workflowReadPolicy` (runtime option) or
 `workflowReadPolicyProvider` (wiring option, token `BPM_WORKFLOW_READ_POLICY`;
-the provider wins). The policy is asked once per service read, and one GraphQL
+the provider wins). It is asked for a reader with read-all, for a reader a
+viewer grant names (read-all or not), by the administrator cancel and by grant
+administration (only adding, copying and "may this template have grants";
+listing, revoking and counting do not ask, so revoking works while the policy is
+down), so it **must not answer `[]` merely because the reader lacks
+read-all**, or a granted reader opens the template it meant to exclude. The
+policy is asked once per service read, and one GraphQL
 request can make several reads (a case page reads the instance, its tasks,
 tokens and activity), so cache the answer per request on the host if it is
 costly. It fails closed: a throw, no answer within `workflowReadPolicyTimeoutMs`
 (default 5000) or a malformed answer is a 503
 `BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`, never a
 read of a case the reader takes no part in (the single-case read still opens a
-case for a participant when the policy fails; the lists answer 503). The administrator cancel (`adminCancelApprovalInstance`) asks the policy
+case for a participant when the policy fails; the lists of a read-all reader
+answer 503). For a reader without read-all who holds a grant, the lists, counts
+and batch reads leave the grants out instead, and the single-case read answers
+503 only for a case of a granted template the reader takes no part in.
+Attachments (list, download, preview) answer 503 only if the case's template is
+granted to the reader and they are not a participant, read-all or not; otherwise
+they answer as before. The administrator cancel (`adminCancelApprovalInstance`) asks the policy
 directly, whatever read-all the administrator holds: it answers 404 only for a
 case of a template the policy names where the administrator takes no part, and
 nothing for a policy that answers `[]`. It does not cover the administrator maintenance lists
@@ -574,8 +590,38 @@ case of an excluded template, though cancelling it from there answers 404 for
 an administrator who takes no part), `workflowWebhookDeliveries`
 (`lastErrorDetail` can echo the receiver's response), or an administrator
 making themselves a participant (reassigning a task to themselves, or
-`createDelegationRule` for any member). Attachment downloads only ever counted
-participants. See `docs/11-consumer-quickstart.md` §2g.
+`createDelegationRule` for any member), or naming their own org unit or
+position in a viewer grant (read only, and never on an excluded template).
+Attachment downloads are open to participants and viewer grants only; read-all
+does not open them. See `docs/11-consumer-quickstart.md` §2g.
+
+#### Template viewer grants (unreleased)
+
+An administrator can name org units (optionally with their sub-units) and
+positions that may **read** every case of one approval template, old and new,
+in any state. A grant takes effect at once, needs no publish, and gives no
+right to decide, upload or cancel. Membership counts when it is in effect today
+in `organizationTimeZone`. A template the read policy excludes cannot be given
+grants, and grants made before the exclusion give nothing.
+
+- **Calling the engine directly:** grants are ignored unless the read scope
+  sets `includeTemplateViewerGrants: true`. The library's own GraphQL queries
+  set it. Never set it on a path that writes, and do not derive it from data on
+  your auth context.
+- **Rebuilding a template:** grants belong to a template id. Call
+  `TemplateViewerGrantService.copyGrants(fromTemplateId, toTemplateId, actor,
+  manager?)` so the new template keeps them. Then revoke the retired
+  template's grants (`listGrants` and `revokeGrant`): copying leaves them live,
+  and they keep blocking `deleteOrgUnit` and `deletePosition`.
+- **The member count** (`countQualifiedMembers`) counts memberships in effect,
+  also of members who have since been deactivated.
+- **Membership editing gives access:** anyone who can edit memberships can
+  place a member in a listed unit or position.
+- **Already issued attachment URLs** stay valid until they expire, also after a
+  grant is revoked.
+- **Fields hidden by the form** are still returned to a reader a grant names.
+- `deleteOrgUnit` and `deletePosition` are refused while a live grant names the
+  target; revoke the grant first.
 
 ### Mapping from a host RBAC system (e.g. Casbin)
 
@@ -943,9 +989,9 @@ and observable:
    the delete methods for rows written by mistake.
 5. **Positions are deleted only when nothing points at them.**
    `deletePosition` refuses while any membership or manager resolution
-   (ended ones included) references the position, or while a template or
-   a `PENDING` ad-hoc directive routes approvers through it. Since the
-   delete is permanent, retire a position by ending the memberships that
+   (ended ones included) references the position, while a template or
+   a `PENDING` ad-hoc directive routes approvers through it, or while a
+   template viewer grant names it. Since the delete is permanent, retire a position by ending the memberships that
    use it and leaving the position in place; rename it (for example
    `updatePosition({ id, name: 'retired-' + oldName, ... })`) if you want
    a UI hint that it is no longer in use.
@@ -959,6 +1005,8 @@ mutation takes the same two values as arguments (`deleteOrgUnit(id,
 transferToOrgUnitId)`), and the client takes `deleteOrgUnit(id, { transferToOrgUnitId })`.
 
 - A unit with live child units is always refused.
+- A unit a live template viewer grant names is always refused, successor or
+  not.
 - A unit with open memberships or open `ORG_UNIT` manager rules is refused,
   unless `transferToOrgUnitId` names a different live unit.
 - With a successor, one transaction runs:
@@ -975,7 +1023,8 @@ transferToOrgUnitId)`), and the client takes `deleteOrgUnit(id, { transferToOrgU
 
 Preview what a retirement would have to handle with the
 `orgUnitRetirementImpact(id)` query, which returns `childUnitCount`,
-`openMembershipCount` and `openManagerResolutionCount`. The client exposes the
+`openMembershipCount`, `openManagerResolutionCount` and
+`templateViewerGrantCount`. The client exposes the
 same data as `readOrgUnitRetirementImpact(id)`.
 
 ### Worked example: idempotent sync
@@ -989,7 +1038,7 @@ input shapes — no `{id, input: {...}}` wrapping):
 - `readOrganizationDashboard({ orgUnitPageSize, orgUnitSearchText, ... })`
 - `createOrgUnit({ code, name, type, parentId, metadataJson })`
 - `updateOrgUnit({ id, code, name, type, parentId, metadataJson })`
-- `deleteOrgUnit(id)` (soft delete; refused while open memberships or ORG_UNIT manager rules remain, unless `transferToOrgUnitId` is given — unreleased, see "Retiring an org unit")
+- `deleteOrgUnit(id)` (soft delete; refused while open memberships or ORG_UNIT manager rules remain, unless `transferToOrgUnitId` is given — unreleased, see "Retiring an org unit"; also refused while a template viewer grant names the unit, with or without it)
 - `commitOrgUnitTreeDraft({ moves: { id, parentId, baseUpdatedAt }[] })` (transactional batch moves — each entry's `baseUpdatedAt` is the row's last-known `updatedAt`, used by BPM for optimistic-locking conflict detection)
 - `createPosition({ code, name, level, metadataJson })` — `level` (1+) is the position grade; higher is more senior. The `ORG_MANAGER_CHAIN` resolver reads it: it walks up the manager chain, adds only managers whose grade is higher than the last one added, and stops at the first grade reaching `minPositionLevel`. Manager-rule `priority` does not use it. `metadataJson` is required (pass `'{}'` if unused)
 - `updatePosition({ id, code, name, level, metadataJson })` — every field except `id` is `T | null`; pass `null` to leave a field unchanged
@@ -1213,7 +1262,7 @@ factory runs.
 | `attachmentStorageProvider`                      | local `.storage/attachments`            | Host-provided `@rytass/storages` adapter.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `workflowServiceTaskDispatcherProvider`          | built-in `fetch` dispatcher             | Host provider for executable workflow `WEBHOOK` service tasks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `workflowWebhookRegistryProvider`                | Empty catalog                           | Host catalog of NOTIFY webhook endpoints (`BPMWorkflowWebhookRegistry`). Runtime twin: `workflowWebhookRegistry`. See "NOTIFY webhooks".                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `workflowReadPolicyProvider`                     | `undefined`                             | Optional. Provider for `BPM_WORKFLOW_READ_POLICY`: names the templates whose cases a reader's read-all role or permission does not open (`BPMWorkflowReadPolicy`). Runtime twin: `workflowReadPolicy`. See "Role and Permission Contract".                                                                                                                                                                                                                                                                                                                                         |
+| `workflowReadPolicyProvider`                     | `undefined`                             | Optional. Provider for `BPM_WORKFLOW_READ_POLICY`: names the templates whose cases neither read-all nor a viewer grant opens (`BPMWorkflowReadPolicy`). Runtime twin: `workflowReadPolicy`. See "Role and Permission Contract".                                                                                                                                                                                                                                                                                                                                                    |
 | `inboxColumnProvider`                            | `undefined`                             | Optional. Provider for `BPM_INBOX_COLUMN_PROVIDER`: the host's own columns of `inboxTaskPage` (`BPMInboxColumnProvider`). Runtime twin: `inboxColumns`. See "Inbox page".                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `inboxColumnsTimeoutMs`                          | `5000`                                  | Runtime option. How long `inboxTaskPage` waits for the host's columns, and for applicant names; not a positive integer `setTimeout` accepts fails the boot.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `businessCalendarProvider`                       | Monday–Friday calendar                  | Host provider for `BPM_BUSINESS_CALENDAR`, used by `BUSINESS_DAY` SLAs. BPMCore ships no holiday data.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -1285,14 +1334,14 @@ export class HostOrganizationModule {}
 Without `IdentityModule`, a membership search (`searchText`) matches the member
 id only.
 
-| Module               | Self-contained | Notes                                                                                                                                                                                                                               |
-| -------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OrganizationModule` | yes            | Org units, positions, memberships, manager resolution. Mounted alone, `deletePosition` skips its approval-template and ad-hoc-directive reference checks, logging a warning each time it does — those tables are not in the schema. |
-| `FormModule`         | yes            | Form definitions and versions.                                                                                                                                                                                                      |
-| `TemplateModule`     | yes            | Approval templates, versions, categories. Mounted alone, publishing skips the check that the positions a template names exist.                                                                                                      |
-| `ConditionModule`    | yes            | CEL lint and evaluation only.                                                                                                                                                                                                       |
-| `IdentityModule`     | no             | Takes an optional `memberResolverProvider` (defaults to `DefaultBPMMemberResolver`); use `IdentityModule.forRoot(...)`.                                                                                                             |
-| `AttachmentModule`   | no             | Needs storage and signed-URL options; use `AttachmentModule.forRoot(...)`.                                                                                                                                                          |
+| Module               | Self-contained | Notes                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OrganizationModule` | yes            | Org units, positions, memberships, manager resolution. Mounted alone, `deletePosition` skips its approval-template and ad-hoc-directive reference checks, logging a warning each time it does — those tables are not in the schema. The viewer grant checks in `deletePosition`, `deleteOrgUnit` and `orgUnitRetirementImpact` are skipped the same way. |
+| `FormModule`         | yes            | Form definitions and versions.                                                                                                                                                                                                                                                                                                                           |
+| `TemplateModule`     | yes            | Approval templates, versions, categories. Mounted alone, publishing skips the check that the positions a template names exist.                                                                                                                                                                                                                           |
+| `ConditionModule`    | yes            | CEL lint and evaluation only.                                                                                                                                                                                                                                                                                                                            |
+| `IdentityModule`     | no             | Takes an optional `memberResolverProvider` (defaults to `DefaultBPMMemberResolver`); use `IdentityModule.forRoot(...)`.                                                                                                                                                                                                                                  |
+| `AttachmentModule`   | no             | Needs storage and signed-URL options; use `AttachmentModule.forRoot(...)`.                                                                                                                                                                                                                                                                               |
 
 What you still owe them:
 

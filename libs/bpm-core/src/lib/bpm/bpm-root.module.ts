@@ -150,7 +150,8 @@ interface BPMRootModuleWiringOptions extends Pick<ModuleMetadata, 'imports'> {
   /**
    * Host-provided read-all narrowing policy, as a Nest provider for
    * `BPM_WORKFLOW_READ_POLICY`. Names the templates whose cases a reader's
-   * read-all role or permission does not open.
+   * read-all role or permission does not open, and that take nothing from
+   * template viewer grants.
    *
    * Runtime twin: {@link BPMRootRuntimeOptions.workflowReadPolicy}. When both
    * are given this provider wins. When neither is given, read-all opens every

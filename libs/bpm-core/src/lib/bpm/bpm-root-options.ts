@@ -297,9 +297,10 @@ export interface BPMRootRuntimeOptions
    * Names the templates whose cases a reader's read-all role or permission
    * does not open. Read-all is the role `BPM_ADMIN` or the permission `bpm:*`,
    * `bpm.workflow.read_all`, `bpm:workflow:read_all` or `workflow.read_all`,
-   * and no other string, not even `bpm:admin`. On those templates the reader
-   * is held to participation, like any member. See `BPMWorkflowReadPolicy` for
-   * what it covers.
+   * and no other string, not even `bpm:admin`. Template viewer grants give
+   * nothing on them either. On those templates the reader is held to
+   * participation, like any member. See `BPMWorkflowReadPolicy` for what it
+   * covers.
    *
    * Wiring twin: `workflowReadPolicyProvider`. When both are given the provider
    * wins.
