@@ -34,6 +34,11 @@ export interface OrgUnitRetirementImpactRecord {
   readonly childUnitCount: number;
   readonly openManagerResolutionCount: number;
   readonly openMembershipCount: number;
+  /**
+   * Live template viewer grants naming the unit. They block the delete, with a
+   * successor or without one, until they are revoked.
+   */
+  readonly templateViewerGrantCount: number;
 }
 
 /**
@@ -598,6 +603,7 @@ export async function readOrgUnitRetirementImpact(
         childUnitCount
         openManagerResolutionCount
         openMembershipCount
+        templateViewerGrantCount
       }
     }`,
     { id },
