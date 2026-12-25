@@ -289,6 +289,25 @@ describe('TemplateViewerGrantsSection', (): void => {
     expect(findButton('儲存')).toBeDefined();
   });
 
+  it('shows 讀取中 for the entries until the list arrives', async (): Promise<void> => {
+    list.mockReturnValue(new Promise(() => undefined));
+    await render();
+
+    expect(container.textContent).toContain('讀取中…');
+    expect(container.textContent).not.toContain('目前沒有設定');
+  });
+
+  it('clears the old error while the list is asked again', async (): Promise<void> => {
+    list.mockRejectedValueOnce(new Error('list unavailable'));
+    await render();
+    list.mockReturnValue(new Promise(() => undefined));
+
+    await click(findButton('重試'));
+
+    expect(container.textContent).not.toContain('list unavailable');
+    expect(container.textContent).toContain('讀取中…');
+  });
+
   it('counts existing and new entries together before saving', async (): Promise<void> => {
     let resolveCount: (value: number) => void = () => undefined;
     count.mockReturnValue(
@@ -310,7 +329,7 @@ describe('TemplateViewerGrantsSection', (): void => {
 
     await act(async (): Promise<void> => resolveCount(7));
 
-    expect(container.textContent).toContain('目前名單涵蓋 7 人');
+    expect(container.textContent).toContain('儲存後名單涵蓋 7 人');
     expect(findButton('儲存')?.disabled).toBe(false);
   });
 
@@ -320,6 +339,21 @@ describe('TemplateViewerGrantsSection', (): void => {
     await click(findButton('Operations · OPS'));
 
     expect(findButton('儲存')?.disabled).toBe(true);
+  });
+
+  it('retries a failed count without picking again', async (): Promise<void> => {
+    count.mockRejectedValueOnce(new Error('no'));
+    await render();
+    await click(findButton('Operations · OPS'));
+
+    expect(container.textContent).toContain('無法計算人數');
+
+    await click(findButton('重試'));
+
+    expect(count).toHaveBeenCalledTimes(2);
+    expect(count.mock.calls[1]).toEqual(count.mock.calls[0]);
+    expect(container.textContent).toContain('儲存後名單涵蓋 7 人');
+    expect(findButton('儲存')?.disabled).toBe(false);
   });
 
   it('adds the chosen entry and reads the list again', async (): Promise<void> => {

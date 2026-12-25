@@ -209,6 +209,7 @@ function AddViewerGrantForm({
   const [position, setPosition] = useState<PositionOption | null>(null);
   const [includeDescendants, setIncludeDescendants] = useState(false);
   const [count, setCount] = useState<MemberCount | null>(null);
+  const [countAttempt, setCountAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -258,7 +259,7 @@ function AddViewerGrantForm({
     return (): void => {
       cancelled = true;
     };
-  }, [countKey]);
+  }, [countAttempt, countKey]);
 
   async function handleAdd(): Promise<void> {
     if (!target || !countReady) {
@@ -350,13 +351,13 @@ function AddViewerGrantForm({
       ) : null}
       {currentCount !== null && currentCount.value !== null ? (
         <Typography color="text-neutral" variant="body">
-          {`目前名單涵蓋 ${currentCount.value} 人`}
+          {`儲存後名單涵蓋 ${currentCount.value} 人`}
         </Typography>
       ) : null}
       {currentCount !== null && currentCount.value === null ? (
-        <InlineMessage
-          content="無法計算人數，請重新選擇對象後再試。"
-          severity="error"
+        <LoadError
+          message="無法計算人數。"
+          onRetry={(): void => setCountAttempt((attempt) => attempt + 1)}
         />
       ) : null}
       {error ? <InlineMessage content={error} severity="error" /> : null}
@@ -506,11 +507,12 @@ function ViewerGrantsPanel({
   );
 
   const loadGrants = useCallback(async (): Promise<void> => {
+    setListError(null);
+
     try {
       const next = await listApprovalTemplateViewerGrants(templateId);
 
       setGrants(next.filter((grant) => grant.revokedAt === null));
-      setListError(null);
     } catch (requestError: unknown) {
       // A list that may be out of date must not feed the count.
       setGrants(null);
@@ -599,6 +601,11 @@ function ViewerGrantsPanel({
           message={listError}
           onRetry={(): void => void loadGrants()}
         />
+      ) : null}
+      {grants === null && !listError ? (
+        <Typography color="text-neutral" variant="body">
+          讀取中…
+        </Typography>
       ) : null}
       {grants?.length === 0 ? (
         <Typography color="text-neutral" variant="body">
