@@ -25,6 +25,7 @@ export * from './task-candidate.entity';
 export * from './task-decision.entity';
 export * from './task.entity';
 export * from './template-viewer-grant.enums';
+export * from './template-viewer-grant.reader';
 export * from './template-viewer-grant.service';
 export * from './stuck-approval-instance.object';
 export * from './task-reassignment.object';
