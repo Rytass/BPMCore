@@ -34225,14 +34225,14 @@ describe('WorkflowEngineService template viewer grants', () => {
         decidedByMemberId: VIEWER,
         taskId: 'task-1',
       }),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+    ).rejects.toThrow('is assigned to another member');
     await expect(
       service.cancelApprovalInstance({
         cancelledByMemberId: VIEWER,
         comment: null,
         instanceId: 'instance-1',
       }),
-    ).rejects.toBeInstanceOf(ConflictException);
+    ).rejects.toThrow('can only be cancelled by its initiator');
   });
 
   describe('attachments', () => {

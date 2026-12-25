@@ -836,7 +836,7 @@ describe('WorkflowEngineQueries.canRecallApprovalInstance', () => {
     expect(canRecallApprovalInstance).toHaveBeenCalledWith(
       'instance-1',
       'member-current',
-      authContext,
+      { ...authContext, includeTemplateViewerGrants: true },
       { endUserSubmission: true },
     );
   });
