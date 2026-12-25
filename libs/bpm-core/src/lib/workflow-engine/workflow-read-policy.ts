@@ -37,10 +37,11 @@ import type { BPMAuthContext } from '../bpm-auth';
  * the granted set, for cases and their attachments alike, so for a reader who
  * holds a grant the policy is asked whether or not they have read-all: a policy
  * that answers `[]` merely because the reader lacks read-all would open the
- * excluded template to them. When it
- * fails there, the lists and the batch read leave grants out, and the single
- * case read answers 503 only for a case of a granted template the reader takes
- * no part in.
+ * excluded template to them. When it fails there, the lists and the batch read
+ * leave grants out, and the single case read answers 503 only for a case of a
+ * granted template the reader takes no part in. Attachments (list, download,
+ * preview) answer 503 only if the case's template is granted to the reader and
+ * they are not a participant, read-all or not; otherwise as before.
  *
  * Not covered, because they never relied on read-all: attachment downloads,
  * which check participation (and viewer grants) only. Also not covered:
@@ -71,7 +72,10 @@ export interface BPMWorkflowReadPolicy {
    * Ids of the templates whose cases `scope`'s read-all role or permission does
    * not open, nor a viewer grant. Asked for a reader who has read-all, for a
    * reader a template viewer grant names (whose granted templates these ids are
-   * taken off), by grant administration, and by `adminCancelApprovalInstance`
+   * taken off), by grant administration (only adding, copying and
+   * "may this template have grants"; listing, revoking and counting do not
+   * ask, so revoking works while the policy is down), and by
+   * `adminCancelApprovalInstance`
    * for any operator who passed the administrator guard, read-all or not. So do
    * not assume `scope` has read-all, and do not return `[]` merely because it
    * lacks it. Return `[]` to leave read-all and grants as they are.
@@ -92,8 +96,8 @@ export interface BPMWorkflowReadPolicy {
    * reader without read-all who holds a viewer grant, the lists and the batch
    * read leave grants out instead, and the single-case read answers 503 only
    * for a case of a granted template they take no part in. A string that
-   * is not a uuid is ignored
-   * (and logged): it cannot name a template. Ids are compared case-insensitively.
+   * is not a uuid is ignored (and logged): it cannot name a template. Ids are
+   * compared case-insensitively.
    *
    * Keep it fast and side-effect free. A call still running when the timeout
    * fires keeps running.

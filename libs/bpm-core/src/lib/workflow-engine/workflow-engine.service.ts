@@ -1416,8 +1416,9 @@ export class WorkflowEngineService {
 
   /**
    * Asks the bound policy without looking at the reader's read-all first, for
-   * a path that is not gated by read-all (the administrator cancel). Same
-   * runner as the read path, so the timeout, the 503 and the uuid filter are
+   * what read-all does not gate: the administrator cancel, viewer grants (on
+   * reads and in grant administration), and `readReadAllExcludedTemplateIds`,
+   * which has checked read-all itself. Same runner as the read path, so the timeout, the 503 and the uuid filter are
    * the same. Empty, and nothing is called, when no policy is bound.
    */
   private async askWorkflowReadPolicy(
