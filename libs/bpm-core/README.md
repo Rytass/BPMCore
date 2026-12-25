@@ -575,6 +575,30 @@ making themselves a participant (reassigning a task to themselves, or
 `createDelegationRule` for any member). Attachment downloads only ever counted
 participants. See `docs/11-consumer-quickstart.md` §2g.
 
+#### Template viewer grants (unreleased)
+
+An administrator can name org units (optionally with their sub-units) and
+positions that may **read** every case of one approval template, old and new,
+in any state. A grant takes effect at once, needs no publish, and gives no
+right to decide, upload or cancel. Membership counts when it is in effect today
+in `organizationTimeZone`. A template the read policy excludes cannot be given
+grants, and grants made before the exclusion give nothing.
+
+- **Calling the engine directly:** grants are ignored unless the read scope
+  sets `includeTemplateViewerGrants: true`. The library's own GraphQL queries
+  set it. Never set it on a path that writes, and do not derive it from data on
+  your auth context.
+- **Rebuilding a template:** grants belong to a template id. Call
+  `TemplateViewerGrantService.copyGrants(fromTemplateId, toTemplateId, actor,
+  manager?)` so the new template keeps them.
+- **Membership editing gives access:** anyone who can edit memberships can
+  place a member in a listed unit or position.
+- **Already issued attachment URLs** stay valid until they expire, also after a
+  grant is revoked.
+- **Fields hidden by the form** are still returned to a reader a grant names.
+- `deleteOrgUnit` and `deletePosition` are refused while a live grant names the
+  target; revoke the grant first.
+
 ### Mapping from a host RBAC system (e.g. Casbin)
 
 BPM does not call the host's RBAC engine — it reads exact-string `roles`
@@ -957,6 +981,8 @@ mutation takes the same two values as arguments (`deleteOrgUnit(id,
 transferToOrgUnitId)`), and the client takes `deleteOrgUnit(id, { transferToOrgUnitId })`.
 
 - A unit with live child units is always refused.
+- A unit a live template viewer grant names is always refused, successor or
+  not.
 - A unit with open memberships or open `ORG_UNIT` manager rules is refused,
   unless `transferToOrgUnitId` names a different live unit.
 - With a successor, one transaction runs:
@@ -973,7 +999,8 @@ transferToOrgUnitId)`), and the client takes `deleteOrgUnit(id, { transferToOrgU
 
 Preview what a retirement would have to handle with the
 `orgUnitRetirementImpact(id)` query, which returns `childUnitCount`,
-`openMembershipCount` and `openManagerResolutionCount`. The client exposes the
+`openMembershipCount`, `openManagerResolutionCount` and
+`templateViewerGrantCount`. The client exposes the
 same data as `readOrgUnitRetirementImpact(id)`.
 
 ### Worked example: idempotent sync

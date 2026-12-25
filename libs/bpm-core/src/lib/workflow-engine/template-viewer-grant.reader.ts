@@ -7,8 +7,15 @@ import { OrgUnitEntity } from '../organization/org-unit.entity';
 import { ApprovalTemplateViewerGrantEntity } from './approval-template-viewer-grant.entity';
 import { TemplateViewerGrantTargetTypeEnum } from './template-viewer-grant.enums';
 
+/** Whom a viewer grant names. */
+export type TemplateViewerGrantTarget = Pick<
+  ApprovalTemplateViewerGrantEntity,
+  'includeDescendants' | 'targetId' | 'targetType'
+>;
+
 /**
- * Which templates' viewer grants name a member. It reads grants and the
+ * Which templates' viewer grants name a member, and how many members a set of
+ * targets names; both directions use one rule. It reads grants and the
  * organization only: the read policy's exclusions are the engine's to take off.
  */
 @Injectable()
@@ -57,42 +64,108 @@ export class TemplateViewerGrantReader {
         )
         .map((grant) => grant.targetId),
     ]);
-    const memberUnits = memberships.flatMap(
-      (membership) => unitsById.get(membership.orgUnitId) ?? [],
+    const granted = grants.filter((grant): boolean =>
+      memberships.some((membership) =>
+        namesMembership(grant, membership, unitsById),
+      ),
     );
-    const positionIds = new Set(
-      memberships.flatMap((membership) => membership.positionId ?? []),
-    );
-    const granted = grants.filter((grant): boolean => {
-      if (grant.targetType === TemplateViewerGrantTargetTypeEnum.POSITION) {
-        return positionIds.has(grant.targetId);
-      }
-
-      const target = unitsById.get(grant.targetId);
-
-      return (
-        target !== undefined &&
-        memberUnits.some(
-          (unit) =>
-            unit.id === target.id ||
-            (grant.includeDescendants &&
-              unit.path.startsWith(`${target.path}.`)),
-        )
-      );
-    });
 
     return [...new Set(granted.map((grant) => grant.templateId.toLowerCase()))];
   }
 
+  /**
+   * Distinct members that grants to `targets` (lower-case ids) would name on
+   * `today`, by the same rule as {@link readGrantedTemplateIds}.
+   */
+  async countNamedMembers(
+    targets: readonly TemplateViewerGrantTarget[],
+    today: string,
+  ): Promise<number> {
+    if (!targets.length) {
+      return 0;
+    }
+
+    const unitsById = await this.readLiveOrgUnits();
+    const unitIds = [...unitsById.values()]
+      .filter((unit) =>
+        targets.some(
+          (target) =>
+            target.targetType === TemplateViewerGrantTargetTypeEnum.ORG_UNIT &&
+            namesUnit(target, unit, unitsById),
+        ),
+      )
+      .map((unit) => unit.id);
+    const positionIds = targets
+      .filter(
+        (target) =>
+          target.targetType === TemplateViewerGrantTargetTypeEnum.POSITION,
+      )
+      .map((target) => target.targetId);
+    // Narrows the read only; `namesMembership` below decides.
+    const where = [
+      ...(unitIds.length ? [{ orgUnitId: In(unitIds) }] : []),
+      ...(positionIds.length ? [{ positionId: In(positionIds) }] : []),
+    ];
+
+    if (!where.length) {
+      return 0;
+    }
+
+    const memberships = await this.membershipRepository.find({ where });
+
+    return new Set(
+      memberships
+        .filter(
+          (membership) =>
+            isMembershipEffectiveOn(membership, today) &&
+            targets.some((target) =>
+              namesMembership(target, membership, unitsById),
+            ),
+        )
+        .map((membership) => membership.memberId),
+    ).size;
+  }
+
+  /** The live units among `ids`, or every live unit when `ids` is omitted. */
   private async readLiveOrgUnits(
-    ids: readonly string[],
+    ids?: readonly string[],
   ): Promise<ReadonlyMap<string, OrgUnitEntity>> {
-    const units = await this.orgUnitRepository.find({
-      where: { id: In([...new Set(ids)]) },
-    });
+    const units = await this.orgUnitRepository.find(
+      ids ? { where: { id: In([...new Set(ids)]) } } : {},
+    );
 
     return new Map(
       units.filter((unit) => !unit.deletedAt).map((unit) => [unit.id, unit]),
     );
   }
+}
+
+/** Whether a unit grant covers `unit`; `unitsById` holds live units only. */
+function namesUnit(
+  target: TemplateViewerGrantTarget,
+  unit: OrgUnitEntity,
+  unitsById: ReadonlyMap<string, OrgUnitEntity>,
+): boolean {
+  const named = unitsById.get(target.targetId);
+
+  return (
+    named !== undefined &&
+    (unit.id === named.id ||
+      (target.includeDescendants && unit.path.startsWith(`${named.path}.`)))
+  );
+}
+
+/** Whether `target` names the holder of `membership`, already in effect. */
+function namesMembership(
+  target: TemplateViewerGrantTarget,
+  membership: MembershipEntity,
+  unitsById: ReadonlyMap<string, OrgUnitEntity>,
+): boolean {
+  if (target.targetType === TemplateViewerGrantTargetTypeEnum.POSITION) {
+    return membership.positionId === target.targetId;
+  }
+
+  const unit = unitsById.get(membership.orgUnitId);
+
+  return unit !== undefined && namesUnit(target, unit, unitsById);
 }

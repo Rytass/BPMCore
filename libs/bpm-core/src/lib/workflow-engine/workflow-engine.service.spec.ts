@@ -34013,6 +34013,17 @@ describe('WorkflowEngineService template viewer grants', () => {
     );
   }
 
+  it('tells the grant administration which templates the policy excludes', async (): Promise<void> => {
+    const { service } = createGrantFixture({ excluded: [GRANTED_ID] });
+
+    await expect(
+      service.isTemplateExcludedByReadPolicy(GRANTED_ID.toUpperCase(), viewer),
+    ).resolves.toBe(true);
+    await expect(
+      service.isTemplateExcludedByReadPolicy(OTHER_ID, viewer),
+    ).resolves.toBe(false);
+  });
+
   it('opens a case of a granted template to a member who takes no part', async (): Promise<void> => {
     const { service } = createGrantFixture();
 

@@ -1436,6 +1436,20 @@ export class WorkflowEngineService {
   }
 
   /**
+   * Whether the read policy keeps viewer grants of `templateId` from giving
+   * `authContext` anything, for the grant administration. Throws the policy's
+   * 503 when it cannot answer.
+   */
+  async isTemplateExcludedByReadPolicy(
+    templateId: string,
+    authContext: BPMAuthContext,
+  ): Promise<boolean> {
+    const excluded = await this.askWorkflowReadPolicy(authContext);
+
+    return excluded.includes(templateId.toLowerCase());
+  }
+
+  /**
    * Nothing, and nothing read, unless `scope` asked for grants. The policy is
    * asked directly whenever the reader is granted anything, read-all or not,
    * since read-all's own exclusions answer `[]` without asking for a reader
