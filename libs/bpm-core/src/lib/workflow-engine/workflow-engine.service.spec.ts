@@ -74,6 +74,7 @@ import { ApprovalTemplateViewerGrantEntity } from './approval-template-viewer-gr
 import { TemplateViewerGrantTargetTypeEnum } from './template-viewer-grant.enums';
 import { TemplateViewerGrantReader } from './template-viewer-grant.reader';
 import { AttachmentService } from '../attachment/attachment.service';
+import { AttachmentQueries } from '../attachment/attachment.queries';
 import { BPMSlaScheduleService } from '../calendar/sla-schedule.service';
 import { BPMWeekdayBusinessCalendar } from '../calendar/weekday-business-calendar';
 import { celLegacyAdapter } from '../condition/adapters/cel-legacy.adapter';
@@ -34322,6 +34323,23 @@ describe('WorkflowEngineService template viewer grants', () => {
       );
     });
 
+    it('is asked with grants on by the GraphQL queries', async (): Promise<void> => {
+      const queries = new AttachmentQueries(createAttachments());
+
+      await expect(
+        queries.attachments(CASE_ID, null, null, VIEWER, createAuthContext(VIEWER)),
+      ).resolves.toEqual([attachment]);
+      await expect(
+        queries.attachmentDownloadUrl(
+          attachment.id,
+          null,
+          VIEWER,
+          null,
+          createAuthContext(VIEWER),
+        ),
+      ).resolves.toContain('/download');
+    });
+
     it('does not let a granted reader bind an upload to the case', async (): Promise<void> => {
       const service = createAttachments();
 
@@ -34339,6 +34357,20 @@ describe('WorkflowEngineService template viewer grants', () => {
         }),
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
+  });
+
+  it('serves a granted reader the signatures of the case', async (): Promise<void> => {
+    const fixture = createGrantFixture();
+    const listSignatures = jest.fn(() => Promise.resolve([]));
+    const queries = new SignatureQueries(
+      {} as unknown as Repository<SignatureEntity>,
+      { listSignatures } as unknown as SignatureService,
+      { get: (): unknown => fixture.service } as unknown as ModuleRef,
+    );
+
+    await expect(
+      queries.signatures('instance-1', createAuthContext(VIEWER)),
+    ).resolves.toEqual([]);
   });
 
   it('does not let a read-all administrator with a grant cancel a case of an excluded template', async (): Promise<void> => {

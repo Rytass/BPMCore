@@ -184,7 +184,7 @@ describe('WorkflowEngineQueries.recallableTaskId', () => {
     expect(readRecallableTaskId).toHaveBeenCalledWith(
       'instance-1',
       'member-current',
-      authContext,
+      { ...authContext, includeTemplateViewerGrants: true },
     );
   });
 
@@ -839,5 +839,143 @@ describe('WorkflowEngineQueries.canRecallApprovalInstance', () => {
       authContext,
       { endUserSubmission: true },
     );
+  });
+});
+
+describe('WorkflowEngineQueries template viewer grants', (): void => {
+  const authContext = { memberId: 'member-current' } as BPMAuthContext;
+  const scope = { ...authContext, includeTemplateViewerGrants: true };
+
+  /** Calls one query and hands back the arguments the engine received. */
+  const callEngine = async (
+    method: string,
+    call: (queries: WorkflowEngineQueries) => Promise<unknown>,
+  ): Promise<readonly unknown[]> => {
+    const engine = jest.fn(() => Promise.resolve(null));
+    const queries = new WorkflowEngineQueries(
+      { [method]: engine } as unknown as WorkflowEngineService,
+      {} as unknown as ModuleRef,
+    );
+
+    await call(queries);
+
+    return (engine.mock.calls as unknown as readonly unknown[][])[0] ?? [];
+  };
+
+  it.each([
+    [
+      'listApprovalInstances',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.approvalInstances(
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          authContext,
+        ),
+    ],
+    [
+      'countApprovalInstances',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.approvalInstanceCount(
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          authContext,
+        ),
+    ],
+    [
+      'readApprovalInstancePageInfo',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.approvalInstancePageInfo(
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          authContext,
+        ),
+    ],
+    [
+      'getApprovalInstance',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.approvalInstance('instance-1', authContext),
+    ],
+    [
+      'listApprovalInstancesByIds',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.approvalInstancesByIds(['instance-1'], authContext),
+    ],
+    [
+      'listWorkflowTokens',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.workflowTokens('instance-1', authContext),
+    ],
+    [
+      'listTasks',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.tasks('instance-1', authContext),
+    ],
+    [
+      'listTaskDecisions',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.taskDecisions('task-1', authContext),
+    ],
+    [
+      'listTaskDecisionsByTaskIds',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.taskDecisionsByTaskIds(['task-1'], authContext),
+    ],
+    [
+      'listTaskCandidates',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.taskCandidates('task-1', authContext),
+    ],
+    [
+      'listAdhocDirectives',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.adhocDirectives('instance-1', authContext),
+    ],
+    [
+      'readRecallableTaskId',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.recallableTaskId('instance-1', 'member-current', authContext),
+    ],
+    [
+      'canRecallApprovalInstance',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.canRecallApprovalInstance(
+          'instance-1',
+          'member-current',
+          authContext,
+        ),
+    ],
+    [
+      'listActivityLogs',
+      (queries: WorkflowEngineQueries): Promise<unknown> =>
+        queries.activityLogs('instance-1', authContext),
+    ],
+  ])('%s is asked with grants on', async (method, call): Promise<void> => {
+    await expect(callEngine(method, call)).resolves.toContainEqual(scope);
+  });
+
+  it('leaves the dashboard summary without them', async (): Promise<void> => {
+    const args = await callEngine('readWorkflowDashboardSummary', (queries) =>
+      queries.workflowDashboardSummary(null, null, authContext),
+    );
+
+    expect(args[0]).toBe(authContext);
   });
 });
