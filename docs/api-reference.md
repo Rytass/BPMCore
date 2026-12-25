@@ -129,10 +129,11 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | Designer marks timeout actions the API has off: new designer-only GraphQL query `enabledSlaTimeoutActions: [BPMSlaTimeoutAction!]!` (`SlaTimeoutActionQueries`) and client `listEnabledSlaTimeoutActions()`. 逾期後 still offers all four actions; one the API reports as off (`notificationSlaTimeout*Enabled`) is marked 此 API 未開啟, with a hint that an SLA scan in another process follows that process's options. Nothing is refused, hidden or rewritten, for the user or the AI assistant. No new env variable or prop; against an API without the query nothing is marked. A host that maps resolver metadata gets one more `designer` handler. No migration | Not yet released |
 | Template viewer grants, backend: org units and positions that may read every case of a template (table and migration `TemplateViewerGrants0000000040000`, `WorkflowReadScope.includeTemplateViewerGrants`, `TemplateViewerGrantService` and its administrator GraphQL operations, `deleteOrgUnit` / `deletePosition` refused while a live grant names the target, `OrgUnitRetirementImpact.templateViewerGrantCount`) | Not yet released |
 | Template viewer grants, frontend: client `listApprovalTemplateViewerGrants` / `readApprovalTemplateViewerGrantsAllowed` / `readApprovalTemplateViewerGrantMemberCount` / `addApprovalTemplateViewerGrant` / `revokeApprovalTemplateViewerGrant`; `readOrgUnitRetirementImpact` selects `templateViewerGrantCount`. The designer's 基本設定 tab has a 可查看的部門與職位 section, shown and queried only for a BPM administrator, saved apart from the template draft. The admin organization view refuses to retire a unit that viewer grants still name | Not yet released |
+| Minimum TypeORM raised from 0.3.0 to 0.3.25 (peer range of `@rytass/bpm-core-nestjs-module`) | Not yet released |
 
 ### Upgrading from 0.32.x
 
-No host code changes are needed, unless the host keeps its own migration list or TypeORM entity list, maps permissions per operation or binds a `workflowReadPolicy`.
+No host code changes are needed on TypeORM 0.3.25 or later, unless the host keeps its own migration list or TypeORM entity list, maps permissions per operation or binds a `workflowReadPolicy`.
 
 1. **Run migration `TemplateViewerGrants0000000040000` before the new API serves traffic.** It is in `BPM_CORE_MIGRATIONS`, so a host whose deploy step calls `runMigrations()` needs nothing extra. **A host that keeps its own migration list must add it.** It only adds a table, so the previous API version keeps working on the migrated schema.
 
@@ -145,6 +146,7 @@ No host code changes are needed, unless the host keeps its own migration list or
 4. **A host with a `workflowReadPolicy`:** once grants exist, the policy is also asked for readers who hold one, with or without read-all. Make sure it does not answer `[]` merely because the reader lacks read-all.
 5. **A host that lists its TypeORM entities itself** (no `autoLoadEntities`) must add `ApprovalTemplateViewerGrantEntity` to use viewer grants. Left out, case reads and org unit / position deletion work as before, with a warning in the log, and only the grant administration operations fail.
 6. **The designer mounted without `<AuthProvider>`** keeps working; the 可查看的部門與職位 section stays hidden there, for administrators too.
+7. **TypeORM 0.3.25 or later is required** by `@rytass/bpm-core-nestjs-module` (peer `typeorm`, previously `>=0.3.0`). The member cache overwrites a row only when it was not fetched later (`overwriteCondition`); an earlier TypeORM drops that condition without an error, so a slow lookup can put older member metadata back. A host on 0.3.25 or later, 1.x included, needs nothing.
 
 ### Upgrading from 0.31.x
 

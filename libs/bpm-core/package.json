@@ -167,7 +167,7 @@
     "express": ">=4.0.0",
     "graphql": ">=16.0.0",
     "reflect-metadata": ">=0.1.13",
-    "typeorm": ">=0.3.0"
+    "typeorm": ">=0.3.25"
   },
   "peerDependenciesMeta": {
     "@rytass/secret-adapter-vault-nestjs": {

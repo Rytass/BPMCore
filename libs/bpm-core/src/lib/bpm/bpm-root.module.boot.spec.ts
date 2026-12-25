@@ -21,6 +21,7 @@ import {
 } from '../expression-function/expression-function.types';
 import { DefaultBPMMemberResolver } from '../identity/default-member-resolver';
 import { MemberMetadataCacheEntity } from '../identity/member-metadata-cache.entity';
+import { stubMemberCacheWrites } from '../testing/member-cache-writes.jest';
 import {
   BPM_MEMBER_RESOLVER,
   BPMMemberResolver,
@@ -197,7 +198,7 @@ describe('BPMRootModule bootstrap', (): void => {
       .overrideProvider(getRepositoryToken(MembershipEntity))
       .useValue({ count, find: async () => [{ memberId: 'member-1' }] })
       .overrideProvider(getRepositoryToken(MemberMetadataCacheEntity))
-      .useValue({ find: async () => [], save: async () => undefined })
+      .useValue({ find: async () => [], createQueryBuilder: stubMemberCacheWrites() })
       .compile();
 
     try {
