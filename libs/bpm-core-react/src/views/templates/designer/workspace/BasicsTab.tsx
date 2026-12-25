@@ -51,6 +51,10 @@ import {
 } from './InitiatorRecallSection';
 import { InitiatorScopeCheckbox } from './InitiatorScopeCheckbox';
 import { TemplateInfoSection } from './TemplateInfoSection';
+import {
+  TemplateViewerGrantsSection,
+  type TemplateViewerGrantsSectionProps,
+} from './TemplateViewerGrantsSection';
 import type { TemplateInfoDraft } from './use-template-info-draft';
 import type { WorkflowExpressionDialect } from '@rytass/bpm-core-shared/workflow';
 import { useStableCallback } from '../../../../lib/use-stable-callback';
@@ -108,6 +112,8 @@ export interface BasicsTabProps {
   readonly supplementAttachments?: SupplementAttachmentsSectionProps;
   readonly initiatorRecall?: InitiatorRecallSectionProps;
   readonly template: ApprovalTemplateRecord | null;
+  /** 可查看的部門與職位; the section itself shows only to an administrator. */
+  readonly viewerGrants?: TemplateViewerGrantsSectionProps;
 }
 
 const COLUMN_STYLE: CSSProperties = {
@@ -359,6 +365,7 @@ export function BasicsTab({
   supplementAttachments,
   initiatorRecall,
   template,
+  viewerGrants,
 }: BasicsTabProps): ReactElement {
   const stableSearchFormVersions = useStableCallback(
     async (searchText: string): Promise<void> =>
@@ -424,6 +431,7 @@ export function BasicsTab({
         <SupplementAttachmentsSection {...supplementAttachments} />
       ) : null}
       {initiatorRecall ? <InitiatorRecallSection {...initiatorRecall} /> : null}
+      {viewerGrants ? <TemplateViewerGrantsSection {...viewerGrants} /> : null}
       <Section>
         <Accordion size="sub" title="進階">
           <div style={STACK_STYLE}>

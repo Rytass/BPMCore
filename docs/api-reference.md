@@ -128,6 +128,7 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | Host refusal of a signer recall (issue #182, opt-in): optional `BPMInstanceGuard.checkSignerRecall(input: BPMSignerRecallGuardInput)`, asked inside the recall transaction after the engine's own rules pass. Issues become a 409 with the code `SIGNER_RECALL_REFUSED_BY_HOST` (new const of that name in shared `status`; `SIGNER_RECALL_ERROR_CODES` is unchanged, so exhaustive maps keep compiling) and `formDataErrors`, and the 取回重辦 window shows the host's own messages; a timed-out or failing check can be pressed again there. It is a method of its own, not a new `kind` of `check`, so a guard without it is never asked and its recalls behave as before. `RecallTaskApprovalCommand` gains the optional `authContext`. A recalled decision is marked: nullable `TaskDecisionEntity.recalledAt` (GraphQL `TaskDecision.recalledAt`, column `task_decisions.recalled_at`), migration `TaskDecisionRecalledAt0000000039000`, which also fills in earlier recalls; run it with the host's usual deploy-time migration step, before the new API serves traffic (see [Upgrading from 0.31.x](#upgrading-from-031x)) | Not yet released |
 | Designer marks timeout actions the API has off: new designer-only GraphQL query `enabledSlaTimeoutActions: [BPMSlaTimeoutAction!]!` (`SlaTimeoutActionQueries`) and client `listEnabledSlaTimeoutActions()`. 逾期後 still offers all four actions; one the API reports as off (`notificationSlaTimeout*Enabled`) is marked 此 API 未開啟, with a hint that an SLA scan in another process follows that process's options. Nothing is refused, hidden or rewritten, for the user or the AI assistant. No new env variable or prop; against an API without the query nothing is marked. A host that maps resolver metadata gets one more `designer` handler. No migration | Not yet released |
 | Template viewer grants, backend: org units and positions that may read every case of a template (table and migration `TemplateViewerGrants0000000040000`, `WorkflowReadScope.includeTemplateViewerGrants`, `TemplateViewerGrantService` and its administrator GraphQL operations, `deleteOrgUnit` / `deletePosition` refused while a live grant names the target, `OrgUnitRetirementImpact.templateViewerGrantCount`) | Not yet released |
+| Template viewer grants, frontend: client `listApprovalTemplateViewerGrants` / `readApprovalTemplateViewerGrantsAllowed` / `readApprovalTemplateViewerGrantMemberCount` / `addApprovalTemplateViewerGrant` / `revokeApprovalTemplateViewerGrant`; `readOrgUnitRetirementImpact` selects `templateViewerGrantCount`. The designer's 基本設定 tab has a 可查看的部門與職位 section, shown and queried only for a BPM administrator, saved apart from the template draft. The admin organization view refuses to retire a unit that viewer grants still name | Not yet released |
 
 ### Upgrading from 0.31.x
 
@@ -1317,7 +1318,8 @@ With `BPMRootRuntimeOptions.organizationWriteHook` set, `beforeWrite({ operation
 > `Org unit with memberships cannot be deleted`.
 > `readOrgUnitRetirementImpact(id)` (GraphQL `orgUnitRetirementImpact`) returns
 > the counts so a UI can ask for the successor before deleting; the
-> admin organization view does exactly that.
+> admin organization view does exactly that, and refuses to retire a unit that
+> viewer grants still name.
 
 `effectiveFrom` / `effectiveTo` are plain dates, so "is this membership or
 manager rule in force?" needs a notion of *today*, and that depends on the
