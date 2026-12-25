@@ -65,7 +65,7 @@ export class OrganizationMutations {
 
   @Mutation(() => Boolean, {
     description:
-      'Retires an org unit (soft delete). Refused while live child units remain, or while open memberships or ORG_UNIT manager rules remain and transferToOrgUnitId is not given; with it, open memberships move to that unit and the manager rules are ended.',
+      'Retires an org unit (soft delete). Refused while live child units or live template viewer grants naming the unit remain, or while open memberships or ORG_UNIT manager rules remain and transferToOrgUnitId is not given; with it, open memberships move to that unit and the manager rules are ended.',
   })
   async deleteOrgUnit(
     @Args('id', { type: () => String }) id: string,
