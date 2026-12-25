@@ -1194,7 +1194,7 @@ async function answerValueNotResolved<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The cases a member reads without read-all on the approval-instance list:
+ * The cases a member takes part in, as the approval-instance list counts them:
  * the ones they filed or submitted, and the ones holding a task, candidate seat
  * or decision of theirs. Takes `:readableMemberId`.
  */

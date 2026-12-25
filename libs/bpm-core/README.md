@@ -552,18 +552,27 @@ decisions, tokens, activity, ad-hoc directives, form data-source lookups,
   `bpm.workflow.read_all`, `bpm:workflow:read_all` or `workflow.read_all`. That
   is the whole set. The admin guard strings `bpm:admin`, `bpm.admin` and
   `bpm:admin:*` pass `@BPMAdminOnly()` but are **not** read-all.
+- **A viewer grant**: an administrator named the reader's org unit or position
+  on the case's template. Read only; see "Template viewer grants" below.
 
-A host can name templates on which read-all does not open the case, so the
-reader is held to taking part: `workflowReadPolicy` (runtime option) or
+A host can name templates on which neither read-all nor a viewer grant opens
+the case, so the reader is held to taking part: `workflowReadPolicy` (runtime option) or
 `workflowReadPolicyProvider` (wiring option, token `BPM_WORKFLOW_READ_POLICY`;
-the provider wins). The policy is asked once per service read, and one GraphQL
+the provider wins). It is asked for a reader with read-all, for a reader a
+viewer grant names (read-all or not), by the administrator cancel and by grant
+administration, so it **must not answer `[]` merely because the reader lacks
+read-all**, or a granted reader opens the template it meant to exclude. The
+policy is asked once per service read, and one GraphQL
 request can make several reads (a case page reads the instance, its tasks,
 tokens and activity), so cache the answer per request on the host if it is
 costly. It fails closed: a throw, no answer within `workflowReadPolicyTimeoutMs`
 (default 5000) or a malformed answer is a 503
 `BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`, never a
 read of a case the reader takes no part in (the single-case read still opens a
-case for a participant when the policy fails; the lists answer 503). The administrator cancel (`adminCancelApprovalInstance`) asks the policy
+case for a participant when the policy fails; the lists of a read-all reader
+answer 503). For a reader without read-all who holds a grant, the lists, counts
+and batch reads leave the grants out instead, and the single-case read answers
+503 only for a case of a granted template the reader takes no part in. The administrator cancel (`adminCancelApprovalInstance`) asks the policy
 directly, whatever read-all the administrator holds: it answers 404 only for a
 case of a template the policy names where the administrator takes no part, and
 nothing for a policy that answers `[]`. It does not cover the administrator maintenance lists
@@ -572,8 +581,10 @@ case of an excluded template, though cancelling it from there answers 404 for
 an administrator who takes no part), `workflowWebhookDeliveries`
 (`lastErrorDetail` can echo the receiver's response), or an administrator
 making themselves a participant (reassigning a task to themselves, or
-`createDelegationRule` for any member). Attachment downloads only ever counted
-participants. See `docs/11-consumer-quickstart.md` §2g.
+`createDelegationRule` for any member), or naming their own org unit or
+position in a viewer grant (read only, and never on an excluded template).
+Attachment downloads are open to participants and viewer grants only; read-all
+does not open them. See `docs/11-consumer-quickstart.md` §2g.
 
 #### Template viewer grants (unreleased)
 
@@ -590,7 +601,11 @@ grants, and grants made before the exclusion give nothing.
   your auth context.
 - **Rebuilding a template:** grants belong to a template id. Call
   `TemplateViewerGrantService.copyGrants(fromTemplateId, toTemplateId, actor,
-  manager?)` so the new template keeps them.
+  manager?)` so the new template keeps them. Then revoke the retired
+  template's grants (`listGrants` and `revokeGrant`): copying leaves them live,
+  and they keep blocking `deleteOrgUnit` and `deletePosition`.
+- **The member count** (`countQualifiedMembers`) counts memberships in effect,
+  also of members who have since been deactivated.
 - **Membership editing gives access:** anyone who can edit memberships can
   place a member in a listed unit or position.
 - **Already issued attachment URLs** stay valid until they expire, also after a
@@ -1238,7 +1253,7 @@ factory runs.
 | `attachmentStorageProvider`                      | local `.storage/attachments`            | Host-provided `@rytass/storages` adapter.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `workflowServiceTaskDispatcherProvider`          | built-in `fetch` dispatcher             | Host provider for executable workflow `WEBHOOK` service tasks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `workflowWebhookRegistryProvider`                | Empty catalog                           | Host catalog of NOTIFY webhook endpoints (`BPMWorkflowWebhookRegistry`). Runtime twin: `workflowWebhookRegistry`. See "NOTIFY webhooks".                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `workflowReadPolicyProvider`                     | `undefined`                             | Optional. Provider for `BPM_WORKFLOW_READ_POLICY`: names the templates whose cases a reader's read-all role or permission does not open (`BPMWorkflowReadPolicy`). Runtime twin: `workflowReadPolicy`. See "Role and Permission Contract".                                                                                                                                                                                                                                                                                                                                         |
+| `workflowReadPolicyProvider`                     | `undefined`                             | Optional. Provider for `BPM_WORKFLOW_READ_POLICY`: names the templates whose cases a reader's read-all role or permission does not open, and that take nothing from viewer grants (`BPMWorkflowReadPolicy`). Runtime twin: `workflowReadPolicy`. See "Role and Permission Contract".                                                                                                                                                                                                                                                                                                                                         |
 | `inboxColumnProvider`                            | `undefined`                             | Optional. Provider for `BPM_INBOX_COLUMN_PROVIDER`: the host's own columns of `inboxTaskPage` (`BPMInboxColumnProvider`). Runtime twin: `inboxColumns`. See "Inbox page".                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `inboxColumnsTimeoutMs`                          | `5000`                                  | Runtime option. How long `inboxTaskPage` waits for the host's columns, and for applicant names; not a positive integer `setTimeout` accepts fails the boot.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `businessCalendarProvider`                       | Monday–Friday calendar                  | Host provider for `BPM_BUSINESS_CALENDAR`, used by `BUSINESS_DAY` SLAs. BPMCore ships no holiday data.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |

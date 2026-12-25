@@ -2,7 +2,8 @@ import { InjectionToken } from '@nestjs/common';
 import type { BPMAuthContext } from '../bpm-auth';
 
 /**
- * Narrows who may read **every** case without touching anyone else's access.
+ * Narrows who may read **every** case, by read-all or by a template viewer
+ * grant, without touching what taking part gives anyone.
  *
  * "Read-all" is exactly this set (`workflow-engine.service.ts`): the role
  * `BPM_ADMIN`, or any of the permissions `bpm:*`, `bpm.workflow.read_all`,
@@ -34,7 +35,9 @@ import type { BPMAuthContext } from '../bpm-auth';
  * A template named here also takes nothing from a viewer grant
  * (`ApprovalTemplateViewerGrantEntity`): the engine takes the exclusions off
  * the granted set, for cases and their attachments alike, so for a reader who
- * holds a grant the policy is asked whether or not they have read-all. When it
+ * holds a grant the policy is asked whether or not they have read-all: a policy
+ * that answers `[]` merely because the reader lacks read-all would open the
+ * excluded template to them. When it
  * fails there, the lists and the batch read leave grants out, and the single
  * case read answers 503 only for a case of a granted template the reader takes
  * no part in.
@@ -53,7 +56,10 @@ import type { BPMAuthContext } from '../bpm-auth';
  * - a participant seat an administrator can give themselves: reassigning a task
  *   to themselves makes them its assignee, and an administrator may create a
  *   delegation rule for any member (`createDelegationRule`), so tasks created
- *   afterwards reach them as the delegate.
+ *   afterwards reach them as the delegate;
+ * - a viewer grant an administrator gives their own org unit or position: it
+ *   opens cases and attachments of that template, read only, and never of a
+ *   template named here.
  *
  * Bound through `BPMRootRuntimeOptions.workflowReadPolicy`, or as a provider
  * for `BPM_WORKFLOW_READ_POLICY` (`workflowReadPolicyProvider`); the provider
@@ -63,11 +69,12 @@ import type { BPMAuthContext } from '../bpm-auth';
 export interface BPMWorkflowReadPolicy {
   /**
    * Ids of the templates whose cases `scope`'s read-all role or permission does
-   * not open. Asked for a reader who has read-all, for a reader a template
-   * viewer grant names (whose granted templates these ids are taken off), and
-   * by `adminCancelApprovalInstance` for any operator who passed the
-   * administrator guard, read-all or not, so do not assume `scope` has
-   * read-all. Return `[]` to leave read-all and grants as they are.
+   * not open, nor a viewer grant. Asked for a reader who has read-all, for a
+   * reader a template viewer grant names (whose granted templates these ids are
+   * taken off), by grant administration, and by `adminCancelApprovalInstance`
+   * for any operator who passed the administrator guard, read-all or not. So do
+   * not assume `scope` has read-all, and do not return `[]` merely because it
+   * lacks it. Return `[]` to leave read-all and grants as they are.
    *
    * Asked once for each service read, so a single GraphQL request may ask
    * several times (a case page reads the instance, its tasks, tokens and
@@ -80,8 +87,11 @@ export interface BPMWorkflowReadPolicy {
    * (`BPM_WORKFLOW_READ_POLICY_FAILED` or `BPM_WORKFLOW_READ_POLICY_TIMEOUT`);
    * the cause is logged, not returned. The single-case read is the one
    * exception to the 503: a reader who takes part in the case opens it anyway,
-   * since the policy only narrows read-all and cannot take participation away;
-   * the lists, and a reader who takes no part, still get the 503. A string that
+   * since the policy cannot take participation away; the lists of a read-all
+   * reader, and a read-all reader who takes no part, still get the 503. For a
+   * reader without read-all who holds a viewer grant, the lists and the batch
+   * read leave grants out instead, and the single-case read answers 503 only
+   * for a case of a granted template they take no part in. A string that
    * is not a uuid is ignored
    * (and logged): it cannot name a template. Ids are compared case-insensitively.
    *
