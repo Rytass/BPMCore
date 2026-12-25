@@ -11,7 +11,6 @@ import {
   NotFoundException,
   Optional,
   PayloadTooLargeException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { UnknownElementException } from '@nestjs/core/errors/exceptions/unknown-element.exception.js';
@@ -678,13 +677,14 @@ export class AttachmentService {
 
           return attachment;
         } catch (error: unknown) {
-          // The read policy could not answer about a granted case: that is
-          // not the same as "not readable", so the read fails.
-          if (error instanceof ServiceUnavailableException) {
-            throw error;
+          // Only the refusal leaves the attachment out. Any other error (the
+          // database, a read policy that cannot answer) says nothing about who
+          // may read it, so the whole read fails.
+          if (error instanceof NotFoundException) {
+            return null;
           }
 
-          return null;
+          throw error;
         }
       }),
     );

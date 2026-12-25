@@ -768,6 +768,30 @@ describe('AttachmentService', () => {
       }),
     ).resolves.toEqual([]);
   });
+
+  it('fails the list when a permission read fails, instead of leaving attachments out', async (): Promise<void> => {
+    const instanceId = '8e3fd0fc-cc1e-43f5-9601-017dd26ad8ce';
+    const failure = new Error('connection terminated');
+    const service = new AttachmentService(
+      createAttachmentRepository([
+        createAttachment({ instanceId, uploaderMemberId: 'member-uploader' }),
+      ]),
+      createRepository<ApprovalInstanceEntity>({
+        findOne: (): Promise<ApprovalInstanceEntity> => Promise.reject(failure),
+      }),
+      createRepository<TaskEntity>({}),
+      createRepository<TaskCandidateEntity>({}),
+      createRepository<TaskDecisionEntity>({}),
+      createStorage(),
+    );
+
+    await expect(
+      service.listAttachments({
+        instanceId,
+        requestedByMemberId: 'member-candidate',
+      }),
+    ).rejects.toBe(failure);
+  });
 });
 
 describe('AttachmentService approver-filled binding (ADR 29 section 1)', (): void => {
