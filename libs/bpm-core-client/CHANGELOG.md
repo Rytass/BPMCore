@@ -1,3 +1,35 @@
+## 0.33.0 (2026-12-25)
+
+### 🚀 Features
+
+- **workflow-engine:** export the template viewer grant reader ([9e081073](https://github.com/Rytass/BPMCore/commit/9e081073))
+- **react:** set who may view a template's cases in the designer ([38bc9885](https://github.com/Rytass/BPMCore/commit/38bc9885))
+- **client:** add the template viewer grant API ([18b7e237](https://github.com/Rytass/BPMCore/commit/18b7e237))
+- **workflow-engine:** administer template viewer grants ([004ccbbd](https://github.com/Rytass/BPMCore/commit/004ccbbd))
+- **workflow-engine:** switch viewer grants on in the case queries ([6ff33e25](https://github.com/Rytass/BPMCore/commit/6ff33e25))
+- **attachment:** let template viewer grants open case attachments ([00e8b89a](https://github.com/Rytass/BPMCore/commit/00e8b89a))
+- **workflow-engine:** let template viewer grants open cases to read ([aa510898](https://github.com/Rytass/BPMCore/commit/aa510898))
+- **template:** add the table of template viewer grants ([fcb40464](https://github.com/Rytass/BPMCore/commit/fcb40464))
+
+### 🩹 Fixes
+
+- **attachment:** fail the list when a permission read fails ([3b9b4e22](https://github.com/Rytass/BPMCore/commit/3b9b4e22))
+- **designer:** accept a condition stored as structured fields only ([13c23dba](https://github.com/Rytass/BPMCore/commit/13c23dba))
+- ⚠️  **bpm-core:** require typeorm 0.3.25 or later ([4b5596b2](https://github.com/Rytass/BPMCore/commit/4b5596b2))
+- keep hosts of 0.32 working with template viewer grants ([81367702](https://github.com/Rytass/BPMCore/commit/81367702))
+
+### ⚠️  Breaking Changes
+
+- **bpm-core:** require typeorm 0.3.25 or later  ([4b5596b2](https://github.com/Rytass/BPMCore/commit/4b5596b2))
+  @rytass/bpm-core-nestjs-module requires typeorm >=0.3.25
+  (previously >=0.3.0). A host on an earlier 0.3 release must upgrade TypeORM
+  first.
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.32.0 (2026-12-24)
 
 ### 🚀 Features
