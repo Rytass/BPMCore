@@ -3,6 +3,7 @@ import type {
   WorkflowEdge,
 } from '@rytass/bpm-core-shared/workflow';
 import {
+  hasCompleteEdgeCondition,
   isExclusiveGatewaySourceEdge,
   isOrgManagerChainDecisionPolicyInvalid,
   isParallelGatewaySourceEdge,
@@ -27,7 +28,7 @@ export function isIncompleteConditionEdge(
   return (
     isExclusiveGatewaySourceEdge(edge, definition.nodes) &&
     !edge.data.isDefault &&
-    !edge.data.condition &&
+    !hasCompleteEdgeCondition(edge.data) &&
     !isPassThroughSource(edge, definition)
   );
 }

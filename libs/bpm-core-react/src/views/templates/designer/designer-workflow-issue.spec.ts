@@ -282,6 +282,74 @@ describe('isIncompleteConditionEdge', () => {
       'e1',
       false,
     ],
+    [
+      'R5c2',
+      'split, structured fields only',
+      'split',
+      [
+        {
+          conditionFieldKey: 'amount',
+          conditionOperator: 'GREATER_THAN',
+          conditionValue: '100',
+        },
+      ],
+      'e1',
+      false,
+    ],
+    [
+      'R5c3',
+      'split, structured fields only, IS_FILLED needs no value',
+      'split',
+      [{ conditionFieldKey: 'amount', conditionOperator: 'IS_FILLED' }],
+      'e1',
+      false,
+    ],
+    [
+      'R5c4',
+      'split, structured fields only, IS_EMPTY needs no value',
+      'split',
+      [{ conditionFieldKey: 'amount', conditionOperator: 'IS_EMPTY' }],
+      'e1',
+      false,
+    ],
+    [
+      'R5c5',
+      'split, a field with no operator',
+      'split',
+      [{ conditionFieldKey: 'amount', conditionValue: '100' }],
+      'e1',
+      true,
+    ],
+    [
+      'R5c6',
+      'split, an operator with no field',
+      'split',
+      [{ conditionOperator: 'EQUALS', conditionValue: '100' }],
+      'e1',
+      true,
+    ],
+    [
+      'R5c7',
+      'split, a comparison with no value',
+      'split',
+      [{ conditionFieldKey: 'amount', conditionOperator: 'EQUALS' }],
+      'e1',
+      true,
+    ],
+    [
+      'R5c8',
+      'split, a comparison with a cleared value',
+      'split',
+      [
+        {
+          conditionFieldKey: 'amount',
+          conditionOperator: 'EQUALS',
+          conditionValue: '',
+        },
+      ],
+      'e1',
+      true,
+    ],
     ['R5d', 'join, two edges with no condition', 'join', [{}, {}], 'e1', true],
     [
       'R5e',
@@ -399,6 +467,39 @@ describe('a split and join diamond', () => {
 
   it('has no workflow issue', () => {
     expect(readDesignerWorkflowIssue(diamond)).toBeNull();
+  });
+
+  /** The diamond with the condition of its split → taskA edge replaced. */
+  function diamondWithCondition(data: WorkflowEdgeData): WorkflowDefinition {
+    return {
+      ...diamond,
+      edges: diamond.edges.map((edge) =>
+        edge.id === 'split-taskA' ? { ...edge, data } : edge,
+      ),
+    };
+  }
+
+  it('has no workflow issue when the condition is structured fields only', () => {
+    expect(
+      readDesignerWorkflowIssue(
+        diamondWithCondition({
+          conditionFieldKey: 'amount',
+          conditionOperator: 'GREATER_THAN',
+          conditionValue: '100000',
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('still asks for a condition when the structured fields are unfinished', () => {
+    expect(
+      readDesignerWorkflowIssue(
+        diamondWithCondition({
+          conditionFieldKey: 'amount',
+          conditionOperator: 'GREATER_THAN',
+        }),
+      ),
+    ).toBe(MISSING_CONDITION_ISSUE);
   });
 
   it('does not flag the join outgoing edge as an incomplete condition', () => {
