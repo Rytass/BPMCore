@@ -687,7 +687,15 @@ export class AttachmentService {
           throw error;
         }
       }),
-    );
+    ).catch((error: unknown): never => {
+      // GraphQL answers a bare "Internal server error" and logs nothing.
+      this.logger.error(
+        `Attachments of instance ${instanceId} could not be read`,
+        error instanceof Error ? error.stack : String(error),
+      );
+
+      throw error;
+    });
 
     return readableAttachments.filter(
       (attachment): attachment is AttachmentEntity => attachment !== null,
