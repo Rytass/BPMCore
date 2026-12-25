@@ -41,6 +41,8 @@ pnpm add @nestjs/common @nestjs/core @nestjs/graphql @nestjs/typeorm graphql typ
 pnpm add pg
 ```
 
+TypeORM must be 0.3.25 or later.
+
 **TypeScript moduleResolution**: prefer `node16`, `nodenext`, or `bundler` in
 your `tsconfig.json` so the package's `exports` field is honored. Classic
 `moduleResolution: "node"` also works through the `typesVersions` fallback

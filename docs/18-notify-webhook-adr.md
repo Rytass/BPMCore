@@ -329,7 +329,7 @@ claim。排程器在 registry 至少有一個 endpoint 時預設啟用（與通�
 - `DataSource.subscribers` 兩版都存在，subscriber 的註冊方式不受影響。
 - 其餘差異：1.1.2 移除 `broadcastLoadForAllEvent`，與本功能無關。
 
-結論：依源碼比對，1.1.2 上的 outbox 語意與 0.3.31 相同。**未驗證**：未在 1.1.2 上重跑 subscriber 的真實 Postgres 測試，運行期結果仍以 `workflow-webhook-delivery.subscriber.spec.ts` 為準。`libs/bpm-core/package.json` 的 peer 範圍為 `typeorm >=0.3.0`，0.3.x 宿主的語意以 0.3.31 為準。
+結論：依源碼比對，1.1.2 上的 outbox 語意與 0.3.31 相同。**未驗證**：未在 1.1.2 上重跑 subscriber 的真實 Postgres 測試，運行期結果仍以 `workflow-webhook-delivery.subscriber.spec.ts` 為準。`libs/bpm-core/package.json` 的 peer 範圍為 `typeorm >=0.3.25`，0.3.x 宿主的語意以 0.3.31 為準。
 
 ### 3.6 投遞語意
 
