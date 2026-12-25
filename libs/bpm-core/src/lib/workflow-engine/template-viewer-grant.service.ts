@@ -98,7 +98,9 @@ export class TemplateViewerGrantService {
   async countQualifiedMembers(
     targets: readonly TemplateViewerGrantTarget[],
   ): Promise<number> {
-    const malformed = targets.find((target) => !isUUID(target.targetId));
+    const malformed = targets.find(
+      (target) => !isUUID(target.targetId, 'loose'),
+    );
 
     if (malformed) {
       throw new BadRequestException(
@@ -333,7 +335,7 @@ export class TemplateViewerGrantService {
 
 /** The id as stored; anything that is not a uuid names no row. */
 function toId(value: string, name: string): string {
-  if (!isUUID(value)) {
+  if (!isUUID(value, 'loose')) {
     throw new NotFoundException(`${name} ${value} was not found`);
   }
 

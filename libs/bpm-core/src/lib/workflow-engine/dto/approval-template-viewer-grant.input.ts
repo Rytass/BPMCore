@@ -11,7 +11,7 @@ export class ApprovalTemplateViewerGrantTargetInput {
 
   /** An org unit or position id, as `targetType` says. */
   @Field(() => ID)
-  @IsUUID()
+  @IsUUID('loose')
   targetId!: string;
 
   /** Also the unit's sub-units. Ignored for a position. */
@@ -24,6 +24,6 @@ export class ApprovalTemplateViewerGrantTargetInput {
 @InputType()
 export class AddApprovalTemplateViewerGrantInput extends ApprovalTemplateViewerGrantTargetInput {
   @Field(() => ID)
-  @IsUUID()
+  @IsUUID('loose')
   templateId!: string;
 }

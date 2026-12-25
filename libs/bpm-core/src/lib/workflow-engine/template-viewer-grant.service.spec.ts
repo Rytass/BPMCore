@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { DataSource, EntityManager, FindOperator, Repository } from 'typeorm';
 import type { BPMAuthContext } from '../bpm-auth';
 import { MembershipEntity } from '../organization/membership.entity';
@@ -7,6 +9,7 @@ import { OrgUnitEntity } from '../organization/org-unit.entity';
 import { PositionEntity } from '../organization/position.entity';
 import { ApprovalTemplateEntity } from '../template/approval-template.entity';
 import { ApprovalTemplateViewerGrantEntity } from './approval-template-viewer-grant.entity';
+import { AddApprovalTemplateViewerGrantInput } from './dto/approval-template-viewer-grant.input';
 import { TemplateViewerGrantTargetTypeEnum } from './template-viewer-grant.enums';
 import { TemplateViewerGrantReader } from './template-viewer-grant.reader';
 import { TemplateViewerGrantService } from './template-viewer-grant.service';
@@ -409,6 +412,27 @@ describe('TemplateViewerGrantService', () => {
     await expect(
       setUp().service.countQualifiedMembers([unitTarget('sales')]),
     ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('accepts a fixed id that carries no RFC 9562 version', async (): Promise<void> => {
+    const fixedId = '00000000-0000-0000-0000-000000000001';
+    const { service } = setUp();
+
+    await expect(
+      service.countQualifiedMembers([unitTarget(fixedId)]),
+    ).resolves.toBe(0);
+    await expect(
+      service.addGrant({ ...unitTarget(SALES), templateId: fixedId }, ACTOR),
+    ).rejects.toThrow(`Approval template ${fixedId} was not found`);
+    await expect(
+      validate(
+        plainToInstance(AddApprovalTemplateViewerGrantInput, {
+          targetId: fixedId,
+          targetType: TemplateViewerGrantTargetTypeEnum.ORG_UNIT,
+          templateId: fixedId,
+        }),
+      ),
+    ).resolves.toEqual([]);
   });
 
   it.each([
