@@ -29,8 +29,7 @@ export class AttachmentQueries {
       formFieldPath: formFieldPath ?? null,
       instanceId,
       requestedByMemberId: currentMemberId,
-      scope:
-        currentAuthContext && withTemplateViewerGrants(currentAuthContext),
+      scope: currentAuthContext && withTemplateViewerGrants(currentAuthContext),
       taskId: taskId ?? null,
     });
   }

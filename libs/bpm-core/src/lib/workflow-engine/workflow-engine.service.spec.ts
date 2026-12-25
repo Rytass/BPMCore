@@ -34079,20 +34079,20 @@ describe('WorkflowEngineService template viewer grants', () => {
     });
   });
 
-  it.each([
-    ApprovalInstanceListViewEnum.SENT,
-    ApprovalInstanceListViewEnum.CC,
-  ])('leaves the %s view alone', async (view): Promise<void> => {
-    const fixture = createGrantFixture();
+  it.each([ApprovalInstanceListViewEnum.SENT, ApprovalInstanceListViewEnum.CC])(
+    'leaves the %s view alone',
+    async (view): Promise<void> => {
+      const fixture = createGrantFixture();
 
-    await fixture.service.listApprovalInstances(viewer, { view });
+      await fixture.service.listApprovalInstances(viewer, { view });
 
-    expect(
-      fixture.rootInstanceQueryBuilder.andWhere.mock.calls.some(([sql]) =>
-        String(sql).includes('viewerGrantedTemplateIds'),
-      ),
-    ).toBe(false);
-  });
+      expect(
+        fixture.rootInstanceQueryBuilder.andWhere.mock.calls.some(([sql]) =>
+          String(sql).includes('viewerGrantedTemplateIds'),
+        ),
+      ).toBe(false);
+    },
+  );
 
   it('keeps grants out of the dashboard summary', async (): Promise<void> => {
     const fixture = createGrantFixture();
@@ -34237,7 +34237,9 @@ describe('WorkflowEngineService template viewer grants', () => {
       options?: Parameters<typeof createGrantFixture>[0],
     ): AttachmentService {
       const fixture = createGrantFixture(options);
-      const empty = { find: (): Promise<readonly never[]> => Promise.resolve([]) };
+      const empty = {
+        find: (): Promise<readonly never[]> => Promise.resolve([]),
+      };
 
       return new AttachmentService(
         {
@@ -34245,8 +34247,7 @@ describe('WorkflowEngineService template viewer grants', () => {
             Object.assign(new AttachmentEntity(), value),
           find: (): Promise<readonly AttachmentEntity[]> =>
             Promise.resolve([attachment]),
-          findOne: (): Promise<AttachmentEntity> =>
-            Promise.resolve(attachment),
+          findOne: (): Promise<AttachmentEntity> => Promise.resolve(attachment),
         } as unknown as Repository<AttachmentEntity>,
         {
           findOne: (): Promise<ApprovalInstanceEntity> =>
@@ -34327,7 +34328,13 @@ describe('WorkflowEngineService template viewer grants', () => {
       const queries = new AttachmentQueries(createAttachments());
 
       await expect(
-        queries.attachments(CASE_ID, null, null, VIEWER, createAuthContext(VIEWER)),
+        queries.attachments(
+          CASE_ID,
+          null,
+          null,
+          VIEWER,
+          createAuthContext(VIEWER),
+        ),
       ).resolves.toEqual([attachment]);
       await expect(
         queries.attachmentDownloadUrl(

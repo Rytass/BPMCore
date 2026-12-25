@@ -267,7 +267,10 @@ export class WorkflowEngineQueries {
     @Args('instanceId', { type: () => String }) instanceId: string,
     @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
   ): Promise<readonly TaskEntity[]> {
-    return this.workflowEngineService.listTasks(instanceId, withTemplateViewerGrants(currentAuthContext));
+    return this.workflowEngineService.listTasks(
+      instanceId,
+      withTemplateViewerGrants(currentAuthContext),
+    );
   }
 
   @Query(() => [TaskEntity])

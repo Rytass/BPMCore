@@ -66,9 +66,7 @@ function createReader({
         readonly where: { readonly memberId: string };
       }): Promise<readonly MembershipEntity[]> =>
         Promise.resolve(
-          memberships.filter(
-            (row) => row.memberId === options.where.memberId,
-          ),
+          memberships.filter((row) => row.memberId === options.where.memberId),
         ),
     } as unknown as Repository<MembershipEntity>,
     {
