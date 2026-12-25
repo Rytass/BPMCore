@@ -70,7 +70,7 @@ pnpm add -D @rytass/secret-adapter-vault-nestjs        # 型別需要，見下�
 | `@apollo/server`                     | 5.x                |
 | `@as-integrations/express5`          | 1.x                |
 | `graphql`                            | 16.x               |
-| `typeorm`                            | 1.x                |
+| `typeorm`                            | 1.x（最低 0.3.25） |
 | `reflect-metadata`                   | 0.2.x（只能有一份）|
 | `pg`                                 | 8.x                |
 
