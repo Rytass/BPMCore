@@ -130,6 +130,20 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | Template viewer grants, backend: org units and positions that may read every case of a template (table and migration `TemplateViewerGrants0000000040000`, `WorkflowReadScope.includeTemplateViewerGrants`, `TemplateViewerGrantService` and its administrator GraphQL operations, `deleteOrgUnit` / `deletePosition` refused while a live grant names the target, `OrgUnitRetirementImpact.templateViewerGrantCount`) | Not yet released |
 | Template viewer grants, frontend: client `listApprovalTemplateViewerGrants` / `readApprovalTemplateViewerGrantsAllowed` / `readApprovalTemplateViewerGrantMemberCount` / `addApprovalTemplateViewerGrant` / `revokeApprovalTemplateViewerGrant`; `readOrgUnitRetirementImpact` selects `templateViewerGrantCount`. The designer's 基本設定 tab has a 可查看的部門與職位 section, shown and queried only for a BPM administrator, saved apart from the template draft. The admin organization view refuses to retire a unit that viewer grants still name | Not yet released |
 
+### Upgrading from 0.32.x
+
+No host code changes are needed, unless the host keeps its own migration list or maps permissions per operation.
+
+1. **Run migration `TemplateViewerGrants0000000040000` before the new API serves traffic.** It is in `BPM_CORE_MIGRATIONS`, so a host whose deploy step calls `runMigrations()` needs nothing extra. **A host that keeps its own migration list must add it.** It only adds a table, so the previous API version keeps working on the migrated schema.
+
+   If it is skipped, these fail with a server error even though no grant has been set:
+   - for readers without read-all: the case list (view `ALL`), its count and page info; the batch reads `approvalInstancesByIds` and `taskDecisionsByTaskIds`, participant or not; and, on a case they take no part in, `approvalInstance`, the queries for its tasks, decisions, tokens, activity and ad-hoc directives, `signatures` and `verifySignatureChain` (instead of 404);
+   - for any reader, read-all included: an attachment download or preview URL on a case they take no part in (instead of 404);
+   - retiring an org unit (`orgUnitRetirementImpact` and `deleteOrgUnit`) and `deletePosition`, for everyone.
+2. **Upgrade the packages together, API first.** The new client's `readOrgUnitRetirementImpact` selects `templateViewerGrantCount`, and the designer's 可查看的部門與職位 section uses the new operations; an old API fails those requests.
+3. **Permission mapping.** A host that maps resolver metadata to its own permissions has five new administrator-only operations: the queries `approvalTemplateViewerGrants`, `approvalTemplateViewerGrantsAllowed` and `approvalTemplateViewerGrantMemberCount`, and the mutations `addApprovalTemplateViewerGrant` and `revokeApprovalTemplateViewerGrant`.
+4. **A host with a `workflowReadPolicy`:** once grants exist, the policy is also asked for readers who hold one, with or without read-all. Make sure it does not answer `[]` merely because the reader lacks read-all.
+
 ### Upgrading from 0.31.x
 
 No host code changes are needed. There is one deploy step, which is required:
