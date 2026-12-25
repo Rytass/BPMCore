@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
-import { DataSource, FindOperator, Repository } from 'typeorm';
+import { DataSource, EntityManager, FindOperator, Repository } from 'typeorm';
 import type { BPMAuthContext } from '../bpm-auth';
 import { MembershipEntity } from '../organization/membership.entity';
 import { OrgUnitEntity } from '../organization/org-unit.entity';
@@ -14,6 +14,7 @@ import { WorkflowEngineService } from './workflow-engine.service';
 
 const TEMPLATE_A = '11111111-1111-4111-8111-111111111111';
 const TEMPLATE_B = '22222222-2222-4222-8222-222222222222';
+const RETIRED_TEMPLATE = '33333333-3333-4333-8333-333333333333';
 const SALES = 'aaaaaaaa-0000-4000-8000-000000000001';
 const FIELD = 'aaaaaaaa-0000-4000-8000-000000000002';
 const RETIRED = 'aaaaaaaa-0000-4000-8000-000000000003';
@@ -70,6 +71,7 @@ function setUp({
 } = {}): {
   readonly grants: Row[];
   readonly locks: string[];
+  readonly manager: EntityManager;
   readonly service: TemplateViewerGrantService;
 } {
   const locks: string[] = [];
@@ -89,7 +91,10 @@ function setUp({
     [ApprovalTemplateViewerGrantEntity, grants],
     [
       ApprovalTemplateEntity,
-      [TEMPLATE_A, TEMPLATE_B].map((id) => ({ deletedAt: null, id })),
+      [
+        ...[TEMPLATE_A, TEMPLATE_B].map((id) => ({ deletedAt: null, id })),
+        { deletedAt: new Date(), id: RETIRED_TEMPLATE },
+      ],
     ],
     [
       OrgUnitEntity,
@@ -124,15 +129,23 @@ function setUp({
       findOne: ({
         lock,
         where,
+        withDeleted = false,
       }: {
         readonly lock?: { readonly mode: string };
         readonly where: unknown;
+        readonly withDeleted?: boolean;
       }): Promise<Row | null> => {
         if (lock) {
           locks.push(lock.mode);
         }
 
-        return Promise.resolve(select(where)[0] ?? null);
+        // As TypeORM does for the template's `@DeleteDateColumn`.
+        const found = select(where).find(
+          (row) =>
+            entity !== ApprovalTemplateEntity || withDeleted || !row.deletedAt,
+        );
+
+        return Promise.resolve(found ?? null);
       },
       merge: (target: Row, patch: Row): Row => Object.assign(target, patch),
       save: (value: Row | Row[]): Promise<Row | Row[]> => {
@@ -182,7 +195,12 @@ function setUp({
     engine,
   );
 
-  return { grants, locks, service };
+  return {
+    grants,
+    locks,
+    manager: manager as unknown as EntityManager,
+    service,
+  };
 }
 
 const unitTarget = (
@@ -358,6 +376,39 @@ describe('TemplateViewerGrantService', () => {
         templateId: TEMPLATE_B,
       }),
     ]);
+  });
+
+  it('copies inside the transaction of a manager the host passes', async (): Promise<void> => {
+    const { grants, manager, service } = setUp({ grants: [grantRow({})] });
+    const transaction = jest.fn(
+      (run: (value: EntityManager) => Promise<unknown>): Promise<unknown> =>
+        run(manager),
+    );
+
+    await service.copyGrants(TEMPLATE_A, TEMPLATE_B, ACTOR, {
+      transaction,
+    } as unknown as EntityManager);
+
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(grants).toHaveLength(2);
+  });
+
+  it('copies from a soft-deleted template', async (): Promise<void> => {
+    const { service } = setUp({
+      grants: [grantRow({ templateId: RETIRED_TEMPLATE })],
+    });
+
+    await expect(
+      service.copyGrants(RETIRED_TEMPLATE, TEMPLATE_B, ACTOR),
+    ).resolves.toEqual([
+      expect.objectContaining({ targetId: SALES, templateId: TEMPLATE_B }),
+    ]);
+  });
+
+  it('refuses to count a target id that is not a uuid', async (): Promise<void> => {
+    await expect(
+      setUp().service.countQualifiedMembers([unitTarget('sales')]),
+    ).rejects.toMatchObject({ status: 400 });
   });
 
   it.each([

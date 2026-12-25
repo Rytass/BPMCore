@@ -90,10 +90,22 @@ export class TemplateViewerGrantService {
     ));
   }
 
-  /** How many distinct members grants to `targets` would name today. */
+  /**
+   * How many distinct members grants to `targets` would name today. It counts
+   * memberships in effect and does not ask whether a member has since been
+   * deactivated. A target id that is not a uuid is a 400.
+   */
   async countQualifiedMembers(
     targets: readonly TemplateViewerGrantTarget[],
   ): Promise<number> {
+    const malformed = targets.find((target) => !isUUID(target.targetId));
+
+    if (malformed) {
+      throw new BadRequestException(
+        `${readTargetName(malformed.targetType)} id ${malformed.targetId} is not a uuid`,
+      );
+    }
+
     return this.grantReader.countNamedMembers(
       targets.map((target) => ({
         includeDescendants: target.includeDescendants,
@@ -358,7 +370,9 @@ async function translateLiveGrantConflict<TResult>(
       (code ?? driverError?.code) === '23505' &&
       (constraint ?? driverError?.constraint) === LIVE_GRANT_INDEX
     ) {
-      throw new ConflictException('這個對象已經有此簽核範本的檢視授權');
+      throw new ConflictException(
+        '這個對象已經有此簽核範本的檢視授權；要變更是否含下層單位，請先移除原有設定再新增',
+      );
     }
 
     throw error;
