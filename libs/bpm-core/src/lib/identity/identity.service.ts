@@ -105,46 +105,39 @@ export class IdentityService {
     const cachedRows = await this.cacheRepository.find({
       where: { memberId: In([...uniqueMemberIds]) },
     });
-    const cacheEntityByMemberId = new Map(
-      cachedRows.map((row): readonly [string, MemberMetadataCacheEntity] => [
-        row.memberId,
-        row,
-      ]),
+    const cachedMetadataByMemberId = new Map(
+      cachedRows
+        .filter((row): boolean => row.expiresAt > now)
+        .map((row): readonly [string, MemberMetadata] => [
+          row.memberId,
+          row.metadata,
+        ]),
     );
-    const metadataByMemberId = new Map<string, MemberMetadata>();
-    const staleMemberIds: string[] = [];
+    const staleMemberIds = uniqueMemberIds.filter(
+      (memberId): boolean => !cachedMetadataByMemberId.has(memberId),
+    );
+    const resolvedMetadataByMemberId =
+      staleMemberIds.length > 0
+        ? await this.memberResolver.resolveMany(staleMemberIds)
+        : new Map<string, MemberMetadata>();
+    const metadataToCache = new Map(
+      staleMemberIds.flatMap(
+        (memberId): readonly (readonly [string, MemberMetadata])[] => {
+          const metadata = resolvedMetadataByMemberId.get(memberId);
 
-    for (const memberId of uniqueMemberIds) {
-      const cached = cacheEntityByMemberId.get(memberId);
+          return metadata ? [[memberId, metadata]] : [];
+        },
+      ),
+    );
 
-      if (cached && cached.expiresAt > now) {
-        metadataByMemberId.set(memberId, cached.metadata);
-      } else {
-        staleMemberIds.push(memberId);
-      }
-    }
-
-    if (staleMemberIds.length > 0) {
-      const resolvedMap =
-        await this.memberResolver.resolveMany(staleMemberIds);
-      const metadataToCache = new Map<string, MemberMetadata>();
-
-      for (const memberId of staleMemberIds) {
-        const metadata = resolvedMap.get(memberId);
-
-        if (!metadata) {
-          continue;
-        }
-
-        metadataToCache.set(memberId, metadata);
-        metadataByMemberId.set(memberId, metadata);
-      }
-
-      await this.writeCache(metadataToCache, now);
-    }
+    await this.writeCache(metadataToCache, now);
 
     return memberIds
-      .map((memberId) => metadataByMemberId.get(memberId))
+      .map(
+        (memberId): MemberMetadata | undefined =>
+          cachedMetadataByMemberId.get(memberId) ??
+          metadataToCache.get(memberId),
+      )
       .filter((metadata): metadata is MemberMetadata => Boolean(metadata));
   }
 
