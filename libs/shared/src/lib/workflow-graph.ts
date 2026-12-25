@@ -1081,6 +1081,27 @@ export function isPassThroughExclusiveGateway(
 }
 
 /**
+ * `true` when an edge carries a finished condition. A condition is stored as a
+ * CEL expression, as structured fields, or as both: the designer writes both,
+ * but a definition built in code may carry only the structured fields, which
+ * the engine evaluates on their own. A field picked without an operator, or
+ * without the value its operator compares with, is still unfinished.
+ */
+export function hasCompleteEdgeCondition({
+  condition,
+  conditionFieldKey,
+  conditionOperator,
+  conditionValue,
+}: WorkflowEdgeData): boolean {
+  return Boolean(
+    condition?.trim() ||
+    (conditionFieldKey &&
+      conditionOperator &&
+      (conditionValue || !shouldConditionOperatorUseValue(conditionOperator))),
+  );
+}
+
+/**
  * The nodes an approver at `nodeId` may send a case back to when the node lets
  * them pick (`returnBehavior.allowedTargets: 'ANY'`): the start event, which
  * hands the case back to the applicant, and every other user task that comes
@@ -1438,7 +1459,7 @@ export function readWorkflowDefinitionIssue(
       isExclusiveGatewaySourceEdge(edge, definition.nodes) &&
       !passThroughGatewayIds.has(edge.source) &&
       !edge.data.isDefault &&
-      !edge.data.condition,
+      !hasCompleteEdgeCondition(edge.data),
   );
   // An exclusive gateway must keep one "其他情況" (default) outgoing edge,
   // otherwise the flow has no path when none of the conditions match — except

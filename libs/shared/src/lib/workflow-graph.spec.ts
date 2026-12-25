@@ -6,6 +6,7 @@ import {
   canUserTaskBeSkippedByManagerChain,
   canUserTaskHaveMultipleApprovers,
   createWorkflowNode,
+  hasCompleteEdgeCondition,
   hasConfiguredConditionEdges,
   isDecisionPolicyUnsatisfiable,
   isOrgManagerChainDecisionPolicyInvalid,
@@ -4573,6 +4574,82 @@ describe('isPassThroughExclusiveGateway', () => {
         passThroughEdges(outgoing),
       ),
     ).toBe(expected);
+  });
+});
+
+describe('hasCompleteEdgeCondition', () => {
+  it.each<readonly [string, WorkflowEdgeData, boolean]>([
+    ['a CEL expression', { condition: 'form.amount > 100' }, true],
+    [
+      'structured fields only',
+      {
+        conditionFieldKey: 'amount',
+        conditionOperator: 'GREATER_THAN',
+        conditionValue: '100',
+      },
+      true,
+    ],
+    [
+      'IS_FILLED, which needs no value',
+      { conditionFieldKey: 'amount', conditionOperator: 'IS_FILLED' },
+      true,
+    ],
+    [
+      'IS_EMPTY, which needs no value',
+      { conditionFieldKey: 'amount', conditionOperator: 'IS_EMPTY' },
+      true,
+    ],
+    ['nothing', {}, false],
+    ['a blank CEL expression', { condition: '  ' }, false],
+    [
+      'a field with no operator',
+      { conditionFieldKey: 'amount', conditionValue: '100' },
+      false,
+    ],
+    [
+      'an operator with no field',
+      { conditionOperator: 'EQUALS', conditionValue: '100' },
+      false,
+    ],
+    [
+      'a comparison with no value',
+      { conditionFieldKey: 'amount', conditionOperator: 'EQUALS' },
+      false,
+    ],
+    [
+      'a comparison with a cleared value',
+      {
+        conditionFieldKey: 'amount',
+        conditionOperator: 'EQUALS',
+        conditionValue: '',
+      },
+      false,
+    ],
+  ])('%s → %s', (_name, data, expected) => {
+    expect(hasCompleteEdgeCondition(data)).toBe(expected);
+  });
+
+  it('decides what readWorkflowDefinitionIssue asks of a split gateway', () => {
+    const issueOf = (data: WorkflowEdgeData): string | null =>
+      readWorkflowDefinitionIssue({
+        edges: passThroughEdges([data, { isDefault: true }]),
+        meta: { schemaVersion: 1 },
+        nodes: [passThroughNode('exclusiveGateway', 'split')],
+      });
+
+    expect(
+      issueOf({
+        conditionFieldKey: 'amount',
+        conditionOperator: 'GREATER_THAN',
+        conditionValue: '100',
+      }),
+    ).toBeNull();
+    expect(
+      issueOf({
+        conditionFieldKey: 'amount',
+        conditionOperator: 'GREATER_THAN',
+      }),
+    ).toContain('設定條件');
   });
 });
 
