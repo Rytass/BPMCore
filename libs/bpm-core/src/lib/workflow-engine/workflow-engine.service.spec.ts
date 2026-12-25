@@ -33929,6 +33929,7 @@ describe('WorkflowEngineService template viewer grants', () => {
               }),
             ),
           ),
+        manager: { connection: { hasMetadata: (): boolean => true } },
       } as unknown as Repository<ApprovalTemplateViewerGrantEntity>,
       {
         find: (options: {

@@ -134,6 +134,14 @@ export function useAuth(): AuthContextValue {
   return ctx;
 }
 
+/**
+ * The BPM auth context, or `null` outside `<AuthProvider>`. For a part of a
+ * view that also works in a host that mounts it without the provider.
+ */
+export function useOptionalAuth(): AuthContextValue | null {
+  return useContext(AuthContext);
+}
+
 function AuthLoadingState({
   label,
 }: {

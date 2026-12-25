@@ -132,7 +132,7 @@ The "First released in" column is the earliest `v*` tag that contains the change
 
 ### Upgrading from 0.32.x
 
-No host code changes are needed, unless the host keeps its own migration list, maps permissions per operation or binds a `workflowReadPolicy`.
+No host code changes are needed, unless the host keeps its own migration list or TypeORM entity list, maps permissions per operation or binds a `workflowReadPolicy`.
 
 1. **Run migration `TemplateViewerGrants0000000040000` before the new API serves traffic.** It is in `BPM_CORE_MIGRATIONS`, so a host whose deploy step calls `runMigrations()` needs nothing extra. **A host that keeps its own migration list must add it.** It only adds a table, so the previous API version keeps working on the migrated schema.
 
@@ -143,6 +143,8 @@ No host code changes are needed, unless the host keeps its own migration list, m
 2. **Upgrade the packages together, API first.** The new client's `readOrgUnitRetirementImpact` selects `templateViewerGrantCount`, and the designer's 可查看的部門與職位 section uses the new operations; an old API fails those requests.
 3. **Permission mapping.** A host that maps resolver metadata to its own permissions has five new administrator-only operations: the queries `approvalTemplateViewerGrants`, `approvalTemplateViewerGrantsAllowed` and `approvalTemplateViewerGrantMemberCount`, and the mutations `addApprovalTemplateViewerGrant` and `revokeApprovalTemplateViewerGrant`.
 4. **A host with a `workflowReadPolicy`:** once grants exist, the policy is also asked for readers who hold one, with or without read-all. Make sure it does not answer `[]` merely because the reader lacks read-all.
+5. **A host that lists its TypeORM entities itself** (no `autoLoadEntities`) must add `ApprovalTemplateViewerGrantEntity` to use viewer grants. Left out, case reads and org unit / position deletion work as before, with a warning in the log, and only the grant administration operations fail.
+6. **The designer mounted without `<AuthProvider>`** keeps working; the 可查看的部門與職位 section stays hidden there, for administrators too.
 
 ### Upgrading from 0.31.x
 
@@ -2810,6 +2812,7 @@ React UI library. Four export families: root barrel (foundation + host integrati
 | `AuthProvider` | Component | Wraps current-member context, handles login/logout |
 | `AuthProviderProps` | interface | `publicPaths`, `loginPath`, etc. |
 | `useAuth()` | hook | Current member + login/logout methods (internal-leaning surface) |
+| `useOptionalAuth()` | hook | Not yet released: `useAuth()` that answers `null` outside `<AuthProvider>` instead of throwing, for a view part that also works without the provider |
 | `useBPMMember()` | hook | Host-facing alias of `useAuth().member` — current `ApiMember \| null` |
 | `isBPMAdminMember(member)` | function | Mirrors the server's `@BPMAdminOnly()` rule (`BPM_ADMIN` role or `bpm:*` / `bpm:admin` / `bpm.admin` / `bpm:admin:*`) for showing administrator-only UI |
 | `useBPMLogout()` | hook | Host-facing alias of `useAuth().logout` — `() => Promise<void>`, runs `logoutApi()` + redirect to `loginPath` |

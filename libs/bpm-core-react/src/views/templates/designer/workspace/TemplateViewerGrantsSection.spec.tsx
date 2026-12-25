@@ -15,10 +15,18 @@ import { TemplateViewerGrantsSection } from './TemplateViewerGrantsSection';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-let mockRoles: readonly string[] = [];
+let mockRoles: readonly string[] | null = [];
 
 jest.mock('../../../../lib/auth-provider', () => ({
-  useAuth: (): unknown => ({ member: { permissions: [], roles: mockRoles } }),
+  // `null` roles: no provider, answered by the real hook.
+  useOptionalAuth: (): unknown =>
+    mockRoles
+      ? { member: { permissions: [], roles: mockRoles } }
+      : jest
+          .requireActual<typeof import('../../../../lib/auth-provider')>(
+            '../../../../lib/auth-provider',
+          )
+          .useOptionalAuth(),
 }));
 
 jest.mock('../../../../lib/responsive', () => ({
@@ -220,6 +228,15 @@ describe('TemplateViewerGrantsSection', (): void => {
 
   it('renders and asks nothing for a designer', async (): Promise<void> => {
     mockRoles = ['BPM_DESIGNER'];
+    await render();
+
+    expect(container.textContent).toBe('');
+    expect(list).not.toHaveBeenCalled();
+    expect(allowed).not.toHaveBeenCalled();
+  });
+
+  it('renders and asks nothing without an AuthProvider', async (): Promise<void> => {
+    mockRoles = null;
     await render();
 
     expect(container.textContent).toBe('');

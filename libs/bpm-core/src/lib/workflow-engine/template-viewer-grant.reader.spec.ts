@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { FindOperator, Repository } from 'typeorm';
 import { MembershipEntity } from '../organization/membership.entity';
 import { OrgUnitEntity } from '../organization/org-unit.entity';
@@ -50,16 +51,21 @@ const UNITS = [
 function createReader({
   grants,
   memberships,
+  hasGrantEntity = true,
   orgUnits = UNITS,
 }: {
   readonly grants: readonly ApprovalTemplateViewerGrantEntity[];
+  readonly hasGrantEntity?: boolean;
   readonly memberships: readonly MembershipEntity[];
   readonly orgUnits?: readonly OrgUnitEntity[];
 }): TemplateViewerGrantReader {
   return new TemplateViewerGrantReader(
     {
       find: (): Promise<readonly ApprovalTemplateViewerGrantEntity[]> =>
-        Promise.resolve(grants.filter((row) => row.revokedAt === null)),
+        hasGrantEntity
+          ? Promise.resolve(grants.filter((row) => row.revokedAt === null))
+          : Promise.reject(new Error('No metadata')),
+      manager: { connection: { hasMetadata: (): boolean => hasGrantEntity } },
     } as unknown as Repository<ApprovalTemplateViewerGrantEntity>,
     {
       find: (options: {
@@ -90,6 +96,25 @@ const read = (
   createReader(input).readGrantedTemplateIds('member-001', TODAY);
 
 describe('TemplateViewerGrantReader', (): void => {
+  it('names nothing, warning once, when the host leaves the entity out', async (): Promise<void> => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const reader = createReader({
+      grants: [grant({})],
+      hasGrantEntity: false,
+      memberships: [membership({})],
+    });
+
+    await expect(
+      reader.readGrantedTemplateIds('member-001', TODAY),
+    ).resolves.toEqual([]);
+    await reader.readGrantedTemplateIds('member-001', TODAY);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it('names nothing without grants', async (): Promise<void> => {
     await expect(
       read({ grants: [], memberships: [membership({})] }),

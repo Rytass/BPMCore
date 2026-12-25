@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { isMembershipEffectiveOn } from '../organization/membership-effective';
@@ -20,6 +20,9 @@ export type TemplateViewerGrantTarget = Pick<
  */
 @Injectable()
 export class TemplateViewerGrantReader {
+  private readonly logger = new Logger(TemplateViewerGrantReader.name);
+  private missingEntityLogged = false;
+
   constructor(
     @InjectRepository(ApprovalTemplateViewerGrantEntity)
     private readonly grantRepository: Repository<ApprovalTemplateViewerGrantEntity>,
@@ -39,6 +42,10 @@ export class TemplateViewerGrantReader {
     memberId: string,
     today: string,
   ): Promise<readonly string[]> {
+    if (!this.isGrantEntityRegistered()) {
+      return [];
+    }
+
     const grants = await this.grantRepository.find({
       where: { revokedAt: IsNull() },
     });
@@ -124,6 +131,30 @@ export class TemplateViewerGrantReader {
         )
         .map((membership) => membership.memberId),
     ).size;
+  }
+
+  /**
+   * False, with one warning, when the host lists its TypeORM entities itself
+   * and leaves the grant entity out: no grant can exist there, and case reads
+   * must go on as they did before grants.
+   */
+  private isGrantEntityRegistered(): boolean {
+    if (
+      this.grantRepository.manager.connection.hasMetadata(
+        ApprovalTemplateViewerGrantEntity,
+      )
+    ) {
+      return true;
+    }
+
+    if (!this.missingEntityLogged) {
+      this.missingEntityLogged = true;
+      this.logger.warn(
+        'ApprovalTemplateViewerGrantEntity is not registered with TypeORM, so template viewer grants open nothing.',
+      );
+    }
+
+    return false;
   }
 
   /** The live units among `ids`, or every live unit when `ids` is omitted. */

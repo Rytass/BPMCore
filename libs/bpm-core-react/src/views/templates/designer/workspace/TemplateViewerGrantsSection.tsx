@@ -41,11 +41,12 @@ import {
   type PositionOption,
 } from '../../../../components/admin-pickers';
 import { BPMFormField } from '../../../../components/bpm-form-field';
+import { useOptionalAuth } from '../../../../lib/auth-provider';
 import { formatDateTime } from '../../../../lib/format-date-time';
 import { formatMemberLabel } from '../../../../lib/format-member-label';
 import { resolveMemberProfilesPerIdOnFailure } from '../../../../lib/member-profile-resolution';
 import { useCompactViewport } from '../../../../lib/responsive';
-import { isBPMAdminMember, useBPMMember } from '../../../../lib/use-bpm-member';
+import { isBPMAdminMember } from '../../../../lib/use-bpm-member';
 import { useOrgUnitNames } from '../../../../lib/use-org-unit-names';
 import { UNKNOWN_MEMBER_NAME } from '../../../forms/renderer/member-field-options';
 import { UNKNOWN_ORG_UNIT_NAME } from '../../../forms/renderer/org-unit-field-options';
@@ -695,7 +696,8 @@ function ViewerGrantsPanel({
 
 /**
  * 可查看的部門與職位: who else may read every case of this template. Shown, and
- * its requests sent, only for a BPM administrator. It saves through its own
+ * its requests sent, only for a BPM administrator signed in through
+ * `<AuthProvider>`. It saves through its own
  * mutations, apart from the template draft and its autosave.
  */
 export function TemplateViewerGrantsSection({
@@ -703,9 +705,11 @@ export function TemplateViewerGrantsSection({
   positions,
   templateId,
 }: TemplateViewerGrantsSectionProps): ReactElement | null {
-  const member = useBPMMember();
+  // A host may mount the designer without `<AuthProvider>`: nobody is known to
+  // be an administrator there, so the section stays hidden.
+  const auth = useOptionalAuth();
 
-  if (!isBPMAdminMember(member)) {
+  if (!isBPMAdminMember(auth?.member ?? null)) {
     return null;
   }
 

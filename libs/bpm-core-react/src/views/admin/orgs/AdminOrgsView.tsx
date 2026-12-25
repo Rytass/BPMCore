@@ -363,11 +363,12 @@ export function AdminOrgsView(): ReactElement {
     retirementImpact !== null &&
     (retirementImpact.openMembershipCount > 0 ||
       retirementImpact.openManagerResolutionCount > 0);
+  const viewerGrantCount = retirementImpact?.templateViewerGrantCount ?? 0;
   const retirementBlocked =
     retiringOrgUnit &&
     (retirementImpact === null ||
       retirementImpact.childUnitCount > 0 ||
-      retirementImpact.templateViewerGrantCount > 0 ||
+      viewerGrantCount > 0 ||
       (retirementNeedsSuccessor && !retirementSuccessor));
 
   const visibleDeleteConfirmation =
@@ -1058,11 +1059,9 @@ export function AdminOrgsView(): ReactElement {
             {`這個組織底下還有 ${retirementImpact.childUnitCount} 個子組織，請先移動或停用子組織。`}
           </Typography>
         ) : null}
-        {retiringOrgUnit &&
-        retirementImpact &&
-        retirementImpact.templateViewerGrantCount > 0 ? (
+        {retiringOrgUnit && viewerGrantCount > 0 ? (
           <Typography color="text-error" variant="body">
-            {`這個組織還列在 ${retirementImpact.templateViewerGrantCount} 筆範本查看設定中，請先到範本的「可查看的部門與職位」移除，才能停用。`}
+            {`這個組織還列在 ${viewerGrantCount} 筆範本查看設定中，請先到範本的「可查看的部門與職位」移除，才能停用。`}
           </Typography>
         ) : null}
         {retirementNeedsSuccessor && retirementImpact ? (
