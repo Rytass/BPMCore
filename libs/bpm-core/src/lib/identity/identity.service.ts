@@ -276,17 +276,21 @@ export class IdentityService {
    * Unlike `resolveMany` (which only rewrites rows it had to re-fetch),
    * every returned member is refreshed here since a paged search always
    * carries authoritative host data. The page query itself is never
-   * row-cached; only the individual member metadata is.
+   * row-cached; only the individual member metadata is. A member listed
+   * twice is cached as first listed.
    */
   private async cacheMemberMetadata(
     members: readonly MemberMetadata[],
   ): Promise<void> {
     await this.writeCache(
       new Map(
-        members.map((metadata): readonly [string, MemberMetadata] => [
-          metadata.memberId,
-          metadata,
-        ]),
+        // Reversed because a Map keeps the last entry of a repeated key.
+        [...members]
+          .reverse()
+          .map((metadata): readonly [string, MemberMetadata] => [
+            metadata.memberId,
+            metadata,
+          ]),
       ),
       new Date(),
     );

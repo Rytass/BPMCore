@@ -212,11 +212,12 @@ describe('IdentityService', () => {
   });
 
   it('backfills the per-id cache from a paged search, deduping ids and leaving row ids alone', async (): Promise<void> => {
-    // A page that repeats member-0001 — the backfill must collapse it to one row.
+    // A page that repeats member-0001 — the backfill must collapse it to one
+    // row, the first one listed.
     const pageItems: readonly MemberMetadata[] = [
       readMemberMetadata('member-0001'),
       readMemberMetadata('member-0002'),
-      readMemberMetadata('member-0001'),
+      { ...readMemberMetadata('member-0001'), name: 'Listed again' },
     ];
     const upsert = jest.fn<
       Promise<void>,
@@ -246,6 +247,7 @@ describe('IdentityService', () => {
       'member-0001',
       'member-0002',
     ]);
+    expect(savedRows[0]?.metadata).toEqual(readMemberMetadata('member-0001'));
     // An id here would overwrite the id of a row that already exists.
     savedRows.forEach((row) => expect(row).not.toHaveProperty('id'));
   });
