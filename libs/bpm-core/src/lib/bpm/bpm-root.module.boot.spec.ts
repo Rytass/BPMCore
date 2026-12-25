@@ -167,7 +167,7 @@ describe('BPMRootModule bootstrap', (): void => {
       .overrideProvider(getRepositoryToken(MembershipEntity))
       .useValue({ count, find: async () => [{ memberId: 'member-1' }] })
       .overrideProvider(getRepositoryToken(MemberMetadataCacheEntity))
-      .useValue({ find: async () => [], save: async () => undefined })
+      .useValue({ find: async () => [], upsert: async () => undefined })
       .compile();
 
     try {
