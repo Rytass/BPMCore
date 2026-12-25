@@ -345,12 +345,12 @@ function AddViewerGrantForm({
       )}
       {countKey !== null && currentCount === null ? (
         <Typography color="text-neutral" variant="body">
-          正在計算看得到的人數…
+          正在計算名單涵蓋的人數…
         </Typography>
       ) : null}
       {currentCount !== null && currentCount.value !== null ? (
         <Typography color="text-neutral" variant="body">
-          {`目前會有 ${currentCount.value} 個人看得到`}
+          {`目前名單涵蓋 ${currentCount.value} 人`}
         </Typography>
       ) : null}
       {currentCount !== null && currentCount.value === null ? (
@@ -369,6 +369,26 @@ function AddViewerGrantForm({
           variant="base-primary"
         >
           儲存
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** A failed read, with the way to ask again. */
+function LoadError({
+  message,
+  onRetry,
+}: {
+  readonly message: string;
+  readonly onRetry: () => void;
+}): ReactElement {
+  return (
+    <div style={STACK_STYLE}>
+      <InlineMessage content={message} severity="error" />
+      <div style={ACTIONS_STYLE}>
+        <Button onClick={onRetry} size="sub" variant="base-secondary">
+          重試
         </Button>
       </div>
     </div>
@@ -498,14 +518,20 @@ function ViewerGrantsPanel({
     }
   }, [templateId]);
 
+  const loadAllowed = useCallback(async (): Promise<void> => {
+    setAllowedError(null);
+
+    try {
+      setAllowed(await readApprovalTemplateViewerGrantsAllowed(templateId));
+    } catch (requestError: unknown) {
+      setAllowedError(readErrorMessage(requestError));
+    }
+  }, [templateId]);
+
   useEffect((): void => {
     void loadGrants();
-    readApprovalTemplateViewerGrantsAllowed(templateId)
-      .then(setAllowed)
-      .catch((requestError: unknown): void =>
-        setAllowedError(readErrorMessage(requestError)),
-      );
-  }, [loadGrants, templateId]);
+    void loadAllowed();
+  }, [loadAllowed, loadGrants]);
 
   function closeRemove(): void {
     setRemoving(null);
@@ -531,22 +557,48 @@ function ViewerGrantsPanel({
     }
   }
 
-  if (allowedError) {
-    return <InlineMessage content={allowedError} severity="error" />;
-  }
+  // Only the add form waits for this answer: removing and 紀錄 never ask the
+  // read policy.
+  function renderAddForm(): ReactElement | null {
+    if (allowedError) {
+      return (
+        <LoadError
+          message={allowedError}
+          onRetry={(): void => void loadAllowed()}
+        />
+      );
+    }
 
-  if (allowed === null) {
-    return (
-      <Typography color="text-neutral" variant="body">
-        讀取中…
-      </Typography>
-    );
+    if (allowed === null) {
+      return (
+        <Typography color="text-neutral" variant="body">
+          讀取中…
+        </Typography>
+      );
+    }
+
+    if (!allowed) {
+      return <InlineMessage content="這張範本不開放設定" severity="info" />;
+    }
+
+    return grants ? (
+      <AddViewerGrantForm
+        grants={grants}
+        onAdded={(): void => void loadGrants()}
+        orgUnits={orgUnits}
+        positions={positions}
+        templateId={templateId}
+      />
+    ) : null;
   }
 
   return (
     <div style={STACK_STYLE}>
       {listError ? (
-        <InlineMessage content={listError} severity="error" />
+        <LoadError
+          message={listError}
+          onRetry={(): void => void loadGrants()}
+        />
       ) : null}
       {grants?.length === 0 ? (
         <Typography color="text-neutral" variant="body">
@@ -570,19 +622,7 @@ function ViewerGrantsPanel({
           </Button>
         </div>
       ))}
-      {allowed ? (
-        grants ? (
-          <AddViewerGrantForm
-            grants={grants}
-            onAdded={(): void => void loadGrants()}
-            orgUnits={orgUnits}
-            positions={positions}
-            templateId={templateId}
-          />
-        ) : null
-      ) : (
-        <InlineMessage content="這張範本不開放設定" severity="info" />
-      )}
+      {renderAddForm()}
       <div style={ACTIONS_STYLE}>
         <Button
           onClick={(): void => setHistoryOpen(true)}

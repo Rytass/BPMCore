@@ -251,12 +251,42 @@ describe('TemplateViewerGrantsSection', (): void => {
     expect(findButton('儲存')).toBeUndefined();
   });
 
-  it('shows the error and no controls when the allowed query fails', async (): Promise<void> => {
-    allowed.mockRejectedValue(new Error('policy unavailable'));
+  it('keeps remove and history when the allowed query fails, and retries', async (): Promise<void> => {
+    allowed.mockRejectedValueOnce(new Error('policy unavailable'));
     await render();
 
     expect(container.textContent).toContain('policy unavailable');
-    expect(container.querySelectorAll('button')).toHaveLength(0);
+    expect(container.textContent).toContain('部門：Finance');
+    expect(findButton('移除')).toBeDefined();
+    expect(findButton('紀錄')).toBeDefined();
+    expect(findButton('儲存')).toBeUndefined();
+
+    await click(findButton('重試'));
+
+    expect(container.textContent).not.toContain('policy unavailable');
+    expect(findButton('儲存')).toBeDefined();
+  });
+
+  it('shows no add form while allowed is unknown', async (): Promise<void> => {
+    allowed.mockReturnValue(new Promise<boolean>(() => undefined));
+    await render();
+
+    expect(findButton('移除')).toBeDefined();
+    expect(findButton('儲存')).toBeUndefined();
+  });
+
+  it('retries a list that failed to load', async (): Promise<void> => {
+    list.mockRejectedValueOnce(new Error('list unavailable'));
+    await render();
+
+    expect(container.textContent).toContain('list unavailable');
+    expect(findButton('儲存')).toBeUndefined();
+
+    await click(findButton('重試'));
+
+    expect(container.textContent).not.toContain('list unavailable');
+    expect(container.textContent).toContain('部門：Finance');
+    expect(findButton('儲存')).toBeDefined();
   });
 
   it('counts existing and new entries together before saving', async (): Promise<void> => {
@@ -280,7 +310,7 @@ describe('TemplateViewerGrantsSection', (): void => {
 
     await act(async (): Promise<void> => resolveCount(7));
 
-    expect(container.textContent).toContain('目前會有 7 個人看得到');
+    expect(container.textContent).toContain('目前名單涵蓋 7 人');
     expect(findButton('儲存')?.disabled).toBe(false);
   });
 
