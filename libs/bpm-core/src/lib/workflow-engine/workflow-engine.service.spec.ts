@@ -34196,7 +34196,10 @@ describe('WorkflowEngineService template viewer grants', () => {
       await fixture.service.listApprovalInstances(viewer, options);
       await fixture.service.countApprovalInstances(viewer, options);
 
-      readableFilters(fixture).forEach(([, params]): void => {
+      const filters = readableFilters(fixture);
+
+      expect(filters).toHaveLength(2);
+      filters.forEach(([, params]): void => {
         expect(params).toEqual({ readableMemberId: VIEWER });
       });
 
@@ -34211,7 +34214,7 @@ describe('WorkflowEngineService template viewer grants', () => {
     });
   });
 
-  it('gives a granted reader no write: not decide, cancel or administrator cancel', async (): Promise<void> => {
+  it('gives a granted reader no write: not decide or cancel', async (): Promise<void> => {
     const { service } = createGrantFixture({
       decisionTask: createTask({ status: TaskStatusEnum.PENDING }),
     });
