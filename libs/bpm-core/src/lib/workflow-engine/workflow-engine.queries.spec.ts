@@ -6,6 +6,7 @@ import { BPMAuthContext } from '../bpm-auth';
 import { Repository } from 'typeorm';
 import { IdentityService } from '../identity/identity.service';
 import { MemberMetadataCacheEntity } from '../identity/member-metadata-cache.entity';
+import { stubMemberCacheWrites } from '../testing/member-cache-writes.jest';
 import {
   AdhocTargetCandidateListObject,
   AdhocTargetPositionOptionObject,
@@ -531,7 +532,7 @@ describe('WorkflowEngineQueries.adhocTargetCandidates', () => {
       const identityService = new IdentityService(
         {
           find: jest.fn(() => Promise.resolve([])),
-          upsert: jest.fn(() => Promise.resolve()),
+          createQueryBuilder: stubMemberCacheWrites(),
         } as unknown as Repository<MemberMetadataCacheEntity>,
         {
           resolve: jest.fn(),

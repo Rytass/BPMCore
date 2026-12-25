@@ -251,12 +251,13 @@ export class IdentityService {
       options.page !== undefined || options.pageSize !== undefined;
 
     if (wantsPagination && this.memberResolver.searchPaged) {
+      const now = new Date();
       const page = await this.memberResolver.searchPaged(searchText, {
         page: normalizePage(options.page),
         pageSize: normalizePageSize(options.pageSize),
       });
 
-      await this.cacheMemberMetadata(page.items);
+      await this.cacheMemberMetadata(page.items, now);
 
       return page.items;
     }
@@ -277,10 +278,11 @@ export class IdentityService {
    * every returned member is refreshed here since a paged search always
    * carries authoritative host data. The page query itself is never
    * row-cached; only the individual member metadata is. A member listed
-   * twice is cached as first listed.
+   * twice is cached as first listed. `fetchedAt` is when the search began.
    */
   private async cacheMemberMetadata(
     members: readonly MemberMetadata[],
+    fetchedAt: Date,
   ): Promise<void> {
     await this.writeCache(
       new Map(
@@ -292,7 +294,7 @@ export class IdentityService {
             metadata,
           ]),
       ),
-      new Date(),
+      fetchedAt,
     );
   }
 
@@ -301,6 +303,10 @@ export class IdentityService {
    * that both found no row for a member must not fail on the second insert.
    * No `id` is given, so a row that exists keeps its own. Rows go in member
    * id order, so overlapping batches lock them in the same order.
+   *
+   * `fetchedAt` is when the request began, before it asked the host. A row
+   * from a request that began later is left as it is, so a slow lookup cannot
+   * put older metadata back.
    */
   private async writeCache(
     metadataByMemberId: ReadonlyMap<string, MemberMetadata>,
@@ -323,7 +329,21 @@ export class IdentityService {
         metadata: metadata as QueryDeepPartialEntity<MemberMetadata>,
       }));
 
-    await this.cacheRepository.upsert(rows, ['memberId']);
+    // Not `Repository.upsert`: it drops `overwriteCondition`.
+    await this.cacheRepository
+      // Aliased by its table name, which the condition below refers to.
+      .createQueryBuilder('member_metadata_cache')
+      .insert()
+      .values(rows)
+      .orUpdate(['metadata', 'fetched_at', 'expires_at'], ['member_id'], {
+        overwriteCondition: {
+          where:
+            '"member_metadata_cache"."fetched_at" <= EXCLUDED."fetched_at"',
+        },
+      })
+      // A row left as it is returns nothing to read back.
+      .updateEntity(false)
+      .execute();
   }
 
   /**

@@ -4,6 +4,7 @@ import { DataSource, FindOperator, Repository } from 'typeorm';
 import { MemberMetadata } from '@rytass/bpm-core-shared';
 import { IdentityService } from '../identity/identity.service';
 import { MemberMetadataCacheEntity } from '../identity/member-metadata-cache.entity';
+import { stubMemberCacheWrites } from '../testing/member-cache-writes.jest';
 import { BPMMemberResolver } from '../identity/member-resolver.interface';
 import { ManagerResolutionEntity } from './manager-resolution.entity';
 import { MembershipEntity } from './membership.entity';
@@ -153,7 +154,7 @@ function createHarness({
   const identityService = new IdentityService(
     {
       find: async (): Promise<readonly MemberMetadataCacheEntity[]> => [],
-      upsert: async (): Promise<void> => undefined,
+      createQueryBuilder: stubMemberCacheWrites(),
     } as unknown as Repository<MemberMetadataCacheEntity>,
     resolver,
   );

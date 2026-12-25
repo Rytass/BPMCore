@@ -1,4 +1,4 @@
-import { Repository } from 'typeorm';
+import { DataSource, InsertQueryBuilder, Repository } from 'typeorm';
 import { MemberMetadata } from '@rytass/bpm-core-shared';
 import { IdentityService } from './identity.service';
 import {
@@ -8,6 +8,10 @@ import {
 } from './member-base.adapter';
 import { MemberMetadataCacheEntity } from './member-metadata-cache.entity';
 import { MemberResolver } from './member-resolver.interface';
+import {
+  MemberCacheRow,
+  stubMemberCacheWrites,
+} from '../testing/member-cache-writes.jest';
 
 interface DirectoryMember {
   readonly email: string;
@@ -46,7 +50,7 @@ function createCacheRepository(): Repository<MemberMetadataCacheEntity> {
       Promise.resolve([]),
     ),
     findOne: jest.fn(),
-    upsert: jest.fn((): Promise<void> => Promise.resolve()),
+    createQueryBuilder: jest.fn(stubMemberCacheWrites()),
   } as unknown as Repository<MemberMetadataCacheEntity>;
 }
 
@@ -68,7 +72,7 @@ describe('IdentityService', () => {
           metadata: cachedMetadata,
         }),
       ),
-      upsert: jest.fn(),
+      createQueryBuilder: jest.fn(),
     } as unknown as Repository<MemberMetadataCacheEntity>;
     const resolver: MemberResolver = {
       resolve: jest.fn(),
@@ -91,7 +95,7 @@ describe('IdentityService', () => {
     const cacheRepository = {
       find: jest.fn(),
       findOne: jest.fn(),
-      upsert: jest.fn(),
+      createQueryBuilder: jest.fn(),
     } as unknown as Repository<MemberMetadataCacheEntity>;
     const resolver: MemberResolver = {
       resolve: jest.fn(),
@@ -219,14 +223,11 @@ describe('IdentityService', () => {
       readMemberMetadata('member-0002'),
       { ...readMemberMetadata('member-0001'), name: 'Listed again' },
     ];
-    const upsert = jest.fn<
-      Promise<void>,
-      [readonly MemberMetadataCacheEntity[], readonly string[]]
-    >(() => Promise.resolve());
+    const write = jest.fn<void, [readonly MemberCacheRow[]]>();
     const cacheRepository = {
+      createQueryBuilder: stubMemberCacheWrites(write),
       find: jest.fn(),
       findOne: jest.fn(),
-      upsert,
     } as unknown as Repository<MemberMetadataCacheEntity>;
     const resolver: MemberResolver = {
       resolve: jest.fn(),
@@ -239,9 +240,8 @@ describe('IdentityService', () => {
 
     await service.searchMembers('', { page: 1, pageSize: 50 });
 
-    expect(upsert).toHaveBeenCalledTimes(1);
-    const [savedRows, conflictPaths] = upsert.mock.calls[0];
-    expect(conflictPaths).toEqual(['memberId']);
+    expect(write).toHaveBeenCalledTimes(1);
+    const [savedRows] = write.mock.calls[0];
     // Duplicate member-0001 collapsed → exactly two rows written.
     expect(savedRows.map((row) => row.memberId)).toEqual([
       'member-0001',
@@ -256,11 +256,11 @@ describe('IdentityService', () => {
     const find = jest.fn<Promise<MemberMetadataCacheEntity[]>, []>(() =>
       Promise.resolve([]),
     );
-    const upsert = jest.fn();
+    const createQueryBuilder = jest.fn();
     const cacheRepository = {
+      createQueryBuilder,
       find,
       findOne: jest.fn(),
-      upsert,
     } as unknown as Repository<MemberMetadataCacheEntity>;
     const resolver: MemberResolver = {
       resolve: jest.fn(),
@@ -274,18 +274,17 @@ describe('IdentityService', () => {
     ).resolves.toEqual([]);
 
     expect(find).not.toHaveBeenCalled();
-    expect(upsert).not.toHaveBeenCalled();
+    expect(createQueryBuilder).not.toHaveBeenCalled();
   });
 
   it('uses configured member metadata cache TTL for refreshed members', async (): Promise<void> => {
+    const write = jest.fn<void, [readonly MemberCacheRow[]]>();
     const cacheRepository = {
+      createQueryBuilder: stubMemberCacheWrites(write),
       findOne: jest.fn<Promise<MemberMetadataCacheEntity | null>, []>(() =>
         Promise.resolve(null),
       ),
-      upsert: jest.fn((): Promise<void> => Promise.resolve()),
-    } as unknown as Repository<MemberMetadataCacheEntity> & {
-      readonly upsert: jest.Mock;
-    };
+    } as unknown as Repository<MemberMetadataCacheEntity>;
     const resolver: MemberResolver = {
       resolve: jest.fn<Promise<MemberMetadata>, [string]>((memberId) =>
         Promise.resolve(readMemberMetadata(memberId)),
@@ -298,8 +297,7 @@ describe('IdentityService', () => {
 
     await service.resolveMember('member-1');
 
-    const [savedRow] = cacheRepository.upsert.mock
-      .calls[0]?.[0] as MemberMetadataCacheEntity[];
+    const [[savedRow]] = write.mock.calls[0];
     expect(
       savedRow.expiresAt.getTime() - savedRow.fetchedAt.getTime(),
     ).toBe(1_000);
@@ -318,14 +316,16 @@ function readMemberMetadata(memberId: string): MemberMetadata {
 /**
  * An empty cache table with its unique `member_id`: `save` of an entity without
  * an id is a plain insert, as in TypeORM, and is refused when the member already
- * has a row; `upsert` is not. Reads answer only once `readers` of them have
+ * has a row; the conditional upsert is not, and leaves a row fetched later
+ * alone. Reads answer only once `readers` of them have
  * come in, so every request sees the table before any of them has written.
+ * It stands for a table, so unlike the code under test it is mutable.
  */
 function createContendedCache(readers: number): {
   readonly repository: Repository<MemberMetadataCacheEntity>;
-  readonly rows: Map<string, MemberMetadataCacheEntity>;
+  readonly rows: ReadonlyMap<string, MemberCacheRow>;
 } {
-  const rows = new Map<string, MemberMetadataCacheEntity>();
+  const rows = new Map<string, MemberCacheRow>();
   let waiting = 0;
   let release: () => void = () => undefined;
   const allRead = new Promise<void>((resolve) => {
@@ -349,6 +349,15 @@ function createContendedCache(readers: number): {
 
   return {
     repository: {
+      createQueryBuilder: stubMemberCacheWrites((written): void => {
+        written
+          .filter((row): boolean => {
+            const stored = rows.get(row.memberId);
+
+            return !stored || stored.fetchedAt <= row.fetchedAt;
+          })
+          .forEach((row) => rows.set(row.memberId, row));
+      }),
       find: () => read([]),
       findOne: () => read(null),
       save: async (
@@ -363,11 +372,6 @@ function createContendedCache(readers: number): {
 
           rows.set(row.memberId, row);
         });
-      },
-      upsert: async (
-        input: MemberMetadataCacheEntity | readonly MemberMetadataCacheEntity[],
-      ): Promise<void> => {
-        toList(input).forEach((row) => rows.set(row.memberId, row));
       },
     } as unknown as Repository<MemberMetadataCacheEntity>,
     rows,
@@ -452,6 +456,74 @@ describe('IdentityService cache writes by requests that overlap', () => {
 
     expect([...rows.keys()]).toEqual(['member-1', 'member-2', 'member-3']);
   });
+
+  it('keeps the newer metadata when a search that began earlier ends last', async (): Promise<void> => {
+    jest.useFakeTimers({ now: 0 });
+
+    try {
+      const { repository, rows } = createContendedCache(1);
+      const older = { ...readMemberMetadata('member-1'), name: 'Older' };
+      const service = new IdentityService(repository, {
+        ...resolver,
+        searchPaged: () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve({ items: [older], total: 1 }), 1_000);
+          }),
+      });
+
+      const slowSearch = service.searchMembers('', { page: 1, pageSize: 1 });
+      await jest.advanceTimersByTimeAsync(500);
+      await service.resolveMember('member-1');
+      await jest.advanceTimersByTimeAsync(500);
+
+      await expect(slowSearch).resolves.toEqual([older]);
+      expect(rows.get('member-1')).toMatchObject({
+        fetchedAt: new Date(500),
+        metadata: readMemberMetadata('member-1'),
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  // Only the SQL text is checked: no database is reached.
+  it('overwrites a stored row only when it was not fetched later', async (): Promise<void> => {
+    const dataSource = new DataSource({
+      entities: [MemberMetadataCacheEntity],
+      type: 'postgres',
+    });
+    // Metadata only; `initialize` would connect.
+    await (
+      dataSource as unknown as { buildMetadatas: () => Promise<void> }
+    ).buildMetadatas();
+    const repository = dataSource.getRepository(MemberMetadataCacheEntity);
+    jest.spyOn(repository, 'findOne').mockResolvedValue(null);
+    const execute = jest
+      .spyOn(InsertQueryBuilder.prototype, 'execute')
+      .mockResolvedValue({ generatedMaps: [], identifiers: [], raw: [] });
+
+    try {
+      await new IdentityService(repository, resolver).resolveMember('member-1');
+
+      const [query] = execute.mock.contexts as [
+        InsertQueryBuilder<MemberMetadataCacheEntity>,
+      ];
+      const sql = query.getQuery();
+
+      // Under another alias, Postgres refuses the table name in the condition.
+      expect(sql).toMatch(
+        /^INSERT INTO "member_metadata_cache"(?: AS "member_metadata_cache")?\(/,
+      );
+      expect(sql).toContain(
+        'ON CONFLICT ( "member_id" ) DO UPDATE SET "metadata" = EXCLUDED."metadata", "fetched_at" = EXCLUDED."fetched_at", "expires_at" = EXCLUDED."expires_at"',
+      );
+      expect(sql).toContain(
+        '"member_metadata_cache"."fetched_at" <= EXCLUDED."fetched_at"',
+      );
+    } finally {
+      execute.mockRestore();
+    }
+  });
 });
 
 describe('IdentityService.resolveInactiveMembers', () => {
@@ -491,7 +563,7 @@ describe('IdentityService.resolveInactiveMembers', () => {
       service.resolveInactiveMembers(['member-1', '', 'member-2', 'member-1']),
     ).resolves.toEqual([readMemberMetadata('member-1')]);
     expect(resolveInactive).toHaveBeenCalledWith(['member-1', 'member-2']);
-    expect(cacheRepository.upsert).not.toHaveBeenCalled();
+    expect(cacheRepository.createQueryBuilder).not.toHaveBeenCalled();
     expect(cacheRepository.findOne).not.toHaveBeenCalled();
   });
 
@@ -541,7 +613,7 @@ describe('IdentityService.resolveSelectableMemberIds', () => {
     ).resolves.toEqual(['member-1']);
     expect(resolveSelectable).toHaveBeenCalledWith(['member-1', 'member-2']);
     expect(cacheRepository.find).not.toHaveBeenCalled();
-    expect(cacheRepository.upsert).not.toHaveBeenCalled();
+    expect(cacheRepository.createQueryBuilder).not.toHaveBeenCalled();
   });
 
   it('does not ask the host for an empty list', async (): Promise<void> => {
