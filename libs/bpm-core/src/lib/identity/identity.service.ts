@@ -330,6 +330,7 @@ export class IdentityService {
       }));
 
     // Not `Repository.upsert`: it drops `overwriteCondition`.
+    // TypeORM before 0.3.25 ignores the condition: the last write wins there.
     await this.cacheRepository
       // Aliased by its table name, which the condition below refers to.
       .createQueryBuilder('member_metadata_cache')

@@ -486,6 +486,53 @@ describe('IdentityService cache writes by requests that overlap', () => {
     }
   });
 
+  it.each([
+    {
+      lookUp: (service: IdentityService): Promise<unknown> =>
+        service.resolveMember('member-1'),
+      name: 'single lookup',
+    },
+    {
+      lookUp: (service: IdentityService): Promise<unknown> =>
+        service.resolveMembers(['member-1']),
+      name: 'batch lookup',
+    },
+  ])(
+    'keeps the newer metadata when a $name that began earlier ends last',
+    async ({ lookUp }): Promise<void> => {
+      jest.useFakeTimers({ now: 0 });
+
+      try {
+        // Both read the empty table: the slow lookup, then the quick one.
+        const { repository, rows } = createContendedCache(1);
+        const older = { ...readMemberMetadata('member-1'), name: 'Older' };
+        const answerLate = <T>(answer: T): Promise<T> =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve(answer), 1_000);
+          });
+        const slowService = new IdentityService(repository, {
+          resolve: () => answerLate(older),
+          resolveMany: () => answerLate(new Map([['member-1', older]])),
+        });
+
+        const slowLookup = lookUp(slowService);
+        await jest.advanceTimersByTimeAsync(500);
+        await new IdentityService(repository, resolver).resolveMember(
+          'member-1',
+        );
+        await jest.advanceTimersByTimeAsync(500);
+        await slowLookup;
+
+        expect(rows.get('member-1')).toMatchObject({
+          fetchedAt: new Date(500),
+          metadata: readMemberMetadata('member-1'),
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
   // Only the SQL text is checked: no database is reached.
   it('overwrites a stored row only when it was not fetched later', async (): Promise<void> => {
     const dataSource = new DataSource({
