@@ -307,7 +307,7 @@ Authentication 只回答「誰登入」。BPM domain authorization 仍要在 BPM
 - **read-all**：role `BPM_ADMIN`，或 permission `bpm:*`、`bpm.workflow.read_all`、`bpm:workflow:read_all`、`workflow.read_all`。
   這是完整集合。`bpm:admin`、`bpm.admin`、`bpm:admin:*` 能通過管理員 guard（`@BPMAdminOnly()`），但**不是** read-all。
 - **檢視授權**：管理員把讀者所在的部門或職位設進該範本的名單，讀者就能唯讀開啟那張範本的所有案件與附件。
-  套件自己的 GraphQL 查詢會套用；宿主直接呼叫引擎時要在 read scope 開 `includeTemplateViewerGrants`。儀表板與收件匣不套用。
+  套件自己的 GraphQL 查詢會套用；宿主直接呼叫引擎時要在 read scope 開 `includeTemplateViewerGrants`。儀表板、收件匣與表單資料來源查詢不套用。
 
 宿主可以用 `workflowReadPolicy`（執行期選項）或 `workflowReadPolicyProvider`（接線選項，綁 `BPM_WORKFLOW_READ_POLICY`）
 指定一批範本，在這些範本的案件上 read-all 不放行、檢視授權也不生效，讀者改走關係人判斷。policy 除了 read-all 讀者，
