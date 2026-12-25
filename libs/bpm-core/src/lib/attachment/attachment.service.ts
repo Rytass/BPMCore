@@ -1004,8 +1004,8 @@ export class AttachmentService {
    * The engine's single-case grant decision, asked once per case for one
    * service call; `undefined` when `scope` did not ask for grants. The engine
    * is resolved through `ModuleRef` because `WorkflowEngineModule` imports the
-   * attachment service (see `SignatureQueries`); with no engine registered,
-   * grants open nothing.
+   * attachment service (see `SignatureQueries`); with no engine registered, or
+   * one without that decision, grants open nothing.
    */
   private createViewerGrantCheck(
     scope: WorkflowReadScope | undefined,
@@ -1040,11 +1040,21 @@ export class AttachmentService {
     scope: WorkflowReadScope,
   ): Promise<boolean> {
     try {
-      return await moduleRef
-        .get<WorkflowEngineService>(BPM_WORKFLOW_ENGINE_SERVICE, {
-          strict: false,
-        })
-        .isApprovalInstanceOpenedByViewerGrant(instance, scope);
+      // A host may bind its own engine under the token, one that knows
+      // nothing of viewer grants.
+      const engine = moduleRef.get<Partial<WorkflowEngineService>>(
+        BPM_WORKFLOW_ENGINE_SERVICE,
+        { strict: false },
+      );
+
+      if (typeof engine.isApprovalInstanceOpenedByViewerGrant !== 'function') {
+        return false;
+      }
+
+      return await engine.isApprovalInstanceOpenedByViewerGrant(
+        instance,
+        scope,
+      );
     } catch (error: unknown) {
       if (error instanceof UnknownElementException) {
         return false;

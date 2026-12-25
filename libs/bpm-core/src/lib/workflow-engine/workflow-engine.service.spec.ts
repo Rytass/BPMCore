@@ -34246,6 +34246,7 @@ describe('WorkflowEngineService template viewer grants', () => {
     // module hands it over through `ModuleRef`.
     function createAttachments(
       options?: Parameters<typeof createGrantFixture>[0],
+      engine?: object,
     ): AttachmentService {
       const fixture = createGrantFixture(options);
       const empty = {
@@ -34273,7 +34274,9 @@ describe('WorkflowEngineService template viewer grants', () => {
         undefined,
         undefined,
         undefined,
-        { get: (): unknown => fixture.service } as unknown as ModuleRef,
+        {
+          get: (): unknown => engine ?? fixture.service,
+        } as unknown as ModuleRef,
       );
     }
 
@@ -34332,6 +34335,15 @@ describe('WorkflowEngineService template viewer grants', () => {
       );
       await expect(sign(service, viewer)).rejects.toBeInstanceOf(
         ServiceUnavailableException,
+      );
+    });
+
+    it('opens nothing when the host engine knows no viewer grants', async (): Promise<void> => {
+      const service = createAttachments(undefined, {});
+
+      await expect(list(service, viewer)).resolves.toEqual([]);
+      await expect(sign(service, viewer)).rejects.toBeInstanceOf(
+        NotFoundException,
       );
     });
 
