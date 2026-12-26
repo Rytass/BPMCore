@@ -15,6 +15,14 @@ describe('readApproverSourceGroups', () => {
     );
   });
 
+  it('offers the applicant next to the other sources read from the case', () => {
+    expect(
+      readApproverSourceGroups(APPROVER_RESOLVER_MODE_OPTIONS)
+        .find((group) => group.label === '申請內容')
+        ?.options.map((o) => o.id),
+    ).toContain('INITIATOR');
+  });
+
   it('keeps an unknown source under 指定對象', () => {
     const groups = readApproverSourceGroups([
       ...APPROVER_RESOLVER_MODE_OPTIONS,

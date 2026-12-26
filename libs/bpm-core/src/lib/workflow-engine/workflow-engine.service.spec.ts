@@ -13256,6 +13256,18 @@ describe('WorkflowEngineService', () => {
         });
       });
 
+      it('INITIATOR notifies the applicant, not whoever submitted for them', async (): Promise<void> => {
+        const fixture = notifyFixture(
+          { type: 'INITIATOR' },
+          {},
+          { submittedByMemberId: 'member-assistant' },
+        );
+
+        await fixture.service.processInstance('instance-1');
+
+        expectNotified(fixture, ['member-001']);
+      });
+
       describe('a DYNAMIC_FORM field left blank', (): void => {
         const pickedSchema = {
           schema: {
@@ -13370,6 +13382,49 @@ describe('WorkflowEngineService', () => {
       assigneeMemberId: 'member-001',
       originalAssigneeMemberId: 'member-001',
     });
+  });
+
+  it('assigns an INITIATOR user task to the applicant, not whoever submitted for them', async (): Promise<void> => {
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      submittedByMemberId: 'member-assistant',
+      processWorkflowSnapshot: createLinearUserTaskWorkflow({
+        approverResolver: { type: 'INITIATOR' },
+      }),
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+
+    await fixture.service.processInstance('instance-1');
+
+    expect(fixture.savedTasks[0]).toMatchObject({
+      assigneeMemberId: 'member-001',
+    });
+    expect(
+      fixture.savedTaskCandidates.map(({ memberId, sourceType }) => ({
+        memberId,
+        sourceType,
+      })),
+    ).toEqual([{ memberId: 'member-001', sourceType: 'INITIATOR' }]);
+  });
+
+  // Publishing refuses this pair; a definition that never went through the
+  // lint must stop here instead of passing the stage with nobody.
+  it('stops an INITIATOR user task that also excludes the initiator', async (): Promise<void> => {
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processWorkflowSnapshot: createLinearUserTaskWorkflow({
+        approverResolver: { type: 'INITIATOR' },
+        excludeInitiator: { whenEmpty: 'FAIL' },
+      }),
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+
+    await expect(
+      fixture.service.processInstance('instance-1'),
+    ).rejects.toThrow('此節點不允許申請人自簽');
+    expect(fixture.savedTasks).toEqual([]);
   });
 
   it('drops the initiator from a multi-person user task when excludeInitiator is set', async (): Promise<void> => {
@@ -21861,6 +21916,19 @@ describe('WorkflowEngineService', () => {
         nodeId: 'task_finance',
         status: 'STOPPED',
       });
+    });
+
+    it('assigns an INITIATOR node to the member the dry run is for', (): void => {
+      const result = runDryRun(
+        createLinearUserTaskWorkflow({
+          approverResolver: { type: 'INITIATOR' },
+        }),
+      );
+
+      expect(result.valid).toBe(true);
+      expect(
+        result.steps.find((step) => step.nodeId === 'task_finance'),
+      ).toMatchObject({ assigneeMemberId: 'member-001', status: 'WAITING' });
     });
 
     it('stops a DYNAMIC_FORM node whose form field is empty', (): void => {

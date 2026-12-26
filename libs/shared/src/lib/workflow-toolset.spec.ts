@@ -1985,6 +1985,16 @@ describe('set_user_task_approver — form / prior-node sources', () => {
     });
   });
 
+  it('keeps an INITIATOR resolver instead of the default manager', async () => {
+    const { nodeId, state } = await stateWithUserTask();
+    const next = await runTool(state, 'set_user_task_approver', {
+      approverResolver: { formPath: 'dropped', type: 'INITIATOR' },
+      nodeId,
+    });
+
+    expect(readApproverResolver(next)).toEqual({ type: 'INITIATOR' });
+  });
+
   it('keeps a complete FORM_ORG_UNIT_MANAGER resolver', async () => {
     const { nodeId, state } = await stateWithUserTask();
     const next = await runTool(state, 'set_user_task_approver', {
@@ -2278,6 +2288,12 @@ describe('set_service_action — NOTIFY recipients', () => {
       baseFromInitiator: true,
       levelsUp: 1,
       type: 'ORG_MANAGER',
+    });
+  });
+
+  it('keeps an INITIATOR recipient as written', async () => {
+    expect(await recipientsAfter({ type: 'INITIATOR' })).toEqual({
+      type: 'INITIATOR',
     });
   });
 

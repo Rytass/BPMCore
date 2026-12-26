@@ -300,6 +300,7 @@ import {
   readSlaDurationParts,
   readApproverResolverIssue,
   isWorkflowNodeRemovable,
+  readInitiatorApproverExcludedIssue,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import {
   previewResolveFormFieldOptions,
@@ -6422,6 +6423,7 @@ export function TemplateDesignerView({
               )?.name ?? ''
             }`
           : '可以自簽',
+        warn: readInitiatorApproverExcludedIssue(node) !== null,
       },
       {
         onEdit: (): void => setExceptionModal('actors'),

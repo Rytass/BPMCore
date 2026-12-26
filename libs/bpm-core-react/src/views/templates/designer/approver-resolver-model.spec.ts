@@ -106,6 +106,7 @@ function summarize(resolver: ApproverResolver): string {
 describe('readApproverResolverMode', () => {
   it.each([
     'DYNAMIC_FORM',
+    'INITIATOR',
     'ORG_MANAGER',
     'ORG_MANAGER_CHAIN',
     'ORG_UNIT_MANAGER',
@@ -127,6 +128,7 @@ describe('readDefaultApproverResolver', () => {
     ['DIRECT', { memberIds: [], type: 'DIRECT' }],
     [null, { memberIds: [], type: 'DIRECT' }],
     ['DYNAMIC_FORM', { formPath: '', type: 'DYNAMIC_FORM' }],
+    ['INITIATOR', { type: 'INITIATOR' }],
     [
       'ORG_MANAGER',
       { baseFromInitiator: true, levelsUp: 1, type: 'ORG_MANAGER' },
@@ -151,6 +153,28 @@ describe('readDefaultApproverResolver', () => {
     expect(readDefaultApproverResolver(mode, POSITIONS)).toStrictEqual(
       expected,
     );
+  });
+});
+
+describe('申請人本人 (INITIATOR)', () => {
+  it('is picked from the 簽核來源 select and reads back as itself', () => {
+    const picked = readApproverSourcePick(
+      { memberIds: ['m1'], type: 'DIRECT' },
+      'INITIATOR',
+      POSITIONS,
+    );
+
+    expect(picked).toStrictEqual({ type: 'INITIATOR' });
+    expect(
+      readApproverSourceChoice(
+        readApproverResolverEditorState({ type: 'INITIATOR' }),
+      ).selected,
+    ).toStrictEqual({ id: 'INITIATOR', name: '申請人本人' });
+    expect(
+      readApproverSourcePick({ type: 'INITIATOR' }, 'INITIATOR', POSITIONS),
+    ).toBeNull();
+    expect(summarize({ type: 'INITIATOR' })).toBe('申請人本人');
+    expect(readApproverManagerRule({ type: 'INITIATOR' })).toBeNull();
   });
 });
 
@@ -319,6 +343,7 @@ describe('readApproverResolverDetail (existing types)', () => {
     [{ orgUnitId: 'o', type: 'ORG_UNIT_MANAGER' }, '單位主管'],
     [{ formPath: 'f', type: 'DYNAMIC_FORM' }, '表單欄位指定'],
     [{ expression: 'x', type: 'EXPRESSION' }, '運算式'],
+    [{ type: 'INITIATOR' }, '申請人本人'],
   ] as const)('labels %j as %s', (resolver, label) => {
     expect(readApproverResolverDetail(resolver)).toBe(label);
   });
@@ -397,6 +422,7 @@ const EXISTING_RESOLVERS: readonly ApproverResolver[] = [
   { minPositionLevel: 5, type: 'ORG_MANAGER_CHAIN' },
   { formPath: 'owner', type: 'DYNAMIC_FORM' },
   { expression: 'x', type: 'EXPRESSION' },
+  { type: 'INITIATOR' },
 ];
 
 describe('screen options for the new sources', () => {
@@ -404,6 +430,7 @@ describe('screen options for the new sources', () => {
     expect(APPROVER_RESOLVER_MODE_OPTIONS.map((option) => option.id)).toEqual([
       'DIRECT',
       'DYNAMIC_FORM',
+      'INITIATOR',
       'NODE_ACTOR',
       'ORG_MANAGER',
       'ORG_MANAGER_CHAIN',

@@ -52,6 +52,7 @@ const KNOWN_RESOLVERS: readonly ApproverResolver[] = [
   { minPositionLevel: 2, type: 'ORG_MANAGER_CHAIN' },
   { formPath: 'a', type: 'DYNAMIC_FORM' },
   { expression: 'x', type: 'EXPRESSION' },
+  { type: 'INITIATOR' },
   { formPath: 'a', levelsUp: 1, type: 'FORM_MEMBER_MANAGER' },
   { formPath: 'a', type: 'FORM_ORG_UNIT_MANAGER' },
   { nodeIds: ['n-1'], type: 'NODE_ACTOR' },
@@ -96,6 +97,7 @@ describe('isNotifyRecipientResolverType', () => {
   it.each([
     'FORM_MEMBER_MANAGER',
     'FORM_ORG_UNIT_MANAGER',
+    'INITIATOR',
     'NODE_ACTOR',
     'NODE_ACTOR_MANAGER',
   ])('accepts %s, a source it shares with an approval node', (type) => {

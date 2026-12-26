@@ -33,6 +33,7 @@ export type NotifyRecipientMode = Extract<
   ApproverResolverMode,
   | 'DIRECT'
   | 'DYNAMIC_FORM'
+  | 'INITIATOR'
   | 'NODE_ACTOR'
   | 'ORG_MANAGER'
   | 'ORG_UNIT_MANAGER'
@@ -46,6 +47,7 @@ const NOTIFY_RECIPIENT_EDITABLE_TYPES: Readonly<
 > = {
   DIRECT: true,
   DYNAMIC_FORM: true,
+  INITIATOR: true,
   NODE_ACTOR: true,
   ORG_MANAGER: true,
   ORG_UNIT_MANAGER: true,

@@ -65,7 +65,8 @@ without a `mode` normalize to `single`; `radio` is always single and
   condition, `EXPRESSION` resolver, webhook payload, and `SET_FORM_FIELD` value.
 - `ApproverResolver` has these types: `DIRECT`, `POSITION`, `ORG_UNIT_MEMBER`,
   `ORG_UNIT_POSITION`, `ORG_MANAGER`, `ORG_UNIT_MANAGER`, `ORG_MANAGER_CHAIN`,
-  `DYNAMIC_FORM`, and `EXPRESSION`. `ORG_MANAGER`, `ORG_UNIT_MANAGER`, and
+  `DYNAMIC_FORM`, `EXPRESSION`, and `INITIATOR` (the applicant, not whoever
+  submitted for them; not released yet). `ORG_MANAGER`, `ORG_UNIT_MANAGER`, and
   `ORG_MANAGER_CHAIN` accept an optional `fallback` (`NONE`, `DIRECT`, or
   `POSITION`). The `POSITION` fallback type is not released yet (it landed after
   `v0.16.2`); older engines reject it at run time.

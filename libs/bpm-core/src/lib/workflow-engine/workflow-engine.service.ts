@@ -6286,8 +6286,8 @@ export class WorkflowEngineService {
 
   /**
    * The dry-run assignee of a user task. Only resolvers whose dry run yields
-   * real member ids (DIRECT, DYNAMIC_FORM, EXPRESSION and ORG_MANAGER, which
-   * reads the initiator snapshot) can be checked against the initiator and the
+   * real member ids (DIRECT, DYNAMIC_FORM, EXPRESSION, INITIATOR and
+   * ORG_MANAGER, which reads the initiator snapshot) can be checked against the initiator and the
    * people picked in the form; the others resolve to placeholders and are left
    * as they are. Delegation and earlier signers are not simulated.
    */
@@ -6460,6 +6460,10 @@ export class WorkflowEngineService {
           },
         ),
       );
+    }
+
+    if (resolver.type === 'INITIATOR') {
+      return findMemberIdsInValue(input.initiatorMemberId);
     }
 
     if (resolver.type === 'ORG_MANAGER') {
@@ -12109,6 +12113,11 @@ export class WorkflowEngineService {
         subject,
         '依運算式',
       );
+    }
+
+    // The applicant, never the member who submitted on their behalf.
+    if (resolver.type === 'INITIATOR') {
+      return readMemberIdsFromValue(instance.initiatorMemberId, label, subject);
     }
 
     if (resolver.type === 'POSITION') {
