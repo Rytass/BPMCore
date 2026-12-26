@@ -35,6 +35,7 @@ import {
   readConditionOperatorOptionsForField,
   readConditionValueOptions,
   readNextConditionOperator,
+  convertConditionValue,
   readConditionValueList,
   shouldConditionOperatorUseValue,
   writeConditionValueList,
@@ -550,7 +551,7 @@ export function ConditionAnyValuePicker({
   readonly value: string;
 }): ReactElement {
   const values = readConditionValueList(value);
-  // Kept as typed: an unfinished last line is not a value yet.
+  // Kept as typed: a trailing line break is not a value yet.
   const [text, setText] = useState<string>(values.join('\n'));
 
   if (options.length > 0) {
@@ -578,15 +579,22 @@ export function ConditionAnyValuePicker({
     <Textarea
       onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => {
         setText(event.target.value);
-        onChange(
-          writeConditionValueList(
-            event.target.value.split('\n').map((line) => line.trim()),
-          ),
-        );
+        onChange(readTypedConditionValues(event.target.value));
       }}
       placeholder="輸入要比對的值，一行一個"
-      value={text}
+      // The value also changes from outside (undo, the assistant).
+      value={
+        readTypedConditionValues(text) === writeConditionValueList(values)
+          ? text
+          : values.join('\n')
+      }
     />
+  );
+}
+
+function readTypedConditionValues(text: string): string {
+  return writeConditionValueList(
+    text.split('\n').filter((line) => line.trim() !== ''),
   );
 }
 
@@ -714,16 +722,26 @@ export function EntryConditionEditor({
         {field ? (
           <Select
             clearable={false}
-            onChange={(option): void =>
+            onChange={(option): void => {
+              const operator =
+                operatorOptions.find(
+                  (candidate) => candidate.id === option?.id,
+                )?.id ?? draft.operator;
+
               commit({
                 ...draft,
-                operator:
-                  operatorOptions.find(
-                    (candidate) => candidate.id === option?.id,
-                  )?.id ?? draft.operator,
-                value: '',
-              })
-            }
+                operator,
+                value:
+                  operator === 'CONTAINS_ANY' ||
+                  draft.operator === 'CONTAINS_ANY'
+                    ? (convertConditionValue(
+                        draft.value,
+                        draft.operator,
+                        operator,
+                      ) ?? '')
+                    : '',
+              });
+            }}
             options={operatorOptions.map((candidate) => ({ ...candidate }))}
             value={
               operatorOptions.find(
@@ -736,16 +754,7 @@ export function EntryConditionEditor({
           draft.operator === 'CONTAINS_ANY' ? (
             <ConditionAnyValuePicker
               key={field.fieldKey}
-              onChange={(value): void => {
-                // Without a value there is no condition to store, and the old
-                // one would stay in force behind an empty box: keep the last.
-                if (
-                  valueOptions.length === 0 ||
-                  readConditionValueList(value).length > 0
-                ) {
-                  commit({ ...draft, value });
-                }
-              }}
+              onChange={(value): void => commit({ ...draft, value })}
               options={valueOptions}
               value={draft.value}
             />
@@ -775,6 +784,12 @@ export function EntryConditionEditor({
           )
         ) : null}
       </div>
+      {draft.operator === 'CONTAINS_ANY' &&
+      readConditionValueList(draft.value).length === 0 ? (
+        <Typography color="text-warning" variant="caption">
+          至少要有一個值；填好之前，這個條件的修改不會存下來。
+        </Typography>
+      ) : null}
       <div>
         <Button
           onClick={(): void => setForcedExpression(true)}

@@ -675,6 +675,8 @@ structured condition metadata，供表單式條件編輯與 fallback 顯示。
 「包含任一個」（`CONTAINS_ANY`，未發佈）、「已填寫」、「未填寫」。`CONTAINS_ANY` 的 `conditionValue` 是選項值的 JSON 陣列
 （`["A","B"]`，用 `readConditionValueList`／`writeConditionValueList` 讀寫），只要勾到其中一個就成立，沒填為不成立；
 至少要選一個值，條件才算完成。節點「進階」的進入條件也能選。選項來自資料來源的欄位沒有選項可列，改成一行輸入一個值。
+AI 工具 `set_edge_condition` 用 `values` 陣列帶入；欄位不是多選、或有值不在選項裡時回報錯誤、不寫入。
+一次列太多值會在發布檢查被擋：運算式上限 2,000 字元，`cel-v2` 另有 200 個節點的上限（約 37 個選項）。
 既有條件不會改寫，其他判斷方式存下的運算式一字不變。
 
 ---

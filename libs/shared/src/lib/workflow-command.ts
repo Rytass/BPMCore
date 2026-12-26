@@ -47,6 +47,9 @@ import {
   WORKFLOW_OUTPUT_HANDLE_ID,
   WORKFLOW_INPUT_HANDLE_ID,
   convertConditionValue,
+  isMultipleSelectionConditionField,
+  readConditionValueOptions,
+  writeConditionValueList,
 } from './workflow-graph';
 
 /**
@@ -254,6 +257,12 @@ export type WorkflowCommand =
       readonly fieldKey?: string | null;
       readonly operator?: WorkflowEdgeConditionOperator | null;
       readonly value?: string | null;
+      /**
+       * The options of a `CONTAINS_ANY` condition, in place of `value`. The
+       * command is rejected when the condition would not be `CONTAINS_ANY`, or
+       * when one of them is not an option of the field.
+       */
+      readonly values?: readonly string[];
     }
   | {
       readonly type: 'setEdgeDefault';
@@ -1496,10 +1505,37 @@ function applySetEdgeCondition(
     field,
     command.operator ?? targetEdge.data.conditionOperator ?? null,
   );
+
+  // Falling back to another operator or option, as a single value does, would
+  // leave a finished condition that routes on something nobody asked for.
+  if (
+    field &&
+    nextOperator !== 'CONTAINS_ANY' &&
+    (command.operator === 'CONTAINS_ANY' || command.values)
+  ) {
+    return reject(
+      state,
+      isMultipleSelectionConditionField(field)
+        ? '一次比對多個選項時，判斷方式必須是「包含任一個」（CONTAINS_ANY）。'
+        : `「${field.label}」不是多選欄位，不能用「包含任一個」；請每個值各拉一條連線。`,
+    );
+  }
+
+  const options = readConditionValueOptions(field);
+  const unknownValue = command.values?.find(
+    (value) =>
+      options.length > 0 && !options.some((option) => option.id === value),
+  );
+
+  if (field && unknownValue !== undefined) {
+    return reject(state, `「${field.label}」沒有這個選項值：${unknownValue}`);
+  }
+
   const nextValue = readNextConditionValue(
     field,
     nextOperator,
-    command.value ??
+    (command.values ? writeConditionValueList(command.values) : undefined) ??
+      command.value ??
       convertConditionValue(
         targetEdge.data.conditionValue ?? null,
         targetEdge.data.conditionOperator,

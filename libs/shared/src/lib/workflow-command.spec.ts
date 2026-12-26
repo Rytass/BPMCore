@@ -388,6 +388,17 @@ describe('applyWorkflowCommand', () => {
               type: 'checkbox',
             },
             { fieldKey: 'note', label: '備註', required: false, type: 'text' },
+            {
+              fieldKey: 'dept',
+              label: '部門',
+              options: [
+                { label: '己', value: 'X' },
+                { label: '甲', value: 'A' },
+                { label: '乙', value: 'B' },
+              ],
+              required: false,
+              type: 'select',
+            },
           ],
           schemaVersion: 1,
         },
@@ -466,16 +477,23 @@ describe('applyWorkflowCommand', () => {
       expect(dataOf(back)).toEqual(dataOf(single));
     });
 
-    it('is not available on a field that holds one value', () => {
-      expect(
-        dataOf(
-          set(base, {
-            fieldKey: 'note',
-            operator: 'CONTAINS_ANY',
-            value: 'x',
-          }),
-        )?.conditionOperator,
-      ).toBe('EQUALS');
+    it.each([
+      ['a text field', { fieldKey: 'note', operator: 'CONTAINS_ANY', values: ['a', 'b'] }],
+      ['a text field given one value', { fieldKey: 'note', operator: 'CONTAINS_ANY', value: 'a' }],
+      ['a single select', { fieldKey: 'dept', operator: 'CONTAINS_ANY', values: ['A', 'B'] }],
+      ['another operator', { fieldKey: 'tags', operator: 'EQUALS', values: ['secret'] }],
+      ['no operator', { fieldKey: 'tags', values: ['normal', 'secret'] }],
+      ['an unknown option', { fieldKey: 'tags', operator: 'CONTAINS_ANY', values: ['urgent', 'gone'] }],
+    ] as const)('refuses a list with %s instead of storing another condition', (_name, change) => {
+      const result = applyWorkflowCommand(base, {
+        edgeId,
+        type: 'setEdgeCondition',
+        ...change,
+      });
+
+      expect(result.changed).toBe(false);
+      expect(result.error).toBeTruthy();
+      expect(result.state.definition).toBe(base.definition);
     });
   });
 });
