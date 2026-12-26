@@ -4,6 +4,7 @@ import {
   isMemberFieldDefinition,
   isOrgUnitFieldDefinition,
 } from '@rytass/bpm-core-shared/form';
+import { isFieldFilledByEntryCondition } from '@rytass/bpm-core-shared/workflow-graph';
 
 export type MemberFieldOption = Readonly<{
   id: string;
@@ -13,10 +14,19 @@ export type MemberFieldOption = Readonly<{
    * visibility rule, or a store-only hidden field); the node would then find no
    * approver, so publishing refuses it. Still selectable, so the stored choice
    * stays visible until the form or the node is fixed. A notify node may read
-   * an optional field, so there it only says that a blank one notifies nobody.
+   * an optional field, so there it only says that a blank one notifies nobody;
+   * likewise an approval node whose entry condition is that the field is filled
+   * in, where it only says that a blank one skips the stage.
    */
   warning?: string;
 }>;
+
+/**
+ * The approval node a field picker belongs to. Pass it for an approval node
+ * only: its entry condition can make an optional field publishable, which is
+ * not so for a notify node looking a manager up.
+ */
+export type ApproverFieldNode = Readonly<{ entryCondition?: string }>;
 
 export type DynamicFormFieldChoice = Readonly<{
   /** What the picker offers; includes the stale stored key when there is one. */
@@ -47,6 +57,9 @@ const HIDDEN_FIELD_WARNING = '此欄位可能被條件隱藏';
 const STORE_ONLY_FIELD_WARNING = '此欄位為隱藏欄位，申請人無法填寫';
 const UNPUBLISHABLE_SUFFIX =
   '，空白時此關會找不到人員，發佈時會被拒絕；請在表單設計將它設為必填且不隱藏';
+const OPTIONAL_FIELD_NEEDS_CONDITION =
+  '，空白時此關會找不到人員，發佈時會被拒絕；請在這一關「進階」的進入條件選這個欄位「已填寫」（空白時就略過這一關），或在表單設計將它設為必填';
+const OPTIONAL_FIELD_SKIPS_HINT = '此欄位非必填，空白時會略過這一關';
 const NOTIFY_OPTIONAL_FIELD_HINT = '此欄位非必填，空白時不會通知任何人';
 const NOTIFY_UNPUBLISHABLE_SUFFIX =
   '，發佈時會被拒絕；請在表單設計將它設為不隱藏';
@@ -64,6 +77,24 @@ function readMemberFieldWarning(
   ];
 
   return warnings.length > 0 ? `${warnings.join('、')}${suffix}` : undefined;
+}
+
+/**
+ * The same for the field an approval node reads its approver from. An optional
+ * field nothing hides is fine once the node is entered only when it is filled
+ * in, the rule the publish check applies.
+ */
+function readApproverMemberFieldWarning(
+  field: FormFieldDefinition,
+  node: ApproverFieldNode | undefined,
+): string | undefined {
+  if (!node || field.required || field.visibleWhen?.trim() || field.hidden) {
+    return readMemberFieldWarning(field);
+  }
+
+  return isFieldFilledByEntryCondition(field, node.entryCondition)
+    ? OPTIONAL_FIELD_SKIPS_HINT
+    : `${OPTIONAL_FIELD_WARNING}${OPTIONAL_FIELD_NEEDS_CONDITION}`;
 }
 
 function readMemberFieldNameSuffix(field: FormFieldDefinition): string {
@@ -105,11 +136,15 @@ function readMemberFieldOption(
 /** Only member fields can feed a 依表單欄位指定 approver resolver. */
 export function readMemberFieldOptions(
   schema: FormDefinitionSchema | null,
+  node?: ApproverFieldNode,
 ): readonly MemberFieldOption[] {
   return (schema?.fields ?? [])
     .filter(isMemberFieldDefinition)
     .map((field) =>
-      readMemberFieldOption(field, readMemberFieldWarning(field)),
+      readMemberFieldOption(
+        field,
+        readApproverMemberFieldWarning(field, node),
+      ),
     );
 }
 
@@ -165,8 +200,9 @@ function readFieldChoice(
 export function readDynamicFormFieldChoice(
   schema: FormDefinitionSchema | null,
   formPath: string,
+  node?: ApproverFieldNode,
 ): DynamicFormFieldChoice {
-  return readFieldChoice(readMemberFieldOptions(schema), formPath, {
+  return readFieldChoice(readMemberFieldOptions(schema, node), formPath, {
     empty: NO_MEMBER_FIELD_HINT,
     stale: STALE_FIELD_HINT,
   });
@@ -190,12 +226,13 @@ export function readNotifyFormFieldChoice(
  */
 export function readSingleMemberFieldOptions(
   schema: FormDefinitionSchema | null,
+  node?: ApproverFieldNode,
 ): readonly MemberFieldOption[] {
   return (schema?.fields ?? [])
     .filter(isMemberFieldDefinition)
     .filter((field) => !field.multiple)
     .map((field) =>
-      readMemberFieldOption(field, readMemberFieldWarning(field)),
+      readMemberFieldOption(field, readApproverMemberFieldWarning(field, node)),
     );
 }
 
@@ -203,8 +240,9 @@ export function readSingleMemberFieldOptions(
 export function readFormMemberManagerFieldChoice(
   schema: FormDefinitionSchema | null,
   formPath: string,
+  node?: ApproverFieldNode,
 ): DynamicFormFieldChoice {
-  return readFieldChoice(readSingleMemberFieldOptions(schema), formPath, {
+  return readFieldChoice(readSingleMemberFieldOptions(schema, node), formPath, {
     empty: NO_SINGLE_MEMBER_FIELD_HINT,
     stale: STALE_SINGLE_MEMBER_FIELD_HINT,
   });

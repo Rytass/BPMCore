@@ -1,4 +1,5 @@
 import { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
+import { readConditionExpression } from '@rytass/bpm-core-shared/workflow-graph';
 import {
   NO_MEMBER_FIELD_HINT,
   NO_ORG_UNIT_FIELD_HINT,
@@ -112,6 +113,37 @@ describe('readDynamicFormFieldChoice', () => {
     expect(choice.problem).toBe(
       '此欄位非必填，空白時此關會找不到人員，發佈時會被拒絕；請在表單設計將它設為必填且不隱藏',
     );
+  });
+
+  it('tells an approval node how to use an optional field, and when it is set', () => {
+    const needsCondition =
+      '此欄位非必填，空白時此關會找不到人員，發佈時會被拒絕；請在這一關「進階」的進入條件選這個欄位「已填寫」（空白時就略過這一關），或在表單設計將它設為必填';
+    const optional = schemaWithRiskyMemberFields.fields[0];
+    const entryCondition = readConditionExpression(
+      optional,
+      'IS_FILLED',
+      undefined,
+    );
+    const problems = (
+      formPath: string,
+      node: { entryCondition?: string },
+    ): readonly (string | null)[] =>
+      [readDynamicFormFieldChoice, readFormMemberManagerFieldChoice].map(
+        (read) => read(schemaWithRiskyMemberFields, formPath, node).problem,
+      );
+
+    expect(problems('optional', {})).toEqual([needsCondition, needsCondition]);
+    expect(problems('optional', { entryCondition: 'form.x > 1' })).toEqual([
+      needsCondition,
+      needsCondition,
+    ]);
+    expect(problems('optional', { entryCondition })).toEqual([
+      '此欄位非必填，空白時會略過這一關',
+      '此欄位非必填，空白時會略過這一關',
+    ]);
+    // A field that can be hidden is refused whatever the condition says.
+    expect(problems('both', { entryCondition })[0]).toContain('可能被條件隱藏');
+    expect(problems('owner', { entryCondition })).toEqual([null, null]);
   });
 
   it('asks the author to add a member field when the form has none', () => {

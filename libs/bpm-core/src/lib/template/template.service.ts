@@ -36,6 +36,7 @@ import {
   WorkflowNode,
 } from '@rytass/bpm-core-shared/workflow';
 import {
+  isFieldFilledByEntryCondition,
   ExcludeNodeActorsIssueOptions,
   readChainContinuationSourceIssues,
   readExcludeFormMembersIssues,
@@ -2170,6 +2171,11 @@ function lintWorkflowTableReferences(
  * person's manager up, so its field must not be `multiple` either; so does an
  * `ORG_MANAGER_CHAIN` whose `startFrom` is a `FORM_MEMBER`.
  *
+ * An approval node may read an optional field when its own entry condition is
+ * that the field is filled in (`isFieldFilledByEntryCondition`): a blank field
+ * then skips the node before anyone is looked up. The field must still be one
+ * nothing can hide, for the reason given for NOTIFY below.
+ *
  * A NOTIFY `DYNAMIC_FORM` recipient is the one reference that may name an
  * optional field: left blank, the engine notifies nobody and moves on. It must
  * still be a field nothing can hide, because a hidden field keeps the value it
@@ -2196,6 +2202,7 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.approverResolver.formPath,
             label: `workflow.nodes.${node.id}.approverResolver.formPath`,
+            entryCondition: node.data.entryCondition,
             mayBeBlank: false,
             single: node.data.approverResolver.type === 'FORM_MEMBER_MANAGER',
           },
@@ -2213,6 +2220,7 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.approverResolver.startFrom.formPath,
             label: `workflow.nodes.${node.id}.approverResolver.startFrom.formPath`,
+            entryCondition: node.data.entryCondition,
             mayBeBlank: false,
             single: true,
           },
@@ -2232,6 +2240,7 @@ function lintWorkflowMemberReferences(
           {
             formPath: node.data.action.recipients.formPath,
             label: `workflow.nodes.${node.id}.action.recipients.formPath`,
+            entryCondition: undefined,
             mayBeBlank: node.data.action.recipients.type === 'DYNAMIC_FORM',
             single: node.data.action.recipients.type === 'FORM_MEMBER_MANAGER',
           },
@@ -2240,7 +2249,7 @@ function lintWorkflowMemberReferences(
 
       return [];
     })
-    .flatMap(({ formPath, label, mayBeBlank, single }) => {
+    .flatMap(({ entryCondition, formPath, label, mayBeBlank, single }) => {
       // A blank path is reported by the workflow definition lint already.
       if (typeof formPath !== 'string' || formPath.trim() === '') {
         return [];
@@ -2268,7 +2277,9 @@ function lintWorkflowMemberReferences(
             ];
       }
 
-      return isMemberFieldAlwaysFilled(field)
+      return isMemberFieldAlwaysFilled(field) ||
+        (isFieldNeverHidden(field) &&
+          isFieldFilledByEntryCondition(field, entryCondition))
         ? []
         : [
             `${label} must reference a required member field that no visibility rule or hidden flag can leave empty: ${formPath}`,

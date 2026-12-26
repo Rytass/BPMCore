@@ -3899,6 +3899,24 @@ export function readConditionExpression(
 }
 
 /**
+ * `true` when a node's entry condition is exactly 「<field> 已填寫」, as the
+ * designer writes it ({@link readConditionExpression} with `IS_FILLED`): the
+ * node is then skipped whenever the field is blank, so an optional member field
+ * may name its approver. Compared as text on purpose: a longer or hand-written
+ * condition may well imply the same, but is not proof of it.
+ */
+export function isFieldFilledByEntryCondition(
+  field: FormFieldDefinition,
+  entryCondition: string | null | undefined,
+): boolean {
+  return (
+    typeof entryCondition === 'string' &&
+    entryCondition.trim() ===
+      readConditionExpression(field, 'IS_FILLED', undefined)
+  );
+}
+
+/**
  * `a && (b && (c))` — see {@link readConditionExpression} for why. `terms` must
  * not be empty: the caller always passes the comparison itself, and an empty
  * list would yield `undefined` instead of an expression.

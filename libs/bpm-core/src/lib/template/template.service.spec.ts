@@ -47,6 +47,8 @@ import {
 import {
   WORKFLOW_EXPRESSION_LABELS,
   WORKFLOW_LINT_MESSAGES,
+  readConditionExpression,
+  setWorkflowNodeEntryCondition,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import { resolveBPMWorkflowWebhookOptions } from '../workflow-webhook/workflow-webhook-options';
 import { WorkflowWebhookService } from '../workflow-webhook/workflow-webhook.service';
@@ -983,6 +985,86 @@ describe('TemplateService', () => {
       );
     });
 
+    describe('an optional field on a node entered only when it is filled in', (): void => {
+      const label = 'workflow.nodes.task_manager.approverResolver';
+      const refusal = 'must reference a required member field';
+
+      function publishWith(
+        approverResolver: ApproverResolver,
+        conditionFieldKey: string | null,
+        edit: (condition: string) => string = (condition) => condition,
+      ): Promise<unknown> {
+        const field = memberSchema.fields.find(
+          ({ fieldKey }) => fieldKey === conditionFieldKey,
+        );
+        const condition = field
+          ? readConditionExpression(field, 'IS_FILLED', undefined)
+          : undefined;
+        const base = createDynamicFormWorkflow(approverResolver);
+
+        return createTableConditionPublishService({
+          schema: memberSchema,
+          workflowDefinition: {
+            ...base,
+            nodes: base.nodes.map((node) =>
+              node.type === 'userTask' && condition !== undefined
+                ? {
+                    ...node,
+                    data: { ...node.data, entryCondition: edit(condition) },
+                  }
+                : node,
+            ),
+          },
+        }).publishApprovalTemplateVersion('template-version-1');
+      }
+
+      it.each<[string, ApproverResolver, string]>([
+        [
+          'the people picked',
+          { formPath: 'backup', type: 'DYNAMIC_FORM' },
+          'formPath',
+        ],
+        [
+          "the picked person's manager",
+          { formPath: 'backup', levelsUp: 1, type: 'FORM_MEMBER_MANAGER' },
+          'formPath',
+        ],
+      ])(
+        'publishes %s, but not without the condition',
+        async (_name, resolver, path): Promise<void> => {
+          await expect(publishWith(resolver, 'backup')).resolves.toMatchObject({
+            id: 'template-version-1',
+          });
+          await expect(publishWith(resolver, null)).rejects.toThrow(
+            `${label}.${path} ${refusal}`,
+          );
+        },
+      );
+
+      it('still refuses a condition on another field, or one that lets a blank field in', async (): Promise<void> => {
+        const resolver: ApproverResolver = {
+          formPath: 'backup',
+          type: 'DYNAMIC_FORM',
+        };
+
+        await expect(publishWith(resolver, 'reviewer')).rejects.toThrow(
+          `${label}.formPath ${refusal}`,
+        );
+        await expect(
+          publishWith(resolver, 'backup', (condition) => `!(${condition})`),
+        ).rejects.toThrow(`${label}.formPath ${refusal}`);
+      });
+
+      it.each(['auditor', 'syncedOwner'])(
+        'still refuses %s, which can be hidden with a value left in it',
+        async (formPath): Promise<void> => {
+          await expect(
+            publishWith({ formPath, type: 'DYNAMIC_FORM' }, formPath),
+          ).rejects.toThrow(`${label}.formPath ${refusal}`);
+        },
+      );
+    });
+
     it.each([
       ['a conditionally hidden', 'auditor'],
       ['a store-only hidden', 'syncedOwner'],
@@ -1661,6 +1743,29 @@ describe('TemplateService', () => {
         );
       },
     );
+
+    it('publishes a form start on an optional field when the node is entered only when it is filled in', async (): Promise<void> => {
+      const chain = withChain(
+        VALID_WORKFLOW_DEFINITION as unknown as WorkflowDefinition,
+        'task_manager',
+        { startFrom: { formPath: 'optionalBoss', type: 'FORM_MEMBER' } },
+      );
+      const field = schema.fields.find(
+        ({ fieldKey }) => fieldKey === 'optionalBoss',
+      );
+
+      await expect(
+        createTableConditionPublishService({
+          schema,
+          workflowDefinition: setWorkflowNodeEntryCondition(
+            chain,
+            'task_manager',
+            readConditionExpression(field ?? null, 'IS_FILLED', undefined) ??
+              '',
+          ),
+        }).publishApprovalTemplateVersion('template-version-1'),
+      ).resolves.toMatchObject({ id: 'template-version-1' });
+    });
 
     describe('a stage start', (): void => {
       // task_1 runs before task_2; the chain sits on the node under test.

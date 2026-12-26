@@ -131,6 +131,7 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | Template viewer grants, frontend: client `listApprovalTemplateViewerGrants` / `readApprovalTemplateViewerGrantsAllowed` / `readApprovalTemplateViewerGrantMemberCount` / `addApprovalTemplateViewerGrant` / `revokeApprovalTemplateViewerGrant`; `readOrgUnitRetirementImpact` selects `templateViewerGrantCount`. The designer's 基本設定 tab has a 可查看的部門與職位 section, shown and queried only for a BPM administrator, saved apart from the template draft. The admin organization view refuses to retire a unit that viewer grants still name | `v0.33.0` |
 | `AttachmentService.listAttachments` (GraphQL `attachments`) fails when a permission read fails, for example on a database error; it used to leave those attachments out, so the case looked as if it had none. An attachment the member may not read is still left out | `v0.33.0` |
 | Minimum TypeORM raised from 0.3.0 to 0.3.25 (peer range of `@rytass/bpm-core-nestjs-module`) | `v0.33.0` |
+| An optional member field can name an approver: publishing accepts a user task's `DYNAMIC_FORM`, `FORM_MEMBER_MANAGER` or manager-chain `FORM_MEMBER` start on a field that is not required, when the node's `entryCondition` is exactly the designer's 「已填寫」 condition on that field (new shared export `isFieldFilledByEntryCondition`). A blank field then skips the stage; without the condition publishing refuses it as before. The designer says so under the field picker, and the toolset's `list_form_fields` returns the condition as `filledCondition` | Not yet released |
 
 ### Upgrading from 0.32.x
 
@@ -797,6 +798,7 @@ Pure, framework-agnostic structural transforms over a `WorkflowDefinition` (no R
 | `NotifyWebhookEndpointContract` (optional `deprecated` / `disabled`) / `NotifyWebhookCatalogIssue` / `NotifyWebhookCatalogIssueCode` | type/interface | The descriptor subset the catalog lint reads, and a catalog/form publish problem as a code (`ENDPOINT_MISSING`, `ENDPOINT_DEPRECATED`, `ENDPOINT_DISABLED`, `PARAMETER_REQUIRED`, `PARAMETER_UNKNOWN`, `FIELD_MISSING`, `FIELD_INCOMPATIBLE`, `CONSTANT_REQUIRED_NULL`, `CONSTANT_INCOMPATIBLE`, `CONTEXT_INCOMPATIBLE`) |
 | `readNotifyWebhookTargetCatalogIssues` / `readNotifyWebhookCatalogIssueMessage` | function | Checks one well-formed target against its endpoint and the form — the rules behind the backend publish lint and the template designer's publish check — and the designer's zh-TW wording of an issue |
 | `readConditionField` / `readConditionOperator` / `readConditionOperatorIds` / `readConditionValueOptions` / `readNextConditionOperator` / `readNextConditionValue` / `shouldConditionOperatorUseValue` / `readConditionLabel` / `readConditionOperatorLabel` / `readConditionValueLabel` / `readFormFieldOption` / `readConditionExpression` / `readFormFieldReference` / `readConditionExpressionOperator` / `readConditionExpressionValue` | function | Condition compilation (UI state → CEL). A `member` or `org_unit` field is offered, and compiled for, "filled" / "empty" only |
+| `isFieldFilledByEntryCondition(field, entryCondition)` | function | `true` when the entry condition is exactly the `IS_FILLED` condition `readConditionExpression` writes for the field (outer whitespace aside); any other text, even one that implies it, is `false`. The publish lint and the designer use it to allow an optional member field as an approver (not released yet) |
 | `readConditionOperatorOptionsForField` / `isMultipleSelectionConditionField` | function | Operators offered for a field, named for its value shape (a multiple-selection field — checkbox, or select / autocomplete in `multiple` mode — names `EQUALS` / `NOT_EQUALS` 包含 / 不包含 and compiles them to list membership); `readConditionOperatorLabel(operator, field?)` takes the field for the same naming |
 
 ## `@rytass/bpm-core-shared/workflow-command`
@@ -1504,7 +1506,11 @@ with `workflow.nodes.<id>.approverResolver.formPath must reference a member
 For a user task the field must also be one the submit validation guarantees a
 value for — `required: true`, no `visibleWhen`, not `hidden` — otherwise publish
 fails with `<path> must reference a required member field that no visibility rule
-or hidden flag can leave empty: <fieldKey>`. A NOTIFY node may name a field that
+or hidden flag can leave empty: <fieldKey>`. One exception (not released yet): the
+field may be optional when the node's `entryCondition` is exactly the condition
+the designer writes for 「<field> 已填寫」 (`isFieldFilledByEntryCondition`), because
+a blank field then skips the node; it still may not have a `visibleWhen` or be
+`hidden`. A NOTIFY node may name a field that
 is not required (released in v0.31.0): left blank, it notifies nobody and the case
 moves on. That field still may not have a `visibleWhen` or be `hidden`, because a
 hidden field keeps the value it was submitted with; publish fails with `<path>
