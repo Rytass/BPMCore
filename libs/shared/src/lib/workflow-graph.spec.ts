@@ -19,7 +19,9 @@ import {
   isNotifyRecipientsEmpty,
   isNotifyWebhookValueCompatibleWithParameter,
   readConditionExpression,
+  readConditionLabel,
   readConditionOperatorIds,
+  readConditionOperatorOptionsForField,
   readDesignTimeApproverCount,
   EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE,
   readExcludeFormMembersIssues,
@@ -2288,10 +2290,13 @@ describe('readNotifyRecipientsIssue — 指定組織主管 needs an organization
 describe('org_unit field conditions', () => {
   const ORG_FIELD = field('org_unit');
 
-  it('offers only "filled / empty" for an org unit', () => {
-    expect(readConditionOperatorIds(ORG_FIELD)).toEqual([
-      'IS_FILLED',
-      'IS_EMPTY',
+  it('offers comparisons with one unit and with a list, named for one unit', () => {
+    expect(readConditionOperatorOptionsForField(ORG_FIELD)).toEqual([
+      { id: 'EQUALS', name: '等於' },
+      { id: 'NOT_EQUALS', name: '不等於' },
+      { id: 'CONTAINS_ANY', name: '屬於任一個' },
+      { id: 'IS_FILLED', name: '已填寫' },
+      { id: 'IS_EMPTY', name: '未填寫' },
     ]);
   });
 
@@ -2304,14 +2309,43 @@ describe('org_unit field conditions', () => {
     ]);
   });
 
-  it('compiles emptiness and refuses value operators', () => {
+  it('compiles a comparison with unit ids, and nothing without one', () => {
+    expect(readConditionExpression(ORG_FIELD, 'EQUALS', 'o1')).toBe(
+      'has(form.f) && (form.f != null && form.f == "o1")',
+    );
+    expect(readConditionExpression(ORG_FIELD, 'NOT_EQUALS', 'o1')).toBe(
+      '!(has(form.f) && (form.f != null && form.f == "o1"))',
+    );
+    expect(
+      readConditionExpression(ORG_FIELD, 'CONTAINS_ANY', '["o1","o2"]'),
+    ).toBe('has(form.f) && (form.f != null && form.f in ["o1","o2"])');
+    expect(readConditionExpression(ORG_FIELD, 'EQUALS', '')).toBeUndefined();
+    expect(
+      readConditionExpression(ORG_FIELD, 'CONTAINS_ANY', '[]'),
+    ).toBeUndefined();
+  });
+
+  it('labels units by the names given, and an unnamed one by its id', () => {
+    const names = [{ id: 'o1', name: '甲部' }];
+
+    expect(readConditionLabel(ORG_FIELD, 'EQUALS', 'o1', names)).toBe(
+      `${ORG_FIELD.label} 等於 甲部`,
+    );
+    expect(
+      readConditionLabel(ORG_FIELD, 'CONTAINS_ANY', '["o1","gone"]', names),
+    ).toBe(`${ORG_FIELD.label} 屬於任一個 甲部、gone`);
+  });
+
+  it('compiles emptiness as before and refuses an ordering', () => {
     expect(readConditionExpression(ORG_FIELD, 'IS_FILLED', undefined)).toBe(
       'has(form.f) && (form.f != null && form.f != "")',
     );
     expect(readConditionExpression(ORG_FIELD, 'IS_EMPTY', undefined)).toBe(
       '!(has(form.f) && (form.f != null && form.f != ""))',
     );
-    expect(readConditionExpression(ORG_FIELD, 'EQUALS', 'o1')).toBeUndefined();
+    expect(
+      readConditionExpression(ORG_FIELD, 'GREATER_THAN', 'o1'),
+    ).toBeUndefined();
   });
 
   it('still compiles EQUALS on a text field (control)', () => {

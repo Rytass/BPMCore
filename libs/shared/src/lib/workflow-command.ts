@@ -47,9 +47,11 @@ import {
   WORKFLOW_OUTPUT_HANDLE_ID,
   WORKFLOW_INPUT_HANDLE_ID,
   convertConditionValue,
-  isMultipleSelectionConditionField,
+  readConditionOperatorIds,
+  readConditionOperatorLabel,
   readConditionValueOptions,
   writeConditionValueList,
+  type ConditionValueOption,
 } from './workflow-graph';
 
 /**
@@ -263,6 +265,12 @@ export type WorkflowCommand =
        * when one of them is not an option of the field.
        */
       readonly values?: readonly string[];
+      /**
+       * Names for values the form schema does not list: the org units, for an
+       * `org_unit` field. Only the line's label reads them; an id without a
+       * name is shown as it is.
+       */
+      readonly valueOptions?: readonly ConditionValueOption[];
     }
   | {
       readonly type: 'setEdgeDefault';
@@ -1515,8 +1523,8 @@ function applySetEdgeCondition(
   ) {
     return reject(
       state,
-      isMultipleSelectionConditionField(field)
-        ? '一次比對多個選項時，判斷方式必須是「包含任一個」（CONTAINS_ANY）。'
+      readConditionOperatorIds(field).includes('CONTAINS_ANY')
+        ? `一次比對多個${field.type === 'org_unit' ? '組織' : '選項'}時，判斷方式必須是「${readConditionOperatorLabel('CONTAINS_ANY', field)}」（CONTAINS_ANY）。`
         : `「${field.label}」不是多選欄位，不能用「包含任一個」；請每個值各拉一條連線。`,
     );
   }
@@ -1531,18 +1539,35 @@ function applySetEdgeCondition(
     return reject(state, `「${field.label}」沒有這個選項值：${unknownValue}`);
   }
 
+  // An org unit id means nothing to another type of field, nor its value to an
+  // org unit field, and neither side has options that would drop it. A field the
+  // form no longer has may have been either.
+  const storedField = readConditionField(
+    schema,
+    targetEdge.data.conditionFieldKey ?? null,
+  );
+  const keepsStoredValue =
+    storedField !== null &&
+    (storedField.type === 'org_unit') === (field?.type === 'org_unit');
   const nextValue = readNextConditionValue(
     field,
     nextOperator,
     (command.values ? writeConditionValueList(command.values) : undefined) ??
       command.value ??
-      convertConditionValue(
-        targetEdge.data.conditionValue ?? null,
-        targetEdge.data.conditionOperator,
-        nextOperator,
-      ),
+      (keepsStoredValue
+        ? convertConditionValue(
+            targetEdge.data.conditionValue ?? null,
+            targetEdge.data.conditionOperator,
+            nextOperator,
+          )
+        : null),
   );
-  const nextLabel = readConditionLabel(field, nextOperator, nextValue);
+  const nextLabel = readConditionLabel(
+    field,
+    nextOperator,
+    nextValue,
+    command.valueOptions,
+  );
 
   const definition = {
     ...state.definition,

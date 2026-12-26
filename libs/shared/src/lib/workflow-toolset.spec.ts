@@ -3604,4 +3604,71 @@ describe('set_edge_condition with several values', () => {
       label: '標籤 包含任一個 急件、機密',
     });
   });
+
+  it('compares an org unit field only with units the directory has', async () => {
+    const withForm: WorkflowDesignerState = {
+      ...initialState(),
+      formSchema: {
+        fields: [
+          { fieldKey: 'unit', label: '部門', required: false, type: 'org_unit' },
+        ],
+        schemaVersion: 1,
+      },
+    };
+    const added = await runTool(withForm, 'add_node', {
+      nodeType: 'exclusiveGateway',
+    });
+    const edgeId =
+      added.definition.edges.find((edge) =>
+        added.definition.nodes.some(
+          (node) => node.id === edge.source && node.type === 'exclusiveGateway',
+        ),
+      )?.id ?? '';
+    const run = (
+      input: Readonly<Record<string, unknown>>,
+    ): ReturnType<typeof executeWorkflowTool> =>
+      executeWorkflowTool(
+        added,
+        'set_edge_condition',
+        { edgeId, fieldKey: 'unit', ...input },
+        {
+          directory: {
+            listOrgUnits: async () => [
+              { id: 'u1', name: '甲部' },
+              { id: 'u2', name: '乙部' },
+            ],
+            listPositions: async () => [],
+            searchMembers: async () => [],
+          },
+        },
+      );
+    const stored = await run({
+      operator: 'CONTAINS_ANY',
+      values: ['u1', 'u2'],
+    });
+
+    expect(
+      stored.ok && stored.kind === 'mutation'
+        ? stored.result.state.definition.edges.find(({ id }) => id === edgeId)
+            ?.data
+        : null,
+    ).toMatchObject({
+      conditionValue: '["u1","u2"]',
+      label: '部門 屬於任一個 甲部、乙部',
+    });
+
+    const refused = await Promise.all([
+      run({ operator: 'CONTAINS_ANY', values: ['u1', '丙部'] }),
+      run({ operator: 'EQUALS', value: '甲部' }),
+      // A list is not one id: stored as text it would never match.
+      run({ operator: 'EQUALS', value: '["u1"]' }),
+    ]);
+
+    refused.forEach((result) => {
+      expect(result).toMatchObject({
+        error: expect.stringContaining('找不到這個組織'),
+        ok: false,
+      });
+    });
+  });
 });
