@@ -427,7 +427,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_user_task_exclude_initiator',
     description:
-      '設定簽核節點的「申請人不可自簽」（職責分離）。enabled=true 時，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。' +
+      '設定簽核節點的「申請人不可自簽」（職責分離）。enabled=true 時，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。簽核人是申請人本人（INITIATOR）的關卡不可開啟。' +
       'whenEmpty 為排除後沒有任何簽核人時的處理：INITIATOR_MANAGER=改由申請人的直屬主管簽核（預設）；SKIP_NODE=跳過此關；FAIL=停止流程並提示。',
     inputSchema: objectSchema(
       {

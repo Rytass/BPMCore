@@ -375,11 +375,11 @@ export function composeQuorumThreshold(
  * runtime can tell.
  *
  * Deliberately conservative: only `DIRECT` carries its member list in the
- * definition, and `INITIATOR` is always one person. Every other resolver depends on the org chart at the moment the
- * instance runs — an `ORG_MANAGER` may resolve to one manager, several, or
- * none (falling through to its fallback). Guessing a count for those would
- * reject templates that are in fact fine, which is worse than the check it
- * would buy.
+ * definition, and `INITIATOR` is always one person. Every other resolver
+ * depends on the org chart at the moment the instance runs — an `ORG_MANAGER`
+ * may resolve to one manager, several, or none (falling through to its
+ * fallback). Guessing a count for those would reject templates that are in
+ * fact fine, which is worse than the check it would buy.
  */
 export function readDesignTimeApproverCount(
   resolver: ApproverResolver,
@@ -1431,12 +1431,13 @@ export function readWorkflowDefinitionIssue(
     (node) =>
       node.type === 'userTask' &&
       Boolean(
-        readExcludeInitiatorIssue(
-          node.data.excludeInitiator,
-          node.data.approverResolver,
-        ),
+        readExcludeInitiatorIssue(node.data.excludeInitiator),
       ),
   );
+  const initiatorApproverExcludedIssue =
+    definition.nodes
+      .map((node) => readInitiatorApproverExcludedIssue(node))
+      .find((issue): issue is string => issue !== null) ?? null;
   // Shape only: whether the stages sit upstream is a publish-time graph rule
   // (`readExcludeNodeActorsIssues`), so a draft can be saved unfinished.
   const excludeNodeActorsIssue =
@@ -1523,8 +1524,11 @@ export function readWorkflowDefinitionIssue(
   if (excludeInitiatorNode && excludeInitiatorNode.type === 'userTask') {
     return readExcludeInitiatorIssue(
       excludeInitiatorNode.data.excludeInitiator,
-      excludeInitiatorNode.data.approverResolver,
     );
+  }
+
+  if (initiatorApproverExcludedIssue) {
+    return initiatorApproverExcludedIssue;
   }
 
   if (excludeNodeActorsIssue) {
@@ -1585,24 +1589,34 @@ export function readNotifyServiceTaskIssue(node: WorkflowNode): string | null {
 
 /**
  * The designer-facing issue for a node's `excludeInitiator` setting, or `null`
- * when it is absent or well-formed. Pass the node's `approverResolver` to also
- * refuse the setting on a stage the initiator signs (`INITIATOR`): it would
- * keep out the only approver the stage has.
+ * when it is absent or well-formed. Whether the setting suits the node's
+ * approver source is {@link readInitiatorApproverExcludedIssue}.
  */
 export function readExcludeInitiatorIssue(
   config: ExcludeInitiatorConfig | undefined,
-  approverResolver?: ApproverResolver,
 ): string | null {
   if (config === undefined) {
     return null;
   }
 
-  if (!EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES.includes(config?.whenEmpty)) {
-    return '簽核節點的「申請人不可自簽」需要指定沒有其他簽核人時的處理方式。';
-  }
+  return EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES.includes(config?.whenEmpty)
+    ? null
+    : '簽核節點的「申請人不可自簽」需要指定沒有其他簽核人時的處理方式。';
+}
 
-  return approverResolver?.type === 'INITIATOR'
-    ? '簽核人是「申請人本人」的節點不能開啟「申請人不可自簽」，否則這一關沒有人可以簽。'
+/**
+ * The designer-facing issue for a stage the initiator signs (`INITIATOR`) that
+ * also keeps the initiator out (`excludeInitiator`), or `null`: the only
+ * approver the stage has could never sign it. The node's name is the only text
+ * in 「」, because the designer finds the node an issue is about by it.
+ */
+export function readInitiatorApproverExcludedIssue(
+  node: WorkflowNode,
+): string | null {
+  return node.type === 'userTask' &&
+    node.data.excludeInitiator !== undefined &&
+    node.data.approverResolver?.type === 'INITIATOR'
+    ? `簽核節點「${node.data.label}」由申請人本人簽核，不能同時設定申請人不可自簽，否則這一關沒有人可以簽。`
     : null;
 }
 
@@ -2449,8 +2463,8 @@ export function readNodeActorSourceIssues(
  *   is above 1 (the engine reads anything below 1 as 1), and always for a
  *   `PERCENTAGE` threshold, whose head count only the org chart at run time
  *   knows;
- * - a `DIRECT` resolver that lists one member can only ever give one person,
- *   whatever the policy ({@link readDesignTimeApproverCount}), unless the
+ * - a `DIRECT` resolver that lists one member, or an `INITIATOR` one, can only
+ *   ever give one person, whatever the policy ({@link readDesignTimeApproverCount}), unless the
  *   stage keeps the initiator (`excludeInitiator`) or an earlier stage's
  *   approvers (`excludeNodeActors`) out with `whenEmpty: 'INITIATOR_MANAGER'`,
  *   or people picked in the form (`excludeFormMembers`) with

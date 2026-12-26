@@ -754,8 +754,8 @@ A -> C -> D
 User Task 節點設定 `excludeInitiator: { whenEmpty }` 後，送出單據的人
 （`instance.initiatorMemberId`）不能是該節點的簽核人。沒有設定時完全沿用 4.3 的行為；
 runtime 讀的是 `instance.workflowSnapshot`，所以模板之後才開啟此設定時，已經在跑的
-instance 不受影響。簽核人是「申請人本人」（`INITIATOR`）的節點不能開啟它：儲存與發布都會擋，
-沒有經過檢查的定義走到這關時照下面的 `whenEmpty` 處理。
+instance 不受影響。簽核人是「申請人本人」（`INITIATOR`）的節點不能開啟它：設計器儲存與發布都會擋
+（直接用 API 存草稿不檢查，發布才擋），沒有經過檢查的定義走到這關時照下面的 `whenEmpty` 處理。
 
 **代送人（`submittedByMemberId`）**：單據可能不是申請人自己送出的——助理、或主管替下屬建單。
 建單人若在申請人的主管鏈上，就會簽到自己建的單（權責分離規則：建單人不得核准自己建立的單）。
@@ -959,7 +959,7 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   不排除任何人。可由簽核人補填的欄位也不擋——本關建立任務時還沒補填，就不排除任何人，不要拿這種欄位當來源。
   另外，簽核來源是 `DYNAMIC_FORM`、它的欄位又列在 `formPaths`、而且 `whenEmpty` 是 `FAIL` 或 `SKIP_NODE` 時，
   每次都會沒人可簽，發布會擋下（存檔不擋）；`EXCLUDED_APPROVER_MANAGER` 不擋。
-- **Dry run**：`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`／`ORG_MANAGER` 照本規則算剩下誰（可見性依傳入的
+- **Dry run**：`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`／`INITIATOR`／`ORG_MANAGER` 照本規則算剩下誰（可見性依傳入的
   `formSchemaJson`，沒傳就當全部可見；不模擬代理）。要改派主管時只顯示說明，不列人名。
 
 新的錯誤訊息（`{欄位}` 形如 `欄位「離職人」`，多個以「、」連接）：

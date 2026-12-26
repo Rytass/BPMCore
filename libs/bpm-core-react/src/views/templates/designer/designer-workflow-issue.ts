@@ -10,6 +10,7 @@ import {
   isPassThroughExclusiveGateway,
   readApproverResolverIssue,
   readExcludeInitiatorIssue,
+  readInitiatorApproverExcludedIssue,
   readExcludeNodeActorsShapeIssue,
   readNotifyServiceTaskIssue,
 } from '@rytass/bpm-core-shared/workflow-graph';
@@ -116,12 +117,13 @@ export function readDesignerWorkflowIssue(
     (node) =>
       node.type === 'userTask' &&
       Boolean(
-        readExcludeInitiatorIssue(
-          node.data.excludeInitiator,
-          node.data.approverResolver,
-        ),
+        readExcludeInitiatorIssue(node.data.excludeInitiator),
       ),
   );
+  const initiatorApproverExcludedIssue =
+    definition.nodes
+      .map((node) => readInitiatorApproverExcludedIssue(node))
+      .find((issue): issue is string => issue !== null) ?? null;
   const excludeNodeActorsShapeIssue =
     definition.nodes
       .map((node) =>
@@ -164,8 +166,11 @@ export function readDesignerWorkflowIssue(
   if (excludeInitiatorNode && excludeInitiatorNode.type === 'userTask') {
     return readExcludeInitiatorIssue(
       excludeInitiatorNode.data.excludeInitiator,
-      excludeInitiatorNode.data.approverResolver,
     );
+  }
+
+  if (initiatorApproverExcludedIssue) {
+    return initiatorApproverExcludedIssue;
   }
 
   if (excludeNodeActorsShapeIssue) {

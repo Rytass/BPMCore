@@ -300,6 +300,7 @@ import {
   readSlaDurationParts,
   readApproverResolverIssue,
   isWorkflowNodeRemovable,
+  readInitiatorApproverExcludedIssue,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import {
   previewResolveFormFieldOptions,
@@ -380,6 +381,7 @@ import {
   NotifyWebhookTargetsEditor,
 } from './NotifyWebhookTargetsEditor';
 import {
+  INITIATOR_SOURCE_HINT,
   MANAGER_LEVEL_OPTIONS,
   MemberSelectOption,
   NodeNameRecord,
@@ -421,7 +423,6 @@ import {
   withOrgManagerChainStartNodeIds,
   withOrgUnitSource,
   withPreferClosestOrgUnit,
-  INITIATOR_SOURCE_HINT,
 } from './approver-resolver-model';
 import messageStyles from './designer-messages.module.scss';
 import {
@@ -6417,6 +6418,7 @@ export function TemplateDesignerView({
               )?.name ?? ''
             }`
           : '可以自簽',
+        warn: readInitiatorApproverExcludedIssue(node) !== null,
       },
       {
         onEdit: (): void => setExceptionModal('actors'),

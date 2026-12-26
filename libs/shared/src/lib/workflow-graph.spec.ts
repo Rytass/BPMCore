@@ -20,7 +20,6 @@ import {
   EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE,
   readExcludeFormMembersIssues,
   readExcludeFormMembersShapeIssue,
-  readExcludeInitiatorIssue,
   readExcludeNodeActorsIssues,
   readExcludeNodeActorsShapeIssue,
   readFallbackWorkflowDefinition,
@@ -2815,6 +2814,12 @@ describe('canUserTaskHaveMultipleApprovers', () => {
   }>([
     {
       expected: false,
+      name: 'PARALLEL_ALL over the applicant',
+      policy: { type: 'PARALLEL_ALL' },
+      resolver: { type: 'INITIATOR' },
+    },
+    {
+      expected: false,
       name: 'SINGLE over three members',
       policy: { type: 'SINGLE' },
       resolver: THREE_MEMBERS,
@@ -4893,9 +4898,10 @@ describe('INITIATOR approver', () => {
         readWorkflowDefinitionIssue(
           definition({ excludeInitiator: { whenEmpty } }),
         ),
-      ).toContain('不能開啟「申請人不可自簽」');
-      // Control: another source keeps the setting, and a caller that passes no
-      // resolver gets the shape check it always had.
+      ).toBe(
+        '簽核節點「確認」由申請人本人簽核，不能同時設定申請人不可自簽，否則這一關沒有人可以簽。',
+      );
+      // Control: another source keeps the setting.
       expect(
         readWorkflowDefinitionIssue(
           definition({
@@ -4904,7 +4910,6 @@ describe('INITIATOR approver', () => {
           }),
         ),
       ).toBeNull();
-      expect(readExcludeInitiatorIssue({ whenEmpty })).toBeNull();
     },
   );
 });
