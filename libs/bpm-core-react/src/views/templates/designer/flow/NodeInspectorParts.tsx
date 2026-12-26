@@ -1,4 +1,5 @@
 import {
+  Children,
   useState,
   type ChangeEvent,
   type CSSProperties,
@@ -129,8 +130,11 @@ export function InspectorDetailCard({
   children,
 }: {
   readonly children: ReactNode;
-}): ReactElement {
-  return <div style={CARD_STYLE}>{children}</div>;
+}): ReactElement | null {
+  // A source with nothing to set would leave an empty frame.
+  return Children.toArray(children).length > 0 ? (
+    <div style={CARD_STYLE}>{children}</div>
+  ) : null;
 }
 
 export function InspectorSectionTitle({

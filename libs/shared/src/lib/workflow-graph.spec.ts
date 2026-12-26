@@ -48,6 +48,7 @@ import {
   NotifyWebhookTarget,
   ServiceAction,
   UserTaskNode,
+  UserTaskNodeData,
   WorkflowDefinition,
   WorkflowEdge,
   WorkflowEdgeData,
@@ -2813,6 +2814,12 @@ describe('canUserTaskHaveMultipleApprovers', () => {
   }>([
     {
       expected: false,
+      name: 'PARALLEL_ALL over the applicant',
+      policy: { type: 'PARALLEL_ALL' },
+      resolver: { type: 'INITIATOR' },
+    },
+    {
+      expected: false,
       name: 'SINGLE over three members',
       policy: { type: 'SINGLE' },
       resolver: THREE_MEMBERS,
@@ -4815,4 +4822,94 @@ describe('excludeFormMembers', () => {
       expect.stringContaining('不能選擇改派給被排除簽核人的直屬主管'),
     );
   });
+});
+
+describe('INITIATOR approver', () => {
+  const initiator = { type: 'INITIATOR' } as const;
+  const definition = (
+    data: Partial<UserTaskNodeData>,
+  ): WorkflowDefinition => ({
+    edges: [
+      { data: {}, id: 'e1', source: 'start', target: 'a' },
+      { data: {}, id: 'e2', source: 'a', target: 'end' },
+    ],
+    meta: { schemaVersion: 1 },
+    nodes: [
+      {
+        data: { label: '開始' },
+        id: 'start',
+        position: { x: 0, y: 0 },
+        type: 'startEvent',
+      },
+      {
+        data: {
+          allowAddSigner: true,
+          allowReject: true,
+          allowTransfer: true,
+          approverResolver: initiator,
+          decisionPolicy: { type: 'SINGLE' },
+          label: '確認',
+          returnBehavior: {
+            allowReturn: true,
+            allowedTargets: 'INITIATOR',
+            resubmitStrategy: 'RESTART',
+          },
+          ...data,
+        },
+        id: 'a',
+        position: { x: 0, y: 0 },
+        type: 'userTask',
+      },
+      {
+        data: { label: '結束', endState: 'APPROVED' },
+        id: 'end',
+        position: { x: 0, y: 0 },
+        type: 'endEvent',
+      },
+    ],
+  });
+
+  it('needs no further setting on an approval node or a notify node', () => {
+    expect(readApproverResolverIssue(initiator)).toBeNull();
+    expect(readNotifyRecipientsIssue(initiator)).toBeNull();
+    expect(readWorkflowDefinitionIssue(definition({}))).toBeNull();
+  });
+
+  it('counts as one approver, so a COUNT quorum above 1 can never be met', () => {
+    expect(readDesignTimeApproverCount(initiator)).toBe(1);
+    expect(
+      isDecisionPolicyUnsatisfiable(
+        { threshold: 2, thresholdType: 'COUNT', type: 'QUORUM' },
+        initiator,
+      ),
+    ).toBe(true);
+    expect(
+      isDecisionPolicyUnsatisfiable(
+        { threshold: 1, thresholdType: 'COUNT', type: 'QUORUM' },
+        initiator,
+      ),
+    ).toBe(false);
+  });
+
+  it.each(['FAIL', 'INITIATOR_MANAGER', 'SKIP_NODE'] as const)(
+    'cannot be combined with excludeInitiator %s',
+    (whenEmpty) => {
+      expect(
+        readWorkflowDefinitionIssue(
+          definition({ excludeInitiator: { whenEmpty } }),
+        ),
+      ).toBe(
+        '簽核節點「確認」由申請人本人簽核，不能同時設定申請人不可自簽，否則這一關沒有人可以簽。',
+      );
+      // Control: another source keeps the setting.
+      expect(
+        readWorkflowDefinitionIssue(
+          definition({
+            approverResolver: { memberIds: ['m'], type: 'DIRECT' },
+            excludeInitiator: { whenEmpty },
+          }),
+        ),
+      ).toBeNull();
+    },
+  );
 });

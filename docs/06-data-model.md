@@ -408,7 +408,7 @@ INDEX (original_member_id, task_id)                  -- IDX_task_candidates_orig
 ```
 
 `source_type` 的值為 `ApproverResolver['type']`（`DIRECT`、`POSITION`、`ORG_UNIT_MEMBER`、`ORG_UNIT_POSITION`、
-`ORG_UNIT_MANAGER`、`ORG_MANAGER`、`ORG_MANAGER_CHAIN`、`DYNAMIC_FORM`、`EXPRESSION`），
+`ORG_UNIT_MANAGER`、`ORG_MANAGER`、`ORG_MANAGER_CHAIN`、`DYNAMIC_FORM`、`EXPRESSION`、`INITIATOR`），
 另有 `EXCLUDE_INITIATOR_MANAGER`（申請人被排除後改派其主管，見 `docs/07` §4.4）與
 `EXCLUDE_FORM_MEMBER_MANAGER`（表單上選到的人被排除後改派其上一級主管，見 `docs/07` §4.6）。
 ad-hoc 會簽時解析出的候選人同樣記錄其 resolver 型別。
