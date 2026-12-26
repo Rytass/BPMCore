@@ -50,6 +50,7 @@ import {
   isExclusiveGatewaySourceEdge,
   readWorkflowDefinitionIssue,
   readDefaultExcludeFormMembersWhenEmpty,
+  readFilledEntryCondition,
 } from './workflow-graph';
 import { readNodeFieldAccess } from './field-access';
 import { FIELD_ACCESS_DISPLAYS, FIELD_ACCESS_FILLS } from './field-access-lint';
@@ -163,11 +164,12 @@ const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
     "startPositionLevel 為起始職等，職等低於它的主管穿過不簽、第一位達到的主管才開始簽，省略＝第一位有職等的主管就開始簽，不可高於 minPositionLevel。改寫簽核人時，若沒有帶 startFrom／startPositionLevel／skipWhenStartReached 這三個 key，會沿用節點原有的設定；要改回從發起人起算請傳 startFrom: { type: 'INITIATOR' } 或 null，要清掉起始職等請傳 startPositionLevel: null，要取消略過請傳 skipWhenStartReached: false 或 null。" +
     '只有真的互斥時才不沿用：這次傳 CHAIN_CONTINUATION 起點就不沿用原有的 skipWhenStartReached；這次傳 skipWhenStartReached: true 而節點原本是接續起點，就不沿用原有的起點（改回從發起人起算，節點摘要會顯示主管鏈起點=發起人））；ORG_UNIT_MANAGER: { type, orgUnitId, fallback? }；' +
     "fallback（無主管時的改派）可為 { type: 'NONE' }（預設，停止流程）、{ type: 'DIRECT', memberId, allowInitiatorSelfApproval? }（改派固定會員）、或 { type: 'POSITION', positionId, allowInitiatorSelfApproval?, limitToInitiatorOrgUnitScope? }（改派給該職位目前的有效成員，多人時全部成為簽核人；limitToInitiatorOrgUnitScope 同 POSITION 來源，沿用規則也相同）；" +
-    'DYNAMIC_FORM: { type, formPath }（formPath 指向表單上的「人員選擇」欄位，直接由欄位裡的人簽；欄位須是必填且不會被隱藏。用在知會節點時可以是非必填欄位，空白就不通知任何人，但不能是可能被隱藏、或由後面關卡才補填的欄位）；EXPRESSION: { type, expression }；' +
+    'DYNAMIC_FORM: { type, formPath }（formPath 指向表單上的「人員選擇」欄位，直接由欄位裡的人簽；欄位須是必填且不會被隱藏；簽核關卡要用非必填欄位時，這一關的進入條件必須剛好是該欄位「已填寫」的運算式（list_form_fields 的 filledCondition，原樣貼上），空白就略過這一關，FORM_MEMBER_MANAGER 與 startFrom FORM_MEMBER 同此規則。用在知會節點時可以是非必填欄位，空白就不通知任何人，但不能是可能被隱藏、或由後面關卡才補填的欄位）；EXPRESSION: { type, expression }；' +
+    'INITIATOR: { type }（申請人本人；代送的單仍是申請人，不是代送的人。不能與「申請人不可自簽」excludeInitiator 並用；知會節點也能用）；' +
     'FORM_ORG_UNIT_MANAGER: { type, formPath, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「組織選擇」欄位，簽該組織的主管）；' +
     'FORM_MEMBER_MANAGER: { type, formPath, levelsUp, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「人員選擇」單選欄位，簽該成員往上 levelsUp 層的主管）；' +
     'NODE_ACTOR: { type, nodeIds[] }（簽核人是前面指定簽核關卡實際簽核的人，nodeIds 為那些關卡的節點 id；複選多個關卡時只取最近實際走到的那一關的簽核人，不是全部關卡的簽核人）；' +
-    'NODE_ACTOR_MANAGER: { type, nodeIds[], levelsUp, preferClosestOrgUnit?, fallback? }（前面指定關卡實際簽核的人往上 levelsUp 層的主管）。FORM_ORG_UNIT_MANAGER／FORM_MEMBER_MANAGER／NODE_ACTOR_MANAGER 的 fallback 規則同上，NODE_ACTOR 沒有 fallback；這四種來源必填的 formPath／nodeIds 缺漏時不會被改成直屬主管，而是保留為未完成的設定，validate_workflow 會回報；知會節點的收件人也能用這四種來源，規則與簽核節點相同（表單欄位須是必填且不會被隱藏、前面關卡須是每條路徑都會經過、一定有人簽核的簽核關卡），不符時發布檢查會回報（validate_workflow 只回報結構問題：缺 formPath／nodeIds、levelsUp 無效、fallback 空白；表單欄位與前面關卡的規則只有發布檢查會擋）。',
+    'NODE_ACTOR_MANAGER: { type, nodeIds[], levelsUp, preferClosestOrgUnit?, fallback? }（前面指定關卡實際簽核的人往上 levelsUp 層的主管）。FORM_ORG_UNIT_MANAGER／FORM_MEMBER_MANAGER／NODE_ACTOR_MANAGER 的 fallback 規則同上，NODE_ACTOR 沒有 fallback；這四種來源必填的 formPath／nodeIds 缺漏時不會被改成直屬主管，而是保留為未完成的設定，validate_workflow 會回報；知會節點的收件人也能用這四種來源，規則與簽核節點相同（知會節點用 FORM_MEMBER_MANAGER／FORM_ORG_UNIT_MANAGER 時表單欄位須是必填且不會被隱藏、前面關卡須是每條路徑都會經過、一定有人簽核的簽核關卡），不符時發布檢查會回報（validate_workflow 只回報結構問題：缺 formPath／nodeIds、levelsUp 無效、fallback 空白；表單欄位與前面關卡的規則只有發布檢查會擋）。',
   properties: {
     type: {
       enum: [
@@ -180,6 +182,7 @@ const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
         'ORG_UNIT_MANAGER',
         'DYNAMIC_FORM',
         'EXPRESSION',
+        'INITIATOR',
         'FORM_ORG_UNIT_MANAGER',
         'FORM_MEMBER_MANAGER',
         'NODE_ACTOR',
@@ -425,7 +428,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_user_task_exclude_initiator',
     description:
-      '設定簽核節點的「申請人不可自簽」（職責分離）。enabled=true 時，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。' +
+      '設定簽核節點的「申請人不可自簽」（職責分離）。enabled=true 時，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。簽核人是申請人本人（INITIATOR）的關卡不可開啟。' +
       'whenEmpty 為排除後沒有任何簽核人時的處理：INITIATOR_MANAGER=改由申請人的直屬主管簽核（預設）；SKIP_NODE=跳過此關；FAIL=停止流程並提示。',
     inputSchema: objectSchema(
       {
@@ -669,7 +672,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'list_form_fields',
     description:
-      '列出目前綁定表單的欄位，供設定條件分流條件與簽核人來源時參考：fieldKey、型別（type）、標籤、必填、是否隱藏（hidden）、顯示條件摘要（visibility，沒有條件為 null）；單選／下拉／自動完成／複選欄位另有 selection（single＝單選、multiple＝複選）與 options（value 是存的值、label 是畫面文字；選項來自資料來源時沒有 options、optionsFromDataSource 為 true）；人員選擇（member）與組織選擇（org_unit）欄位另有 flowUse，說明可用在哪種簽核人來源，formPath 填 fieldKey。',
+      '列出目前綁定表單的欄位，供設定條件分流條件與簽核人來源時參考：fieldKey、型別（type）、標籤、必填、是否隱藏（hidden）、顯示條件摘要（visibility，沒有條件為 null）；單選／下拉／自動完成／複選欄位另有 selection（single＝單選、multiple＝複選）與 options（value 是存的值、label 是畫面文字；選項來自資料來源時沒有 options、optionsFromDataSource 為 true）；人員選擇（member）與組織選擇（org_unit）欄位另有 flowUse，說明可用在哪種簽核人來源，formPath 填 fieldKey；非必填且不會被隱藏的人員選擇欄位另有 filledCondition，是「已填寫」的運算式，簽核關卡要用這個欄位時把它原樣設成該關的進入條件。',
     inputSchema: objectSchema({}, []),
     kind: 'query',
   },
@@ -1840,6 +1843,13 @@ function readFormFieldCatalog(schema: FormDefinitionSchema | null): unknown {
         ? readFormFieldSelectionMode(field)
         : null;
       const flowUse = readFormFieldFlowUse(field);
+      const filledCondition =
+        field.type === 'member' &&
+        !field.required &&
+        !field.hidden &&
+        !field.visibleWhen?.trim()
+          ? readFilledEntryCondition(field)
+          : null;
 
       return {
         fieldKey: field.fieldKey,
@@ -1858,6 +1868,7 @@ function readFormFieldCatalog(schema: FormDefinitionSchema | null): unknown {
           ? { optionsFromDataSource: true }
           : {}),
         ...(flowUse === null ? {} : { flowUse }),
+        ...(filledCondition === null ? {} : { filledCondition }),
       };
     }),
     hasBoundForm: Boolean(schema),
@@ -2209,6 +2220,8 @@ function parseApproverResolver(value: unknown): ApproverResolver {
         ...(fallback ? { fallback } : {}),
       };
     }
+    case 'INITIATOR':
+      return { type: 'INITIATOR' };
     case 'DYNAMIC_FORM': {
       const formPath = readNonEmptyString(value['formPath']);
 

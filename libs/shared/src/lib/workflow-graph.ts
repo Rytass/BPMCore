@@ -240,6 +240,8 @@ export const WORKFLOW_LINT_MESSAGES = Object.freeze({
     `workflow.nodes.${nodeId}.excludeInitiator.whenEmpty cannot be SKIP_NODE on a node with fillable fields`,
   fieldAccessUnknownField: (nodeId: string, fieldKey: string): string =>
     `workflow.nodes.${nodeId}.fieldAccess must name a field of the bound form: ${fieldKey}`,
+  initiatorApproverExcluded: (nodeId: string): string =>
+    `workflow.nodes.${nodeId}.excludeInitiator cannot be set when approverResolver is INITIATOR`,
   legacyFieldPermissions: (nodeId: string): string =>
     `workflow.nodes.${nodeId}.fieldPermissions is no longer supported: remove it and use fieldAccess instead`,
   noPathToEnd: (nodeId: string): string =>
@@ -374,15 +376,19 @@ export function composeQuorumThreshold(
  * runtime can tell.
  *
  * Deliberately conservative: only `DIRECT` carries its member list in the
- * definition. Every other resolver depends on the org chart at the moment the
- * instance runs — an `ORG_MANAGER` may resolve to one manager, several, or
- * none (falling through to its fallback). Guessing a count for those would
- * reject templates that are in fact fine, which is worse than the check it
- * would buy.
+ * definition, and `INITIATOR` is always one person. Every other resolver
+ * depends on the org chart at the moment the instance runs — an `ORG_MANAGER`
+ * may resolve to one manager, several, or none (falling through to its
+ * fallback). Guessing a count for those would reject templates that are in
+ * fact fine, which is worse than the check it would buy.
  */
 export function readDesignTimeApproverCount(
   resolver: ApproverResolver,
 ): number | null {
+  if (resolver.type === 'INITIATOR') {
+    return 1;
+  }
+
   return resolver.type === 'DIRECT' ? resolver.memberIds.length : null;
 }
 
@@ -1429,8 +1435,14 @@ export function readWorkflowDefinitionIssue(
   const excludeInitiatorNode = definition.nodes.find(
     (node) =>
       node.type === 'userTask' &&
-      Boolean(readExcludeInitiatorIssue(node.data.excludeInitiator)),
+      Boolean(
+        readExcludeInitiatorIssue(node.data.excludeInitiator),
+      ),
   );
+  const initiatorApproverExcludedIssue =
+    definition.nodes
+      .map((node) => readInitiatorApproverExcludedIssue(node))
+      .find((issue): issue is string => issue !== null) ?? null;
   // Shape only: whether the stages sit upstream is a publish-time graph rule
   // (`readExcludeNodeActorsIssues`), so a draft can be saved unfinished.
   const excludeNodeActorsIssue =
@@ -1520,6 +1532,10 @@ export function readWorkflowDefinitionIssue(
     );
   }
 
+  if (initiatorApproverExcludedIssue) {
+    return initiatorApproverExcludedIssue;
+  }
+
   if (excludeNodeActorsIssue) {
     return excludeNodeActorsIssue;
   }
@@ -1578,7 +1594,8 @@ export function readNotifyServiceTaskIssue(node: WorkflowNode): string | null {
 
 /**
  * The designer-facing issue for a node's `excludeInitiator` setting, or `null`
- * when it is absent or well-formed.
+ * when it is absent or well-formed. Whether the setting suits the node's
+ * approver source is {@link readInitiatorApproverExcludedIssue}.
  */
 export function readExcludeInitiatorIssue(
   config: ExcludeInitiatorConfig | undefined,
@@ -1590,6 +1607,22 @@ export function readExcludeInitiatorIssue(
   return EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES.includes(config?.whenEmpty)
     ? null
     : '簽核節點的「申請人不可自簽」需要指定沒有其他簽核人時的處理方式。';
+}
+
+/**
+ * The designer-facing issue for a stage the initiator signs (`INITIATOR`) that
+ * also keeps the initiator out (`excludeInitiator`), or `null`: the only
+ * approver the stage has could never sign it. The node's name is the only text
+ * in 「」, because the designer finds the node an issue is about by it.
+ */
+export function readInitiatorApproverExcludedIssue(
+  node: WorkflowNode,
+): string | null {
+  return node.type === 'userTask' &&
+    node.data.excludeInitiator !== undefined &&
+    node.data.approverResolver?.type === 'INITIATOR'
+    ? `簽核節點「${node.data.label}」由申請人本人簽核，不能同時設定申請人不可自簽，否則這一關沒有人可以簽。`
+    : null;
 }
 
 /**
@@ -2435,8 +2468,8 @@ export function readNodeActorSourceIssues(
  *   is above 1 (the engine reads anything below 1 as 1), and always for a
  *   `PERCENTAGE` threshold, whose head count only the org chart at run time
  *   knows;
- * - a `DIRECT` resolver that lists one member can only ever give one person,
- *   whatever the policy ({@link readDesignTimeApproverCount}), unless the
+ * - a `DIRECT` resolver that lists one member, or an `INITIATOR` one, can only
+ *   ever give one person, whatever the policy ({@link readDesignTimeApproverCount}), unless the
  *   stage keeps the initiator (`excludeInitiator`) or an earlier stage's
  *   approvers (`excludeNodeActors`) out with `whenEmpty: 'INITIATOR_MANAGER'`,
  *   or people picked in the form (`excludeFormMembers`) with
@@ -3982,6 +4015,37 @@ export function readConditionExpression(
     ...(operator === 'EQUALS' ? [] : [`${fieldReference} != ""`]),
     comparison,
   ]);
+}
+
+/**
+ * The entry condition 「<field> 已填寫」 as the designer writes it, for a field
+ * whose blank value is then sure to skip the node; `null` for a key that is not
+ * a plain identifier. That key cannot be guarded with `has()`
+ * ({@link readConditionExpression}), so on a form where nobody touched the
+ * field the condition throws instead of skipping.
+ */
+export function readFilledEntryCondition(
+  field: FormFieldDefinition,
+): string | null {
+  return isFormIdentifierKey(field.fieldKey)
+    ? (readConditionExpression(field, 'IS_FILLED', undefined) ?? null)
+    : null;
+}
+
+/**
+ * `true` when a node's entry condition is {@link readFilledEntryCondition} of
+ * the field: the node is then skipped whenever the field is blank, so an
+ * optional member field may name its approver. Compared as text on purpose: a longer or hand-written
+ * condition may well imply the same, but is not proof of it.
+ */
+export function isFieldFilledByEntryCondition(
+  field: FormFieldDefinition,
+  entryCondition: string | null | undefined,
+): boolean {
+  return (
+    typeof entryCondition === 'string' &&
+    entryCondition.trim() === readFilledEntryCondition(field)
+  );
 }
 
 /**

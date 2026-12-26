@@ -329,6 +329,19 @@ describe('list_form_fields', () => {
     );
     expect(flowUse('amount')).toBeUndefined();
   });
+
+  it('gives the entry condition an optional member field needs as an approver', async () => {
+    const fields = await readFields();
+    const withCondition = fields.filter((field) => 'filledCondition' in field);
+
+    expect(withCondition.map((field) => field['fieldKey'])).toEqual([
+      'owner',
+      'cc',
+    ]);
+    expect(withCondition[0]['filledCondition']).toBe(
+      'has(form.owner) && (form.owner != null && (form.owner != "" && form.owner != []))',
+    );
+  });
 });
 
 describe('list_positions', () => {
@@ -1972,6 +1985,16 @@ describe('set_user_task_approver — form / prior-node sources', () => {
     });
   });
 
+  it('keeps an INITIATOR resolver instead of the default manager', async () => {
+    const { nodeId, state } = await stateWithUserTask();
+    const next = await runTool(state, 'set_user_task_approver', {
+      approverResolver: { formPath: 'dropped', type: 'INITIATOR' },
+      nodeId,
+    });
+
+    expect(readApproverResolver(next)).toEqual({ type: 'INITIATOR' });
+  });
+
   it('keeps a complete FORM_ORG_UNIT_MANAGER resolver', async () => {
     const { nodeId, state } = await stateWithUserTask();
     const next = await runTool(state, 'set_user_task_approver', {
@@ -2265,6 +2288,12 @@ describe('set_service_action — NOTIFY recipients', () => {
       baseFromInitiator: true,
       levelsUp: 1,
       type: 'ORG_MANAGER',
+    });
+  });
+
+  it('keeps an INITIATOR recipient as written', async () => {
+    expect(await recipientsAfter({ type: 'INITIATOR' })).toEqual({
+      type: 'INITIATOR',
     });
   });
 

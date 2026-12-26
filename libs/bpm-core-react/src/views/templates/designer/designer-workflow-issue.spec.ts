@@ -1,9 +1,13 @@
 import type {
+  ApproverResolver,
+  UserTaskNode,
   WorkflowDefinition,
   WorkflowEdge,
   WorkflowEdgeData,
   WorkflowNode,
 } from '@rytass/bpm-core-shared/workflow';
+import { createWorkflowNode } from '@rytass/bpm-core-shared/workflow-graph';
+import { readIssueNodeId } from './workspace/workspace-issues';
 import {
   isIncompleteConditionEdge,
   readDesignerWorkflowIssue,
@@ -516,5 +520,60 @@ describe('readEdgeEndpointsLabel', () => {
     expect(
       readEdgeEndpointsLabel(edge, [gatewayNode('exclusiveGateway', 'split')]),
     ).toBe('閘道 → 未命名節點');
+  });
+});
+
+describe('a stage the applicant signs that also keeps the applicant out', () => {
+  function definitionWithApprover(
+    approverResolver: ApproverResolver,
+  ): WorkflowDefinition {
+    const gateway = gatewayDefinition('exclusiveGateway', 'merge', [{}]);
+    const stage = (id: string, label: string): UserTaskNode => {
+      const node = createWorkflowNode('userTask', 0) as UserTaskNode;
+
+      return { ...node, data: { ...node.data, label }, id };
+    };
+    const confirm = stage('confirm', '本人確認');
+
+    return {
+      ...gateway,
+      nodes: [
+        ...gateway.nodes,
+        // Named after the setting: it must not be blamed for the other stage.
+        {
+          ...stage('other', '申請人本人'),
+          data: {
+            ...stage('other', '申請人本人').data,
+            approverResolver: { memberIds: ['m1'], type: 'DIRECT' },
+          },
+        },
+        {
+          ...confirm,
+          data: {
+            ...confirm.data,
+            approverResolver,
+            excludeInitiator: { whenEmpty: 'FAIL' },
+          },
+        },
+      ],
+    };
+  }
+
+  it('is refused with a message that leads to that stage', () => {
+    const definition = definitionWithApprover({ type: 'INITIATOR' });
+    const issue = readDesignerWorkflowIssue(definition);
+
+    expect(issue).toBe(
+      '簽核節點「本人確認」由申請人本人簽核，不能同時設定申請人不可自簽，否則這一關沒有人可以簽。',
+    );
+    expect(readIssueNodeId(issue ?? '', definition.nodes)).toBe('confirm');
+  });
+
+  it('is fine for any other source', () => {
+    expect(
+      readDesignerWorkflowIssue(
+        definitionWithApprover({ memberIds: ['m1'], type: 'DIRECT' }),
+      ),
+    ).toBeNull();
   });
 });

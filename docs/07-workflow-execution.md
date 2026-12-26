@@ -336,6 +336,10 @@ async function resolveApprovers(
     case 'DIRECT':
       return resolver.memberIds;
 
+    case 'INITIATOR':
+      // 申請人本人（instance.initiatorMemberId），不是代為送出的人；不能與 excludeInitiator 並用
+      return [context.instance.initiatorMemberId];
+
     case 'POSITION':
       // 該職位當前的所有持有者；limitToInitiatorOrgUnitScope 為 true 且案件有送件歸屬範圍時，
       // 只取「這個職位的歸屬」落在範圍單位本身或其下層的持有者
@@ -498,7 +502,7 @@ async function resolveApprovers(
 - **Publish 檢查**：`minPositionLevel` 必須是整數；`userTask` 的 `decisionPolicy` 必須是
   `SEQUENTIAL` 或 `PARALLEL_ALL`，否則第一位主管簽完就會讓節點結案。另外：`startPositionLevel`
   必須是整數且不可高於 `minPositionLevel`；`startFrom` 的類型要認得、`FORM_MEMBER` 要有 `formPath`、
-  `NODE_ACTOR` 要有 `nodeIds`；`FORM_MEMBER` 指到的欄位必須是**必填、永遠顯示、單選的人員欄位**
+  `NODE_ACTOR` 要有 `nodeIds`；`FORM_MEMBER` 指到的欄位必須是**必填、永遠顯示、單選的人員欄位**（未發佈：進入條件剛好是該欄位「已填寫」時可以非必填）
   （規則同 `FORM_MEMBER_MANAGER`）；`NODE_ACTOR` 指到的關卡必須存在、是簽核關卡、在這個節點的上游、
   不能被跳過、不在平行分支的不同路線上（規則同 `NODE_ACTOR`，用同一個 `readNodeActorSourceIssues`）；
   另外 `NODE_ACTOR` 起點指到的每個關卡都必須只會有一位實際簽核人：`decisionPolicy` 是 `PARALLEL_ALL`、
@@ -750,7 +754,8 @@ A -> C -> D
 User Task 節點設定 `excludeInitiator: { whenEmpty }` 後，送出單據的人
 （`instance.initiatorMemberId`）不能是該節點的簽核人。沒有設定時完全沿用 4.3 的行為；
 runtime 讀的是 `instance.workflowSnapshot`，所以模板之後才開啟此設定時，已經在跑的
-instance 不受影響。
+instance 不受影響。簽核人是「申請人本人」（`INITIATOR`）的節點不能開啟它：設計器儲存與發布都會擋
+（直接用 API 存草稿不檢查，發布才擋），沒有經過檢查的定義走到這關時照下面的 `whenEmpty` 處理。
 
 **代送人（`submittedByMemberId`）**：單據可能不是申請人自己送出的——助理、或主管替下屬建單。
 建單人若在申請人的主管鏈上，就會簽到自己建的單（權責分離規則：建單人不得核准自己建立的單）。
@@ -808,7 +813,7 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   建立時才產生，且以「那個節點」自己的設定為準（失敗會取消 directive，不阻塞主流程）。
   送出會簽要求時另依「目前正在決策的節點」做一次提前檢查，只是常見情況的早期拒絕，
   不保證任務最後掛上的節點也會通過。
-- **Dry run**：只有 dry run 能解析成真實 member id 的 resolver（`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`，
+- **Dry run**：只有 dry run 能解析成真實 member id 的 resolver（`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`／`INITIATOR`，
   以及讀申請人 snapshot 的 `ORG_MANAGER`）才會比對申請人；`SKIP_NODE` 回報該步驟 `SKIPPED`，`FAIL`（或找不到主管）回報 `STOPPED` 並帶說明，
   `INITIATOR_MANAGER` 取申請人 snapshot 中的主管。
 
@@ -954,7 +959,7 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   不排除任何人。可由簽核人補填的欄位也不擋——本關建立任務時還沒補填，就不排除任何人，不要拿這種欄位當來源。
   另外，簽核來源是 `DYNAMIC_FORM`、它的欄位又列在 `formPaths`、而且 `whenEmpty` 是 `FAIL` 或 `SKIP_NODE` 時，
   每次都會沒人可簽，發布會擋下（存檔不擋）；`EXCLUDED_APPROVER_MANAGER` 不擋。
-- **Dry run**：`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`／`ORG_MANAGER` 照本規則算剩下誰（可見性依傳入的
+- **Dry run**：`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`／`INITIATOR`／`ORG_MANAGER` 照本規則算剩下誰（可見性依傳入的
   `formSchemaJson`，沒傳就當全部可見；不模擬代理）。要改派主管時只顯示說明，不列人名。
 
 新的錯誤訊息（`{欄位}` 形如 `欄位「離職人」`，多個以「、」連接）：

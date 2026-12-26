@@ -302,6 +302,7 @@ import {
   readSlaDurationParts,
   readApproverResolverIssue,
   isWorkflowNodeRemovable,
+  readInitiatorApproverExcludedIssue,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import {
   previewResolveFormFieldOptions,
@@ -6200,10 +6201,15 @@ export function TemplateDesignerView({
     const dynamicFormChoice =
       editorState.mode === 'DYNAMIC_FORM'
         ? editorState.levelsUp === null
-          ? readDynamicFormFieldChoice(webhookFormSchema, editorState.formPath)
+          ? readDynamicFormFieldChoice(
+              webhookFormSchema,
+              editorState.formPath,
+              node.data,
+            )
           : readFormMemberManagerFieldChoice(
               webhookFormSchema,
               editorState.formPath,
+              node.data,
             )
         : null;
     const orgFieldChoice =
@@ -6265,6 +6271,7 @@ export function TemplateDesignerView({
         ? readFormMemberManagerFieldChoice(
             webhookFormSchema,
             readOrgManagerChainStartFormPath(chainResolver) ?? '',
+            node.data,
           )
         : null;
     const chainStageChoice =
@@ -6409,6 +6416,7 @@ export function TemplateDesignerView({
               )?.name ?? ''
             }`
           : '可以自簽',
+        warn: readInitiatorApproverExcludedIssue(node) !== null,
       },
       {
         onEdit: (): void => setExceptionModal('actors'),

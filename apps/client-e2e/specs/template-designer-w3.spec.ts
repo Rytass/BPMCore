@@ -1087,7 +1087,7 @@ test.describe('M1 W3 template designer', () => {
       .click();
     await expect(
       page.getByText(
-        '此欄位非必填，空白時此關會找不到人員，發佈時會被拒絕；請在表單設計將它設為必填且不隱藏',
+        '此欄位非必填，空白時此關會找不到人員，發佈時會被拒絕；請在這一關「進階」的進入條件選這個欄位「已填寫」（空白時就略過這一關）；申請人填寫的欄位也可在表單設計設為必填',
       ),
     ).toBeVisible();
     await expect(

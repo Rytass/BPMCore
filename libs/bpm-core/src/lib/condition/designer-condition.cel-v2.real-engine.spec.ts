@@ -179,4 +179,37 @@ describe('designer-compiled conditions under cel-v2', (): void => {
       expect(read('IS_EMPTY', ['A'])).toBe(false);
     },
   );
+
+  // An optional member field may name an approver only because this condition
+  // keeps a blank one out of the stage, so both dialects must agree on "blank".
+  it.each([
+    ['cel-legacy', false],
+    ['cel-legacy', true],
+    ['cel-v2', false],
+    ['cel-v2', true],
+  ] as const)(
+    'keeps every blank member field out under %s (multiple: %s)',
+    (dialect, multiple): void => {
+      const field: FormFieldDefinition = {
+        fieldKey: 'cosigner',
+        label: '會簽人',
+        multiple,
+        required: false,
+        type: 'member',
+      };
+      const isFilled = (form: Readonly<Record<string, unknown>>): boolean =>
+        service.evaluateBoolean(
+          readConditionExpression(field, 'IS_FILLED', undefined) ?? '',
+          { form },
+          'node',
+          { dialect },
+        );
+
+      expect(isFilled({})).toBe(false);
+      expect(isFilled({ cosigner: null })).toBe(false);
+      expect(isFilled({ cosigner: '' })).toBe(false);
+      expect(isFilled({ cosigner: [] })).toBe(false);
+      expect(isFilled({ cosigner: multiple ? ['m1'] : 'm1' })).toBe(true);
+    },
+  );
 });

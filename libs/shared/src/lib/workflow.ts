@@ -289,6 +289,12 @@ export type ApproverResolver =
     }
   | { readonly formPath: string; readonly type: 'DYNAMIC_FORM' }
   | { readonly expression: string; readonly type: 'EXPRESSION' }
+  /**
+   * The person who filed the case (`initiatorMemberId`), not whoever
+   * submitted it on their behalf. A stage using it cannot also set
+   * `excludeInitiator`. Older engines refuse it by name at run time.
+   */
+  | { readonly type: 'INITIATOR' }
   | {
       readonly fallback?: ApproverResolverFallback;
       readonly formPath: string;
@@ -376,6 +382,7 @@ const KNOWN_APPROVER_RESOLVER_TYPES: Readonly<
   EXPRESSION: true,
   FORM_MEMBER_MANAGER: true,
   FORM_ORG_UNIT_MANAGER: true,
+  INITIATOR: true,
   NODE_ACTOR: true,
   NODE_ACTOR_MANAGER: true,
   ORG_MANAGER: true,
@@ -403,6 +410,7 @@ const NOTIFY_RECIPIENT_RESOLVER_TYPES: Readonly<
   EXPRESSION: true,
   FORM_MEMBER_MANAGER: true,
   FORM_ORG_UNIT_MANAGER: true,
+  INITIATOR: true,
   NODE_ACTOR: true,
   NODE_ACTOR_MANAGER: true,
   ORG_MANAGER: true,

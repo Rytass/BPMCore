@@ -279,6 +279,8 @@ type ApproverResolver =
     }
   | { readonly formPath: string; readonly type: 'DYNAMIC_FORM' }
   | { readonly expression: string; readonly type: 'EXPRESSION' }
+  // 未發佈：申請人本人（代送的單仍是申請人）；不能與 excludeInitiator 並用。舊版引擎會指名拒絕
+  | { readonly type: 'INITIATOR' }
   // 未發佈：依表單上選的人，簽那個人往上 levelsUp 層的主管
   | {
       readonly fallback?: ApproverResolverFallback;
@@ -335,12 +337,20 @@ type ApproverResolverFallback =
 （例如由較新版本存下的定義），否則為 `null`；Designer 遇到時以唯讀顯示，引擎則在節點啟動時拒絕。
 
 Designer 目前提供「指定會員」、「依表單欄位指定」（`DYNAMIC_FORM`／`FORM_MEMBER_MANAGER`）、
-「依前面關卡的簽核者」（`NODE_ACTOR`／`NODE_ACTOR_MANAGER`）、發起人主管、主管鏈、
+申請人本人（`INITIATOR`）、「依前面關卡的簽核者」（`NODE_ACTOR`／`NODE_ACTOR_MANAGER`）、發起人主管、主管鏈、
 指定組織主管（固定組織＝`ORG_UNIT_MANAGER`、表單欄位＝`FORM_ORG_UNIT_MANAGER`）、組織任一人、
 組織特定職位、指定職位等模式；`EXPRESSION` 不開放給一般使用者，
 只由 API／AI 建立並照常顯示。「依表單欄位指定」只列出綁定表單中的 `member` 欄位
 （`formPath` = 欄位的 `fieldKey`）；表單沒有人員選擇欄位時會提示先到表單設計加入，儲存值
 已不再指向人員選擇欄位時保留顯示並警告，不會自動清掉。
+
+**非必填的人員欄位當簽核人**（未發佈）：簽核節點的 `DYNAMIC_FORM`、`FORM_MEMBER_MANAGER` 與主管鏈的 `FORM_MEMBER` 起點，
+欄位原則上須必填；只有這一關的 `entryCondition` 剛好是該欄位「已填寫」（設計器「進階」的進入條件選該欄位＋「已填寫」存下的運算式，
+由 `isFieldFilledByEntryCondition` 逐字比對）時可以非必填，欄位空白就略過這一關。手寫或加了其他條件的運算式不算；可能被隱藏的欄位也不行，
+因為隱藏後仍保留原本的值。關卡已走到卻仍找不到人時（例如繞過發布檢查的定義），照舊丟「找不到簽核人」（有設 `fallback` 的主管鏈則改派），
+不會默默通過。欄位代號不是一般識別字（例如含 `-`）時條件式無法先確認欄位存在，不適用這個例外。
+整條流程只有這一關簽核時，欄位空白就等於沒有人簽核而直接核准，和其他進入條件相同，請自行確認流程合理。
+會被略過的關卡不能當 `NODE_ACTOR` 這類「前面關卡的簽核者」的來源，這一點不變。
 後端 publish validation 會檢查 resolver 必要欄位是否存在，但不會查詢 member /
 position / org id 是否真實存在。
 
@@ -518,7 +528,8 @@ type OrgUnitFieldDefinition = BaseFormFieldDefinition<'org_unit'>;
 
 可省略的 `startFrom`（鏈從誰的主管開始）與 `startPositionLevel`（職等低於它的主管穿過不簽）
 也在 publish 時檢查：`startPositionLevel` 必須是整數且不可高於 `minPositionLevel`；
-`startFrom: { type: 'FORM_MEMBER', formPath }` 指到的欄位須是必填、永遠顯示的單選人員欄位，
+`startFrom: { type: 'FORM_MEMBER', formPath }` 指到的欄位須是必填、永遠顯示的單選人員欄位
+（非必填的例外見上方「非必填的人員欄位當簽核人」），
 `startFrom: { type: 'NODE_ACTOR', nodeIds }` 指到的關卡須符合 `NODE_ACTOR` 的圖規則，
 而且每個關卡都只能有一位實際簽核人（`canUserTaskHaveMultipleApprovers`：`PARALLEL_ALL`、
 `SEQUENTIAL`、`COUNT` 門檻大於 1 或任何百分比門檻的 `QUORUM` 都不行，除非它只列了一位 `DIRECT` 成員；但那一關若開了「申請人不可自簽」
@@ -598,8 +609,8 @@ interface NotifyWebhookTarget {
 - `CONTEXT` 路徑：`instance.id`、`instance.title`、`instance.templateId`、
   `instance.templateVersionId`、`initiator.memberId`、`node.id`、`node.label`，一律為字串。
 - 知會對象可為空（`DIRECT` 且 `memberIds: []`），前提是至少有一個 webhook。
-- 設計器的「知會對象來源」編輯七種來源，名稱與順序同「簽核來源」：指定會員、依表單欄位指定、依前面關卡的簽核者、
-  指定組織主管、組織任一人、組織特定職位、指定職位。與簽核面板相同，依畫面選擇編輯而不是 JSON 的 `type`：
+- 設計器的「知會對象來源」編輯九種來源，名稱與順序同「簽核來源」：指定會員、依表單欄位指定、申請人本人、依前面關卡的簽核者、
+  發起人主管、指定組織主管、組織任一人、組織特定職位、指定職位。與簽核面板相同，依畫面選擇編輯而不是 JSON 的 `type`：
   「依表單欄位指定」與「依前面關卡的簽核者」各有一個「知會對象」下拉（欄位裡的人／關卡的簽核者＝本人，
   或直屬／第二層／第三層主管，主管存成 `FORM_MEMBER_MANAGER`／`NODE_ACTOR_MANAGER`）；
   「指定組織主管」的「組織」可選固定組織或表單欄位（表單欄位存成 `FORM_ORG_UNIT_MANAGER`）。
@@ -608,7 +619,7 @@ interface NotifyWebhookTarget {
   在知會面板從表單欄位切回固定組織時，`preferClosestOrgUnit` 維持切到表單欄位時的值、不會被移除（原本沒有這個設定的固定組織，來回切一次後會留下 `true`；面板不顯示這個開關），需要時改 JSON。
   `readNodeActorGraphIssues` 也檢查知會節點，
   發布前清單顯示「知會節點「<名稱>」：…」。
-  `ORG_MANAGER`（發起人主管）、`ORG_MANAGER_CHAIN`（主管鏈）、`EXPRESSION`（運算式）雖然引擎接受，設計器只讀：
+  `ORG_MANAGER_CHAIN`（主管鏈）、`EXPRESSION`（運算式）雖然引擎接受，設計器只讀：
   顯示成目前值（並附上目前的設定摘要）、開面板或改 Webhook 都不會改到 `recipients`，要在來源下拉主動改選才會覆寫。
   本版本不認得的 `type` 顯示成「不支援的知會來源」，儲存前必須改選。換來源只改 `recipients`，
   `channels`、`template`、`webhooks` 都保留。
@@ -1018,8 +1029,8 @@ BPM 自己的發起頁與重送編輯狀態**不渲染、不驗證、不送出**
 - 節點 `fill: 'REQUIRED'` 的補填欄位不得是 boolean（`false` 是有效答案，會被「為空」檢查擋下）。
 - 申請人欄位的 `requiredWhen`／`visibleWhen`／`readonlyWhen` 不得引用補填欄位
   （`applicantRuleReadsApproverFilled`）：送出時補填欄位還是空的，規則只會拿空值比較。
-- 簽核節點 DYNAMIC_FORM 的 `formPath` 指向補填欄位是 V1 不支援的組合：`formPath` 欄位必須是必填成員欄位，補填欄位
-  又禁止必填，所以兩邊的檢查互相衝突，怎麼設都擋（有時兩行同時出現）。
+- 簽核節點 DYNAMIC_FORM 的 `formPath` 指向補填欄位時，補填欄位禁止必填，所以這一關的進入條件必須是該欄位「已填寫」
+  （見上方「非必填的人員欄位當簽核人」），且要放在補填關卡之後；沒有這個條件一律擋。
   知會節點沒有必填限制，可以讀補填欄位，但要放在補填關卡之後（見下一節）；補填時留空就不會通知任何人。
 
 **條件式不能在補填之前讀補填欄位**（發布時以圖可達性判斷，不依賴 CEL 語意）
