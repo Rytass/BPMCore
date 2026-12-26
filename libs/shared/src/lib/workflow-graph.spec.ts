@@ -1,4 +1,6 @@
 import {
+  isFieldFilledByEntryCondition,
+  readFilledEntryCondition,
   NOTIFY_WEBHOOK_CONTEXT_PATHS,
   NOTIFY_WEBHOOK_ENDPOINT_VERSION_MAX,
   NOTIFY_WEBHOOK_TARGET_LIMIT,
@@ -4912,4 +4914,46 @@ describe('INITIATOR approver', () => {
       ).toBeNull();
     },
   );
+});
+
+describe('isFieldFilledByEntryCondition', () => {
+  const picked: FormFieldDefinition = {
+    fieldKey: 'picked',
+    label: '會簽人',
+    required: false,
+    type: 'member',
+  };
+  const filled =
+    'has(form.picked) && (form.picked != null && (form.picked != "" && form.picked != []))';
+
+  it('knows the condition the designer writes for 已填寫', () => {
+    expect(readConditionExpression(picked, 'IS_FILLED', undefined)).toBe(
+      filled,
+    );
+    expect(isFieldFilledByEntryCondition(picked, filled)).toBe(true);
+    expect(isFieldFilledByEntryCondition(picked, `  ${filled}\n`)).toBe(true);
+  });
+
+  // Without has(), an untouched field makes the condition throw, not skip.
+  it('has no safe condition for a key has() cannot guard', () => {
+    const field = { ...picked, fieldKey: 'co-signer' };
+    const condition = readConditionExpression(field, 'IS_FILLED', undefined);
+
+    expect(condition).toContain('form["co-signer"] != null');
+    expect(readFilledEntryCondition(field)).toBeNull();
+    expect(isFieldFilledByEntryCondition(field, condition)).toBe(false);
+    expect(readFilledEntryCondition(picked)).toBe(filled);
+  });
+
+  it.each([
+    ['no condition', undefined],
+    ['null', null],
+    ['a blank condition', '  '],
+    ['the opposite', `!(${filled})`],
+    ['another field', filled.split('picked').join('other')],
+    ['an alternative', `${filled} || form.amount > 10`],
+    ['a partial check', 'form.picked != null'],
+  ])('does not take %s as proof', (_name, condition) => {
+    expect(isFieldFilledByEntryCondition(picked, condition)).toBe(false);
+  });
 });

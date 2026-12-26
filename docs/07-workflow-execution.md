@@ -502,7 +502,7 @@ async function resolveApprovers(
 - **Publish 檢查**：`minPositionLevel` 必須是整數；`userTask` 的 `decisionPolicy` 必須是
   `SEQUENTIAL` 或 `PARALLEL_ALL`，否則第一位主管簽完就會讓節點結案。另外：`startPositionLevel`
   必須是整數且不可高於 `minPositionLevel`；`startFrom` 的類型要認得、`FORM_MEMBER` 要有 `formPath`、
-  `NODE_ACTOR` 要有 `nodeIds`；`FORM_MEMBER` 指到的欄位必須是**必填、永遠顯示、單選的人員欄位**
+  `NODE_ACTOR` 要有 `nodeIds`；`FORM_MEMBER` 指到的欄位必須是**必填、永遠顯示、單選的人員欄位**（未發佈：進入條件剛好是該欄位「已填寫」時可以非必填）
   （規則同 `FORM_MEMBER_MANAGER`）；`NODE_ACTOR` 指到的關卡必須存在、是簽核關卡、在這個節點的上游、
   不能被跳過、不在平行分支的不同路線上（規則同 `NODE_ACTOR`，用同一個 `readNodeActorSourceIssues`）；
   另外 `NODE_ACTOR` 起點指到的每個關卡都必須只會有一位實際簽核人：`decisionPolicy` 是 `PARALLEL_ALL`、

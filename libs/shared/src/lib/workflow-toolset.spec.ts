@@ -329,6 +329,19 @@ describe('list_form_fields', () => {
     );
     expect(flowUse('amount')).toBeUndefined();
   });
+
+  it('gives the entry condition an optional member field needs as an approver', async () => {
+    const fields = await readFields();
+    const withCondition = fields.filter((field) => 'filledCondition' in field);
+
+    expect(withCondition.map((field) => field['fieldKey'])).toEqual([
+      'owner',
+      'cc',
+    ]);
+    expect(withCondition[0]['filledCondition']).toBe(
+      'has(form.owner) && (form.owner != null && (form.owner != "" && form.owner != []))',
+    );
+  });
 });
 
 describe('list_positions', () => {

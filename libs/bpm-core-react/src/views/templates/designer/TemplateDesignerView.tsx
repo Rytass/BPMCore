@@ -6208,10 +6208,15 @@ export function TemplateDesignerView({
     const dynamicFormChoice =
       editorState.mode === 'DYNAMIC_FORM'
         ? editorState.levelsUp === null
-          ? readDynamicFormFieldChoice(webhookFormSchema, editorState.formPath)
+          ? readDynamicFormFieldChoice(
+              webhookFormSchema,
+              editorState.formPath,
+              node.data,
+            )
           : readFormMemberManagerFieldChoice(
               webhookFormSchema,
               editorState.formPath,
+              node.data,
             )
         : null;
     const orgFieldChoice =
@@ -6273,6 +6278,7 @@ export function TemplateDesignerView({
         ? readFormMemberManagerFieldChoice(
             webhookFormSchema,
             readOrgManagerChainStartFormPath(chainResolver) ?? '',
+            node.data,
           )
         : null;
     const chainStageChoice =
