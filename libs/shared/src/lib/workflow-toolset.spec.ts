@@ -3545,3 +3545,63 @@ describe('set_user_task_exclude_form_members', () => {
     },
   );
 });
+
+describe('set_edge_condition with several values', () => {
+  async function runTool(
+    state: WorkflowDesignerState,
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+  ): Promise<WorkflowDesignerState> {
+    const result = await executeWorkflowTool(state, name, input);
+
+    if (!result.ok || result.kind !== 'mutation') {
+      throw new Error(`${name} did not write`);
+    }
+
+    return result.result.state;
+  }
+
+  it('stores values as a CONTAINS_ANY list', async () => {
+    const withForm: WorkflowDesignerState = {
+      ...initialState(),
+      formSchema: {
+        fields: [
+          {
+            fieldKey: 'tags',
+            label: '標籤',
+            options: [
+              { label: '急件', value: 'urgent' },
+              { label: '機密', value: 'secret' },
+            ],
+            required: false,
+            type: 'checkbox',
+          },
+        ],
+        schemaVersion: 1,
+      },
+    };
+    const added = await runTool(withForm, 'add_node', {
+      nodeType: 'exclusiveGateway',
+    });
+    const edgeId =
+      added.definition.edges.find((edge) =>
+        added.definition.nodes.some(
+          (node) => node.id === edge.source && node.type === 'exclusiveGateway',
+        ),
+      )?.id ?? '';
+    const next = await runTool(added, 'set_edge_condition', {
+      edgeId,
+      fieldKey: 'tags',
+      operator: 'CONTAINS_ANY',
+      values: ['urgent', 'secret'],
+    });
+
+    expect(
+      next.definition.edges.find((edge) => edge.id === edgeId)?.data,
+    ).toMatchObject({
+      conditionOperator: 'CONTAINS_ANY',
+      conditionValue: '["urgent","secret"]',
+      label: '標籤 包含任一個 急件、機密',
+    });
+  });
+});

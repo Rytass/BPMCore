@@ -15,6 +15,7 @@ import {
   Radio,
   RadioGroup,
   Select,
+  Textarea,
   Typography,
 } from '@mezzanine-ui/react';
 import {
@@ -35,7 +36,11 @@ import {
   readConditionOperatorOptionsForField,
   readConditionValueOptions,
   readNextConditionOperator,
+  convertConditionValue,
+  readConditionValueList,
   shouldConditionOperatorUseValue,
+  writeConditionValueList,
+  type ConditionValueOption,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import type { ApproverSourceOption } from './approver-source-groups';
 import { InfoTip } from '../InfoTip';
@@ -535,6 +540,68 @@ export function GatewayRouteList({
   );
 }
 
+/**
+ * The options of a 「包含任一個」 condition. A field whose options come from a
+ * data source has none to list here, so its values are typed one per line.
+ */
+export function ConditionAnyValuePicker({
+  onChange,
+  options,
+  value,
+}: {
+  readonly onChange: (value: string) => void;
+  readonly options: readonly ConditionValueOption[];
+  /** `conditionValue`, a list as `writeConditionValueList` stores it. */
+  readonly value: string;
+}): ReactElement {
+  const values = readConditionValueList(value);
+  // Kept as typed: a trailing line break is not a value yet.
+  const [text, setText] = useState<string>(values.join('\n'));
+
+  if (options.length > 0) {
+    return (
+      <Select
+        clearable={false}
+        mode="multiple"
+        onChange={(picked): void =>
+          onChange(writeConditionValueList(picked.map((option) => option.id)))
+        }
+        options={options.map((option) => ({ ...option }))}
+        overflowStrategy="wrap"
+        placeholder="選擇條件值（可複選）"
+        value={values.map((id) => ({
+          id,
+          name:
+            options.find((option) => option.id === id)?.name ??
+            `${id}（已不存在）`,
+        }))}
+      />
+    );
+  }
+
+  return (
+    <Textarea
+      onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => {
+        setText(event.target.value);
+        onChange(readTypedConditionValues(event.target.value));
+      }}
+      placeholder="輸入要比對的值，一行一個"
+      // The value also changes from outside (undo, the assistant).
+      value={
+        readTypedConditionValues(text) === writeConditionValueList(values)
+          ? text
+          : values.join('\n')
+      }
+    />
+  );
+}
+
+function readTypedConditionValues(text: string): string {
+  return writeConditionValueList(
+    text.split('\n').filter((line) => line.trim() !== ''),
+  );
+}
+
 type ConditionDraft = Readonly<{
   fieldKey: string;
   operator: WorkflowEdgeConditionOperator | null;
@@ -659,16 +726,26 @@ export function EntryConditionEditor({
         {field ? (
           <Select
             clearable={false}
-            onChange={(option): void =>
+            onChange={(option): void => {
+              const operator =
+                operatorOptions.find(
+                  (candidate) => candidate.id === option?.id,
+                )?.id ?? draft.operator;
+
               commit({
                 ...draft,
-                operator:
-                  operatorOptions.find(
-                    (candidate) => candidate.id === option?.id,
-                  )?.id ?? draft.operator,
-                value: '',
-              })
-            }
+                operator,
+                value:
+                  operator === 'CONTAINS_ANY' ||
+                  draft.operator === 'CONTAINS_ANY'
+                    ? (convertConditionValue(
+                        draft.value,
+                        draft.operator,
+                        operator,
+                      ) ?? '')
+                    : '',
+              });
+            }}
             options={operatorOptions.map((candidate) => ({ ...candidate }))}
             value={
               operatorOptions.find(
@@ -678,7 +755,14 @@ export function EntryConditionEditor({
           />
         ) : null}
         {field && needsValue ? (
-          valueOptions.length > 0 ? (
+          draft.operator === 'CONTAINS_ANY' ? (
+            <ConditionAnyValuePicker
+              key={field.fieldKey}
+              onChange={(value): void => commit({ ...draft, value })}
+              options={valueOptions}
+              value={draft.value}
+            />
+          ) : valueOptions.length > 0 ? (
             <Select
               clearable={false}
               onChange={(option): void =>
@@ -704,6 +788,12 @@ export function EntryConditionEditor({
           )
         ) : null}
       </div>
+      {draft.operator === 'CONTAINS_ANY' &&
+      readConditionValueList(draft.value).length === 0 ? (
+        <Typography color="text-warning" variant="caption">
+          至少要有一個值；填好之前，這個條件的修改不會存下來。
+        </Typography>
+      ) : null}
       <div>
         <Button
           onClick={(): void => setForcedExpression(true)}

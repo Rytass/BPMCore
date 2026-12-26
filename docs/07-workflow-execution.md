@@ -189,7 +189,7 @@ W6 runtime 會優先執行 `edge.data.condition` 的 CEL expression，並保留�
 - `edge.data.condition`
 - `edge.data.conditionFieldKey`
 - `edge.data.conditionOperator`
-- `edge.data.conditionValue`
+- `edge.data.conditionValue`（`CONTAINS_ANY` 時是選項值的 JSON 陣列）
 - `edge.data.isDefault`
 
 引擎會用 `env`、`form`／`formData`、`initiator`、`instance`（id、state、templateId、templateVersionId、title），加上 `lastDecision`（未發佈，v0.16.2 之後）

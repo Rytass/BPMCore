@@ -7,6 +7,7 @@ import {
   readConditionExpression,
   readConditionOperatorIds,
   shouldConditionOperatorUseValue,
+  writeConditionValueList,
 } from '@rytass/bpm-core-shared/workflow-graph';
 
 /** The 「當 [欄位][運算子][值]」 row an entry condition can be shown as. */
@@ -62,6 +63,20 @@ function readLiteralCandidates(expression: string): readonly string[] {
   return [...quoted, ...numbers, 'true', 'false'];
 }
 
+// The literals tested with `"A" in form.x`, in order: the values of a
+// CONTAINS_ANY row.
+function readListedLiterals(expression: string): readonly string[] {
+  return Array.from(expression.matchAll(/"(?:[^"\\]|\\.)*"( in )?/gu))
+    .filter((match) => match[1] !== undefined)
+    .flatMap((match): readonly string[] => {
+      try {
+        return [JSON.parse(match[0].slice(0, -' in '.length)) as string];
+      } catch {
+        return [];
+      }
+    });
+}
+
 /**
  * Reads a stored entry condition back into a row, or `null` when it is not
  * one the row writes. A condition counts only if composing the row it reads as
@@ -79,12 +94,15 @@ export function parseSimpleEntryCondition(
   }
 
   const values = readLiteralCandidates(text);
+  const listedValues = writeConditionValueList(readListedLiterals(text));
 
   for (const field of readSimpleConditionFields(schema)) {
     for (const operator of readConditionOperatorIds(field)) {
-      const candidates = shouldConditionOperatorUseValue(operator)
-        ? values
-        : [''];
+      const candidates = !shouldConditionOperatorUseValue(operator)
+        ? ['']
+        : operator === 'CONTAINS_ANY'
+          ? [listedValues]
+          : values;
 
       for (const value of candidates) {
         if (

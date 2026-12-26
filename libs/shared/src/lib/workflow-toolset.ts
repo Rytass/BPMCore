@@ -526,13 +526,14 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_edge_condition',
     description:
-      '設定條件分流輸出連線的條件（依綁定表單欄位）。fieldKey 不存在或還沒有表單時不會報錯，而是把條件清空；運算子不適用該欄位型別、或選項值不在選項裡時，會被改成該欄位的預設運算子或第一個選項；呼叫後要看回傳 snapshot 的條件確認寫對了。fieldKey 為表單欄位、operator 為比較運算子、value 為比較值；系統會自動編譯為 CEL 條件並產生標籤。多選欄位（核取方塊，或多選模式的下拉）的值是清單，EQUALS 代表「包含」該選項、NOT_EQUALS 代表「不包含」；IS_FILLED／IS_EMPTY 代表有／沒有勾選任何選項。需先綁定表單。',
+      '設定條件分流輸出連線的條件（依綁定表單欄位）。fieldKey 不存在或還沒有表單時不會報錯，而是把條件清空；運算子不適用該欄位型別、或選項值不在選項裡時，會被改成該欄位的預設運算子或第一個選項；呼叫後要看回傳 snapshot 的條件確認寫對了。fieldKey 為表單欄位、operator 為比較運算子、value 為比較值；系統會自動編譯為 CEL 條件並產生標籤。多選欄位（核取方塊，或多選模式的下拉）的值是清單，EQUALS 代表「包含」該選項、NOT_EQUALS 代表「不包含」，CONTAINS_ANY 代表「包含任一個」（要比對的選項值放 values 陣列，不要放 value；用在不是多選的欄位、或有值不在選項裡時會報錯，不會寫入）；IS_FILLED／IS_EMPTY 代表有／沒有勾選任何選項。需先綁定表單。',
     inputSchema: objectSchema(
       {
         edgeId: { type: 'string' },
         fieldKey: { type: ['string', 'null'] },
         operator: { enum: [...CONDITION_OPERATOR_ENUM, null], type: ['string', 'null'] },
         value: { type: ['string', 'null'] },
+        values: { items: { type: 'string' }, type: 'array' },
       },
       ['edgeId'],
     ),
@@ -1709,6 +1710,13 @@ function buildPrimitiveCommand(
         fieldKey: readNullableString(input, 'fieldKey'),
         operator: readNullableEnum(input, 'operator', CONDITION_OPERATOR_ENUM),
         value: readNullableString(input, 'value'),
+        ...(Array.isArray(input['values'])
+          ? {
+              values: input['values'].filter(
+                (value): value is string => typeof value === 'string',
+              ),
+            }
+          : {}),
       };
     case 'set_edge_default':
       return {

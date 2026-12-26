@@ -75,6 +75,7 @@ import {
   ApproverSourcePicker,
   CapabilityCheckbox,
   DecisionPolicyRadios,
+  ConditionAnyValuePicker,
   EntryConditionEditor,
   ExceptionSummaryList,
   GatewayRouteList,
@@ -295,6 +296,7 @@ import {
   isOrgManagerChainDecisionPolicyInvalid,
   readConditionOperator,
   readConditionOperatorOptionsForField,
+  shouldConditionOperatorUseValue,
   readDesignTimeApproverCount,
   readNotifyWebhookTargets,
   readSlaDurationParts,
@@ -873,15 +875,6 @@ const DEFAULT_EXCLUDE_NODE_ACTORS_CONFIG: ExcludeNodeActorsConfig = {
   nodeIds: [],
   whenEmpty: 'FAIL',
 };
-const CONDITION_OPERATORS_REQUIRING_VALUE: readonly WorkflowEdgeConditionOperator[] =
-  [
-    'EQUALS',
-    'GREATER_THAN',
-    'GREATER_THAN_OR_EQUALS',
-    'LESS_THAN',
-    'LESS_THAN_OR_EQUALS',
-    'NOT_EQUALS',
-  ];
 const SERVICE_ACTION_TYPE_OPTIONS: readonly {
   readonly id: 'NOTIFY' | 'SET_FORM_FIELD';
   readonly name: string;
@@ -8839,7 +8832,19 @@ export function TemplateDesignerView({
             {selectedConditionOperator &&
             shouldConditionOperatorUseValue(selectedConditionOperator.id) ? (
               <BPMFormField label="條件值" name="edgeConditionValue" required>
-                {conditionValueOptions.length > 0 ? (
+                {selectedConditionOperator.id === 'CONTAINS_ANY' ? (
+                  <ConditionAnyValuePicker
+                    key={`${edge.id}:${edge.data.conditionFieldKey ?? ''}`}
+                    onChange={(value): void =>
+                      updateSelectedEdgeConditionState({
+                        edgeId: edge.id,
+                        value,
+                      })
+                    }
+                    options={conditionValueOptions}
+                    value={edge.data.conditionValue ?? ''}
+                  />
+                ) : conditionValueOptions.length > 0 ? (
                   <Select
                     clearable={false}
                     onChange={(option): void =>
@@ -9785,12 +9790,6 @@ function readConditionValueOptions(
   }
 
   return [];
-}
-
-function shouldConditionOperatorUseValue(
-  operator: WorkflowEdgeConditionOperator,
-): boolean {
-  return CONDITION_OPERATORS_REQUIRING_VALUE.includes(operator);
 }
 
 function readServiceTaskMemberIds(action: ServiceAction): readonly string[] {
