@@ -3899,10 +3899,24 @@ export function readConditionExpression(
 }
 
 /**
- * `true` when a node's entry condition is exactly 「<field> 已填寫」, as the
- * designer writes it ({@link readConditionExpression} with `IS_FILLED`): the
- * node is then skipped whenever the field is blank, so an optional member field
- * may name its approver. Compared as text on purpose: a longer or hand-written
+ * The entry condition 「<field> 已填寫」 as the designer writes it, for a field
+ * whose blank value is then sure to skip the node; `null` for a key that is not
+ * a plain identifier. That key cannot be guarded with `has()`
+ * ({@link readConditionExpression}), so on a form where nobody touched the
+ * field the condition throws instead of skipping.
+ */
+export function readFilledEntryCondition(
+  field: FormFieldDefinition,
+): string | null {
+  return isFormIdentifierKey(field.fieldKey)
+    ? (readConditionExpression(field, 'IS_FILLED', undefined) ?? null)
+    : null;
+}
+
+/**
+ * `true` when a node's entry condition is {@link readFilledEntryCondition} of
+ * the field: the node is then skipped whenever the field is blank, so an
+ * optional member field may name its approver. Compared as text on purpose: a longer or hand-written
  * condition may well imply the same, but is not proof of it.
  */
 export function isFieldFilledByEntryCondition(
@@ -3911,8 +3925,7 @@ export function isFieldFilledByEntryCondition(
 ): boolean {
   return (
     typeof entryCondition === 'string' &&
-    entryCondition.trim() ===
-      readConditionExpression(field, 'IS_FILLED', undefined)
+    entryCondition.trim() === readFilledEntryCondition(field)
   );
 }
 

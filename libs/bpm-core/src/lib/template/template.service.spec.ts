@@ -1055,6 +1055,72 @@ describe('TemplateService', () => {
         ).rejects.toThrow(`${label}.formPath ${refusal}`);
       });
 
+      it('names the condition to add, only where adding it would help', async (): Promise<void> => {
+        const accepted = 'an optional field is accepted when';
+
+        await expect(
+          publishWith({ formPath: 'backup', type: 'DYNAMIC_FORM' }, null),
+        ).rejects.toThrow(
+          'leave empty: backup (an optional field is accepted when the node\'s entryCondition is exactly: has(form.backup) && (form.backup != null && (form.backup != "" && form.backup != [])))',
+        );
+        await expect(
+          publishWith({ formPath: 'auditor', type: 'DYNAMIC_FORM' }, null),
+        ).rejects.not.toThrow(accepted);
+      });
+
+      it('takes a field an earlier stage fills in, but not before that stage', async (): Promise<void> => {
+        const cosigner: FormFieldDefinition = {
+          fieldKey: 'cosigner',
+          label: '會簽人',
+          required: false,
+          type: 'member',
+        };
+        const fills = [
+          { display: 'SHOW', fieldKey: 'cosigner', fill: 'OPTIONAL' },
+        ];
+        const publishFlow = (
+          access: readonly (typeof fills)[],
+          signerNodeId: string,
+        ): Promise<unknown> => {
+          const base = createFieldAccessWorkflow(access);
+
+          return createTableConditionPublishService({
+            schema: { fields: [cosigner], schemaVersion: 1 },
+            workflowDefinition: setWorkflowNodeEntryCondition(
+              {
+                ...base,
+                nodes: base.nodes.map((node) =>
+                  node.type === 'userTask' && node.id === signerNodeId
+                    ? {
+                        ...node,
+                        data: {
+                          ...node.data,
+                          approverResolver: {
+                            formPath: 'cosigner',
+                            type: 'DYNAMIC_FORM',
+                          },
+                        },
+                      }
+                    : node,
+                ),
+              },
+              signerNodeId,
+              readConditionExpression(cosigner, 'IS_FILLED', undefined) ?? '',
+            ),
+          }).publishApprovalTemplateVersion('template-version-1');
+        };
+
+        await expect(publishFlow([fills, []], 'task_2')).resolves.toMatchObject(
+          { id: 'template-version-1' },
+        );
+        await expect(publishFlow([[], fills], 'task_1')).rejects.toThrow(
+          WORKFLOW_LINT_MESSAGES.approverFilledFieldReadEarly(
+            WORKFLOW_EXPRESSION_LABELS.nodeEntryCondition('task_1'),
+            'cosigner',
+          ),
+        );
+      });
+
       it.each(['auditor', 'syncedOwner'])(
         'still refuses %s, which can be hidden with a value left in it',
         async (formPath): Promise<void> => {

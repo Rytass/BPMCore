@@ -50,7 +50,7 @@ import {
   isExclusiveGatewaySourceEdge,
   readWorkflowDefinitionIssue,
   readDefaultExcludeFormMembersWhenEmpty,
-  readConditionExpression,
+  readFilledEntryCondition,
 } from './workflow-graph';
 import { readNodeFieldAccess } from './field-access';
 import { FIELD_ACCESS_DISPLAYS, FIELD_ACCESS_FILLS } from './field-access-lint';
@@ -1833,6 +1833,13 @@ function readFormFieldCatalog(schema: FormDefinitionSchema | null): unknown {
         ? readFormFieldSelectionMode(field)
         : null;
       const flowUse = readFormFieldFlowUse(field);
+      const filledCondition =
+        field.type === 'member' &&
+        !field.required &&
+        !field.hidden &&
+        !field.visibleWhen?.trim()
+          ? readFilledEntryCondition(field)
+          : null;
 
       return {
         fieldKey: field.fieldKey,
@@ -1851,18 +1858,7 @@ function readFormFieldCatalog(schema: FormDefinitionSchema | null): unknown {
           ? { optionsFromDataSource: true }
           : {}),
         ...(flowUse === null ? {} : { flowUse }),
-        ...(field.type === 'member' &&
-        !field.required &&
-        !field.hidden &&
-        !field.visibleWhen?.trim()
-          ? {
-              filledCondition: readConditionExpression(
-                field,
-                'IS_FILLED',
-                undefined,
-              ),
-            }
-          : {}),
+        ...(filledCondition === null ? {} : { filledCondition }),
       };
     }),
     hasBoundForm: Boolean(schema),

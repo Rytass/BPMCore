@@ -117,7 +117,7 @@ describe('readDynamicFormFieldChoice', () => {
 
   it('tells an approval node how to use an optional field, and when it is set', () => {
     const needsCondition =
-      '此欄位非必填，空白時此關會找不到人員，發佈時會被拒絕；請在這一關「進階」的進入條件選這個欄位「已填寫」（空白時就略過這一關），或在表單設計將它設為必填';
+      '此欄位非必填，空白時此關會找不到人員，發佈時會被拒絕；請在這一關「進階」的進入條件選這個欄位「已填寫」（空白時就略過這一關）；申請人填寫的欄位也可在表單設計設為必填';
     const optional = schemaWithRiskyMemberFields.fields[0];
     const entryCondition = readConditionExpression(
       optional,
@@ -144,6 +144,19 @@ describe('readDynamicFormFieldChoice', () => {
     // A field that can be hidden is refused whatever the condition says.
     expect(problems('both', { entryCondition })[0]).toContain('可能被條件隱藏');
     expect(problems('owner', { entryCondition })).toEqual([null, null]);
+    // No safe condition exists for this key: only the form can be changed.
+    expect(
+      readDynamicFormFieldChoice(
+        {
+          fields: [{ ...optional, fieldKey: 'co-signer' }],
+          schemaVersion: 1,
+        },
+        'co-signer',
+        {},
+      ).problem,
+    ).toBe(
+      '此欄位非必填，空白時此關會找不到人員，發佈時會被拒絕；請在表單設計將它設為必填且不隱藏',
+    );
   });
 
   it('asks the author to add a member field when the form has none', () => {

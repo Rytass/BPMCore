@@ -4,7 +4,10 @@ import {
   isMemberFieldDefinition,
   isOrgUnitFieldDefinition,
 } from '@rytass/bpm-core-shared/form';
-import { isFieldFilledByEntryCondition } from '@rytass/bpm-core-shared/workflow-graph';
+import {
+  isFieldFilledByEntryCondition,
+  readFilledEntryCondition,
+} from '@rytass/bpm-core-shared/workflow-graph';
 
 export type MemberFieldOption = Readonly<{
   id: string;
@@ -58,7 +61,7 @@ const STORE_ONLY_FIELD_WARNING = '此欄位為隱藏欄位，申請人無法填�
 const UNPUBLISHABLE_SUFFIX =
   '，空白時此關會找不到人員，發佈時會被拒絕；請在表單設計將它設為必填且不隱藏';
 const OPTIONAL_FIELD_NEEDS_CONDITION =
-  '，空白時此關會找不到人員，發佈時會被拒絕；請在這一關「進階」的進入條件選這個欄位「已填寫」（空白時就略過這一關），或在表單設計將它設為必填';
+  '，空白時此關會找不到人員，發佈時會被拒絕；請在這一關「進階」的進入條件選這個欄位「已填寫」（空白時就略過這一關）；申請人填寫的欄位也可在表單設計設為必填';
 const OPTIONAL_FIELD_SKIPS_HINT = '此欄位非必填，空白時會略過這一關';
 const NOTIFY_OPTIONAL_FIELD_HINT = '此欄位非必填，空白時不會通知任何人';
 const NOTIFY_UNPUBLISHABLE_SUFFIX =
@@ -88,7 +91,14 @@ function readApproverMemberFieldWarning(
   field: FormFieldDefinition,
   node: ApproverFieldNode | undefined,
 ): string | undefined {
-  if (!node || field.required || field.visibleWhen?.trim() || field.hidden) {
+  if (
+    !node ||
+    field.required ||
+    field.visibleWhen?.trim() ||
+    field.hidden ||
+    // No condition can make this field safe, so do not suggest one.
+    readFilledEntryCondition(field) === null
+  ) {
     return readMemberFieldWarning(field);
   }
 

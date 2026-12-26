@@ -1,5 +1,6 @@
 import {
   isFieldFilledByEntryCondition,
+  readFilledEntryCondition,
   NOTIFY_WEBHOOK_CONTEXT_PATHS,
   NOTIFY_WEBHOOK_ENDPOINT_VERSION_MAX,
   NOTIFY_WEBHOOK_TARGET_LIMIT,
@@ -4834,12 +4835,17 @@ describe('isFieldFilledByEntryCondition', () => {
     );
     expect(isFieldFilledByEntryCondition(picked, filled)).toBe(true);
     expect(isFieldFilledByEntryCondition(picked, `  ${filled}\n`)).toBe(true);
-    expect(
-      isFieldFilledByEntryCondition(
-        { ...picked, fieldKey: 'co-signer' },
-        'form["co-signer"] != null && form["co-signer"] != "" && form["co-signer"] != []',
-      ),
-    ).toBe(true);
+  });
+
+  // Without has(), an untouched field makes the condition throw, not skip.
+  it('has no safe condition for a key has() cannot guard', () => {
+    const field = { ...picked, fieldKey: 'co-signer' };
+    const condition = readConditionExpression(field, 'IS_FILLED', undefined);
+
+    expect(condition).toContain('form["co-signer"] != null');
+    expect(readFilledEntryCondition(field)).toBeNull();
+    expect(isFieldFilledByEntryCondition(field, condition)).toBe(false);
+    expect(readFilledEntryCondition(picked)).toBe(filled);
   });
 
   it.each([
