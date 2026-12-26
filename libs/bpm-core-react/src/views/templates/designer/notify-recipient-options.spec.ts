@@ -27,7 +27,6 @@ import {
   withNotifyPosition,
   withNotifyRecipients,
 } from './notify-recipient-options';
-import { INITIATOR_SOURCE_HINT } from './approver-resolver-model';
 
 const WEBHOOK: NotifyWebhookTarget = {
   bindings: [],
@@ -142,9 +141,7 @@ describe('notify recipient source choice', () => {
 
     expect(choice.readOnly).toBe(false);
     expect(choice.selected.id).toBe(type);
-    expect(choice.hint).toBe(
-      type === 'INITIATOR' ? INITIATOR_SOURCE_HINT : null,
-    );
+    expect(choice.hint).toBeNull();
     expect(choice.options).toEqual(NOTIFY_RECIPIENT_MODE_OPTIONS);
   });
 

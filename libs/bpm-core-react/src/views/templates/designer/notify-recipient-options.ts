@@ -9,7 +9,6 @@ import {
   ApproverResolverMode,
   ApproverResolverModeOption,
   ApproverSubjectChoice,
-  INITIATOR_SOURCE_HINT,
   OrgUnitManagerSource,
   buildApproverResolver,
   readApproverResolverEditorState,
@@ -162,7 +161,7 @@ export function readNotifyRecipientSourceChoice(
 
   if (editable) {
     return {
-      hint: editable.id === 'INITIATOR' ? INITIATOR_SOURCE_HINT : null,
+      hint: null,
       options: NOTIFY_RECIPIENT_MODE_OPTIONS,
       readOnly: false,
       selected: editable,

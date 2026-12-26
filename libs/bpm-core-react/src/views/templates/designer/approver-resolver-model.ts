@@ -778,10 +778,6 @@ export function withOrgUnitSource(
 /** The id of the read-only entry an unknown resolver type is shown as. */
 export const UNSUPPORTED_APPROVER_SOURCE_OPTION_ID = 'UNSUPPORTED';
 
-/** Shown for 申請人本人, which has nothing to fill in, by both panels. */
-export const INITIATOR_SOURCE_HINT =
-  '由別人代送的單，仍是申請人本人，不是代送的人。';
-
 const UNSUPPORTED_APPROVER_SOURCE_HINT =
   '此引擎版本不支援這種簽核來源；這裡選擇其他簽核來源會覆寫原設定';
 
