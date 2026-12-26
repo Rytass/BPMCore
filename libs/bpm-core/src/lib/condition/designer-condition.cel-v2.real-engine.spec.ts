@@ -62,6 +62,7 @@ const SAMPLE_VALUE: Readonly<Record<string, string>> = {
 
 const UNFILLED_ANSWER: Readonly<Record<WorkflowEdgeConditionOperator, boolean>> =
   {
+    CONTAINS_ANY: false,
     EQUALS: false,
     GREATER_THAN: false,
     GREATER_THAN_OR_EQUALS: false,
@@ -113,6 +114,41 @@ describe('designer-compiled conditions under cel-v2', (): void => {
           }),
         ).toBe(UNFILLED_ANSWER[operator]);
       });
+    },
+  );
+
+  it.each([
+    ['cel-legacy', 'tags'],
+    ['cel-v2', 'tags'],
+    ['cel-legacy', 'tag-list'],
+    ['cel-v2', 'tag-list'],
+  ] as const)(
+    'matches any listed option under %s (key %s)',
+    (dialect, fieldKey): void => {
+      const tags = FIELDS.find((field) => field.fieldKey === 'tags');
+
+      if (!tags) {
+        throw new Error('tags field missing');
+      }
+
+      const matches = (value: unknown): boolean =>
+        service.evaluateBoolean(
+          readConditionExpression(
+            { ...tags, fieldKey },
+            'CONTAINS_ANY',
+            '["A","B"]',
+          ) ?? '',
+          { form: { [fieldKey]: value } },
+          'edge',
+          { dialect },
+        );
+
+      expect(matches(['A'])).toBe(true);
+      expect(matches(['C', 'B'])).toBe(true);
+      expect(matches(['A', 'B'])).toBe(true);
+      expect(matches(['C'])).toBe(false);
+      expect(matches([])).toBe(false);
+      expect(matches(null)).toBe(false);
     },
   );
 

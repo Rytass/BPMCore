@@ -671,6 +671,12 @@ interface WorkflowEdgeData {
 `conditionFieldKey`、`conditionOperator`、`conditionValue` 是 designer UI 的
 structured condition metadata，供表單式條件編輯與 fallback 顯示。
 
+多選欄位（核取方塊、多選下拉／搜尋）的值是清單，判斷方式為「包含」（`EQUALS`）、「不包含」（`NOT_EQUALS`）、
+「包含任一個」（`CONTAINS_ANY`，未發佈）、「已填寫」、「未填寫」。`CONTAINS_ANY` 的 `conditionValue` 是選項值的 JSON 陣列
+（`["A","B"]`，用 `readConditionValueList`／`writeConditionValueList` 讀寫），只要勾到其中一個就成立，沒填為不成立；
+至少要選一個值，條件才算完成。節點「進階」的進入條件也能選。選項來自資料來源的欄位沒有選項可列，改成一行輸入一個值。
+既有條件不會改寫，其他判斷方式存下的運算式一字不變。
+
 ---
 
 ## 4. Designer Runtime

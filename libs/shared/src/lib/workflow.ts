@@ -987,12 +987,19 @@ export interface WorkflowEdgeData {
   readonly condition?: string;
   readonly conditionFieldKey?: string;
   readonly conditionOperator?: WorkflowEdgeConditionOperator;
+  /**
+   * The value compared with. For `CONTAINS_ANY` a JSON array of option values
+   * (`["A","B"]`): read and write it with `readConditionValueList` and
+   * `writeConditionValueList`.
+   */
   readonly conditionValue?: string;
   readonly isDefault?: boolean;
   readonly label?: string;
 }
 
 export type WorkflowEdgeConditionOperator =
+  /** Multiple-selection fields only: at least one listed option is picked. */
+  | 'CONTAINS_ANY'
   | 'EQUALS'
   | 'GREATER_THAN'
   | 'GREATER_THAN_OR_EQUALS'

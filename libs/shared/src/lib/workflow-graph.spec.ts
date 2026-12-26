@@ -1,4 +1,6 @@
 import {
+  readConditionValueList,
+  writeConditionValueList,
   NOTIFY_WEBHOOK_CONTEXT_PATHS,
   NOTIFY_WEBHOOK_ENDPOINT_VERSION_MAX,
   NOTIFY_WEBHOOK_TARGET_LIMIT,
@@ -4814,5 +4816,40 @@ describe('excludeFormMembers', () => {
     ).toContainEqual(
       expect.stringContaining('不能選擇改派給被排除簽核人的直屬主管'),
     );
+  });
+});
+
+describe('CONTAINS_ANY condition values', () => {
+  it('stores a list in the one string a condition has', () => {
+    const stored = writeConditionValueList(['a,b', '"q"', '', 'a,b']);
+
+    expect(stored).toBe('["a,b","\\"q\\""]');
+    expect(readConditionValueList(stored)).toEqual(['a,b', '"q"']);
+    expect(writeConditionValueList([])).toBe('[]');
+  });
+
+  it.each([
+    [undefined, []],
+    ['  ', []],
+    ['[]', []],
+    ['plain', ['plain']],
+    ['3', ['3']],
+    ['["a",1,"a"]', ['a']],
+  ])('reads %j as %j', (stored, expected) => {
+    expect(readConditionValueList(stored)).toEqual(expected);
+  });
+
+  it('is finished only with at least one value', () => {
+    const condition = {
+      conditionFieldKey: 'tags',
+      conditionOperator: 'CONTAINS_ANY',
+    } as const;
+
+    expect(
+      hasCompleteEdgeCondition({ ...condition, conditionValue: '["a"]' }),
+    ).toBe(true);
+    expect(
+      hasCompleteEdgeCondition({ ...condition, conditionValue: '[]' }),
+    ).toBe(false);
   });
 });

@@ -16,6 +16,16 @@ const SCHEMA = {
       required: true,
       type: 'select',
     },
+    {
+      fieldKey: 'tags',
+      label: '標籤',
+      options: [
+        { label: '甲', value: 'a" in b' },
+        { label: '乙', value: 'b' },
+      ],
+      required: false,
+      type: 'checkbox',
+    },
     { fieldKey: 'days', label: '天數', required: true, type: 'number' },
   ],
   schemaVersion: 1,
@@ -57,6 +67,29 @@ describe('simple entry condition', () => {
       fieldKey: 'days',
       operator: 'IS_FILLED',
     });
+  });
+
+  it('round-trips 包含任一個 in the order picked', () => {
+    const value = '["b","a\\" in b"]';
+    const cel = composeSimpleEntryCondition(SCHEMA, {
+      fieldKey: 'tags',
+      operator: 'CONTAINS_ANY',
+      value,
+    });
+
+    expect(cel).toContain('("b" in form.tags || "a\\" in b" in form.tags)');
+    expect(parseSimpleEntryCondition(SCHEMA, cel ?? '')).toEqual({
+      fieldKey: 'tags',
+      operator: 'CONTAINS_ANY',
+      value,
+    });
+    expect(
+      composeSimpleEntryCondition(SCHEMA, {
+        fieldKey: 'tags',
+        operator: 'CONTAINS_ANY',
+        value: '[]',
+      }),
+    ).toBeUndefined();
   });
 
   it('is incomplete without a value, and rejects a hand-written expression', () => {

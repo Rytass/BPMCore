@@ -46,6 +46,7 @@ import {
   setWorkflowNodeEntryCondition,
   WORKFLOW_OUTPUT_HANDLE_ID,
   WORKFLOW_INPUT_HANDLE_ID,
+  convertConditionValue,
 } from './workflow-graph';
 
 /**
@@ -1498,7 +1499,12 @@ function applySetEdgeCondition(
   const nextValue = readNextConditionValue(
     field,
     nextOperator,
-    command.value ?? targetEdge.data.conditionValue ?? null,
+    command.value ??
+      convertConditionValue(
+        targetEdge.data.conditionValue ?? null,
+        targetEdge.data.conditionOperator,
+        nextOperator,
+      ),
   );
   const nextLabel = readConditionLabel(field, nextOperator, nextValue);
 

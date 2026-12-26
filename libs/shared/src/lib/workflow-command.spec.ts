@@ -1,4 +1,5 @@
 import {
+  hasCompleteEdgeCondition,
   readFallbackWorkflowDefinition,
   readWorkflowDefinitionIssue,
 } from './workflow-graph';
@@ -9,6 +10,7 @@ import {
   ServiceAction,
   WorkflowDefinition,
   WorkflowEdge,
+  WorkflowEdgeConditionOperator,
   WorkflowEdgeData,
 } from './workflow';
 import {
@@ -366,6 +368,115 @@ describe('applyWorkflowCommand', () => {
     );
     expect(updatedEdge?.data.conditionOperator).toBe('EQUALS');
     expect(updatedEdge?.data.label).toBe('標籤 包含 急件');
+  });
+
+  describe('CONTAINS_ANY (包含任一個)', () => {
+    const base = applyWorkflowCommand(
+      {
+        ...initialState(),
+        formSchema: {
+          fields: [
+            {
+              fieldKey: 'tags',
+              label: '標籤',
+              options: [
+                { label: '急件', value: 'urgent' },
+                { label: '一般', value: 'normal' },
+                { label: '機密', value: 'secret' },
+              ],
+              required: false,
+              type: 'checkbox',
+            },
+            { fieldKey: 'note', label: '備註', required: false, type: 'text' },
+          ],
+          schemaVersion: 1,
+        },
+      },
+      { nodeType: 'exclusiveGateway', type: 'addNode' },
+      deterministicEdgeIds(),
+    ).state;
+    const edgeId =
+      base.definition.edges.find((edge) =>
+        base.definition.nodes.some(
+          (node) => node.id === edge.source && node.type === 'exclusiveGateway',
+        ),
+      )?.id ?? '';
+    const set = (
+      state: WorkflowDesignerState,
+      change: Readonly<{
+        fieldKey?: string;
+        operator?: WorkflowEdgeConditionOperator;
+        value?: string | null;
+      }>,
+    ): WorkflowDesignerState =>
+      applyWorkflowCommand(state, {
+        edgeId,
+        type: 'setEdgeCondition',
+        ...change,
+      }).state;
+    const dataOf = (
+      state: WorkflowDesignerState,
+    ): WorkflowEdgeData | undefined =>
+      state.definition.edges.find((edge) => edge.id === edgeId)?.data;
+
+    it('compiles to one test per option and names them all', () => {
+      expect(
+        dataOf(
+          set(base, {
+            fieldKey: 'tags',
+            operator: 'CONTAINS_ANY',
+            value: '["urgent","gone","secret"]',
+          }),
+        ),
+      ).toMatchObject({
+        condition:
+          'has(form.tags) && (form.tags != null && (form.tags != "" && ("urgent" in form.tags || "secret" in form.tags)))',
+        conditionOperator: 'CONTAINS_ANY',
+        conditionValue: '["urgent","secret"]',
+        label: '標籤 包含任一個 急件、機密',
+      });
+    });
+
+    it('stays unfinished until an option is picked', () => {
+      const data = dataOf(
+        set(base, { fieldKey: 'tags', operator: 'CONTAINS_ANY', value: null }),
+      );
+
+      expect(data?.condition).toBeUndefined();
+      expect(data?.conditionValue).toBeUndefined();
+      expect(hasCompleteEdgeCondition(data ?? {})).toBe(false);
+    });
+
+    it('keeps the option when switching to and from 包含, whose stored text is unchanged', () => {
+      const single = set(base, {
+        fieldKey: 'tags',
+        operator: 'EQUALS',
+        value: 'normal',
+      });
+      const any = set(single, { operator: 'CONTAINS_ANY', value: null });
+      const back = set(any, { operator: 'EQUALS', value: null });
+
+      expect(dataOf(any)?.conditionValue).toBe('["normal"]');
+      expect(dataOf(single)).toMatchObject({
+        condition:
+          'has(form.tags) && (form.tags != null && "normal" in form.tags)',
+        conditionValue: 'normal',
+        label: '標籤 包含 一般',
+      });
+      expect(dataOf(back)).toEqual(dataOf(single));
+    });
+
+    it('is not available on a field that holds one value', () => {
+      expect(
+        dataOf(
+          set(base, {
+            fieldKey: 'note',
+            operator: 'CONTAINS_ANY',
+            value: 'x',
+          }),
+        )?.conditionOperator,
+      ).toBe('EQUALS');
+    });
   });
 });
 

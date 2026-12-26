@@ -14,6 +14,7 @@ import {
   Radio,
   RadioGroup,
   Select,
+  Textarea,
   Typography,
 } from '@mezzanine-ui/react';
 import {
@@ -34,7 +35,10 @@ import {
   readConditionOperatorOptionsForField,
   readConditionValueOptions,
   readNextConditionOperator,
+  readConditionValueList,
   shouldConditionOperatorUseValue,
+  writeConditionValueList,
+  type ConditionValueOption,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import type { ApproverSourceOption } from './approver-source-groups';
 import { InfoTip } from '../InfoTip';
@@ -531,6 +535,61 @@ export function GatewayRouteList({
   );
 }
 
+/**
+ * The options of a 「包含任一個」 condition. A field whose options come from a
+ * data source has none to list here, so its values are typed one per line.
+ */
+export function ConditionAnyValuePicker({
+  onChange,
+  options,
+  value,
+}: {
+  readonly onChange: (value: string) => void;
+  readonly options: readonly ConditionValueOption[];
+  /** `conditionValue`, a list as `writeConditionValueList` stores it. */
+  readonly value: string;
+}): ReactElement {
+  const values = readConditionValueList(value);
+  // Kept as typed: an unfinished last line is not a value yet.
+  const [text, setText] = useState<string>(values.join('\n'));
+
+  if (options.length > 0) {
+    return (
+      <Select
+        clearable={false}
+        mode="multiple"
+        onChange={(picked): void =>
+          onChange(writeConditionValueList(picked.map((option) => option.id)))
+        }
+        options={options.map((option) => ({ ...option }))}
+        overflowStrategy="wrap"
+        placeholder="選擇條件值（可複選）"
+        value={values.map((id) => ({
+          id,
+          name:
+            options.find((option) => option.id === id)?.name ??
+            `${id}（已不存在）`,
+        }))}
+      />
+    );
+  }
+
+  return (
+    <Textarea
+      onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => {
+        setText(event.target.value);
+        onChange(
+          writeConditionValueList(
+            event.target.value.split('\n').map((line) => line.trim()),
+          ),
+        );
+      }}
+      placeholder="輸入要比對的值，一行一個"
+      value={text}
+    />
+  );
+}
+
 type ConditionDraft = Readonly<{
   fieldKey: string;
   operator: WorkflowEdgeConditionOperator | null;
@@ -674,7 +733,23 @@ export function EntryConditionEditor({
           />
         ) : null}
         {field && needsValue ? (
-          valueOptions.length > 0 ? (
+          draft.operator === 'CONTAINS_ANY' ? (
+            <ConditionAnyValuePicker
+              key={field.fieldKey}
+              onChange={(value): void => {
+                // Without a value there is no condition to store, and the old
+                // one would stay in force behind an empty box: keep the last.
+                if (
+                  valueOptions.length === 0 ||
+                  readConditionValueList(value).length > 0
+                ) {
+                  commit({ ...draft, value });
+                }
+              }}
+              options={valueOptions}
+              value={draft.value}
+            />
+          ) : valueOptions.length > 0 ? (
             <Select
               clearable={false}
               onChange={(option): void =>

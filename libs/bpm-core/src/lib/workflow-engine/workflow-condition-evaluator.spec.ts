@@ -88,6 +88,24 @@ describe('evaluateWorkflowEdgeCondition', () => {
   });
 });
 
+describe('evaluateWorkflowEdgeCondition with CONTAINS_ANY', () => {
+  it.each([
+    [['b', 'z'], '["a","b"]', true],
+    [['z'], '["a","b"]', false],
+    ['a', '["a","b"]', true],
+    [['a'], 'a', true],
+    [['a'], '[]', false],
+    [[{ a: 'a' }], '["a"]', false],
+  ])('%j against %s is %s', (value, wanted, expected): void => {
+    expect(
+      evaluateWorkflowEdgeCondition(
+        createEdge('tags', 'CONTAINS_ANY', wanted),
+        { formData: { tags: value } },
+      ),
+    ).toBe(expected);
+  });
+});
+
 describe('evaluateWorkflowEdgeCondition on an unfilled field', () => {
   type Operator = Parameters<typeof createEdge>[1];
 
@@ -109,6 +127,7 @@ describe('evaluateWorkflowEdgeCondition on an unfilled field', () => {
     ['number', '5'],
   ];
   const expectations: ReadonlyArray<readonly [Operator, boolean]> = [
+    ['CONTAINS_ANY', false],
     ['EQUALS', false],
     ['NOT_EQUALS', true],
     ['GREATER_THAN', false],
