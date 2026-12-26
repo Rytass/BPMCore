@@ -50,7 +50,10 @@ import {
   isExclusiveGatewaySourceEdge,
   readWorkflowDefinitionIssue,
   readDefaultExcludeFormMembersWhenEmpty,
+  readConditionField,
+  readConditionValueList,
   readFilledEntryCondition,
+  readNextConditionOperator,
 } from './workflow-graph';
 import { readNodeFieldAccess } from './field-access';
 import { FIELD_ACCESS_DISPLAYS, FIELD_ACCESS_FILLS } from './field-access-lint';
@@ -526,7 +529,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_edge_condition',
     description:
-      '設定條件分流輸出連線的條件（依綁定表單欄位）。fieldKey 不存在或還沒有表單時不會報錯，而是把條件清空；運算子不適用該欄位型別、或選項值不在選項裡時，會被改成該欄位的預設運算子或第一個選項；呼叫後要看回傳 snapshot 的條件確認寫對了。fieldKey 為表單欄位、operator 為比較運算子、value 為比較值；系統會自動編譯為 CEL 條件並產生標籤。多選欄位（核取方塊，或多選模式的下拉）的值是清單，EQUALS 代表「包含」該選項、NOT_EQUALS 代表「不包含」，CONTAINS_ANY 代表「包含任一個」（要比對的選項值放 values 陣列，不要放 value；用在不是多選的欄位、或有值不在選項裡時會報錯，不會寫入）；IS_FILLED／IS_EMPTY 代表有／沒有勾選任何選項。需先綁定表單。',
+      '設定條件分流輸出連線的條件（依綁定表單欄位）。fieldKey 不存在或還沒有表單時不會報錯，而是把條件清空；運算子不適用該欄位型別、或選項值不在選項裡時，會被改成該欄位的預設運算子或第一個選項；呼叫後要看回傳 snapshot 的條件確認寫對了。fieldKey 為表單欄位、operator 為比較運算子、value 為比較值；系統會自動編譯為 CEL 條件並產生標籤。多選欄位（核取方塊，或多選模式的下拉）的值是清單，EQUALS 代表「包含」該選項、NOT_EQUALS 代表「不包含」，CONTAINS_ANY 代表「包含任一個」（要比對的選項值放 values 陣列，不要放 value；用在不是多選的欄位、或有值不在選項裡時會報錯，不會寫入）；組織選擇（org_unit）欄位的值是一個組織 id：EQUALS／NOT_EQUALS 的 value 放一個 id，CONTAINS_ANY 代表「屬於任一個」（id 放 values 陣列）；只比對列出的組織，不含下層；id 要先用 list_org_units 查，查不到的會報錯、不寫入；IS_FILLED／IS_EMPTY 代表有／沒有勾選任何選項。需先綁定表單。',
     inputSchema: objectSchema(
       {
         edgeId: { type: 'string' },
@@ -685,7 +688,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'list_org_units',
     description:
-      '列出組織單位（id、名稱），供指定 ORG_UNIT_MEMBER / ORG_UNIT_POSITION / ORG_UNIT_MANAGER 簽核人時取得真實 orgUnitId。',
+      '列出組織單位（id、名稱），供指定 ORG_UNIT_MEMBER / ORG_UNIT_POSITION / ORG_UNIT_MANAGER 簽核人，或用組織選擇欄位設定分流條件時取得真實 orgUnitId。',
     inputSchema: objectSchema({}, []),
     kind: 'query',
   },
@@ -1134,10 +1137,15 @@ export async function executeWorkflowTool(
       return finalizeMutation('macro', result);
     }
 
-    const command = carryOverApproverSettings(
+    const primitive = carryOverApproverSettings(
       buildPrimitiveCommand(toolName, input, state.definition),
       state,
       input,
+    );
+    const command = await withOrgUnitConditionNames(
+      primitive,
+      state,
+      options.directory,
     );
     const unmet =
       readCommandPrecondition(state, command) ??
@@ -1167,6 +1175,60 @@ export async function executeWorkflowTool(
   } catch (error: unknown) {
     return { error: readToolError(error), ok: false };
   }
+}
+
+/**
+ * A condition on a 組織選擇 field with the directory's names for its label.
+ * Throws on an id the directory does not have: the command cannot tell, and
+ * would store a finished condition that never holds.
+ */
+async function withOrgUnitConditionNames(
+  command: WorkflowCommand,
+  state: WorkflowDesignerState,
+  directory: ExecuteWorkflowToolOptions['directory'],
+): Promise<WorkflowCommand> {
+  if (command.type !== 'setEdgeCondition' || !directory) {
+    return command;
+  }
+
+  const stored = state.definition.edges.find(
+    (edge) => edge.id === command.edgeId,
+  )?.data;
+  const field = readConditionField(
+    state.formSchema,
+    command.fieldKey ?? stored?.conditionFieldKey ?? null,
+  );
+
+  if (field?.type !== 'org_unit') {
+    return command;
+  }
+
+  const operator = readNextConditionOperator(
+    field,
+    command.operator ?? stored?.conditionOperator ?? null,
+  );
+  const writtenIds =
+    command.values ??
+    (operator === 'CONTAINS_ANY'
+      ? readConditionValueList(command.value)
+      : command.value
+        ? [command.value]
+        : []);
+  const units = await directory.listOrgUnits();
+  const unknownId = writtenIds.find(
+    (id) => !units.some((unit) => unit.id === id),
+  );
+
+  if (unknownId !== undefined) {
+    throw new Error(
+      `找不到這個組織：${unknownId}。請先用 list_org_units 查出真實的組織 id。`,
+    );
+  }
+
+  return {
+    ...command,
+    valueOptions: units.map(({ id, name }) => ({ id, name })),
+  };
 }
 
 /**

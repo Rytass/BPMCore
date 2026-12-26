@@ -263,12 +263,20 @@ const KINDS: readonly Kind[] = [
     [['empty list', []]],
     ['user-1', 'user-2'],
   ),
-  presenceKind(
-    'org_unit',
-    { ...base, fieldKey: 'unit', type: 'org_unit' },
-    [['empty string', '']],
-    'unit-1',
-  ),
+  {
+    field: { ...base, fieldKey: 'unit', type: 'org_unit' },
+    name: 'org_unit',
+    scenarios: [
+      unfilled('absent', ABSENT),
+      unfilled('null', null),
+      unfilled('empty string', ''),
+      filled('the unit', 'unit-1', { ...MATCH, CONTAINS_ANY: true }),
+      filled('another listed unit', 'unit-2', { ...OTHER, CONTAINS_ANY: true }),
+      filled('an unlisted unit', 'unit-10', { ...OTHER, CONTAINS_ANY: false }),
+    ],
+    value: 'unit-1',
+    valueList: writeConditionValueList(['unit-1', 'unit-2']),
+  },
   presenceKind(
     'table',
     {
@@ -428,6 +436,8 @@ describe('designer condition expressions for a non-identifier key', () => {
       `${ref} == null || ${ref} == "" || ${ref} == []`,
     ],
     [orgUnit, 'IS_FILLED', undefined, `${ref} != null && ${ref} != ""`],
+    [orgUnit, 'EQUALS', 'u', `${ref} != null && ${ref} == "u"`],
+    [orgUnit, 'CONTAINS_ANY', '["u"]', `${ref} != null && ${ref} in ["u"]`],
     [table, 'IS_FILLED', undefined, `${ref} != null && size(${ref}) > 0`],
     [table, 'IS_EMPTY', undefined, `${ref} == null || size(${ref}) == 0`],
   ] as const)(

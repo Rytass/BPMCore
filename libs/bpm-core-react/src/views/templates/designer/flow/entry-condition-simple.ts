@@ -77,6 +77,11 @@ function readListedLiterals(expression: string): readonly string[] {
     });
 }
 
+// The list an org unit CONTAINS_ANY row ends with: `form.x in ["A","B"]`.
+function readTrailingList(expression: string): string {
+  return / in (\[.*\])\)*$/u.exec(expression)?.[1] ?? '';
+}
+
 /**
  * Reads a stored entry condition back into a row, or `null` when it is not
  * one the row writes. A condition counts only if composing the row it reads as
@@ -101,7 +106,7 @@ export function parseSimpleEntryCondition(
       const candidates = !shouldConditionOperatorUseValue(operator)
         ? ['']
         : operator === 'CONTAINS_ANY'
-          ? [listedValues]
+          ? [field.type === 'org_unit' ? readTrailingList(text) : listedValues]
           : values;
 
       for (const value of candidates) {

@@ -399,6 +399,12 @@ describe('applyWorkflowCommand', () => {
               required: false,
               type: 'select',
             },
+            {
+              fieldKey: 'unit',
+              label: '承辦部門',
+              required: false,
+              type: 'org_unit',
+            },
           ],
           schemaVersion: 1,
         },
@@ -477,7 +483,53 @@ describe('applyWorkflowCommand', () => {
       expect(dataOf(back)).toEqual(dataOf(single));
     });
 
+    it('compares an org unit field with unit ids, named for the label only', () => {
+      const state = applyWorkflowCommand(base, {
+        edgeId,
+        fieldKey: 'unit',
+        operator: 'CONTAINS_ANY',
+        type: 'setEdgeCondition',
+        valueOptions: [{ id: 'u1', name: '甲部' }],
+        values: ['u1', 'u2'],
+      }).state;
+
+      expect(dataOf(state)).toMatchObject({
+        condition:
+          'has(form.unit) && (form.unit != null && form.unit in ["u1","u2"])',
+        conditionOperator: 'CONTAINS_ANY',
+        conditionValue: '["u1","u2"]',
+        label: '承辦部門 屬於任一個 甲部、u2',
+      });
+      expect(dataOf(set(state, { operator: 'EQUALS' }))).toMatchObject({
+        condition: 'has(form.unit) && (form.unit != null && form.unit == "u1")',
+        conditionValue: 'u1',
+      });
+    });
+
+    it('does not carry a value into or out of an org unit field', () => {
+      const typed = set(base, {
+        fieldKey: 'note',
+        operator: 'EQUALS',
+        value: 'x',
+      });
+      const picked = set(base, {
+        fieldKey: 'unit',
+        operator: 'EQUALS',
+        value: 'u1',
+      });
+
+      expect(dataOf(typed)?.conditionValue).toBe('x');
+      [
+        set(typed, { fieldKey: 'unit' }),
+        set(picked, { fieldKey: 'note' }),
+      ].forEach((state) => {
+        expect(dataOf(state)?.conditionValue).toBeUndefined();
+        expect(hasCompleteEdgeCondition(dataOf(state) ?? {})).toBe(false);
+      });
+    });
+
     it.each([
+      ['an org unit field and another operator', { fieldKey: 'unit', operator: 'EQUALS', values: ['u1', 'u2'] }],
       ['a text field', { fieldKey: 'note', operator: 'CONTAINS_ANY', values: ['a', 'b'] }],
       ['a text field given one value', { fieldKey: 'note', operator: 'CONTAINS_ANY', value: 'a' }],
       ['a single select', { fieldKey: 'dept', operator: 'CONTAINS_ANY', values: ['A', 'B'] }],

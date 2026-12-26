@@ -290,6 +290,16 @@ const MULTIPLE_SELECTION_OPERATOR_NAMES: Readonly<
   NOT_EQUALS: '不包含',
 };
 
+/**
+ * The same for an org unit field, which holds one unit: with `CONTAINS_ANY`
+ * the unit picked is one of those listed.
+ */
+const ORG_UNIT_OPERATOR_NAMES: Readonly<
+  Partial<Record<WorkflowEdgeConditionOperator, string>>
+> = {
+  CONTAINS_ANY: '屬於任一個',
+};
+
 // ── SLA option catalogs & duration helpers ─────────────────────────────────
 
 /**
@@ -3592,15 +3602,20 @@ export function readConditionOperator(
 export function readConditionOperatorIds(
   field: FormFieldDefinition,
 ): readonly WorkflowEdgeConditionOperator[] {
-  // A member or org unit id is an opaque directory key: nobody can type the
-  // right one into a condition, so only "was someone picked" is offered.
+  // A member id is an opaque directory key: nobody can type the right one into
+  // a condition, so only "was someone picked" is offered.
   if (
     field.type === 'file_upload' ||
     field.type === 'member' ||
-    field.type === 'org_unit' ||
     field.type === 'table'
   ) {
     return ['IS_FILLED', 'IS_EMPTY'];
+  }
+
+  // An org unit id is just as opaque, but the designer has the org units at
+  // hand and offers them in a picker.
+  if (field.type === 'org_unit') {
+    return ['EQUALS', 'NOT_EQUALS', 'CONTAINS_ANY', 'IS_FILLED', 'IS_EMPTY'];
   }
 
   if (field.type === 'boolean') {
@@ -3767,16 +3782,24 @@ export function shouldConditionOperatorUseValue(
   return CONDITION_OPERATORS_REQUIRING_VALUE.includes(operator);
 }
 
+/**
+ * What a condition says, for the line it is on. `valueOptions` names values the
+ * form schema cannot: the org units an `org_unit` field is compared with.
+ */
 export function readConditionLabel(
   field: FormFieldDefinition | null,
   operator: WorkflowEdgeConditionOperator | undefined,
   value: string | undefined,
+  valueOptions: readonly ConditionValueOption[] = [],
 ): string | undefined {
   if (!field || !operator) {
     return undefined;
   }
 
   const operatorLabel = readConditionOperatorLabel(operator, field);
+  const readValueLabel = (item: string): string =>
+    valueOptions.find((option) => option.id === item)?.name ??
+    readConditionValueLabel(field, item);
 
   if (!shouldConditionOperatorUseValue(operator)) {
     return `${field.label} ${operatorLabel}`;
@@ -3787,7 +3810,7 @@ export function readConditionLabel(
 
     return values.length > 0
       ? `${field.label} ${operatorLabel} ${values
-          .map((item) => readConditionValueLabel(field, item))
+          .map(readValueLabel)
           .join('、')}`
       : undefined;
   }
@@ -3796,20 +3819,23 @@ export function readConditionLabel(
     return undefined;
   }
 
-  return `${field.label} ${operatorLabel} ${readConditionValueLabel(
-    field,
-    value,
-  )}`;
+  return `${field.label} ${operatorLabel} ${readValueLabel(value)}`;
 }
 
 export function readConditionOperatorLabel(
   operator: WorkflowEdgeConditionOperator,
   field?: FormFieldDefinition | null,
 ): string {
+  const fieldOperatorNames = !field
+    ? {}
+    : field.type === 'org_unit'
+      ? ORG_UNIT_OPERATOR_NAMES
+      : isMultipleSelectionConditionField(field)
+        ? MULTIPLE_SELECTION_OPERATOR_NAMES
+        : {};
+
   return (
-    (field && isMultipleSelectionConditionField(field)
-      ? MULTIPLE_SELECTION_OPERATOR_NAMES[operator]
-      : undefined) ??
+    fieldOperatorNames[operator] ??
     CONDITION_OPERATOR_OPTIONS.find((option) => option.id === operator)?.name ??
     operator
   );
@@ -3929,7 +3955,28 @@ export function readConditionExpression(
   }
 
   if (field.type === 'org_unit') {
-    // One org unit id (a string): only "was one picked" compiles, like member.
+    // One org unit id (a string), compared with the ids the designer picked.
+    if (operator === 'CONTAINS_ANY') {
+      const unitIds = readConditionValueList(value);
+
+      return unitIds.length === 0
+        ? undefined
+        : join([...present, `${fieldReference} in ${JSON.stringify(unitIds)}`]);
+    }
+
+    if (operator === 'EQUALS' || operator === 'NOT_EQUALS') {
+      if (!value) {
+        return undefined;
+      }
+
+      const equals = join([
+        ...present,
+        `${fieldReference} == ${JSON.stringify(value)}`,
+      ]);
+
+      return operator === 'EQUALS' ? equals : `!(${equals})`;
+    }
+
     const filled = [...present, `${fieldReference} != ""`];
 
     if (operator === 'IS_FILLED') {
