@@ -9,6 +9,7 @@ import {
   ApproverResolverMode,
   ApproverResolverModeOption,
   ApproverSubjectChoice,
+  INITIATOR_SOURCE_HINT,
   OrgUnitManagerSource,
   buildApproverResolver,
   readApproverResolverEditorState,
@@ -33,6 +34,7 @@ export type NotifyRecipientMode = Extract<
   ApproverResolverMode,
   | 'DIRECT'
   | 'DYNAMIC_FORM'
+  | 'INITIATOR'
   | 'NODE_ACTOR'
   | 'ORG_MANAGER'
   | 'ORG_UNIT_MANAGER'
@@ -46,6 +48,7 @@ const NOTIFY_RECIPIENT_EDITABLE_TYPES: Readonly<
 > = {
   DIRECT: true,
   DYNAMIC_FORM: true,
+  INITIATOR: true,
   NODE_ACTOR: true,
   ORG_MANAGER: true,
   ORG_UNIT_MANAGER: true,
@@ -159,7 +162,7 @@ export function readNotifyRecipientSourceChoice(
 
   if (editable) {
     return {
-      hint: null,
+      hint: editable.id === 'INITIATOR' ? INITIATOR_SOURCE_HINT : null,
       options: NOTIFY_RECIPIENT_MODE_OPTIONS,
       readOnly: false,
       selected: editable,

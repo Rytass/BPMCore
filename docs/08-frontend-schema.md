@@ -279,6 +279,8 @@ type ApproverResolver =
     }
   | { readonly formPath: string; readonly type: 'DYNAMIC_FORM' }
   | { readonly expression: string; readonly type: 'EXPRESSION' }
+  // 未發佈：申請人本人（代送的單仍是申請人）；不能與 excludeInitiator 並用。舊版引擎會指名拒絕
+  | { readonly type: 'INITIATOR' }
   // 未發佈：依表單上選的人，簽那個人往上 levelsUp 層的主管
   | {
       readonly fallback?: ApproverResolverFallback;
@@ -335,7 +337,7 @@ type ApproverResolverFallback =
 （例如由較新版本存下的定義），否則為 `null`；Designer 遇到時以唯讀顯示，引擎則在節點啟動時拒絕。
 
 Designer 目前提供「指定會員」、「依表單欄位指定」（`DYNAMIC_FORM`／`FORM_MEMBER_MANAGER`）、
-「依前面關卡的簽核者」（`NODE_ACTOR`／`NODE_ACTOR_MANAGER`）、發起人主管、主管鏈、
+申請人本人（`INITIATOR`）、「依前面關卡的簽核者」（`NODE_ACTOR`／`NODE_ACTOR_MANAGER`）、發起人主管、主管鏈、
 指定組織主管（固定組織＝`ORG_UNIT_MANAGER`、表單欄位＝`FORM_ORG_UNIT_MANAGER`）、組織任一人、
 組織特定職位、指定職位等模式；`EXPRESSION` 不開放給一般使用者，
 只由 API／AI 建立並照常顯示。「依表單欄位指定」只列出綁定表單中的 `member` 欄位
@@ -598,8 +600,8 @@ interface NotifyWebhookTarget {
 - `CONTEXT` 路徑：`instance.id`、`instance.title`、`instance.templateId`、
   `instance.templateVersionId`、`initiator.memberId`、`node.id`、`node.label`，一律為字串。
 - 知會對象可為空（`DIRECT` 且 `memberIds: []`），前提是至少有一個 webhook。
-- 設計器的「知會對象來源」編輯七種來源，名稱與順序同「簽核來源」：指定會員、依表單欄位指定、依前面關卡的簽核者、
-  指定組織主管、組織任一人、組織特定職位、指定職位。與簽核面板相同，依畫面選擇編輯而不是 JSON 的 `type`：
+- 設計器的「知會對象來源」編輯九種來源，名稱與順序同「簽核來源」：指定會員、依表單欄位指定、申請人本人、依前面關卡的簽核者、
+  發起人主管、指定組織主管、組織任一人、組織特定職位、指定職位。與簽核面板相同，依畫面選擇編輯而不是 JSON 的 `type`：
   「依表單欄位指定」與「依前面關卡的簽核者」各有一個「知會對象」下拉（欄位裡的人／關卡的簽核者＝本人，
   或直屬／第二層／第三層主管，主管存成 `FORM_MEMBER_MANAGER`／`NODE_ACTOR_MANAGER`）；
   「指定組織主管」的「組織」可選固定組織或表單欄位（表單欄位存成 `FORM_ORG_UNIT_MANAGER`）。
@@ -608,7 +610,7 @@ interface NotifyWebhookTarget {
   在知會面板從表單欄位切回固定組織時，`preferClosestOrgUnit` 維持切到表單欄位時的值、不會被移除（原本沒有這個設定的固定組織，來回切一次後會留下 `true`；面板不顯示這個開關），需要時改 JSON。
   `readNodeActorGraphIssues` 也檢查知會節點，
   發布前清單顯示「知會節點「<名稱>」：…」。
-  `ORG_MANAGER`（發起人主管）、`ORG_MANAGER_CHAIN`（主管鏈）、`EXPRESSION`（運算式）雖然引擎接受，設計器只讀：
+  `ORG_MANAGER_CHAIN`（主管鏈）、`EXPRESSION`（運算式）雖然引擎接受，設計器只讀：
   顯示成目前值（並附上目前的設定摘要）、開面板或改 Webhook 都不會改到 `recipients`，要在來源下拉主動改選才會覆寫。
   本版本不認得的 `type` 顯示成「不支援的知會來源」，儲存前必須改選。換來源只改 `recipients`，
   `channels`、`template`、`webhooks` 都保留。

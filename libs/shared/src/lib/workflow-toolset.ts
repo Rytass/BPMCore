@@ -164,6 +164,7 @@ const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
     '只有真的互斥時才不沿用：這次傳 CHAIN_CONTINUATION 起點就不沿用原有的 skipWhenStartReached；這次傳 skipWhenStartReached: true 而節點原本是接續起點，就不沿用原有的起點（改回從發起人起算，節點摘要會顯示主管鏈起點=發起人））；ORG_UNIT_MANAGER: { type, orgUnitId, fallback? }；' +
     "fallback（無主管時的改派）可為 { type: 'NONE' }（預設，停止流程）、{ type: 'DIRECT', memberId, allowInitiatorSelfApproval? }（改派固定會員）、或 { type: 'POSITION', positionId, allowInitiatorSelfApproval?, limitToInitiatorOrgUnitScope? }（改派給該職位目前的有效成員，多人時全部成為簽核人；limitToInitiatorOrgUnitScope 同 POSITION 來源，沿用規則也相同）；" +
     'DYNAMIC_FORM: { type, formPath }（formPath 指向表單上的「人員選擇」欄位，直接由欄位裡的人簽；欄位須是必填且不會被隱藏。用在知會節點時可以是非必填欄位，空白就不通知任何人，但不能是可能被隱藏、或由後面關卡才補填的欄位）；EXPRESSION: { type, expression }；' +
+    'INITIATOR: { type }（申請人本人；代送的單仍是申請人，不是代送的人。不能與「申請人不可自簽」excludeInitiator 並用；知會節點也能用）；' +
     'FORM_ORG_UNIT_MANAGER: { type, formPath, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「組織選擇」欄位，簽該組織的主管）；' +
     'FORM_MEMBER_MANAGER: { type, formPath, levelsUp, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「人員選擇」單選欄位，簽該成員往上 levelsUp 層的主管）；' +
     'NODE_ACTOR: { type, nodeIds[] }（簽核人是前面指定簽核關卡實際簽核的人，nodeIds 為那些關卡的節點 id；複選多個關卡時只取最近實際走到的那一關的簽核人，不是全部關卡的簽核人）；' +
@@ -180,6 +181,7 @@ const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
         'ORG_UNIT_MANAGER',
         'DYNAMIC_FORM',
         'EXPRESSION',
+        'INITIATOR',
         'FORM_ORG_UNIT_MANAGER',
         'FORM_MEMBER_MANAGER',
         'NODE_ACTOR',
@@ -2201,6 +2203,8 @@ function parseApproverResolver(value: unknown): ApproverResolver {
         ...(fallback ? { fallback } : {}),
       };
     }
+    case 'INITIATOR':
+      return { type: 'INITIATOR' };
     case 'DYNAMIC_FORM': {
       const formPath = readNonEmptyString(value['formPath']);
 

@@ -240,6 +240,8 @@ export const WORKFLOW_LINT_MESSAGES = Object.freeze({
     `workflow.nodes.${nodeId}.excludeInitiator.whenEmpty cannot be SKIP_NODE on a node with fillable fields`,
   fieldAccessUnknownField: (nodeId: string, fieldKey: string): string =>
     `workflow.nodes.${nodeId}.fieldAccess must name a field of the bound form: ${fieldKey}`,
+  initiatorApproverExcluded: (nodeId: string): string =>
+    `workflow.nodes.${nodeId}.excludeInitiator cannot be set when approverResolver is INITIATOR`,
   legacyFieldPermissions: (nodeId: string): string =>
     `workflow.nodes.${nodeId}.fieldPermissions is no longer supported: remove it and use fieldAccess instead`,
   noPathToEnd: (nodeId: string): string =>
@@ -373,7 +375,7 @@ export function composeQuorumThreshold(
  * runtime can tell.
  *
  * Deliberately conservative: only `DIRECT` carries its member list in the
- * definition. Every other resolver depends on the org chart at the moment the
+ * definition, and `INITIATOR` is always one person. Every other resolver depends on the org chart at the moment the
  * instance runs — an `ORG_MANAGER` may resolve to one manager, several, or
  * none (falling through to its fallback). Guessing a count for those would
  * reject templates that are in fact fine, which is worse than the check it
@@ -382,6 +384,10 @@ export function composeQuorumThreshold(
 export function readDesignTimeApproverCount(
   resolver: ApproverResolver,
 ): number | null {
+  if (resolver.type === 'INITIATOR') {
+    return 1;
+  }
+
   return resolver.type === 'DIRECT' ? resolver.memberIds.length : null;
 }
 
@@ -1424,7 +1430,12 @@ export function readWorkflowDefinitionIssue(
   const excludeInitiatorNode = definition.nodes.find(
     (node) =>
       node.type === 'userTask' &&
-      Boolean(readExcludeInitiatorIssue(node.data.excludeInitiator)),
+      Boolean(
+        readExcludeInitiatorIssue(
+          node.data.excludeInitiator,
+          node.data.approverResolver,
+        ),
+      ),
   );
   // Shape only: whether the stages sit upstream is a publish-time graph rule
   // (`readExcludeNodeActorsIssues`), so a draft can be saved unfinished.
@@ -1512,6 +1523,7 @@ export function readWorkflowDefinitionIssue(
   if (excludeInitiatorNode && excludeInitiatorNode.type === 'userTask') {
     return readExcludeInitiatorIssue(
       excludeInitiatorNode.data.excludeInitiator,
+      excludeInitiatorNode.data.approverResolver,
     );
   }
 
@@ -1573,18 +1585,25 @@ export function readNotifyServiceTaskIssue(node: WorkflowNode): string | null {
 
 /**
  * The designer-facing issue for a node's `excludeInitiator` setting, or `null`
- * when it is absent or well-formed.
+ * when it is absent or well-formed. Pass the node's `approverResolver` to also
+ * refuse the setting on a stage the initiator signs (`INITIATOR`): it would
+ * keep out the only approver the stage has.
  */
 export function readExcludeInitiatorIssue(
   config: ExcludeInitiatorConfig | undefined,
+  approverResolver?: ApproverResolver,
 ): string | null {
   if (config === undefined) {
     return null;
   }
 
-  return EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES.includes(config?.whenEmpty)
-    ? null
-    : '簽核節點的「申請人不可自簽」需要指定沒有其他簽核人時的處理方式。';
+  if (!EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES.includes(config?.whenEmpty)) {
+    return '簽核節點的「申請人不可自簽」需要指定沒有其他簽核人時的處理方式。';
+  }
+
+  return approverResolver?.type === 'INITIATOR'
+    ? '簽核人是「申請人本人」的節點不能開啟「申請人不可自簽」，否則這一關沒有人可以簽。'
+    : null;
 }
 
 /**

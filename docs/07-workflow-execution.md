@@ -336,6 +336,10 @@ async function resolveApprovers(
     case 'DIRECT':
       return resolver.memberIds;
 
+    case 'INITIATOR':
+      // 申請人本人（instance.initiatorMemberId），不是代為送出的人；不能與 excludeInitiator 並用
+      return [context.instance.initiatorMemberId];
+
     case 'POSITION':
       // 該職位當前的所有持有者；limitToInitiatorOrgUnitScope 為 true 且案件有送件歸屬範圍時，
       // 只取「這個職位的歸屬」落在範圍單位本身或其下層的持有者
@@ -750,7 +754,8 @@ A -> C -> D
 User Task 節點設定 `excludeInitiator: { whenEmpty }` 後，送出單據的人
 （`instance.initiatorMemberId`）不能是該節點的簽核人。沒有設定時完全沿用 4.3 的行為；
 runtime 讀的是 `instance.workflowSnapshot`，所以模板之後才開啟此設定時，已經在跑的
-instance 不受影響。
+instance 不受影響。簽核人是「申請人本人」（`INITIATOR`）的節點不能開啟它：儲存與發布都會擋，
+沒有經過檢查的定義走到這關時照下面的 `whenEmpty` 處理。
 
 **代送人（`submittedByMemberId`）**：單據可能不是申請人自己送出的——助理、或主管替下屬建單。
 建單人若在申請人的主管鏈上，就會簽到自己建的單（權責分離規則：建單人不得核准自己建立的單）。
@@ -808,7 +813,7 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   建立時才產生，且以「那個節點」自己的設定為準（失敗會取消 directive，不阻塞主流程）。
   送出會簽要求時另依「目前正在決策的節點」做一次提前檢查，只是常見情況的早期拒絕，
   不保證任務最後掛上的節點也會通過。
-- **Dry run**：只有 dry run 能解析成真實 member id 的 resolver（`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`，
+- **Dry run**：只有 dry run 能解析成真實 member id 的 resolver（`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`／`INITIATOR`，
   以及讀申請人 snapshot 的 `ORG_MANAGER`）才會比對申請人；`SKIP_NODE` 回報該步驟 `SKIPPED`，`FAIL`（或找不到主管）回報 `STOPPED` 並帶說明，
   `INITIATOR_MANAGER` 取申請人 snapshot 中的主管。
 

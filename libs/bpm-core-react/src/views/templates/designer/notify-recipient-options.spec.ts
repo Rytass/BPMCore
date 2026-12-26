@@ -27,6 +27,7 @@ import {
   withNotifyPosition,
   withNotifyRecipients,
 } from './notify-recipient-options';
+import { INITIATOR_SOURCE_HINT } from './approver-resolver-model';
 
 const WEBHOOK: NotifyWebhookTarget = {
   bindings: [],
@@ -37,6 +38,7 @@ const WEBHOOK: NotifyWebhookTarget = {
 const OPEN_TYPES = [
   'DIRECT',
   'DYNAMIC_FORM',
+  'INITIATOR',
   'NODE_ACTOR',
   'ORG_MANAGER',
   'ORG_UNIT_MANAGER',
@@ -48,6 +50,7 @@ const OPEN_TYPES = [
 const DEFAULT_BY_TYPE: Readonly<Record<string, ApproverResolver>> = {
   DIRECT: { memberIds: [], type: 'DIRECT' },
   DYNAMIC_FORM: { formPath: '', type: 'DYNAMIC_FORM' },
+  INITIATOR: { type: 'INITIATOR' },
   NODE_ACTOR: { nodeIds: [], type: 'NODE_ACTOR' },
   ORG_MANAGER: { baseFromInitiator: true, levelsUp: 1, type: 'ORG_MANAGER' },
   ORG_UNIT_MANAGER: { orgUnitId: '', type: 'ORG_UNIT_MANAGER' },
@@ -109,10 +112,11 @@ function notifyNode(
 }
 
 describe('notify recipient source choice', () => {
-  it('offers exactly the eight open sources, worded as the approver panel words them', () => {
+  it('offers exactly the nine open sources, worded as the approver panel words them', () => {
     expect(NOTIFY_RECIPIENT_MODE_OPTIONS.map((option) => option.id)).toEqual([
       'DIRECT',
       'DYNAMIC_FORM',
+      'INITIATOR',
       'NODE_ACTOR',
       'ORG_MANAGER',
       'ORG_UNIT_MANAGER',
@@ -123,6 +127,7 @@ describe('notify recipient source choice', () => {
     expect(NOTIFY_RECIPIENT_MODE_OPTIONS.map((option) => option.name)).toEqual([
       '指定會員',
       '表單欄位指定',
+      '申請人本人',
       '前關簽核者',
       '發起人主管',
       '指定組織主管',
@@ -137,7 +142,9 @@ describe('notify recipient source choice', () => {
 
     expect(choice.readOnly).toBe(false);
     expect(choice.selected.id).toBe(type);
-    expect(choice.hint).toBeNull();
+    expect(choice.hint).toBe(
+      type === 'INITIATOR' ? INITIATOR_SOURCE_HINT : null,
+    );
     expect(choice.options).toEqual(NOTIFY_RECIPIENT_MODE_OPTIONS);
   });
 

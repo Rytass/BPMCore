@@ -396,7 +396,11 @@ function lintUserTaskNodes(nodes: readonly WorkflowNode[]): readonly string[] {
           : [
               `workflow.nodes.${node.id}.requireApprovalComment must be a boolean`,
             ]),
-        ...lintExcludeInitiator(data.excludeInitiator, node.id),
+        ...lintExcludeInitiator(
+          data.excludeInitiator,
+          node.id,
+          data.approverResolver,
+        ),
         ...lintExcludeNodeActors(data.excludeNodeActors, node.id, nodes),
         ...lintExcludeFormMembers(data.excludeFormMembers, node.id),
         ...lintSlaConfig(data.sla, node.id),
@@ -408,14 +412,19 @@ function lintUserTaskNodes(nodes: readonly WorkflowNode[]): readonly string[] {
 function lintExcludeInitiator(
   config: ExcludeInitiatorConfig | undefined,
   nodeId: string,
+  approverResolver: ApproverResolver | undefined,
 ): readonly string[] {
   if (config === undefined) {
     return [];
   }
 
-  return EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES.includes(config?.whenEmpty)
-    ? []
-    : [`workflow.nodes.${nodeId}.excludeInitiator.whenEmpty is invalid`];
+  if (!EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES.includes(config?.whenEmpty)) {
+    return [`workflow.nodes.${nodeId}.excludeInitiator.whenEmpty is invalid`];
+  }
+
+  return approverResolver?.type === 'INITIATOR'
+    ? [WORKFLOW_LINT_MESSAGES.initiatorApproverExcluded(nodeId)]
+    : [];
 }
 
 /**

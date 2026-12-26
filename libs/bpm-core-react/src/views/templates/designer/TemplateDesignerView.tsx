@@ -421,6 +421,7 @@ import {
   withOrgManagerChainStartNodeIds,
   withOrgUnitSource,
   withPreferClosestOrgUnit,
+  INITIATOR_SOURCE_HINT,
 } from './approver-resolver-model';
 import messageStyles from './designer-messages.module.scss';
 import {
@@ -6499,6 +6500,11 @@ export function TemplateDesignerView({
                   content="目前以運算式指定簽核人，這裡的設定不會生效；到「進階」調整。"
                   severity="warning"
                 />
+              ) : null}
+              {resolver.type === 'INITIATOR' ? (
+                <Typography color="text-neutral" variant="caption">
+                  {INITIATOR_SOURCE_HINT}
+                </Typography>
               ) : null}
         {resolver.type === 'DIRECT' ? (
           <BPMFormField

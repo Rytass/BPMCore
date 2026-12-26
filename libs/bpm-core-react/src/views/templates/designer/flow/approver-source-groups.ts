@@ -21,6 +21,7 @@ export const APPROVER_SOURCE_TOOLTIPS: Readonly<Record<string, string>> = {
 const GROUP_OF_SOURCE: Readonly<Record<string, 0 | 1 | 2>> = {
   DIRECT: 1,
   DYNAMIC_FORM: 2,
+  INITIATOR: 2,
   NODE_ACTOR: 2,
   ORG_MANAGER: 0,
   ORG_MANAGER_CHAIN: 0,

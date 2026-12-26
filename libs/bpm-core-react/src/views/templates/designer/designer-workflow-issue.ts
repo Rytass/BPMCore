@@ -115,7 +115,12 @@ export function readDesignerWorkflowIssue(
   const excludeInitiatorNode = definition.nodes.find(
     (node) =>
       node.type === 'userTask' &&
-      Boolean(readExcludeInitiatorIssue(node.data.excludeInitiator)),
+      Boolean(
+        readExcludeInitiatorIssue(
+          node.data.excludeInitiator,
+          node.data.approverResolver,
+        ),
+      ),
   );
   const excludeNodeActorsShapeIssue =
     definition.nodes
@@ -159,6 +164,7 @@ export function readDesignerWorkflowIssue(
   if (excludeInitiatorNode && excludeInitiatorNode.type === 'userTask') {
     return readExcludeInitiatorIssue(
       excludeInitiatorNode.data.excludeInitiator,
+      excludeInitiatorNode.data.approverResolver,
     );
   }
 
