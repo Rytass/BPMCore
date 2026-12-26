@@ -278,6 +278,12 @@ submits the four packages with `npm stage publish`. **They are not installable
 until a maintainer approves each one with 2FA** under Staged Packages on
 npmjs.com. Then confirm the registry with the loop above.
 
+Approving also works from a terminal signed in with `npm login`: read the ids
+with `npm stage list <package>`, then run `npm stage approve <stage-id>` in the
+order shared, nestjs-module, client, react. Add `--otp=<6 digits>` where npm
+cannot prompt, as it otherwise ends with `EOTP`. On v0.34.0 one code approved
+all four. A package still `validating` is not ready to approve.
+
 Setup, once per package, by an npm maintainer (npm 11.15 or later):
 
 ```bash
