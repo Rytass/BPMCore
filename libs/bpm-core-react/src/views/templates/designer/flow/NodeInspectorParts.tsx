@@ -649,6 +649,8 @@ export function ConditionOrgUnitPicker({
           clearable={false}
           flip
           fullWidth
+          // Not one Select that changes mode: its input would turn uncontrolled.
+          key="multiple"
           menuMaxHeight={PICKER_MENU_MAX_HEIGHT}
           mode="multiple"
           onChange={(next): void =>
@@ -664,6 +666,7 @@ export function ConditionOrgUnitPicker({
           clearable={false}
           flip
           fullWidth
+          key="single"
           menuMaxHeight={PICKER_MENU_MAX_HEIGHT}
           onChange={(option): void => onChange(option?.id ?? '')}
           options={options}

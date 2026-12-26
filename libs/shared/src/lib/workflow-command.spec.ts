@@ -522,6 +522,19 @@ describe('applyWorkflowCommand', () => {
       [
         set(typed, { fieldKey: 'unit' }),
         set(picked, { fieldKey: 'note' }),
+        // The org unit field was deleted from the form in between.
+        set(
+          {
+            ...picked,
+            formSchema: {
+              fields: (picked.formSchema?.fields ?? []).filter(
+                ({ fieldKey }) => fieldKey !== 'unit',
+              ),
+              schemaVersion: 1,
+            },
+          },
+          { fieldKey: 'note' },
+        ),
       ].forEach((state) => {
         expect(dataOf(state)?.conditionValue).toBeUndefined();
         expect(hasCompleteEdgeCondition(dataOf(state) ?? {})).toBe(false);

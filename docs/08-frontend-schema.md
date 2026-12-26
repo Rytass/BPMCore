@@ -502,6 +502,7 @@ type OrgUnitFieldDefinition = BaseFormFieldDefinition<'org_unit'>;
   （`CONTAINS_ANY` 是 id 的 JSON 陣列），改名不影響；只比對列出的組織，不含下層。沒填時「等於」「屬於任一個」
   不成立、「不等於」成立。條件裡的組織停用後，設計器仍列出它並標「已停用或不存在」，條件本身不變。連線標籤存的是
   設定當時的組織名稱，改名後重新設定條件才會更新。一次約可列 48 個組織（uuid，運算式上限 2,000 字元）。
+  試跑的占位值不等於任何組織，要試「等於」「屬於任一個」的路徑得在範例表單自己挑組織。
   AI 工具 `set_edge_condition` 帶的 id 不在組織目錄裡時回報錯誤、不寫入。欄位值也可以餵給 webhook 的 `string` 參數（`json` 亦可）。
 - **與簽核來源的關係**：`FORM_ORG_UNIT_MANAGER` 簽該欄位所選組織的主管；`formPath` 指向
   的欄位須是 `org_unit`、必填且不會被隱藏（publish 時檢查）。試跑不解析實際組織，節點顯示占位

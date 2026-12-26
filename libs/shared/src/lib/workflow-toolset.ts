@@ -1890,7 +1890,7 @@ function readFormFieldFlowUse(field: FormFieldDefinition): string | null {
   }
 
   if (field.type === 'org_unit') {
-    return '可當簽核人來源：FORM_ORG_UNIT_MANAGER（簽這個組織的主管）；formPath 填這個 fieldKey';
+    return '可當簽核人來源：FORM_ORG_UNIT_MANAGER（簽這個組織的主管）；formPath 填這個 fieldKey。也可以用 set_edge_condition 比對組織 id';
   }
 
   return null;

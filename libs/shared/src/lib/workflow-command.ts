@@ -1540,13 +1540,15 @@ function applySetEdgeCondition(
   }
 
   // An org unit id means nothing to another type of field, nor its value to an
-  // org unit field, and neither side has options that would drop it.
+  // org unit field, and neither side has options that would drop it. A field the
+  // form no longer has may have been either.
   const storedField = readConditionField(
     schema,
     targetEdge.data.conditionFieldKey ?? null,
   );
   const keepsStoredValue =
-    (storedField?.type === 'org_unit') === (field?.type === 'org_unit');
+    storedField !== null &&
+    (storedField.type === 'org_unit') === (field?.type === 'org_unit');
   const nextValue = readNextConditionValue(
     field,
     nextOperator,

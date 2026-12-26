@@ -4,6 +4,7 @@ import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import type { OrgUnitRecord } from '@rytass/bpm-core-client/organization';
 import {
   ConditionAnyValuePicker,
+  ConditionOrgUnitPicker,
   EntryConditionEditor,
 } from './NodeInspectorParts';
 
@@ -33,7 +34,9 @@ jest.mock('@mezzanine-ui/react', () => {
         <div data-mode={props.mode as string}>
           {props.mode === 'multiple' ? (
             <output>{picked.map((option) => option.name).join(',')}</output>
-          ) : null}
+          ) : (
+            <s>{(props.value as Option | null | undefined)?.name}</s>
+          )}
           {(props.options as readonly Option[]).map((option) => (
             <button
               key={option.id}
@@ -197,6 +200,32 @@ describe('包含任一個', (): void => {
 
     renderEditor(stored, jest.fn(), []);
     expect(picked()).toBe('u1,gone');
+    expect(container.textContent).not.toContain('填單時已選不到');
+  });
+
+  it('picks a single org unit by name and stores its bare id', (): void => {
+    const onChange = jest.fn<void, [string]>();
+    const render = (value: string): void =>
+      act((): void =>
+        root.render(
+          <ConditionOrgUnitPicker
+            multiple={false}
+            onChange={onChange}
+            orgUnits={ORG_UNITS}
+            value={value}
+          />,
+        ),
+      );
+
+    render('gone');
+    expect(container.querySelector('s')?.textContent).toBe(
+      'gone（已停用或不存在）',
+    );
+    click('乙部 · D2');
+    expect(onChange).toHaveBeenLastCalledWith('u2');
+
+    render('u2');
+    expect(container.querySelector('s')?.textContent).toBe('乙部 · D2');
     expect(container.textContent).not.toContain('填單時已選不到');
   });
 
