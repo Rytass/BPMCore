@@ -42328,3 +42328,82 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
     });
   });
 });
+
+describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
+  const createPreviewFixture = (
+    rootOptions: BPMRootRuntimeOptions,
+    templateInitiatorPolicyCel: string | null = null,
+  ): ReturnType<typeof createServiceFixture> =>
+    createServiceFixture({
+      currentVersionId: 'template-version-1',
+      delegationResolutionByMember: {
+        'member-finance': {
+          delegationChain: [
+            {
+              from: 'member-finance',
+              reason: 'ALL',
+              ruleId: 'delegation-rule-1',
+              to: 'member-deputy',
+            },
+          ],
+          finalAssigneeMemberId: 'member-deputy',
+        },
+      },
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions,
+      templateInitiatorPolicyCel,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: createLinearUserTaskWorkflow(),
+    });
+  const preview = (
+    fixture: ReturnType<typeof createServiceFixture>,
+  ): ReturnType<WorkflowEngineService['previewSubmissionApprovers']> =>
+    fixture.service.previewSubmissionApprovers(
+      {
+        formDataJson: '{"amount":1000}',
+        memberId: 'member-001',
+        templateId: 'template-1',
+      },
+      createAuthContext('member-001'),
+    );
+
+  it('answers with the delegate who would really get the task, and stores nothing', async (): Promise<void> => {
+    const fixture = createPreviewFixture({
+      submissionApproverPreviewEnabled: true,
+    });
+
+    await expect(preview(fixture)).resolves.toEqual({
+      complete: true,
+      stages: [
+        {
+          decisionPolicyType: 'SINGLE',
+          label: '財務簽核',
+          mayChange: false,
+          memberIds: ['member-deputy'],
+          nodeId: 'task_finance',
+          order: 1,
+          status: 'RESOLVED',
+        },
+      ],
+    });
+    expect(fixture.savedInstance).toBeNull();
+    expect(fixture.savedTasks).toEqual([]);
+  });
+
+  it('answers 403 while the host has not turned it on', async (): Promise<void> => {
+    await expect(preview(createPreviewFixture({}))).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  it('refuses a member who may not start the template', async (): Promise<void> => {
+    await expect(
+      preview(
+        createPreviewFixture(
+          { submissionApproverPreviewEnabled: true },
+          'initiator.memberId == "someone-else"',
+        ),
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+});

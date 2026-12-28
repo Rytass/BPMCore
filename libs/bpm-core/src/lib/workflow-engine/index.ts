@@ -30,6 +30,7 @@ export * from './template-viewer-grant.service';
 export * from './stuck-approval-instance.object';
 export * from './task-reassignment.object';
 export * from './workflow-condition-evaluator';
+export * from './submission-approver-preview.object';
 export * from './workflow-dry-run.object';
 export * from './workflow-dashboard-summary.object';
 export * from './workflow-engine.enums';

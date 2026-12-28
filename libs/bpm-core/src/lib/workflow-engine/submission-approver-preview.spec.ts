@@ -1,0 +1,220 @@
+import { ConflictException } from '@nestjs/common';
+import type {
+  UserTaskNodeData,
+  WorkflowDefinition,
+  WorkflowEdge,
+  WorkflowNode,
+} from '@rytass/bpm-core-shared';
+
+import {
+  previewSubmissionApprovers,
+  type SubmissionApproverPreview,
+  type SubmissionApproverPreviewEngine,
+} from './submission-approver-preview';
+
+const position = { x: 0, y: 0 };
+
+function task(id: string, data: Partial<UserTaskNodeData> = {}): WorkflowNode {
+  return {
+    data: {
+      allowAddSigner: false,
+      allowReject: true,
+      allowTransfer: true,
+      approverResolver: { memberIds: [`${id}-member`], type: 'DIRECT' },
+      decisionPolicy: { type: 'SINGLE' },
+      label: id,
+      returnBehavior: { allowReturn: false, allowedTargets: 'PREVIOUS' },
+      ...data,
+    },
+    id,
+    position,
+    type: 'userTask',
+  };
+}
+
+function edge(
+  source: string,
+  target: string,
+  data: WorkflowEdge['data'] = {},
+): WorkflowEdge {
+  return {
+    data,
+    id: `${source}-${target}`,
+    source,
+    target,
+    type: 'smoothstep',
+  };
+}
+
+function workflow(
+  nodes: readonly WorkflowNode[],
+  edges: readonly WorkflowEdge[],
+): WorkflowDefinition {
+  return {
+    edges,
+    meta: { schemaVersion: 1 },
+    nodes: [
+      { data: { label: '開始' }, id: 'start', position, type: 'startEvent' },
+      ...nodes,
+      { data: { label: '結束' }, id: 'end', position, type: 'endEvent' },
+    ],
+  };
+}
+
+function run(
+  definition: WorkflowDefinition,
+  engine: Partial<SubmissionApproverPreviewEngine> = {},
+): Promise<SubmissionApproverPreview> {
+  return previewSubmissionApprovers(definition, {
+    isEntryConditionMet: () => true,
+    readOutgoingEdges: async (node) =>
+      definition.edges.filter((item) => item.source === node.id),
+    resolveMemberIds: async (node) => [`${node.id}-member`],
+    ...engine,
+  });
+}
+
+const summary = (
+  preview: SubmissionApproverPreview,
+): readonly (readonly [string, number, string])[] =>
+  preview.stages.map((stage) => [stage.nodeId, stage.order, stage.status]);
+
+describe('previewSubmissionApprovers', () => {
+  it('numbers side-by-side stages alike and puts the joined one after both', async () => {
+    const definition = workflow(
+      [task('a'), task('b1'), task('b2'), task('c')],
+      [
+        edge('start', 'a'),
+        edge('start', 'c'),
+        edge('a', 'b1'),
+        edge('a', 'b2'),
+        edge('b1', 'c'),
+        edge('b2', 'c'),
+        edge('c', 'end'),
+      ],
+    );
+
+    const preview = await run(definition);
+
+    expect(preview.complete).toBe(true);
+    expect(summary(preview)).toEqual([
+      ['a', 1, 'RESOLVED'],
+      ['b1', 2, 'RESOLVED'],
+      ['b2', 2, 'RESOLVED'],
+      ['c', 3, 'RESOLVED'],
+    ]);
+  });
+
+  it('leaves a skipped stage out without counting it', async () => {
+    const definition = workflow(
+      [task('a'), task('b'), task('c')],
+      [edge('start', 'a'), edge('a', 'b'), edge('b', 'c'), edge('c', 'end')],
+    );
+
+    expect(
+      summary(
+        await run(definition, {
+          isEntryConditionMet: (node) => node.id !== 'a',
+          resolveMemberIds: async (node) => (node.id === 'b' ? null : ['m']),
+        }),
+      ),
+    ).toEqual([['c', 1, 'RESOLVED']]);
+  });
+
+  it('says later, without asking the engine, for a stage an earlier signer or a filled-in field decides', async () => {
+    const definition = workflow(
+      [
+        task('a'),
+        task('b', { approverResolver: { nodeIds: ['a'], type: 'NODE_ACTOR' } }),
+        task('c', { entryCondition: 'lastDecision.action == "APPROVED"' }),
+      ],
+      [edge('start', 'a'), edge('a', 'b'), edge('b', 'c'), edge('c', 'end')],
+    );
+    const resolveMemberIds = jest.fn(async () => ['m']);
+    const preview = await run(definition, { resolveMemberIds });
+
+    expect(summary(preview)).toEqual([
+      ['a', 1, 'RESOLVED'],
+      ['b', 2, 'DECIDED_LATER'],
+      ['c', 3, 'DECIDED_LATER'],
+    ]);
+    expect(resolveMemberIds).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops at a route a service task still has to decide, and says the list is incomplete', async () => {
+    const definition = workflow(
+      [
+        {
+          data: {
+            action: {
+              fieldPath: 'grade',
+              type: 'SET_FORM_FIELD',
+              value: '"A"',
+            },
+            label: '設定等級',
+          },
+          id: 'set',
+          position,
+          type: 'serviceTask',
+        } as unknown as WorkflowNode,
+        task('a'),
+        task('b'),
+      ],
+      [
+        edge('start', 'set'),
+        edge('set', 'a'),
+        edge('a', 'b', { condition: 'form.grade == "A"' }),
+        edge('a', 'end', { isDefault: true }),
+      ],
+    );
+
+    const preview = await run(definition);
+
+    expect(preview.complete).toBe(false);
+    expect(summary(preview)).toEqual([['a', 1, 'RESOLVED']]);
+  });
+
+  it('keeps the reason of a refusal to itself and goes on to the next stage', async () => {
+    const definition = workflow(
+      [task('a'), task('b')],
+      [edge('start', 'a'), edge('a', 'b'), edge('b', 'end')],
+    );
+    const preview = await run(definition, {
+      resolveMemberIds: async (node) => {
+        if (node.id === 'a') {
+          throw new ConflictException('金額大於 100 萬的副總找不到');
+        }
+
+        return ['m'];
+      },
+    });
+
+    expect(summary(preview)).toEqual([
+      ['a', 1, 'UNRESOLVED'],
+      ['b', 2, 'RESOLVED'],
+    ]);
+    expect(JSON.stringify(preview)).not.toContain('副總');
+  });
+
+  it('throws on an error that is not a refusal', async () => {
+    const definition = workflow(
+      [task('a')],
+      [edge('start', 'a'), edge('a', 'end')],
+    );
+
+    await expect(
+      run(definition, {
+        resolveMemberIds: () => Promise.reject(new Error('connection lost')),
+      }),
+    ).rejects.toThrow('connection lost');
+  });
+
+  it('ends on a definition that loops', async () => {
+    const definition = workflow(
+      [task('a'), task('b')],
+      [edge('start', 'a'), edge('a', 'b'), edge('b', 'a'), edge('b', 'end')],
+    );
+
+    expect((await run(definition)).stages).toHaveLength(2);
+  });
+});

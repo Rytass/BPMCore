@@ -134,6 +134,10 @@ import {
           // from BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED.
           initiatorOrgUnitScopeEnabled:
             process.env.API_INITIATOR_ORG_UNIT_SCOPE_ENABLED === 'true',
+          // Who signs, shown before submitting: off unless the deployment
+          // opts in; the launch page asks the API, so it needs no switch.
+          submissionApproverPreviewEnabled:
+            process.env.API_SUBMISSION_APPROVER_PREVIEW_ENABLED === 'true',
           // Demo pre-decision guard (ADR 27 §2); outside production only.
           instanceGuard: readApiDemoInstanceGuard(process.env.NODE_ENV),
           // Database-managed webhook endpoints (ADR 18 §3.13). Needs both an

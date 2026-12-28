@@ -4,8 +4,11 @@ import type { WorkflowDefinition } from '@rytass/bpm-core-shared';
 import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import {
   listInitiatorOrgUnitScopeOptions,
+  previewSubmissionApprovers,
   readApprovalInstance,
   readLaunchContext,
+  readSubmissionApproverPreviewEnabled,
+  resolveMemberProfiles,
   submitApprovalInstance,
 } from '@rytass/bpm-core-client/workflow';
 import {
@@ -184,8 +187,13 @@ jest.mock(
       ...actual,
       listInitiatorOrgUnitScopeOptions: jest.fn(() => Promise.resolve([])),
       listLaunchableTemplates: jest.fn(),
+      previewSubmissionApprovers: jest.fn(),
       readApprovalInstance: jest.fn(),
       readLaunchContext: jest.fn(),
+      readSubmissionApproverPreviewEnabled: jest.fn(() =>
+        Promise.resolve(false),
+      ),
+      resolveMemberProfiles: jest.fn(() => Promise.resolve([])),
       submitApprovalInstance: jest.fn(),
       uploadAttachment: jest.fn(),
     };
@@ -350,6 +358,111 @@ describe('InstanceNewView table launch', () => {
           }),
         }),
       );
+    } finally {
+      await unmountLaunchView(harness);
+    }
+  });
+});
+
+describe('InstanceNewView approver preview', () => {
+  const previewMock = previewSubmissionApprovers as jest.MockedFunction<
+    typeof previewSubmissionApprovers
+  >;
+  const enabledMock = readSubmissionApproverPreviewEnabled as jest.MockedFunction<
+    typeof readSubmissionApproverPreviewEnabled
+  >;
+  const profilesMock = resolveMemberProfiles as jest.MockedFunction<
+    typeof resolveMemberProfiles
+  >;
+
+  beforeEach((): void => {
+    readLaunchContextMock.mockResolvedValue({
+      formVersion: {
+        schema: createTableSchema({ requireName: false }),
+        uiSchema: { layout: [], schemaVersion: 1 },
+      },
+      template: { id: 'template-1', name: '請購單' },
+      templateVersion: { workflowDefinition: createWorkflowDefinition([]) },
+    } as unknown as Awaited<ReturnType<typeof readLaunchContext>>);
+    scopeOptionsMock.mockResolvedValue([]);
+    enabledMock.mockResolvedValue(true);
+  });
+
+  afterEach((): void => {
+    jest.clearAllMocks();
+    enabledMock.mockResolvedValue(false);
+  });
+
+  async function clickPreview(container: HTMLElement): Promise<void> {
+    await act(async (): Promise<void> => {
+      container
+        .querySelector<HTMLButtonElement>('[data-mock-button="看後面由誰簽"]')
+        ?.click();
+    });
+  }
+
+  it('shows no button while the server has not turned it on', async (): Promise<void> => {
+    enabledMock.mockRejectedValue(new Error('Cannot query field'));
+    const harness = await mountLaunchView();
+
+    try {
+      expect(
+        harness.container.querySelector('[data-mock-button="看後面由誰簽"]'),
+      ).toBeNull();
+    } finally {
+      await unmountLaunchView(harness);
+    }
+  });
+
+  it('lists the stages by name without submitting, and drops them once the form changes', async (): Promise<void> => {
+    previewMock.mockResolvedValue({
+      complete: false,
+      stages: [
+        {
+          decisionPolicyType: 'PARALLEL_ANY',
+          label: '主管',
+          mayChange: false,
+          memberIds: ['m1', 'm2'],
+          nodeId: 'n1',
+          order: 1,
+          status: 'RESOLVED',
+        },
+        {
+          decisionPolicyType: 'SINGLE',
+          label: '覆核',
+          mayChange: false,
+          memberIds: [],
+          nodeId: 'n2',
+          order: 2,
+          status: 'DECIDED_LATER',
+        },
+      ],
+    });
+    profilesMock.mockResolvedValue([
+      { email: 'a@example.com', memberId: 'm1', name: 'Alice' },
+    ]);
+    const harness = await mountLaunchView();
+
+    try {
+      await clickPreview(harness.container);
+
+      expect(previewMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          formData: expect.objectContaining({ items: expect.anything() }),
+          templateId: 'template-1',
+        }),
+      );
+      expect(harness.container.textContent).toContain(
+        '1. 主管：Alice、m2（其中一人簽即可）',
+      );
+      expect(harness.container.textContent).toContain(
+        '2. 覆核：要等前面的關卡處理完才知道',
+      );
+      expect(harness.container.textContent).toContain('後面可能還有關卡');
+      expect(submitMock).not.toHaveBeenCalled();
+
+      typeIntoCell(harness.container, 'name', 0, '螺絲');
+      expect(harness.container.textContent).not.toContain('Alice');
     } finally {
       await unmountLaunchView(harness);
     }

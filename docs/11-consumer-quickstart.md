@@ -728,6 +728,22 @@ BPMRootModule.forRoot({ initiatorRecallEnabled: true }); // 預設 false
 - 開啟前先處理事件：收回寫的是活動與宿主事件 `INSTANCE_RECALLED`，**不是** `INSTANCE_RETURNED`。
   靠退回事件把自家單據改回可編輯的宿主，收到 `INSTANCE_RECALLED` 也要同樣處理；被取消的任務 id 在活動紀錄的 `payload.cancelledTaskIds`。
 - 已寄出的通知（email、webhook）收不回；重送時路線從頭跑，知會節點與 webhook 會再觸發一次。
+
+---
+
+### 2i. 送出前查看簽核人（選用）
+
+```typescript
+BPMRootModule.forRoot({ submissionApproverPreviewEnabled: true }); // 預設 false
+```
+
+- 開啟後，發起頁多一個「看後面由誰簽」：照目前填寫的內容，列出每一關的名稱、順序與簽核人。用正式派工的同一套程式找人
+  （含代理與排除設定），不建立任何資料。有 GraphQL 操作白名單的宿主要放行 `submissionApproverPreviewEnabled` 與
+  `submissionApproverPreview`。
+- 只回關卡名稱、順序、簽核人，**不回**條件、運算式、被略過的關卡與找不到人的原因。
+- 要看前面誰簽、或簽核人補填欄位才能決定的關卡，顯示「要等前面的關卡處理完才知道」；連走哪條分支都無法決定時，會註明後面可能還有關卡。
+- 申請人改變填寫內容再查一次，就能看到其他情況由誰簽。簽核人名單本身要保密的宿主不要開。
+- 不會呼叫 `BPM_INSTANCE_GUARD`，也不會請資料來源再驗一次選項；送出時照常檢查。
 - 被拒時，依 `extensions.originalError.code` 對照自己的文案；碼的常數可從 shared 套件的 `status` subpath import
   （`INITIATOR_RECALL_ERROR_CODES`）。開關關著時 `canRecallApprovalInstance` 回 `false`，直接呼叫 `recallApprovalInstance` 會得到 `INITIATOR_RECALL_DISABLED`。
 
