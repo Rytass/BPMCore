@@ -294,6 +294,32 @@ export interface BPMRootRuntimeOptions
   readonly initiatorOrgUnitScopeEnabled?: boolean;
 
   /**
+   * Whether a delegate on a manager-chain stage (`ORG_MANAGER_CHAIN`) must hold
+   * at least the position level of the manager they stand in for. Default
+   * `true`: a delegate with a lower level, or with none, is not applied, the
+   * manager keeps the task, and the refusal is recorded as
+   * `skippedDelegations`. `false` applies the delegation whatever the levels,
+   * as on every other kind of stage.
+   *
+   * Know three things before turning it off:
+   *
+   * 1. It loosens delegation only. The level check on a manual transfer and on
+   *    an administrator's reassignment stays, measured from the manager the
+   *    delegate stands in for.
+   * 2. A manager may then delegate to the applicant, whom the level check used
+   *    to refuse when they ranked lower. Set `excludeInitiator` on a stage
+   *    where the applicant must not sign their own case; without it nothing
+   *    keeps them out.
+   * 3. A stage that continues an earlier chain (`CHAIN_CONTINUATION`) goes by
+   *    the level of whoever really signed, so after a lower delegate signed
+   *    the earlier stage, it can ask for the same manager again.
+   *
+   * Read when a task is created or a waiting signer's turn comes; tasks already
+   * assigned stay as they are.
+   */
+  readonly managerChainDelegateGradeCheckEnabled?: boolean;
+
+  /**
    * Names the templates whose cases a reader's read-all role or permission
    * does not open. Read-all is the role `BPM_ADMIN` or the permission `bpm:*`,
    * `bpm.workflow.read_all`, `bpm:workflow:read_all` or `workflow.read_all`,

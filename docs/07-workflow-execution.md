@@ -529,6 +529,11 @@ async function resolveApprovers(
     且代理人沒有職等或職等較低，**這一關不套用代理、保留原主管**（`delegation_chain` 為空），
     也不沿代理鏈往下找別人。順序仍是：解析 → 代理（含職等檢查）→ 排除申請人 → 去重 → `whenEmpty`；
     被拒絕的代理人若剛好是申請人，因為代理沒有套用，主管不會因此被排除。
+  - **宿主可以關掉代理的檢查**：`BPMRootModule` 設 `managerChainDelegateGradeCheckEnabled: false`（預設 `true`）時，
+    主管鏈節點的代理跟其他節點一樣，不看職等，沒有職等的代理人也會套用，`delegation_chain` 照記，也就不會有
+    `skippedDelegations`。人工轉簽與管理員改派的職等檢查**不受這個選項影響**。排除申請人與去重照常；但主管把代理設給申請人時，
+    不再有職等檢查擋著，節點要設 `excludeInitiator` 才擋得住申請人簽自己的案件（設了之後那一席整個移除，沒有人剩下就走 `whenEmpty`）。
+    接續型主管鏈的 T 仍看實際按同意的人（見上方「怎麼算 T」），前一段由職等較低的代理人簽核時，本關可能再請同一位主管簽一次。
   - **為什麼沒套用要查得到**：不寫進 `delegation_chain`（時間軸與外送 payload 會把那裡的每一筆當成真的代理），
     也沒有新的 `ActivityLogEventTypeEnum` 值；改成在記錄該任務／候選人的 activity payload 加一個可選欄位
     `skippedDelegations`：`TASK_CREATED`（建立時，所有仍在任務上的成員被拒絕的代理——排除申請人之後、去重之前蒐集，所以只被去重擠掉的那一列仍有記錄，而申請人本人被移除的席位不會留下記錄；同一組主管與代理人只記一筆）與 `TASK_CANDIDATE_ACTIVATED`（輪到時重新解析被拒絕的那一筆；即使因代理人已在 task 上或代理路徑經過申請人而沿用原記下的值，被拒絕這件事仍會記錄），

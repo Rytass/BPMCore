@@ -18358,6 +18358,184 @@ describe('WorkflowEngineService', () => {
         });
       });
 
+      describe('delegation with the check turned off by the host', () => {
+        const rootOptions: BPMRootRuntimeOptions = {
+          managerChainDelegateGradeCheckEnabled: false,
+        };
+        const createUncheckedFixture = (
+          node: Parameters<typeof createLinearUserTaskWorkflow>[0] = {},
+        ): ServiceFixture =>
+          createServiceFixture({
+            currentVersionId: 'template-version-1',
+            formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+            ...createManagerChainOrg({ grades: GRADES, links: CHAIN_LINKS }),
+            processWorkflowSnapshot: createLinearUserTaskWorkflow({
+              approverResolver: {
+                minPositionLevel: 2,
+                type: 'ORG_MANAGER_CHAIN',
+              },
+              decisionPolicy: { type: 'SEQUENTIAL' },
+              ...node,
+            }),
+            rootOptions,
+            templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+          });
+
+        it.each([
+          ['a lower grade', 'agent-low'],
+          ['no position', 'agent-none'],
+        ])(
+          'applies a delegation to a delegate of %s and keeps its chain',
+          async (_grade, agent): Promise<void> => {
+            const fixture = createUncheckedFixture();
+
+            delegateMember(fixture, 'member-m2', agent);
+            await fixture.service.processInstance('instance-1');
+
+            expect(fixture.savedTaskCandidates).toEqual([
+              expect.objectContaining({
+                delegationChain: [],
+                memberId: 'member-m1',
+              }),
+              expect.objectContaining({
+                delegationChain: [
+                  {
+                    from: 'member-m2',
+                    reason: 'ALL',
+                    ruleId: 'delegation-rule-grade',
+                    to: agent,
+                  },
+                ],
+                memberId: agent,
+                originalMemberId: 'member-m2',
+              }),
+            ]);
+            expect(readTaskCreatedPayload(fixture)).not.toHaveProperty(
+              'skippedDelegations',
+            );
+          },
+        );
+
+        it('gives a delegate who already signs on the chain one seat', async (): Promise<void> => {
+          const fixture = createUncheckedFixture();
+
+          delegateMember(fixture, 'member-m2', 'member-m1');
+          await fixture.service.processInstance('instance-1');
+
+          expect(readCandidateMemberIds(fixture)).toEqual(['member-m1']);
+        });
+
+        it('still drops a delegation to the initiator on a node that excludes him', async (): Promise<void> => {
+          const fixture = createUncheckedFixture({
+            excludeInitiator: { whenEmpty: 'FAIL' },
+          });
+
+          delegateMember(fixture, 'member-m2', 'member-001');
+          await fixture.service.processInstance('instance-1');
+
+          expect(readCandidateMemberIds(fixture)).toEqual(['member-m1']);
+        });
+
+        it('never leaves the initiator alone on a node that excludes him', async (): Promise<void> => {
+          const fixture = createUncheckedFixture({
+            approverResolver: {
+              minPositionLevel: 2,
+              startPositionLevel: 2,
+              type: 'ORG_MANAGER_CHAIN',
+            },
+            excludeInitiator: { whenEmpty: 'FAIL' },
+          });
+
+          delegateMember(fixture, 'member-m2', 'member-001');
+          await expect(
+            fixture.service.processInstance('instance-1'),
+          ).rejects.toThrow('只剩申請人本人');
+        });
+
+        it('applies the delegation of the manager who replaces an excluded initiator', async (): Promise<void> => {
+          // The first lookup of member-m1 delegates to the initiator, which
+          // empties the stage; the replacement is member-m1 again, now
+          // delegating to a member without a position.
+          const fixture = createServiceFixture({
+            currentVersionId: 'template-version-1',
+            formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+            ...createManagerChainOrg({
+              grades: { ...GRADES, 'member-m1': 2 },
+              links: CHAIN_LINKS,
+            }),
+            processWorkflowSnapshot: createLinearUserTaskWorkflow({
+              approverResolver: {
+                minPositionLevel: 2,
+                type: 'ORG_MANAGER_CHAIN',
+              },
+              excludeInitiator: { whenEmpty: 'INITIATOR_MANAGER' },
+            }),
+            rootOptions,
+            templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+          });
+          const toResolution = (agent: string): DelegationResolution => ({
+            delegationChain: [
+              {
+                from: 'member-m1',
+                reason: 'ALL',
+                ruleId: 'delegation-rule-grade',
+                to: agent,
+              },
+            ],
+            finalAssigneeMemberId: agent,
+          });
+
+          fixture.delegationService.resolveAssignee
+            .mockResolvedValueOnce(toResolution('member-001'))
+            .mockResolvedValue(toResolution('agent-none'));
+          await fixture.service.processInstance('instance-1');
+
+          expect(readCandidateMemberIds(fixture)).toEqual(['agent-none']);
+        });
+
+        it('applies a late delegation to a lower grade when a waiting candidate is activated', async (): Promise<void> => {
+          const fixture = createSequentialDecisionFixture({
+            approverResolver: {
+              minPositionLevel: 3,
+              type: 'ORG_MANAGER_CHAIN',
+            },
+            ...createManagerChainOrg({
+              grades: {
+                'agent-low': 1,
+                'member-a': 2,
+                'member-b': 2,
+                'member-c': 3,
+              },
+              links: [],
+            }),
+            rootOptions,
+          });
+
+          delegateMember(fixture, 'member-b', 'agent-low');
+          await fixture.service.decideTask({
+            action: TaskDecisionActionEnum.APPROVED,
+            comment: '同意',
+            decidedByMemberId: 'member-a',
+            taskId: 'task-seq',
+          });
+
+          expect(readLatestTask(fixture, 'task-seq')).toMatchObject({
+            assigneeMemberId: 'agent-low',
+            delegationChain: [
+              expect.objectContaining({ from: 'member-b', to: 'agent-low' }),
+            ],
+            originalAssigneeMemberId: 'member-b',
+          });
+          expect(
+            fixture.savedSingleActivityLogs.find(
+              (log) =>
+                log.eventType ===
+                ActivityLogEventTypeEnum.TASK_CANDIDATE_ACTIVATED,
+            )?.payload,
+          ).not.toHaveProperty('skippedDelegations');
+        });
+      });
+
       describe('manual transfer', () => {
         const createTransferFixture = ({
           assigneeMemberId = 'member-m2',
@@ -18366,6 +18544,7 @@ describe('WorkflowEngineService', () => {
           delegationChain = [],
           grades = GRADES,
           resolver = { minPositionLevel: 2, type: 'ORG_MANAGER_CHAIN' },
+          rootOptions,
           task = {},
         }: {
           readonly assigneeMemberId?: string | null;
@@ -18374,6 +18553,7 @@ describe('WorkflowEngineService', () => {
           readonly delegationChain?: readonly DelegationStep[];
           readonly grades?: Readonly<Record<string, number | null>>;
           readonly resolver?: ApproverResolver;
+          readonly rootOptions?: BPMRootRuntimeOptions;
           readonly task?: Partial<TaskEntity>;
         } = {}): ServiceFixture =>
           createServiceFixture({
@@ -18398,6 +18578,7 @@ describe('WorkflowEngineService', () => {
               approverResolver: resolver,
               decisionPolicy,
             }),
+            rootOptions,
             templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
           });
         const transferTo = (
@@ -18428,6 +18609,32 @@ describe('WorkflowEngineService', () => {
           await expect(transferTo(fixture, 'agent-low')).rejects.toThrow(
             GRADE_MESSAGE,
           );
+        });
+
+        it('still rejects a transfer to a lower grade when the delegate check is off', async (): Promise<void> => {
+          // agent-low already holds the seat for member-m2: the transfer is
+          // measured against member-m2, so agent-none is refused.
+          const rootOptions = { managerChainDelegateGradeCheckEnabled: false };
+          const byManager = createTransferFixture({ rootOptions });
+          const byDelegate = createTransferFixture({
+            assigneeMemberId: 'agent-low',
+            delegationChain: [
+              {
+                from: 'member-m2',
+                reason: 'ALL',
+                ruleId: 'delegation-rule-grade',
+                to: 'agent-low',
+              },
+            ],
+            rootOptions,
+          });
+
+          await expect(transferTo(byManager, 'agent-low')).rejects.toThrow(
+            GRADE_MESSAGE,
+          );
+          await expect(
+            transferTo(byDelegate, 'agent-none', 'agent-low'),
+          ).rejects.toThrow(GRADE_MESSAGE);
         });
 
         it('still rejects a transfer to a lower grade when the chain has a start', async (): Promise<void> => {
@@ -37820,6 +38027,7 @@ function createSequentialDecisionFixture({
   submittedByMemberId,
   processMemberships,
   processPositions,
+  rootOptions,
 }: {
   readonly activeIndex?: number;
   readonly additionalProcessTasks?: readonly TaskEntity[];
@@ -37837,6 +38045,7 @@ function createSequentialDecisionFixture({
   readonly submittedByMemberId?: string | null;
   readonly processMemberships?: readonly MembershipEntity[];
   readonly processPositions?: readonly PositionEntity[];
+  readonly rootOptions?: BPMRootRuntimeOptions;
 } = {}): ServiceFixture {
   const memberIds = ['member-a', 'member-b', 'member-c'];
 
@@ -37866,6 +38075,7 @@ function createSequentialDecisionFixture({
     processMemberships,
     processPositions,
     processTaskDecisions,
+    rootOptions,
     processTaskCandidates: memberIds.map((memberId, index) =>
       createTaskCandidate({
         id: `candidate-${memberId.slice(-1)}`,

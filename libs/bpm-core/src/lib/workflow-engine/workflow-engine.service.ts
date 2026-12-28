@@ -1367,6 +1367,9 @@ export class WorkflowEngineService {
       rootOptions?.initiatorRecallEnabled === true;
     this.initiatorOrgUnitScopeEnabled =
       rootOptions?.initiatorOrgUnitScopeEnabled === true;
+    // On unless the host turned it off, unlike the switches above.
+    this.managerChainDelegateGradeCheckEnabled =
+      rootOptions?.managerChainDelegateGradeCheckEnabled !== false;
     // Same three-way order as the guard: a host binding under the token, then
     // the runtime instance, then no policy at all.
     this.workflowReadPolicy =
@@ -1549,6 +1552,9 @@ export class WorkflowEngineService {
 
   /** See `BPMRootRuntimeOptions.initiatorOrgUnitScopeEnabled`; off unless the host set it. */
   private readonly initiatorOrgUnitScopeEnabled: boolean;
+
+  /** See `BPMRootRuntimeOptions.managerChainDelegateGradeCheckEnabled`; on unless the host turned it off. */
+  private readonly managerChainDelegateGradeCheckEnabled: boolean;
 
   private readonly serviceTaskDispatcher: BPMWorkflowServiceTaskDispatcher;
 
@@ -9517,7 +9523,9 @@ export class WorkflowEngineService {
         excludedMemberIds: (
           await this.readNodeExclusions(manager, instance, node)
         ).memberIds,
-        gradeGated: isGradeGatedCandidate(node, nextCandidate.sourceType),
+        gradeGated:
+          this.managerChainDelegateGradeCheckEnabled &&
+          isGradeGatedCandidate(node, nextCandidate.sourceType),
         instance,
         manager,
         nodeId: task.nodeId,
@@ -11014,7 +11022,7 @@ export class WorkflowEngineService {
       instance,
       node.id,
       resolvedCandidates,
-      isOrgManagerChainNode(node),
+      this.isDelegateGradeGatedNode(node),
     );
     const hasExclusion = hasSeatExclusion(node);
     const hasSubmitter = readDistinctSubmitterMemberId(instance) !== null;
@@ -11521,7 +11529,7 @@ export class WorkflowEngineService {
     }
 
     const context = this.buildDelegationContext(instance, node.id);
-    const gradeGated = isOrgManagerChainNode(node);
+    const gradeGated = this.isDelegateGradeGatedNode(node);
     const ownDelegation = await this.resolveDelegation(
       manager,
       targetMemberId,
@@ -11845,7 +11853,7 @@ export class WorkflowEngineService {
       instance,
       node.id,
       managerMemberIds.map((memberId) => ({ memberId, sourceType })),
-      isOrgManagerChainNode(node),
+      this.isDelegateGradeGatedNode(node),
     );
 
     return {
@@ -11902,6 +11910,16 @@ export class WorkflowEngineService {
       templateVersionId: instance.templateVersionId,
       title: instance.title,
     };
+  }
+
+  /**
+   * Whether delegations on `node` go through {@link applyGradeGate}. Manual
+   * transfers have their own check and never ask this.
+   */
+  private isDelegateGradeGatedNode(node: UserTaskNode): boolean {
+    return (
+      this.managerChainDelegateGradeCheckEnabled && isOrgManagerChainNode(node)
+    );
   }
 
   // Not deduplicated: a node that excludes the initiator filters first, so a
@@ -15298,7 +15316,8 @@ function readGradeGateMemberIds(
  * the refused delegation is returned so it can be recorded. Resolution does
  * not walk further down the delegation chain once it has been refused. A
  * member without a grade (or a delegate that stays the member) is never
- * constrained. `levels` holds the grades of `readGradeGateMemberIds`.
+ * constrained. `levels` holds the grades of `readGradeGateMemberIds`. A host
+ * that turned `managerChainDelegateGradeCheckEnabled` off is never gated.
  */
 function applyGradeGate(
   principalMemberId: string,
