@@ -1441,6 +1441,16 @@ export const InstanceTasksSection = forwardRef<
       return;
     }
 
+    if (
+      adhocMode === 'PRE_APPROVAL' &&
+      adhocHoldRequester &&
+      adhocMembers.every((member) => member.id === currentMemberId)
+    ) {
+      setError('先簽的人不能只有你自己');
+
+      return;
+    }
+
     const { target } = targetDraft;
     const trimmedAdhocComment = adhocComment.trim() || null;
 
