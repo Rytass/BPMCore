@@ -174,6 +174,33 @@ describe('previewSubmissionApprovers', () => {
     expect(summary(preview)).toEqual([['a', 1, 'RESOLVED']]);
   });
 
+  it.each(['form.grade', 'formData.grade', ' form . grade '])(
+    'knows a service task writing %s fills the grade field',
+    async (fieldPath) => {
+      const definition = workflow(
+        [
+          {
+            data: {
+              action: { fieldPath, type: 'SET_FORM_FIELD', value: '"A"' },
+              label: '設定等級',
+            },
+            id: 'set',
+            position,
+            type: 'serviceTask',
+          } as unknown as WorkflowNode,
+          task('a', {
+            approverResolver: { formPath: 'grade', type: 'DYNAMIC_FORM' },
+          }),
+        ],
+        [edge('start', 'set'), edge('set', 'a'), edge('a', 'end')],
+      );
+
+      expect(summary(await run(definition))).toEqual([
+        ['a', 1, 'DECIDED_LATER'],
+      ]);
+    },
+  );
+
   it('marks what the first arrival at an OR join cancels, and starts the join early', async () => {
     const definition = workflow(
       [

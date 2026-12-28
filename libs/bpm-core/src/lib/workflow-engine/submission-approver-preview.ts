@@ -2,6 +2,7 @@ import { HttpException } from '@nestjs/common';
 import {
   isAsyncNotifyServiceTask,
   isOrgManagerChainStartedFromInitiator,
+  readFormFieldPathTopLevelKey,
   UserTaskNode,
   WorkflowDefinition,
   WorkflowEdge,
@@ -362,7 +363,7 @@ function createLaterFactTest(
     ...deferral.openColumnsByTable.keys(),
     ...definition.nodes.flatMap((node): readonly string[] =>
       node.type === 'serviceTask' && node.data.action.type === 'SET_FORM_FIELD'
-        ? [node.data.action.fieldPath.split('.')[0]]
+        ? [readFormFieldPathTopLevelKey(node.data.action.fieldPath)]
         : [],
     ),
   ]);
