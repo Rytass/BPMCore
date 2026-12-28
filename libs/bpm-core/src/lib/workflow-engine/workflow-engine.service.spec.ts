@@ -23,6 +23,7 @@ import {
   FieldAccessEntry,
   ReturnBehavior,
   ServiceAction,
+  UserTaskNode,
   WorkflowDefinition,
   WorkflowEdgeConditionOperator,
 } from '@rytass/bpm-core-shared/workflow';
@@ -43498,5 +43499,286 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
         ),
       ).toMatchObject({ assigneeMemberId: 'member-head' });
     });
+  });
+});
+
+describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
+  const createPreviewFixture = (
+    rootOptions: BPMRootRuntimeOptions,
+    templateInitiatorPolicyCel: string | null = null,
+  ): ReturnType<typeof createServiceFixture> =>
+    createServiceFixture({
+      currentVersionId: 'template-version-1',
+      delegationResolutionByMember: {
+        'member-finance': {
+          delegationChain: [
+            {
+              from: 'member-finance',
+              reason: 'ALL',
+              ruleId: 'delegation-rule-1',
+              to: 'member-deputy',
+            },
+          ],
+          finalAssigneeMemberId: 'member-deputy',
+        },
+      },
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions,
+      templateInitiatorPolicyCel,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: createLinearUserTaskWorkflow(),
+    });
+  const preview = (
+    fixture: ReturnType<typeof createServiceFixture>,
+  ): ReturnType<WorkflowEngineService['previewSubmissionApprovers']> =>
+    fixture.service.previewSubmissionApprovers(
+      {
+        formDataJson: '{"amount":1000}',
+        memberId: 'member-001',
+        templateId: 'template-1',
+      },
+      createAuthContext('member-001'),
+    );
+
+  it('takes the route of an org unit however its id is spelled', async (): Promise<void> => {
+    const unitId = '3f2b8c1e-5d4a-4b7e-9c0a-1d2e3f4a5b6c';
+    const workflow = createLinearUserTaskWorkflow();
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formSchema: {
+        fields: [
+          { fieldKey: 'unit', label: '部門', required: true, type: 'org_unit' },
+        ],
+        schemaVersion: 1,
+      },
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions: { submissionApproverPreviewEnabled: true },
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: {
+        ...workflow,
+        nodes: workflow.nodes.map((node) =>
+          node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  entryCondition: `form.unit == "${unitId}"`,
+                },
+              }
+            : node,
+        ),
+      },
+    });
+    const readStages = async (unit: string): Promise<readonly unknown[]> =>
+      (
+        await fixture.service.previewSubmissionApprovers(
+          {
+            formDataJson: JSON.stringify({ unit }),
+            memberId: 'member-001',
+            templateId: 'template-1',
+          },
+          createAuthContext('member-001'),
+        )
+      ).stages;
+
+    await expect(readStages(` ${unitId.toUpperCase()}`)).resolves.toHaveLength(
+      1,
+    );
+    await expect(
+      readStages('00000000-0000-4000-8000-000000000000'),
+    ).resolves.toEqual([]);
+  });
+
+  it('answers with the delegate who would really get the task, and stores nothing', async (): Promise<void> => {
+    const fixture = createPreviewFixture({
+      submissionApproverPreviewEnabled: true,
+    });
+
+    await expect(preview(fixture)).resolves.toEqual({
+      complete: true,
+      routeUnresolved: false,
+      stages: [
+        {
+          decisionPolicyType: 'SINGLE',
+          label: '財務簽核',
+          mayBeSkipped: false,
+          mayChange: false,
+          memberIds: ['member-deputy'],
+          nodeId: 'task_finance',
+          order: 1,
+          status: 'RESOLVED',
+        },
+      ],
+    });
+    expect(fixture.savedInstance).toBeNull();
+    expect(fixture.savedTasks).toEqual([]);
+  });
+
+  it.each([
+    ['the title the submission would carry', '急件', 'RESOLVED'],
+    ['the template name when none is given', undefined, 'NONE'],
+  ])('reads %s in an entry condition', async (_, title, expected): Promise<void> => {
+    const linear = createLinearUserTaskWorkflow();
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions: { submissionApproverPreviewEnabled: true },
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: {
+        ...linear,
+        nodes: linear.nodes.map((node) =>
+          node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  entryCondition: 'instance.title == "急件"',
+                },
+              }
+            : node,
+        ),
+      },
+    });
+
+    const { stages } = await fixture.service.previewSubmissionApprovers(
+      {
+        formDataJson: '{"amount":1000}',
+        memberId: 'member-001',
+        templateId: 'template-1',
+        title,
+      },
+      createAuthContext('member-001'),
+    );
+
+    expect(stages[0]?.status ?? 'NONE').toBe(expected);
+  });
+
+  it('leaves a later stage open when it finds who an earlier signer acts for', async (): Promise<void> => {
+    const linear = createLinearUserTaskWorkflow();
+    const first = createLinearUserTaskWorkflow().nodes.find(
+      (node) => node.id === 'task_finance',
+    ) as UserTaskNode;
+    const delegatedTo = (
+      from: string,
+      to: string,
+    ): { delegationChain: DelegationStep[]; finalAssigneeMemberId: string } => ({
+      delegationChain: [
+        { from, reason: 'ALL', ruleId: 'delegation-rule-1', to },
+      ],
+      finalAssigneeMemberId: to,
+    });
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      delegationResolutionByMember: {
+        'member-finance': delegatedTo('member-finance', 'member-deputy'),
+        'member-other': delegatedTo('member-other', 'member-finance'),
+      },
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions: { submissionApproverPreviewEnabled: true },
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: {
+        ...linear,
+        edges: [
+          linear.edges[0],
+          {
+            data: {},
+            id: 'edge_task_second',
+            source: 'task_finance',
+            target: 'task_second',
+            type: 'smoothstep',
+          },
+          { ...linear.edges[1], source: 'task_second' },
+        ],
+        nodes: [
+          ...linear.nodes,
+          {
+            ...first,
+            data: {
+              ...first.data,
+              approverResolver: {
+                memberIds: ['member-other'],
+                type: 'DIRECT',
+              },
+              excludeNodeActors: {
+                nodeIds: ['task_finance'],
+                whenEmpty: 'INITIATOR_MANAGER',
+              },
+              label: '覆核',
+            },
+            id: 'task_second',
+          },
+        ],
+      },
+    });
+
+    // The exclusion reads the case's log and tasks; a preview has none.
+    const { getRepository } = (
+      fixture.service as unknown as {
+        readonly approvalInstanceRepository: {
+          readonly manager: { readonly getRepository: jest.Mock };
+        };
+      }
+    ).approvalInstanceRepository.manager;
+    const readRepository = getRepository.getMockImplementation() as (
+      entity: unknown,
+    ) => object;
+
+    getRepository.mockImplementation((entity: unknown): object => ({
+      find: (): Promise<readonly never[]> => Promise.resolve([]),
+      ...readRepository(entity),
+    }));
+
+    const { stages } = await preview(fixture);
+
+    expect(stages.map((stage) => [stage.nodeId, stage.status])).toEqual([
+      ['task_finance', 'RESOLVED'],
+      ['task_second', 'DECIDED_LATER'],
+    ]);
+  });
+
+  it('tells the customFields resolver it is only a preview', async (): Promise<void> => {
+    const resolveCustomFields = jest.fn(
+      (
+        _input: BPMInitiatorCustomFieldsInput,
+      ): Promise<Readonly<Record<string, unknown>>> => Promise.resolve({}),
+    );
+    const fixture = createPreviewFixture({
+      initiatorCustomFieldsResolver: { resolveCustomFields },
+      submissionApproverPreviewEnabled: true,
+    });
+
+    await preview(fixture);
+    await fixture.service.submitApprovalInstance({
+      formDataJson: '{"amount":1000}',
+      initiatorMemberId: 'member-001',
+      initiatorMetadataSnapshotJson: null,
+      templateId: 'template-1',
+      title: null,
+    });
+
+    const [previewed, submitted] = resolveCustomFields.mock.calls.map(
+      ([input]) => input,
+    );
+
+    expect(previewed).toMatchObject({ preview: true, purpose: 'SUBMISSION' });
+    expect(submitted).toMatchObject({ purpose: 'SUBMISSION' });
+    expect(submitted).not.toHaveProperty('preview');
+  });
+
+  it('answers 403 while the host has not turned it on', async (): Promise<void> => {
+    await expect(preview(createPreviewFixture({}))).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  it('refuses a member who may not start the template', async (): Promise<void> => {
+    await expect(
+      preview(
+        createPreviewFixture(
+          { submissionApproverPreviewEnabled: true },
+          'initiator.memberId == "someone-else"',
+        ),
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });

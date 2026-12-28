@@ -311,6 +311,18 @@ export interface BPMRootRuntimeOptions
   readonly launchFormDraftsEnabled?: boolean;
 
   /**
+   * Lets an applicant see who would sign before submitting
+   * (`submissionApproverPreview`, the launch page's 「看後面由誰簽」). Default
+   * `false`: the query then answers 403 and the page shows no button.
+   *
+   * The answer holds stage names, their order and the members' ids, never a
+   * condition or a reason. Turning it on still lets an applicant learn, by
+   * trying form values, who signs in cases they never submit; leave it off
+   * where the approvers themselves are confidential.
+   */
+  readonly submissionApproverPreviewEnabled?: boolean;
+
+  /**
    * Names the templates whose cases a reader's read-all role or permission
    * does not open. Read-all is the role `BPM_ADMIN` or the permission `bpm:*`,
    * `bpm.workflow.read_all`, `bpm:workflow:read_all` or `workflow.read_all`,
