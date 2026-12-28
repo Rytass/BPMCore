@@ -1909,6 +1909,98 @@ describe('NotificationService', () => {
     });
   });
 
+  describe('escalating a task that several members sign', (): void => {
+    const overdueAt = new Date('2026-05-10T09:01:00.000Z');
+    const groupTask = Object.assign(new TaskEntity(), {
+      // Signed first, so still the assignee.
+      assigneeMemberId: 'member-a',
+      createdAt: new Date('2026-05-10T08:00:00.000Z'),
+      decisionPolicySnapshot: { type: 'PARALLEL_ALL' },
+      delegationChain: [],
+      id: 'f4fae7b0-eab0-40de-8dfa-7dfbff746980',
+      instanceId: 'd6f61a56-8b12-4ab8-9424-a2f7c27874e2',
+      nodeId: 'task_review',
+      slaDueAt: new Date('2026-05-10T09:00:00.000Z'),
+      status: TaskStatusEnum.IN_PROGRESS,
+    });
+    const seat = (
+      memberId: string,
+      status: TaskCandidateStatusEnum = TaskCandidateStatusEnum.PENDING,
+      delegationChain: TaskCandidateEntity['delegationChain'] = [],
+    ): TaskCandidateEntity =>
+      Object.assign(createTaskCandidate(`seat-${memberId}`, memberId, status), {
+        delegationChain,
+      });
+    const signed = seat('member-a', TaskCandidateStatusEnum.COMPLETED);
+
+    it('moves the seat of a member who has not signed', async (): Promise<void> => {
+      const fixture = createEscalationFixture({
+        delegationChain: [],
+        managers: { 'member-b': 'manager-b' },
+        seats: [signed, seat('member-b'), seat('member-c')],
+        tasks: [groupTask],
+      });
+
+      await fixture.service.runSlaScan(overdueAt);
+
+      expect(fixture.decideTask).toHaveBeenCalledTimes(1);
+      expect(fixture.decideTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          decidedByMemberId: 'member-b',
+          transferToMemberId: 'manager-b',
+        }),
+        { transferReason: SLA_ESCALATION_DELEGATION_REASON },
+      );
+    });
+
+    it('does so once, though only the seat records it', async (): Promise<void> => {
+      const fixture = createEscalationFixture({
+        delegationChain: [],
+        managers: { 'manager-b': 'director', 'member-c': 'manager-c' },
+        seats: [
+          signed,
+          seat('member-b', TaskCandidateStatusEnum.TRANSFERRED),
+          seat('member-c'),
+          seat('manager-b', TaskCandidateStatusEnum.PENDING, [
+            {
+              from: 'member-b',
+              reason: SLA_ESCALATION_DELEGATION_REASON,
+              ruleId: null,
+              to: 'manager-b',
+            },
+          ]),
+        ],
+        tasks: [groupTask],
+      });
+
+      await fixture.service.runSlaScan(overdueAt);
+
+      expect(fixture.decideTask).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['already signed', 'member-a'],
+      ['is one of the signers left', 'member-c'],
+    ])(
+      'leaves the seat where it is when the manager %s',
+      async (_name, manager): Promise<void> => {
+        const fixture = createEscalationFixture({
+          delegationChain: [],
+          managers: { 'member-b': manager },
+          seats: [signed, seat('member-b'), seat('member-c')],
+          tasks: [groupTask],
+        });
+
+        await fixture.service.runSlaScan(overdueAt);
+
+        expect(fixture.decideTask).not.toHaveBeenCalled();
+        expect(fixture.savedActivityLogs.at(-1)?.payload).toMatchObject({
+          escalationSkipped: true,
+        });
+      },
+    );
+  });
+
   describe('a task that some of its members already signed', (): void => {
     // The engine leaves the first signer as the assignee of a PARALLEL_ALL or
     // QUORUM task that stays open for the others.
@@ -2350,6 +2442,7 @@ function createEscalationFixture({
   managers = { 'member-a': 'member-manager' },
   onTimeout = 'ESCALATE',
   readTask,
+  seats = [],
   taskManager,
   tasks,
 }: {
@@ -2365,6 +2458,7 @@ function createEscalationFixture({
    * scan started with (a task closed while the scan was running).
    */
   readonly readTask?: (taskId: string) => TaskEntity | null;
+  readonly seats?: readonly TaskCandidateEntity[];
   /** The task repository's `manager`, through which the scan claims a task. */
   readonly taskManager?: Readonly<Record<string, unknown>>;
   readonly tasks?: readonly TaskEntity[];
@@ -2420,7 +2514,10 @@ function createEscalationFixture({
         ),
       ...(taskManager ? { manager: taskManager } : {}),
     } as unknown as Repository<TaskEntity>,
-    createRepository<TaskCandidateEntity>(),
+    {
+      find: (): Promise<readonly TaskCandidateEntity[]> =>
+        Promise.resolve(seats),
+    } as unknown as Repository<TaskCandidateEntity>,
     {
       findOne: (): Promise<ApprovalInstanceEntity> =>
         Promise.resolve(createApprovalInstance(onTimeout)),

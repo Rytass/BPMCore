@@ -1550,8 +1550,15 @@ export class NotificationService {
     if (timeoutAction === 'ESCALATE') {
       // Escalation moves the work onto a new task that keeps the (already
       // elapsed) due date, so without this guard the next scan would escalate
-      // it again, one management level per scan.
-      if (hasSlaEscalationStep(task)) {
+      // it again, one management level per scan. On a task that several members
+      // sign only a seat moves, and only that seat says so.
+      const seats = isGroupTask(task)
+        ? await this.taskCandidateRepository.find({
+            where: { taskId: task.id },
+          })
+        : [];
+
+      if ([task, ...seats].some(hasSlaEscalationStep)) {
         this.logger.log(
           `SLA escalation already applied for task ${task.id}; skipping.`,
         );
@@ -1568,8 +1575,21 @@ export class NotificationService {
           workflowEngine,
         });
 
-      if (!targetMemberId || targetMemberId === actorMemberId) {
-        if (passedExcluded) {
+      // A member has one seat per task, so the engine refuses to move a seat to
+      // somebody who signed it or is about to.
+      const targetHasSeat = seats.some(
+        (seat) =>
+          seat.memberId === targetMemberId &&
+          (seat.status === TaskCandidateStatusEnum.COMPLETED ||
+            isOpenSeat(seat)),
+      );
+
+      if (
+        !targetMemberId ||
+        targetMemberId === actorMemberId ||
+        targetHasSeat
+      ) {
+        if (passedExcluded || targetHasSeat) {
           await this.recordSlaActivity({
             escalationSkipped: true,
             instance,
@@ -1642,13 +1662,7 @@ export class NotificationService {
     });
 
     return uniqueStrings(
-      candidates
-        .filter(
-          (candidate) =>
-            candidate.status === TaskCandidateStatusEnum.PENDING ||
-            candidate.status === TaskCandidateStatusEnum.CLAIMED,
-        )
-        .map((candidate) => candidate.memberId),
+      candidates.filter(isOpenSeat).map((candidate) => candidate.memberId),
     );
   }
 
@@ -1913,9 +1927,29 @@ function readInstanceGuardFailureReason(error: unknown): string {
   return `HTTP_${error.getStatus()}`;
 }
 
-function hasSlaEscalationStep(task: TaskEntity): boolean {
-  return task.delegationChain.some(
+function hasSlaEscalationStep({
+  delegationChain,
+}: Pick<TaskEntity | TaskCandidateEntity, 'delegationChain'>): boolean {
+  return delegationChain.some(
     (step) => step['reason'] === SLA_ESCALATION_DELEGATION_REASON,
+  );
+}
+
+/** Whether several members share the task, each with a seat of their own. */
+function isGroupTask(task: TaskEntity): boolean {
+  const policyType = task.decisionPolicySnapshot?.['type'];
+
+  return (
+    policyType === 'PARALLEL_ALL' ||
+    policyType === 'PARALLEL_ANY' ||
+    policyType === 'QUORUM'
+  );
+}
+
+function isOpenSeat({ status }: TaskCandidateEntity): boolean {
+  return (
+    status === TaskCandidateStatusEnum.PENDING ||
+    status === TaskCandidateStatusEnum.CLAIMED
   );
 }
 
