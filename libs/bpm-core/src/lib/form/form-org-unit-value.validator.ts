@@ -58,6 +58,11 @@ export function readSubmittedOrgUnitValueErrors(
   });
 }
 
+/** An org unit id as the directory spells it. */
+export function canonicalizeOrgUnitId(value: string): string {
+  return value.trim().toLowerCase();
+}
+
 /**
  * `formData` with the value of every org_unit field in the one spelling the
  * directory uses: trimmed, lower case. PostgreSQL finds the same unit under any
@@ -78,7 +83,7 @@ export function canonicalizeOrgUnitValues(
         : undefined;
 
       return typeof value === 'string' && isSubmittableOrgUnitValue(value)
-        ? [[fieldKey, value.trim().toLowerCase()] as const]
+        ? [[fieldKey, canonicalizeOrgUnitId(value)] as const]
         : [];
     }),
   );

@@ -83,6 +83,13 @@ const schema: FormDefinitionSchema = {
       type: 'member',
     },
     {
+      fieldKey: 'unit',
+      filterable: true,
+      required: false,
+      label: '部門',
+      type: 'org_unit',
+    },
+    {
       columns: [
         {
           fieldKey: 'item',
@@ -271,6 +278,19 @@ describe('ApprovalInstanceFieldFilterCompiler', (): void => {
       expect(condition.sql).toContain('NOT (');
       expectParametersMatchPlaceholders(condition);
     });
+
+    it.each(['EQUALS', 'IN', 'NOT_EQUALS'] as const)(
+      'looks for an org unit by %s in the spelling sent and the stored one',
+      (operator): void => {
+        const condition = onlyCondition([
+          { fieldKey: 'unit', operator, values: ['3F2B'] },
+        ]);
+
+        expect(Object.values(condition.parameters)).toEqual(
+          expect.arrayContaining(['{"unit":"3F2B"}', '{"unit":"3f2b"}']),
+        );
+      },
+    );
 
     it('matches a boolean by its JSON value', (): void => {
       const condition = onlyCondition([
