@@ -1,0 +1,18 @@
+.host {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mzn-spacing-gap-tight, 8px);
+  align-items: center;
+  margin-top: var(--mzn-spacing-gap-tight, 8px);
+}
+
+.phrase {
+  max-width: 100%;
+
+  span {
+    overflow: hidden;
+    max-width: 240px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

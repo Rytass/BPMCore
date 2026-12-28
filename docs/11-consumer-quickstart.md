@@ -740,6 +740,17 @@ BPMRootModule.forRoot({ organizationWriteHook: hostOrganizationWriteHook }); // 
 - 組織資料每次寫入時，`beforeWrite` 會在同一個交易裡、任何寫入之前被呼叫一次；丟錯就整筆回滾。
 - 用途、呼叫時機與限制見 `docs/10-bpm-embedding-auth.md` 的「組織資料寫入掛勾」。
 
+### 2l. 常用簽核意見（選用）
+
+```typescript
+BPMRootModule.forRoot({ commentPhrasesEnabled: true }); // 預設 false
+```
+
+- 先跑 migration `CommentPhrases0000000041000`；自行維護 entity 清單的宿主要加 `CommentPhraseEntity`。
+- 開啟後，簽核的意見欄下方可點選、儲存與刪除自己的常用意見；每人最多 30 句、每句 200 字，只有本人讀得到。
+- 有 GraphQL 操作白名單的宿主要放行 `commentPhrasesEnabled`、`myCommentPhrases`、`addCommentPhrase`、`deleteCommentPhrase`。
+- 關閉時常用意見的操作一律回 403，畫面沒有入口。
+
 ## B. Next.js / React 前端
 
 ### 1. 安裝
