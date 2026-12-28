@@ -153,6 +153,22 @@ describe('case title made of chosen fields', () => {
     expect(isFormDataCaseTitle({ ...input, title: 'S1 - 其他' })).toBe(false);
   });
 
+  it('knows a title that mixes option names and stored values', () => {
+    const input = {
+      formData: { kind: 'trip', site: 'S1', subject: 'S2' },
+      optionSnapshots: {
+        site: { options: [{ label: '台北', value: 'S1' }] },
+      } as unknown as FormDataSourceValueSnapshots,
+      schema,
+      uiSchema: uiSchema(['site', 'subject']),
+    };
+
+    for (const written of ['S1 - S2', '台北 - S2']) {
+      expect(isFormDataCaseTitle({ ...input, title: written })).toBe(true);
+    }
+    expect(isFormDataCaseTitle({ ...input, title: '高雄 - S2' })).toBe(false);
+  });
+
   it('does not take a written title equal to one value for its own', () => {
     const keys = ['subject', 'site'];
     const input = {

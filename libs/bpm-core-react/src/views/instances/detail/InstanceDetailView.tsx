@@ -53,6 +53,7 @@ import {
   FormDataIssue,
   FormDefinitionSchema,
   FormFieldDefinition,
+  FormFieldOption,
 } from '@rytass/bpm-core-shared/form';
 import {
   readNodeFillGrantFieldKeys,
@@ -120,6 +121,7 @@ import {
 } from '../instance-error-message';
 import {
   readCaseTitleOmittableFieldKeys,
+  readCaseTitleOptionNames,
   readCaseTitleValues,
 } from '../case-title-values';
 import {
@@ -444,7 +446,8 @@ export function InstanceDetailView({
         Pick<
           FormDataSourceFieldState,
           'hasValue' | 'selectionExpired' | 'status'
-        >
+        > &
+          { readonly selectedOptions?: readonly FormFieldOption[] }
       >
     >
   >({});
@@ -515,7 +518,7 @@ export function InstanceDetailView({
       state: Pick<
         FormDataSourceFieldState,
         'hasValue' | 'invalidValues' | 'selectionExpired' | 'status'
-      >,
+      > & { readonly selectedOptions?: readonly FormFieldOption[] },
     ): void => {
       setResubmitDataSourceStates((currentStates) => {
         const currentState = currentStates[fieldKey];
@@ -523,7 +526,9 @@ export function InstanceDetailView({
         if (
           currentState?.hasValue === state.hasValue &&
           currentState.selectionExpired === (state.selectionExpired === true) &&
-          currentState.status === state.status
+          currentState.status === state.status &&
+          JSON.stringify(currentState.selectedOptions) ===
+            JSON.stringify(state.selectedOptions)
         ) {
           return currentStates;
         }
@@ -532,6 +537,7 @@ export function InstanceDetailView({
           ...currentStates,
           [fieldKey]: {
             hasValue: state.hasValue,
+            selectedOptions: state.selectedOptions,
             selectionExpired: state.selectionExpired === true,
             status: state.status,
           },
@@ -1379,6 +1385,11 @@ export function InstanceDetailView({
                 resubmittedValues,
                 applicantSchema,
                 instance.formDefinitionSnapshot.uiSchema ?? null,
+              ),
+              optionSnapshots: readCaseTitleOptionNames(
+                instance.formDefinitionSnapshot.uiSchema ?? null,
+                resubmitDataSourceStates,
+                instance.formDataOptionSnapshot,
               ),
               schema: applicantSchema,
               uiSchema: instance.formDefinitionSnapshot.uiSchema ?? null,

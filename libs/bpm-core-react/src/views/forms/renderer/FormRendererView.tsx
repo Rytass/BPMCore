@@ -137,12 +137,16 @@ export interface FormRendererProps {
   readonly fieldLabelMarkers?: Readonly<Record<string, string>>;
   readonly maxWidth?: CSSProperties['maxWidth'];
   readonly onChange?: (values: FormRendererValues) => void;
+  /**
+   * `selectedOptions` holds the options behind a top-level field's value, as
+   * far as the field knows them; a table cell reports none.
+   */
   readonly onDataSourceStateChange?: (
     fieldKey: string,
     state: Pick<
       FormDataSourceFieldState,
       'hasValue' | 'invalidValues' | 'selectionExpired' | 'status'
-    >,
+    > & { readonly selectedOptions?: readonly FormFieldOption[] },
   ) => void;
   /**
    * Called when a `file_upload` field starts or settles an upload. A host
@@ -531,7 +535,7 @@ function FormRendererField({
     state: Pick<
       FormDataSourceFieldState,
       'hasValue' | 'invalidValues' | 'selectionExpired' | 'status'
-    >,
+    > & { readonly selectedOptions?: readonly FormFieldOption[] },
   ) => void;
   readonly fileUpload: FormRendererFileUpload;
   readonly optionSnapshots?: FormDataSourceValueSnapshots;
@@ -561,7 +565,12 @@ function FormRendererField({
   });
   const dataSourceStatusMessage =
     readFormDataSourceFieldStatusMessage(dataSourceState);
+  const selectedOptions = readSelectedFormDataSourceOptions(
+    value,
+    dataSourceState.options,
+  );
   const dataSourceStateSignature = JSON.stringify({
+    selectedOptions,
     hasValue: dataSourceState.hasValue,
     invalidValues: dataSourceState.invalidValues,
     selectionExpired: dataSourceState.selectionExpired === true,
@@ -576,6 +585,7 @@ function FormRendererField({
     onDataSourceStateChange?.(field.fieldKey, {
       hasValue: dataSourceState.hasValue,
       invalidValues: dataSourceState.invalidValues,
+      selectedOptions,
       selectionExpired: dataSourceState.selectionExpired === true,
       status: dataSourceState.status,
     });

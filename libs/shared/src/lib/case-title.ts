@@ -3,6 +3,7 @@ import {
   readFormFieldPathTopLevelKey,
 } from './field-access';
 import {
+  FormDataSourceValueSnapshot,
   FormDataSourceValueSnapshots,
   FormDefinitionSchema,
   FormFieldDefinition,
@@ -26,6 +27,14 @@ const CASE_TITLE_PART_MAX_LENGTH = 50;
 /** A case's form values by field key, as far as its title needs them. */
 export type CaseTitleFormData = Readonly<
   Record<string, FormFieldValue | undefined>
+>;
+
+/** The option names a title is built with, by field key. */
+type CaseTitleOptionNames = Readonly<
+  Record<
+    string,
+    Pick<FormDataSourceValueSnapshot, 'options'> | undefined
+  >
 >;
 
 /**
@@ -229,7 +238,7 @@ export function syncCaseTitleFieldKeys(
 interface CaseTitlePartsInput {
   readonly formData: CaseTitleFormData;
   readonly omittableFieldKeys?: readonly string[];
-  readonly optionSnapshots?: FormDataSourceValueSnapshots;
+  readonly optionSnapshots?: CaseTitleOptionNames;
   readonly schema: FormDefinitionSchema | null;
   readonly uiSchema: FormUiSchema | null;
 }
@@ -299,11 +308,14 @@ function joinCaseTitleParts(parts: readonly CaseTitlePart[]): string {
   return parts.map((part) => part.label).join(CASE_TITLE_PART_SEPARATOR);
 }
 
-/** The parts, in order, that spell `title`; only omittable ones may be left out. */
+/**
+ * The parts, in order, that spell `title`; only omittable ones may be left out.
+ * Each part may be written as its stored value or its label: the launch view
+ * names the options it knows, and older titles hold the stored values.
+ */
 function matchCaseTitleParts(
   title: string,
   parts: readonly CaseTitlePart[],
-  readText: (part: CaseTitlePart) => string,
 ): readonly CaseTitlePart[] | null {
   const [part, ...others] = parts;
 
@@ -311,22 +323,22 @@ function matchCaseTitleParts(
     return null;
   }
 
-  const text = readText(part);
+  for (const text of new Set([part.stored, part.label])) {
+    if (title === text && others.every((other) => other.omittable)) {
+      return [part];
+    }
 
-  if (title === text && others.every((other) => other.omittable)) {
-    return [part];
+    const start = `${text}${CASE_TITLE_PART_SEPARATOR}`;
+    const rest = title.startsWith(start)
+      ? matchCaseTitleParts(title.slice(start.length), others)
+      : null;
+
+    if (rest) {
+      return [part, ...rest];
+    }
   }
 
-  const start = `${text}${CASE_TITLE_PART_SEPARATOR}`;
-  const rest = title.startsWith(start)
-    ? matchCaseTitleParts(title.slice(start.length), others, readText)
-    : null;
-
-  if (rest) {
-    return [part, ...rest];
-  }
-
-  return part.omittable ? matchCaseTitleParts(title, others, readText) : null;
+  return part.omittable ? matchCaseTitleParts(title, others) : null;
 }
 
 /**
@@ -338,12 +350,7 @@ function readTitledParts({
   ...input
 }: CaseTitlePartsInput & { readonly title: string }):
   readonly CaseTitlePart[] | null {
-  const parts = readCaseTitleParts(input);
-
-  return (
-    matchCaseTitleParts(title, parts, (part) => part.stored) ??
-    matchCaseTitleParts(title, parts, (part) => part.label)
-  );
+  return matchCaseTitleParts(title, readCaseTitleParts(input));
 }
 
 /** The field a form-built case title was built from, if it was. */
@@ -391,7 +398,7 @@ export function readFormDataCaseTitle({
    * the option value, so without them the title would show that value (a
    * vendor id, say) instead of its name.
    */
-  readonly optionSnapshots?: FormDataSourceValueSnapshots;
+  readonly optionSnapshots?: CaseTitleOptionNames;
   readonly schema: FormDefinitionSchema | null;
   readonly uiSchema: FormUiSchema | null;
 }): string {

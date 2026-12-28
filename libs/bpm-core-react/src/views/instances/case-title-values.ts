@@ -1,5 +1,7 @@
 import type {
+  FormDataSourceValueSnapshots,
   FormDefinitionSchema,
+  FormFieldOption,
   FormUiSchema,
 } from '@rytass/bpm-core-shared/form';
 import {
@@ -8,6 +10,7 @@ import {
 } from '@rytass/bpm-core-shared';
 import {
   isFormRendererFieldVisible,
+  mergeFormDataSourceOptions,
   type FormRendererValues,
 } from '@rytass/bpm-core-client/form';
 
@@ -57,4 +60,31 @@ export function readCaseTitleOmittableFieldKeys(
       )
       .map((field) => field.fieldKey),
   ];
+}
+
+/**
+ * The option names a composed title uses: the case's stored ones, and over
+ * them the ones the form's fields hold now. Only title fields get any, so the
+ * single-field title stays as it was.
+ */
+export function readCaseTitleOptionNames(
+  uiSchema: FormUiSchema | null,
+  fieldStates: Readonly<
+    Record<string, { readonly selectedOptions?: readonly FormFieldOption[] }>
+  >,
+  storedSnapshots: FormDataSourceValueSnapshots = {},
+): Readonly<
+  Record<string, { readonly options: readonly FormFieldOption[] }>
+> {
+  return Object.fromEntries(
+    (uiSchema?.caseTitleFieldKeys ?? []).map((fieldKey) => [
+      fieldKey,
+      {
+        options: mergeFormDataSourceOptions(
+          storedSnapshots[fieldKey]?.options ?? [],
+          fieldStates[fieldKey]?.selectedOptions ?? [],
+        ),
+      },
+    ]),
+  );
 }

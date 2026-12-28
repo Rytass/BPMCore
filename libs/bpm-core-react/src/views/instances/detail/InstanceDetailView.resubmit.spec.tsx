@@ -239,6 +239,58 @@ describe('InstanceDetailView resubmission comment', () => {
     expect(await resubmittedTitle('搬遷')).toBe('搬遷');
   });
 
+  it('names data-source title fields, from a raw title too', async (): Promise<void> => {
+    api.resubmitApprovalInstance.mockResolvedValue(undefined);
+    api.readApprovalInstance.mockResolvedValue({
+      activityLogs: [],
+      instance: {
+        ...returnedInstance('instance-a'),
+        formData: { buyer: 'u-1', vendor: 'v-1' },
+        formDataOptionSnapshot: {
+          buyer: { options: [{ label: '王小明', value: 'u-1' }] },
+          vendor: { options: [{ label: '供應商甲', value: 'v-1' }] },
+        },
+        formDefinitionSnapshot: {
+          schema: {
+            fields: ['vendor', 'buyer'].map((fieldKey) => ({
+              dataSource: { bindings: [], key: fieldKey, version: 1 },
+              fieldKey,
+              label: fieldKey,
+              required: false,
+              type: 'select',
+            })),
+            schemaVersion: 1,
+          },
+          uiSchema: {
+            caseTitleFieldKeys: ['vendor', 'buyer'],
+            layout: [],
+            schemaVersion: 1,
+          },
+        },
+        title: 'v-1 - u-1',
+      },
+      tasks: [],
+      workflowTokens: [],
+    } as unknown as Awaited<ReturnType<typeof api.readApprovalInstance>>);
+    await renderCase('instance-a');
+    // The field reports the name it holds now; `buyer` has only the stored one.
+    act((): void =>
+      formSection().onDataSourceStateChange('vendor', {
+        hasValue: true,
+        invalidValues: [],
+        selectedOptions: [{ label: '供應商甲（新）', value: 'v-1' }],
+        status: 'VALID',
+      } as Parameters<InstanceFormSectionProps['onDataSourceStateChange']>[1]),
+    );
+    await act(async (): Promise<void> => {
+      formSection().onResubmitInstance();
+    });
+
+    expect(api.resubmitApprovalInstance.mock.calls[0]?.[0].title).toBe(
+      '供應商甲（新） - 王小明',
+    );
+  });
+
   // The `earliest` rule counts from the organization's today, which only the
   // page can supply: without it a date from 2000 would be sent to the server.
   it('holds the resubmitted values to the earliest date rule', async (): Promise<void> => {
