@@ -895,6 +895,28 @@ describe('InstanceNewView copy of an earlier case', () => {
     await unmountLaunchView(harness);
   });
 
+  it('states only that there is another draft', async (): Promise<void> => {
+    readInstanceMock.mockResolvedValue(sourceCase());
+    jest.mocked(readMyLaunchFormDraft).mockResolvedValueOnce({
+      attachments: [],
+      formData: {},
+      id: 'draft-1',
+      templateId: 'template-1',
+      templateVersionId: 'version-2',
+      updatedAt: '2026-01-05T01:00:00.000Z',
+    });
+
+    const harness = await mountLaunchView('case-1');
+
+    expect(
+      [...harness.container.querySelectorAll('[data-mock-inline]')].map(
+        (notice) => notice.textContent,
+      ),
+    ).toContainEqual(expect.stringMatching(/^另有一份草稿（[^）]+ 儲存）$/));
+
+    await unmountLaunchView(harness);
+  });
+
   it('names the fields the form no longer has', async (): Promise<void> => {
     readInstanceMock.mockResolvedValue(
       sourceCase({
@@ -1278,7 +1300,7 @@ describe('InstanceNewView drafts', () => {
         templateVersionId: 'version-2',
       }),
     );
-    expect(readNotice(harness.container)).toContain('草稿已存');
+    expect(readNotice(harness.container)).toMatch(/^草稿已儲存（[^）]+）$/);
     expect(harness.container.textContent).not.toContain('必填');
     expect(submitMock).not.toHaveBeenCalled();
 
@@ -1410,6 +1432,19 @@ describe('InstanceNewView drafts', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('states only that a draft of an old version cannot be read', async (): Promise<void> => {
+    readDraftMock.mockResolvedValue(draft({ templateVersionId: 'version-1' }));
+    readVersionMock.mockRejectedValue(new Error('gone'));
+
+    const harness = await mountLaunchView();
+
+    expect(readNotice(harness.container)).toMatch(
+      /^表單已改版，草稿無法帶入（[^）]+ 儲存）$/,
+    );
+
+    await unmountLaunchView(harness);
   });
 
   it('names a file that can no longer be submitted', async (): Promise<void> => {

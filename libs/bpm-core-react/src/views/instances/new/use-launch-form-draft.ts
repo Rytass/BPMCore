@@ -221,7 +221,7 @@ export function useLaunchFormDraft({
       setState({
         ...idle,
         notice: {
-          content: `這個範本另有一份 ${savedAt} 存的草稿；在這裡存草稿會取代它。`,
+          content: `另有一份草稿（${savedAt} 儲存）`,
           severity: 'info',
         },
       });
@@ -236,7 +236,7 @@ export function useLaunchFormDraft({
       setState({
         ...idle,
         notice: {
-          content: `表單已改版，${savedAt} 存的草稿無法帶入；再存草稿會取代它。`,
+          content: `表單已改版，草稿無法帶入（${savedAt} 儲存）`,
           severity: 'warning',
         },
       });
@@ -324,7 +324,7 @@ export function useLaunchFormDraft({
         current: true,
         savedAt: updatedAt,
         notice: {
-          content: `草稿已存（${formatDateTime(updatedAt)}），下次從這個範本發起會自動帶入。`,
+          content: `草稿已儲存（${formatDateTime(updatedAt)}）`,
           severity: 'info',
         },
       });
