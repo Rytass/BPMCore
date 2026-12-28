@@ -4401,6 +4401,25 @@ export class WorkflowEngineService {
 
       await lockAdhocTargetPosition(manager, targetValue);
 
+      // Checked before anything is created: a host may push a notification as
+      // soon as the task has one, and a refusal cannot take that back.
+      if (
+        holdRequester &&
+        (
+          await this.resolveAdhocTaskCandidates(
+            manager,
+            instance,
+            node,
+            '臨時加簽',
+            targetValue,
+          )
+        ).every(({ memberId }) => memberId === requestedByMemberId)
+      ) {
+        throw new BadRequestException(
+          'A pre-approval that holds its requester needs another signer',
+        );
+      }
+
       const directiveRepository = manager.getRepository(AdhocDirectiveEntity);
       const directive = await directiveRepository.save(
         directiveRepository.create({
@@ -4430,16 +4449,6 @@ export class WorkflowEngineService {
       );
 
       if (holdRequester) {
-        if (
-          adhocTask.candidateMemberIds.every(
-            (memberId) => memberId === requestedByMemberId,
-          )
-        ) {
-          throw new BadRequestException(
-            'A pre-approval that holds its requester needs another signer',
-          );
-        }
-
         await this.holdRequesterSeat(manager, {
           actorCandidate,
           heldAt: now,
@@ -4561,7 +4570,7 @@ export class WorkflowEngineService {
 
         if (
           heldMemberId !== null &&
-          directive.status === AdhocDirectiveStatusEnum.CONSUMED
+          directive.status !== AdhocDirectiveStatusEnum.PENDING
         ) {
           return this.cancelHoldingPreApproval(manager, {
             cancelledByMemberId,
@@ -4876,21 +4885,13 @@ export class WorkflowEngineService {
       }),
     );
     // While others could still act the task never stopped, and neither did its
-    // SLA. A task that was on hold as a whole starts its window anew, as a
-    // SEQUENTIAL task does for the next signer; one without a due date (an
-    // ad-hoc task) keeps having none.
+    // SLA. A task that was on hold as a whole gets the time it waited added.
     const releasedTask =
       originTask.status === TaskStatusEnum.ON_HOLD
         ? await taskRepository.save(
             Object.assign(new TaskEntity(), originTask, {
               openedAt: null,
-              slaDueAt: originTask.slaDueAt
-                ? await this.slaScheduleService.resolveTaskSlaDueAt({
-                    node,
-                    now: releasedAt,
-                  })
-                : null,
-              slaStartedAt: releasedAt,
+              ...(await this.readSlaAfterHold(manager, originTask, releasedAt)),
               status: TaskStatusEnum.PENDING,
             }),
           )
@@ -4930,6 +4931,51 @@ export class WorkflowEngineService {
     });
 
     return heldMemberId;
+  }
+
+  /**
+   * The SLA window of a task coming off hold, moved by the time it was on hold.
+   * The window is not started anew: asking for a pre-approval and withdrawing
+   * it would then buy a full window each time, and a member already warned in
+   * the old one gets no second notice for the same task (one per task,
+   * recipient and type).
+   *
+   * Nobody can sign, or ask for a pre-approval on, a task that is on hold, so
+   * the last time either happened is when its hold began.
+   */
+  private async readSlaAfterHold(
+    manager: EntityManager,
+    task: TaskEntity,
+    releasedAt: Date,
+  ): Promise<Partial<Pick<TaskEntity, 'slaDueAt' | 'slaStartedAt'>>> {
+    if (!task.slaDueAt) {
+      return {};
+    }
+
+    const [candidates, directives] = await Promise.all([
+      manager
+        .getRepository(TaskCandidateEntity)
+        .find({ where: { taskId: task.id } }),
+      manager
+        .getRepository(AdhocDirectiveEntity)
+        .find({ where: { originTaskId: task.id } }),
+    ]);
+    const heldSince = Math.max(
+      ...candidates.map(({ decidedAt }) => decidedAt?.getTime() ?? 0),
+      ...directives
+        .filter(
+          ({ targetValue }) => readAdhocHeldMemberId(targetValue) !== null,
+        )
+        .map(({ consumedAt }) => consumedAt?.getTime() ?? 0),
+    );
+    const waited = Math.max(0, releasedAt.getTime() - heldSince);
+
+    return {
+      slaDueAt: new Date(task.slaDueAt.getTime() + waited),
+      slaStartedAt: new Date(
+        (task.slaStartedAt ?? task.createdAt).getTime() + waited,
+      ),
+    };
   }
 
   /** The unfinished pre-approvals that were requested on `task`. */
@@ -10629,7 +10675,7 @@ export class WorkflowEngineService {
    *
    * Who has to press again is read now, not copied from the failure: a task
    * the administrator has reassigned since shows its new holder.
-   * - `DECISION`: the candidates whose seat is PENDING or CLAIMED. A WAITING
+   * - `DECISION`: the candidates whose seat is PENDING, CLAIMED or ON_HOLD. A WAITING
    *   seat of a sequential task is not that member's turn yet. A task without
    *   a single candidate row is a direct task, held by its assignee.
    * - `RESUBMIT`: the initiator.
@@ -16196,8 +16242,9 @@ function toStuckApprovalInstanceRecord(
 }
 
 /**
- * The members who can press a task's button now: a PENDING or CLAIMED seat,
- * each member once. A WAITING seat of a sequential task is not that member's
+ * The members who hold a task's button: a PENDING or CLAIMED seat, or one ON
+ * HOLD, which gets the button back when its pre-approval ends; each member
+ * once. A WAITING seat of a sequential task is not that member's
  * turn yet. A task with no candidate row at all is a direct task, held by its
  * assignee, as the reassignment check reads it.
  */
@@ -16215,7 +16262,8 @@ function readTaskHolderMemberIds(
         .filter(
           (candidate): boolean =>
             candidate.status === TaskCandidateStatusEnum.PENDING ||
-            candidate.status === TaskCandidateStatusEnum.CLAIMED,
+            candidate.status === TaskCandidateStatusEnum.CLAIMED ||
+            candidate.status === TaskCandidateStatusEnum.ON_HOLD,
         )
         .map((candidate): string => candidate.memberId),
     ),

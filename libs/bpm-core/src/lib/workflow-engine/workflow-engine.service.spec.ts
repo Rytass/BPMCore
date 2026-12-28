@@ -28159,8 +28159,6 @@ describe('WorkflowEngineService', () => {
 
 describe('pre-approval that holds its requester (holdRequester)', (): void => {
   const REQUESTER = 'member-finance';
-  const PAST = new Date('2026-05-04T11:00:00.000Z');
-
   const createHoldFixture = ({
     assigneeMemberId = REQUESTER,
     decisionPolicy = { type: 'SINGLE' },
@@ -28420,9 +28418,15 @@ describe('pre-approval that holds its requester (holdRequester)', (): void => {
   });
 
   it('refuses to hold the requester for nobody but themselves', async (): Promise<void> => {
-    await expect(
-      hold(createHoldFixture(), { memberIds: [REQUESTER] }),
-    ).rejects.toThrow('needs another signer');
+    const fixture = createHoldFixture();
+
+    await expect(hold(fixture, { memberIds: [REQUESTER] })).rejects.toThrow(
+      'needs another signer',
+    );
+    // A host may push it at once, before the transaction rolls back.
+    expect(
+      fixture.notificationService.createTaskAssignedNotification,
+    ).not.toHaveBeenCalled();
   });
 
   it('comes back only after every added signer approved', async (): Promise<void> => {
@@ -28580,20 +28584,99 @@ describe('pre-approval that holds its requester (holdRequester)', (): void => {
     expect(fixture.savedProcessToken).toBeNull();
   });
 
+  it('comes back when the added signer signs, even if someone they asked has not', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const first = await hold(fixture);
+
+    await fixture.service.requestAdhocPreApproval({
+      onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      requestedByMemberId: 'member-d',
+      target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-e'] },
+      taskId: first.id,
+    });
+    await decide(fixture, first.id, 'member-d');
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+
+    // The stage itself still waits for that signer.
+    await decide(fixture, 'task-1', REQUESTER);
+    expect(fixture.savedProcessToken).toBeNull();
+  });
+
   describe('SLA', (): void => {
-    it('starts the window anew when the task comes back', async (): Promise<void> => {
-      const fixture = createHoldFixture({
+    const HOUR = 60 * 60 * 1000;
+    const STARTED = new Date('2026-05-04T08:00:00.000Z');
+    const DUE = new Date('2026-05-04T10:00:00.000Z');
+
+    beforeEach((): void => {
+      jest.useFakeTimers({
+        doNotFake: ['nextTick', 'setImmediate'],
+        now: new Date('2026-05-04T09:00:00.000Z'),
+      });
+    });
+
+    afterEach((): void => {
+      jest.useRealTimers();
+    });
+
+    const createWindowFixture = (): ServiceFixture =>
+      createHoldFixture({
         slaDuration: 'PT2H',
-        task: { slaDueAt: PAST },
+        task: { slaDueAt: DUE, slaStartedAt: STARTED },
+      });
+
+    it('does not count the time on hold', async (): Promise<void> => {
+      const fixture = createWindowFixture();
+      const adhocTask = await hold(fixture);
+
+      jest.setSystemTime(Date.now() + 5 * HOUR);
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readLatestTask(fixture, 'task-1')).toMatchObject({
+        slaDueAt: new Date(DUE.getTime() + 5 * HOUR),
+        slaStartedAt: new Date(STARTED.getTime() + 5 * HOUR),
+      });
+    });
+
+    it('gains nothing from asking and withdrawing at once', async (): Promise<void> => {
+      const fixture = createWindowFixture();
+      const adhocTask = await hold(fixture);
+
+      await fixture.service.cancelAdhocDirective({
+        cancelledByMemberId: REQUESTER,
+        directiveId: adhocTask.adhocDirectiveId ?? '',
+      });
+
+      expect(readLatestTask(fixture, 'task-1')?.slaDueAt).toEqual(DUE);
+    });
+
+    it('counts the time while another signer could still act', async (): Promise<void> => {
+      const fixture = createHoldFixture({
+        assigneeMemberId: null,
+        decisionPolicy: { type: 'PARALLEL_ALL' },
+        seats: [
+          createTaskCandidate({ id: 'seat-requester' }),
+          createTaskCandidate({ id: 'seat-other', memberId: 'member-other' }),
+        ],
+        slaDuration: 'PT2H',
+        task: {
+          assignmentType: TaskAssignmentTypeEnum.CANDIDATE_GROUP,
+          slaDueAt: DUE,
+          slaStartedAt: STARTED,
+        },
       });
       const adhocTask = await hold(fixture);
 
+      jest.setSystemTime(Date.now() + 3 * HOUR);
+      await decide(fixture, 'task-1', 'member-other');
+      jest.setSystemTime(Date.now() + HOUR);
       await decide(fixture, adhocTask.id, 'member-d');
 
-      const released = readLatestTask(fixture, 'task-1');
-
-      expect(released?.slaDueAt?.getTime()).toBeGreaterThan(Date.now());
-      expect(released?.slaStartedAt?.getTime()).toBeGreaterThan(PAST.getTime());
+      expect(readLatestTask(fixture, 'task-1')?.slaDueAt).toEqual(
+        new Date(DUE.getTime() + HOUR),
+      );
     });
 
     it('gives no due date to a task that had none', async (): Promise<void> => {
@@ -28649,6 +28732,34 @@ describe('pre-approval that holds its requester (holdRequester)', (): void => {
 
       expect(fixture.savedInstance?.state).toBe(
         ApprovalInstanceStateEnum.APPROVED,
+      );
+    });
+
+    it('gives each of two waiting signers their own seat back', async (): Promise<void> => {
+      const fixture = createGroupFixture('PARALLEL_ALL');
+      const first = await hold(fixture);
+      const second = await hold(fixture, {
+        memberIds: ['member-e'],
+        requestedByMemberId: 'member-other',
+      });
+
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.ON_HOLD,
+      );
+
+      await decide(fixture, second.id, 'member-e');
+
+      expect(readSeatStatus(fixture, 'member-other')).toBe(
+        TaskCandidateStatusEnum.PENDING,
+      );
+      expect(readSeatStatus(fixture, REQUESTER)).toBe(
+        TaskCandidateStatusEnum.ON_HOLD,
+      );
+
+      await decide(fixture, first.id, 'member-d');
+
+      expect(readSeatStatus(fixture, REQUESTER)).toBe(
+        TaskCandidateStatusEnum.PENDING,
       );
     });
 
@@ -28796,6 +28907,18 @@ describe('pre-approval that holds its requester (holdRequester)', (): void => {
       await expect(withdraw(fixture, adhocTask)).rejects.toMatchObject({
         response: { code: 'TASK_NOT_PENDING' },
       });
+    });
+
+    it('says TASK_NOT_PENDING when it was withdrawn already', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+      const adhocTask = await hold(fixture);
+
+      await withdraw(fixture, adhocTask);
+
+      await expect(withdraw(fixture, adhocTask)).rejects.toMatchObject({
+        response: { code: 'TASK_NOT_PENDING' },
+      });
+      expect(readReleases(fixture)).toHaveLength(1);
     });
 
     it('stays impossible for an ordinary pre-approval', async (): Promise<void> => {

@@ -2152,7 +2152,7 @@ modified. Four directive types exist (`AdhocDirectiveTypeEnum`):
 | `COMPLETION_NOTIFY` | Instance reaches `APPROVED` / `REJECTED` / `CANCELLED` / `EXPIRED` | Same delivery as `STAGE_NOTIFY`.                                                                                                                                                                                                                                  |
 
 GraphQL surface: mutations `requestAdhocCountersign(taskId, target, comment?)`,
-`requestAdhocPreApproval(taskId, target, onReject, comment?)`,
+`requestAdhocPreApproval(taskId, target, onReject, comment?, holdRequester?)`,
 `configureAdhocStageNotification(taskId, input)`,
 `configureAdhocCompletionNotification(taskId, input)`,
 `cancelAdhocDirective(directiveId)`; queries `adhocDirectives(instanceId)`,
@@ -2182,7 +2182,10 @@ Behavioral contract:
   through the same delegation pipeline as template-resolved approvers.
 - Directive lifecycle (`AdhocDirectiveStatusEnum`): `PENDING` → `CONSUMED`
   when the effect applies, or `CANCELLED` when withdrawn by its creator or
-  dropped by a return / reject / cancel of the instance. Returned instances
+  dropped by a return / reject / cancel of the instance. A pre-approval
+  requested with `holdRequester: true` lets its target sign first: the
+  requester's seat is `ON_HOLD` until it ends, and while it runs the member on
+  hold may withdraw it (`docs/13-adhoc-directives.md` §4.3). Returned instances
   do not replay flow-affecting directives after resubmission.
 - Notification recipients gain read access to the instance they were
   notified about.
