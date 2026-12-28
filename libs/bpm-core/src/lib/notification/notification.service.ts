@@ -1436,7 +1436,7 @@ export class NotificationService {
     task,
     trigger,
   }: {
-    /** Every manager above the approver is one the stage keeps out. */
+    /** No manager above the approver may take it, or theirs has a seat already. */
     readonly escalationSkipped?: boolean;
     readonly instance: ApprovalInstanceEntity;
     readonly node: UserTaskNode;
@@ -1576,12 +1576,11 @@ export class NotificationService {
         });
 
       // A member has one seat per task, so the engine refuses to move a seat to
-      // somebody who signed it or is about to.
+      // somebody who signed it or still has to.
       const targetHasSeat = seats.some(
         (seat) =>
           seat.memberId === targetMemberId &&
-          (seat.status === TaskCandidateStatusEnum.COMPLETED ||
-            isOpenSeat(seat)),
+          !SEAT_LEFT_STATUSES.includes(seat.status),
       );
 
       if (
@@ -1945,6 +1944,13 @@ function isGroupTask(task: TaskEntity): boolean {
     policyType === 'QUORUM'
   );
 }
+
+/** Seat states from which a member can be given the task again. */
+const SEAT_LEFT_STATUSES: readonly TaskCandidateStatusEnum[] = [
+  TaskCandidateStatusEnum.CANCELLED,
+  TaskCandidateStatusEnum.SUPERSEDED,
+  TaskCandidateStatusEnum.TRANSFERRED,
+];
 
 function isOpenSeat({ status }: TaskCandidateEntity): boolean {
   return (

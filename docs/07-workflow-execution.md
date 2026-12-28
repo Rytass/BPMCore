@@ -1543,15 +1543,16 @@ async function handleOverdueTask(task) {
 
 **AUTO_APPROVE 失敗之後**：自動同意只會試一次，不會自動重試（逾期通知已建立，下一輪掃描不再執行動作）。失敗若屬 §5.5 的範圍，
 會留下 `ADVANCE_FAILED`（`automatic: 'SLA_AUTO_APPROVE'`）。管理員改派給新持有人後，新持有人還沒收過逾期通知，
-下一輪掃描會以新持有人名義再自動同意一次。
+下一輪掃描會再自動同意一次：單人關卡以新持有人名義，多人關卡以最早還沒簽的席位名義。
 
 **ESCALATE 的細節**：升級目標不是 delegation rule 查到的，而是組織主管解析（`NotificationService.resolveEscalationTargetMemberId`，逐層呼叫 `OrganizationService.resolveManagerMemberId`，從 actor 往上
 `escalateLevelsUp` 層，至少 1 層）。實際轉交走 `decideTask(TRANSFERRED)` 並帶 `transferReason: 'SLA_ESCALATION'`，
 不受 `allowTransfer` 與主管鏈職等檢查約束。
 
 **多人關卡**（`PARALLEL_ALL`／`PARALLEL_ANY`／`QUORUM`）：第一位簽完後 `tasks.assignee_member_id` 會停在他身上，
-所以掃描改看還開著的席位：通知發給所有還沒簽的人；AUTO_APPROVE 與 ESCALATE 整筆 task 只對其中最早的一位做一次，
-其餘的人仍要自己簽。升級目標已簽過這筆、或本來就是待簽的人時不升級，同樣寫一筆 `payload.escalationSkipped: true`。
+所以掃描改看還開著的席位：通知發給所有還沒簽的人；AUTO_APPROVE 與 ESCALATE 每次只對其中最早的一位做，
+其餘的人仍要自己簽。ESCALATE 整筆 task 只做一次；AUTO_APPROVE 在席位轉派或改派給沒收過逾期通知的人後會再做一次。
+升級目標已簽過這筆、或本來就是待簽的人時不升級，同樣寫一筆 `payload.escalationSkipped: true`。
 
 找到的主管若被這一關的 `excludeInitiator`（§4.4）、`excludeNodeActors`（§4.5）或 `excludeFormMembers`（§4.6）排除
 （含代理關係，由 `WorkflowEngineService.isMemberExcludedFromTask` 判斷），就再往上一層找，直到找到可簽的人。

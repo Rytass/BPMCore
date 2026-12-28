@@ -1358,7 +1358,7 @@ function readActivityDetail(
   }
 
   if (payload['escalationSkipped'] === true) {
-    return '原因：上層主管皆不可簽核此關';
+    return '原因：上層主管皆不可簽核此關，或已在此關的簽核名單中';
   }
 
   if (activityLog.eventType === 'TASK_DECIDED') {
