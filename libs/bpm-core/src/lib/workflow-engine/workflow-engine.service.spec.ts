@@ -28157,6 +28157,714 @@ describe('WorkflowEngineService', () => {
   });
 });
 
+describe('pre-approval that holds its requester (holdRequester)', (): void => {
+  const REQUESTER = 'member-finance';
+  const PAST = new Date('2026-05-04T11:00:00.000Z');
+
+  const createHoldFixture = ({
+    assigneeMemberId = REQUESTER,
+    decisionPolicy = { type: 'SINGLE' },
+    seats = [createTaskCandidate({ id: 'seat-requester' })],
+    slaDuration = null,
+    task = {},
+  }: {
+    readonly assigneeMemberId?: string | null;
+    readonly decisionPolicy?: DecisionPolicy;
+    readonly seats?: readonly TaskCandidateEntity[];
+    readonly slaDuration?: string | null;
+    readonly task?: Partial<TaskEntity>;
+  } = {}): ServiceFixture =>
+    createServiceFixture({
+      currentVersionId: 'template-version-1',
+      decisionTask: createTask({
+        assigneeMemberId,
+        decisionPolicySnapshot: decisionPolicy,
+        ...task,
+      }),
+      decisionToken: createWorkflowToken({
+        currentNodeId: 'task_finance',
+        status: WorkflowTokenStatusEnum.WAITING,
+      }),
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processTaskCandidates: seats,
+      processWorkflowSnapshot: createLinearUserTaskWorkflow({
+        allowAddSigner: true,
+        decisionPolicy,
+        returnBehavior: { allowReturn: true, allowedTargets: 'INITIATOR' },
+        slaDuration,
+      }),
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+
+  const createGroupFixture = (
+    type: 'PARALLEL_ALL' | 'PARALLEL_ANY',
+  ): ServiceFixture =>
+    createHoldFixture({
+      assigneeMemberId: null,
+      decisionPolicy: { type },
+      seats: [
+        createTaskCandidate({ id: 'seat-requester' }),
+        createTaskCandidate({ id: 'seat-other', memberId: 'member-other' }),
+      ],
+      task: { assignmentType: TaskAssignmentTypeEnum.CANDIDATE_GROUP },
+    });
+
+  const hold = (
+    fixture: ServiceFixture,
+    options: {
+      readonly memberIds?: readonly string[];
+      readonly onReject?: AdhocPreApprovalRejectBehaviorEnum;
+      readonly requestedByMemberId?: string;
+      readonly taskId?: string;
+    } = {},
+  ): Promise<TaskEntity> =>
+    fixture.service.requestAdhocPreApproval({
+      holdRequester: true,
+      onReject:
+        options.onReject ?? AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      requestedByMemberId: options.requestedByMemberId ?? REQUESTER,
+      target: {
+        kind: AdhocTargetKindEnum.MEMBER,
+        memberIds: options.memberIds ?? ['member-d'],
+      },
+      taskId: options.taskId ?? 'task-1',
+    });
+
+  const decide = (
+    fixture: ServiceFixture,
+    taskId: string,
+    decidedByMemberId: string,
+    action: TaskDecisionActionEnum = TaskDecisionActionEnum.APPROVED,
+    rest: Partial<Parameters<WorkflowEngineService['decideTask']>[0]> = {},
+  ): Promise<TaskDecisionEntity> =>
+    fixture.service.decideTask({
+      action,
+      comment: '意見',
+      decidedByMemberId,
+      taskId,
+      ...rest,
+    });
+
+  const readSeatStatus = (
+    fixture: ServiceFixture,
+    memberId: string,
+    taskId = 'task-1',
+  ): TaskCandidateStatusEnum | undefined =>
+    readLatestCandidateStatuses(fixture, taskId)[memberId];
+
+  const readReleases = (
+    fixture: ServiceFixture,
+  ): readonly ActivityLogEntity[] =>
+    fixture.savedSingleActivityLogs.filter(
+      (log) => log.eventType === ActivityLogEventTypeEnum.TASK_HOLD_RELEASED,
+    );
+
+  const readAssignedMemberIds = (
+    fixture: ServiceFixture,
+  ): readonly (string | null)[] =>
+    (
+      fixture.notificationService.createTaskAssignedNotification as jest.Mock<
+        Promise<unknown>,
+        [{ readonly task: TaskEntity }]
+      >
+    ).mock.calls.map(([{ task }]) => task.assigneeMemberId);
+
+  it('keeps the requester open when holdRequester is not asked for', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+
+    await fixture.service.requestAdhocPreApproval({
+      onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      requestedByMemberId: REQUESTER,
+      target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-d'] },
+      taskId: 'task-1',
+    });
+
+    // Neither the origin task nor its seat was written.
+    expect(readLatestTask(fixture, 'task-1')).toBeUndefined();
+    expect(readSeatStatus(fixture, REQUESTER)).toBeUndefined();
+    expect(fixture.savedAdhocDirectives[0]?.heldMemberId).toBeNull();
+    expect(
+      fixture.notificationService.resolveTaskNotifications,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('takes the task off the requester until the added signer approves, then assigns it again', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const adhocTask = await hold(fixture);
+
+    expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+      TaskStatusEnum.ON_HOLD,
+    );
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.ON_HOLD,
+    );
+    expect(
+      fixture.notificationService.resolveTaskNotifications,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actingMemberId: REQUESTER,
+        supersedeOthers: false,
+        taskId: 'task-1',
+      }),
+    );
+
+    const [directive] = fixture.savedAdhocDirectives;
+
+    expect(directive?.heldMemberId).toBe(REQUESTER);
+    // The hold is bookkeeping, not part of the target clients read.
+    expect(directive?.targetValueJson).toBe(
+      JSON.stringify({
+        kind: AdhocTargetKindEnum.MEMBER,
+        memberIds: ['member-d'],
+      }),
+    );
+
+    answerTaskQueriesFromSavedTasks(fixture);
+
+    await expect(fixture.service.listInboxTasks(REQUESTER)).resolves.toEqual(
+      [],
+    );
+    await expect(
+      fixture.service.listInboxTasks('member-d'),
+    ).resolves.toHaveLength(1);
+
+    await decide(fixture, adhocTask.id, 'member-d');
+
+    expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+      TaskStatusEnum.PENDING,
+    );
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+    expect(readAssignedMemberIds(fixture)).toEqual(['member-d', REQUESTER]);
+    expect(readReleases(fixture)).toEqual([
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          adhocTaskId: adhocTask.id,
+          candidateMemberIds: [REQUESTER],
+          outcome: 'APPROVED',
+        }) as unknown,
+        taskId: 'task-1',
+      }),
+    ]);
+    // The stage has not moved: it is the requester's to sign.
+    expect(fixture.savedProcessToken).toBeNull();
+    await expect(
+      fixture.service.listInboxTasks(REQUESTER),
+    ).resolves.toHaveLength(1);
+
+    await decide(fixture, 'task-1', REQUESTER);
+
+    expect(fixture.savedInstance?.state).toBe(
+      ApprovalInstanceStateEnum.APPROVED,
+    );
+  });
+
+  it('gives a direct task without a candidate row one to hold', async (): Promise<void> => {
+    const fixture = createHoldFixture({ seats: [] });
+    const adhocTask = await hold(fixture);
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.ON_HOLD,
+    );
+
+    await decide(fixture, adhocTask.id, 'member-d');
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+  });
+
+  it.each([
+    ['approve', TaskDecisionActionEnum.APPROVED, {}],
+    ['reject', TaskDecisionActionEnum.REJECTED, {}],
+    ['return', TaskDecisionActionEnum.RETURNED, { returnToNodeId: 'start' }],
+    [
+      'transfer',
+      TaskDecisionActionEnum.TRANSFERRED,
+      { transferToMemberId: 'member-to' },
+    ],
+  ])(
+    'refuses to %s a task that is on hold',
+    async (_name, action, rest): Promise<void> => {
+      const fixture = createHoldFixture();
+
+      await hold(fixture);
+
+      await expect(
+        decide(fixture, 'task-1', REQUESTER, action, rest),
+      ).rejects.toMatchObject({
+        response: { code: 'TASK_ON_HOLD', statusCode: 409 },
+      });
+      expect(fixture.savedDecision).toBeNull();
+    },
+  );
+
+  it('refuses a second pre-approval and a target lookup while on hold', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+
+    await hold(fixture);
+
+    await expect(hold(fixture)).rejects.toMatchObject({
+      response: { code: 'TASK_ON_HOLD' },
+    });
+    await expect(
+      fixture.service.assertAdhocTargetLookupAllowed({
+        actingMemberId: REQUESTER,
+        isAdmin: false,
+        taskId: 'task-1',
+      }),
+    ).rejects.toMatchObject({
+      response: { code: 'TASK_ON_HOLD', statusCode: 403 },
+    });
+  });
+
+  it('refuses to hold the requester for nobody but themselves', async (): Promise<void> => {
+    await expect(
+      hold(createHoldFixture(), { memberIds: [REQUESTER] }),
+    ).rejects.toThrow('needs another signer');
+  });
+
+  it('comes back only after every added signer approved', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const adhocTask = await hold(fixture, {
+      memberIds: ['member-d', 'member-e'],
+    });
+
+    await decide(fixture, adhocTask.id, 'member-d');
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.ON_HOLD,
+    );
+    expect(readReleases(fixture)).toEqual([]);
+
+    await decide(fixture, adhocTask.id, 'member-e');
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+    expect(readReleases(fixture)).toHaveLength(1);
+  });
+
+  it('hands a rejected pre-approval back on the same task, with RETURN_TO_ORIGIN', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const adhocTask = await hold(fixture);
+
+    await decide(
+      fixture,
+      adhocTask.id,
+      'member-d',
+      TaskDecisionActionEnum.REJECTED,
+    );
+
+    expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+      TaskStatusEnum.PENDING,
+    );
+    // Not a fresh task next to the held one.
+    expect(
+      new Set(fixture.savedTasks.map((task) => task.id)),
+    ).toEqual(new Set(['task-1', adhocTask.id]));
+    expect(readReleases(fixture)[0]?.payload).toMatchObject({
+      outcome: 'REJECTED',
+    });
+    expect(
+      fixture.notificationService.createAdhocWorkflowNotifications,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({ recipientMemberIds: [REQUESTER] }),
+    );
+    expect(fixture.savedInstance).toBeNull();
+  });
+
+  it.each([
+    [
+      'rejected with REJECT_INSTANCE',
+      TaskDecisionActionEnum.REJECTED,
+      {},
+      ApprovalInstanceStateEnum.REJECTED,
+    ],
+    [
+      'returned by the added signer',
+      TaskDecisionActionEnum.RETURNED,
+      { returnToNodeId: 'start' },
+      ApprovalInstanceStateEnum.RETURNED,
+    ],
+  ])(
+    'closes the held task when the case is %s',
+    async (_name, action, rest, state): Promise<void> => {
+      const fixture = createHoldFixture();
+      const adhocTask = await hold(fixture, {
+        onReject: AdhocPreApprovalRejectBehaviorEnum.REJECT_INSTANCE,
+      });
+
+      await decide(fixture, adhocTask.id, 'member-d', action, rest);
+
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.CANCELLED,
+      );
+      expect(readSeatStatus(fixture, REQUESTER)).toBe(
+        TaskCandidateStatusEnum.CANCELLED,
+      );
+      expect(readReleases(fixture)).toEqual([]);
+      expect(fixture.savedInstance?.state).toBe(state);
+    },
+  );
+
+  it('closes the held task when the applicant cancels the case', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+
+    await hold(fixture);
+    await fixture.service.cancelApprovalInstance({
+      cancelledByMemberId: 'member-001',
+      comment: null,
+      instanceId: 'instance-1',
+    });
+
+    expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+      TaskStatusEnum.CANCELLED,
+    );
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.CANCELLED,
+    );
+  });
+
+  it('comes back after the added signer transferred their task', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const adhocTask = await hold(fixture);
+
+    await decide(
+      fixture,
+      adhocTask.id,
+      'member-d',
+      TaskDecisionActionEnum.TRANSFERRED,
+      { transferToMemberId: 'member-e' },
+    );
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.ON_HOLD,
+    );
+
+    await decide(
+      fixture,
+      readTaskAssignedTo(fixture, 'member-e').id,
+      'member-e',
+    );
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+  });
+
+  it('comes back one level at a time when the added signer asks somebody too', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const first = await hold(fixture);
+    const second = await hold(fixture, {
+      memberIds: ['member-e'],
+      requestedByMemberId: 'member-d',
+      taskId: first.id,
+    });
+
+    await decide(fixture, second.id, 'member-e');
+
+    expect(readSeatStatus(fixture, 'member-d', first.id)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.ON_HOLD,
+    );
+
+    await decide(fixture, first.id, 'member-d');
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+    expect(fixture.savedProcessToken).toBeNull();
+  });
+
+  describe('SLA', (): void => {
+    it('starts the window anew when the task comes back', async (): Promise<void> => {
+      const fixture = createHoldFixture({
+        slaDuration: 'PT2H',
+        task: { slaDueAt: PAST },
+      });
+      const adhocTask = await hold(fixture);
+
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      const released = readLatestTask(fixture, 'task-1');
+
+      expect(released?.slaDueAt?.getTime()).toBeGreaterThan(Date.now());
+      expect(released?.slaStartedAt?.getTime()).toBeGreaterThan(PAST.getTime());
+    });
+
+    it('gives no due date to a task that had none', async (): Promise<void> => {
+      const fixture = createHoldFixture({ slaDuration: 'PT2H' });
+      const adhocTask = await hold(fixture);
+
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readLatestTask(fixture, 'task-1')?.slaDueAt).toBeNull();
+    });
+
+    it('does not expire the case over a task that went on hold during the scan', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+
+      await hold(fixture);
+
+      const instance = await fixture.service.expireApprovalInstance({
+        comment: null,
+        instanceId: 'instance-1',
+        nodeId: 'task_finance',
+        taskId: 'task-1',
+      });
+
+      expect(instance.state).toBe(ApprovalInstanceStateEnum.RUNNING);
+    });
+  });
+
+  describe('stages with several signers', (): void => {
+    it('holds only the requester, and the task once the others have signed', async (): Promise<void> => {
+      const fixture = createGroupFixture('PARALLEL_ALL');
+      const adhocTask = await hold(fixture);
+
+      // Still open for the other signer: the task itself is untouched.
+      expect(readLatestTask(fixture, 'task-1')).toBeUndefined();
+      await expect(decide(fixture, 'task-1', REQUESTER)).rejects.toMatchObject({
+        response: { code: 'TASK_ON_HOLD' },
+      });
+
+      await decide(fixture, 'task-1', 'member-other');
+
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.ON_HOLD,
+      );
+
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.PENDING,
+      );
+      expect(readAssignedMemberIds(fixture)).toEqual(['member-d', REQUESTER]);
+
+      await decide(fixture, 'task-1', REQUESTER);
+
+      expect(fixture.savedInstance?.state).toBe(
+        ApprovalInstanceStateEnum.APPROVED,
+      );
+    });
+
+    it('leaves a held assignee out of the inbox while others can still sign', async (): Promise<void> => {
+      const fixture = createGroupFixture('PARALLEL_ALL');
+
+      await hold(fixture);
+      // A task-level assignee matches the inbox query by itself.
+      fixture.rootTaskFind.mockResolvedValue([
+        createTask({ assigneeMemberId: REQUESTER }),
+      ]);
+
+      await expect(fixture.service.listInboxTasks(REQUESTER)).resolves.toEqual(
+        [],
+      );
+    });
+
+    it('goes on without the requester when any one signer settles the stage', async (): Promise<void> => {
+      const fixture = createGroupFixture('PARALLEL_ANY');
+      const adhocTask = await hold(fixture);
+
+      await decide(fixture, 'task-1', 'member-other');
+
+      expect(readSeatStatus(fixture, REQUESTER)).toBe(
+        TaskCandidateStatusEnum.CANCELLED,
+      );
+      // The added signer was asked and still has to answer.
+      expect(fixture.savedProcessToken).toBeNull();
+      await expect(
+        fixture.service.cancelAdhocDirective({
+          cancelledByMemberId: REQUESTER,
+          directiveId: adhocTask.adhocDirectiveId ?? '',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'TASK_NOT_PENDING' } });
+    });
+
+    it('moves on once the added signer approves a stage settled without the requester', async (): Promise<void> => {
+      const fixture = createGroupFixture('PARALLEL_ANY');
+      const adhocTask = await hold(fixture);
+
+      await decide(fixture, 'task-1', 'member-other');
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readReleases(fixture)).toEqual([]);
+      expect(fixture.savedInstance?.state).toBe(
+        ApprovalInstanceStateEnum.APPROVED,
+      );
+    });
+
+    it('does not pass a sequential task on while its current signer is on hold', async (): Promise<void> => {
+      const fixture = createHoldFixture({
+        decisionPolicy: { type: 'SEQUENTIAL' },
+        seats: [
+          createTaskCandidate({ id: 'seat-requester', sequence: 0 }),
+          createTaskCandidate({
+            id: 'seat-next',
+            memberId: 'member-next',
+            sequence: 1,
+            status: TaskCandidateStatusEnum.WAITING,
+          }),
+        ],
+        task: { assignmentType: TaskAssignmentTypeEnum.CANDIDATE_GROUP },
+      });
+      const adhocTask = await hold(fixture);
+
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.ON_HOLD,
+      );
+
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readLatestTask(fixture, 'task-1')).toMatchObject({
+        assigneeMemberId: REQUESTER,
+        status: TaskStatusEnum.PENDING,
+      });
+
+      await decide(fixture, 'task-1', REQUESTER);
+
+      expect(readLatestTask(fixture, 'task-1')?.assigneeMemberId).toBe(
+        'member-next',
+      );
+    });
+  });
+
+  describe('withdrawing it', (): void => {
+    const withdraw = (
+      fixture: ServiceFixture,
+      adhocTask: TaskEntity,
+      cancelledByMemberId = REQUESTER,
+    ): Promise<AdhocDirectiveEntity> =>
+      fixture.service.cancelAdhocDirective({
+        cancelledByMemberId,
+        directiveId: adhocTask.adhocDirectiveId ?? '',
+      });
+
+    it('cancels the added task, and what was asked for on it, and gives the stage back', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+      const first = await hold(fixture);
+      const second = await hold(fixture, {
+        memberIds: ['member-e'],
+        requestedByMemberId: 'member-d',
+        taskId: first.id,
+      });
+      const cancelled = await withdraw(fixture, first);
+
+      expect(cancelled.status).toBe(AdhocDirectiveStatusEnum.CANCELLED);
+      expect(readLatestTask(fixture, first.id)?.status).toBe(
+        TaskStatusEnum.CANCELLED,
+      );
+      expect(readLatestTask(fixture, second.id)?.status).toBe(
+        TaskStatusEnum.CANCELLED,
+      );
+      expect(readSeatStatus(fixture, 'member-d', first.id)).toBe(
+        TaskCandidateStatusEnum.CANCELLED,
+      );
+      expect(
+        fixture.savedAdhocDirectives.map((directive) => directive.status),
+      ).toEqual([
+        AdhocDirectiveStatusEnum.CANCELLED,
+        AdhocDirectiveStatusEnum.CANCELLED,
+      ]);
+      expect(
+        fixture.notificationService.resolveTaskNotifications,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ supersedeOthers: true, taskId: second.id }),
+      );
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.PENDING,
+      );
+      expect(readReleases(fixture).map((log) => log.payload['outcome'])).toEqual(
+        ['CANCELLED'],
+      );
+    });
+
+    it('is refused to anyone else, and after the added signer approved', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+      const adhocTask = await hold(fixture);
+
+      await expect(withdraw(fixture, adhocTask, 'member-d')).rejects.toThrow(
+        'can only be cancelled by the member it holds',
+      );
+
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      await expect(withdraw(fixture, adhocTask)).rejects.toMatchObject({
+        response: { code: 'TASK_NOT_PENDING' },
+      });
+    });
+
+    it('stays impossible for an ordinary pre-approval', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+      const adhocTask = await fixture.service.requestAdhocPreApproval({
+        onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+        requestedByMemberId: REQUESTER,
+        target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-d'] },
+        taskId: 'task-1',
+      });
+
+      await expect(withdraw(fixture, adhocTask)).rejects.toThrow(
+        'is not pending',
+      );
+    });
+  });
+
+  describe('a requester who left', (): void => {
+    it('lets an administrator move the held seat, which comes back to the new member', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+      const adhocTask = await hold(fixture);
+
+      await fixture.service.reassignTask('task-1', {
+        actorMemberId: 'admin-001',
+        fromMemberId: REQUESTER,
+        reason: '原簽核人離職',
+        toMemberId: 'member-to',
+      });
+
+      expect(readSeatStatus(fixture, 'member-to')).toBe(
+        TaskCandidateStatusEnum.ON_HOLD,
+      );
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.ON_HOLD,
+      );
+      // Nothing to do yet, so nobody but the added signer was told.
+      expect(readAssignedMemberIds(fixture)).toEqual(['member-d']);
+      expect(fixture.savedAdhocDirectives[0]).toMatchObject({
+        createdByMemberId: REQUESTER,
+        heldMemberId: 'member-to',
+      });
+
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readSeatStatus(fixture, 'member-to')).toBe(
+        TaskCandidateStatusEnum.PENDING,
+      );
+      expect(readAssignedMemberIds(fixture)).toEqual(['member-d', 'member-to']);
+    });
+
+    it('lists the held task for the administrator', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+
+      await hold(fixture);
+      answerTaskQueriesFromSavedTasks(fixture);
+      fixture.rootInstanceFind.mockResolvedValue([createApprovalInstance({})]);
+
+      await expect(
+        fixture.service.listMemberOpenTasks(REQUESTER),
+      ).resolves.toEqual([
+        expect.objectContaining({
+          candidateStatus: TaskCandidateStatusEnum.ON_HOLD,
+          taskId: 'task-1',
+        }),
+      ]);
+    });
+  });
+});
+
 describe('administrator task reassignment', (): void => {
   const ADMIN_MEMBER_ID = 'admin-001';
   const REASON = '原簽核人離職';
@@ -29554,12 +30262,17 @@ describe('administrator task reassignment', (): void => {
       expect(sql).toContain('SELECT task.assignee_member_id AS member_id');
       expect(sql).toContain('SELECT candidate.member_id FROM');
       expect(holderCalls[0]?.[1]).toEqual([
-        [TaskStatusEnum.PENDING, TaskStatusEnum.IN_PROGRESS],
+        [
+          TaskStatusEnum.PENDING,
+          TaskStatusEnum.IN_PROGRESS,
+          TaskStatusEnum.ON_HOLD,
+        ],
         ApprovalInstanceStateEnum.RUNNING,
         [
           TaskCandidateStatusEnum.PENDING,
           TaskCandidateStatusEnum.CLAIMED,
           TaskCandidateStatusEnum.WAITING,
+          TaskCandidateStatusEnum.ON_HOLD,
         ],
       ]);
     });
