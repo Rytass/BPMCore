@@ -243,6 +243,13 @@ export type FormOptionFieldDefinition =
   | CheckboxFieldDefinition;
 
 export interface FormFieldOption {
+  /**
+   * The page the option stands for, for example the case or document it names.
+   * Only a DataSource sets it. Read-only pages show the chosen option as a link
+   * to it when it is a site-relative path or an `http(s)` URL; anything else
+   * stays plain text. It grants nothing: the page checks its own permission.
+   */
+  readonly href?: string | null;
   readonly label: string;
   readonly value: string;
 }

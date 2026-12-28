@@ -2961,3 +2961,84 @@ describe('FormRenderer static text', () => {
     },
   );
 });
+
+describe('FormRenderer DataSource option links', () => {
+  async function mountOptions(
+    hrefs: readonly (string | null | undefined)[],
+    readonly: boolean,
+  ): ReturnType<typeof mountRenderer> {
+    const options = hrefs.map((href, index) => ({
+      href,
+      label: `單據 ${index + 1}`,
+      value: `d${index + 1}`,
+    }));
+
+    return mountRenderer({
+      optionSnapshots: {
+        related: {
+          bindingHash: 'hash',
+          dataSourceKey: 'demo.options',
+          dataSourceVersion: 1,
+          options,
+          validatedAt: '2026-12-28T00:00:00.000Z',
+        },
+      },
+      readonly,
+      schema: {
+        fields: [
+          {
+            ...createDynamicField('select', 'related'),
+            label: '相關單據',
+            mode: 'multiple',
+          } as unknown as FormDefinitionSchema['fields'][number],
+        ],
+        schemaVersion: 1,
+      },
+      value: { related: options.map(({ value }) => value) },
+    });
+  }
+
+  it('links the chosen options that carry a safe href, in a new tab', async (): Promise<void> => {
+    const harness = await mountOptions(
+      ['/cases/1', 'https://example.com/2', 'javascript:alert(1)', null],
+      true,
+    );
+
+    try {
+      const anchors = [...harness.container.querySelectorAll('a')];
+
+      expect(
+        anchors.map((anchor) => [
+          anchor.textContent,
+          anchor.getAttribute('href'),
+          anchor.getAttribute('target'),
+          anchor.getAttribute('rel'),
+        ]),
+      ).toEqual([
+        ['單據 1', '/cases/1', '_blank', 'noopener noreferrer'],
+        ['單據 2', 'https://example.com/2', '_blank', 'noopener noreferrer'],
+      ]);
+      expect(harness.container.textContent).toContain('單據 3');
+      expect(harness.container.textContent).toContain('單據 4');
+      expect(harness.container.querySelector('[data-mock-control]')).toBeNull();
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it.each<[string, readonly (string | undefined)[], boolean]>([
+    ['while filling in', ['/cases/1'], false],
+    ['when no option has a safe href', [undefined, '//evil.example'], true],
+  ])('keeps the option control %s', async (_name, hrefs, readonly) => {
+    const harness = await mountOptions(hrefs, readonly);
+
+    try {
+      expect(harness.container.querySelector('a')).toBeNull();
+      expect(
+        harness.container.querySelector('[data-mock-control]'),
+      ).not.toBeNull();
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+});

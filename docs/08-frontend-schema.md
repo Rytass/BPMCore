@@ -835,6 +835,21 @@ apps/client/src/app/templates/[id]/designer
 判斷邏輯在 `libs/bpm-core-react/src/views/forms/renderer/form-field-link.ts`。
 設計器欄位設定的「以連結顯示」。
 
+### 資料來源選項的連結（`href`）：從表單直接打開對應的單
+
+```ts
+// host 的 DataSource：query 與 resolve 都回同樣的 href
+{ value: caseId, label: 'A-0001 出差申請', href: `/cases/${caseId}` }
+```
+
+- **畫面**：唯讀畫面（簽核人看的表單、表格裡的欄位）把選到的選項顯示成連結，一律另開新分頁，
+  簽到一半的意見不會不見。填寫畫面不變。清單加明細的表格，清單那一格只有文字，點開那一列才是連結。
+- **可以用的值**：站內路徑（`/` 開頭）或 `http(s)://` 網址，規則同 `displayAs: 'link'`；其他值當純文字。
+- **不影響權限**：連結只是開頁，看不看得到由那一頁自己判斷。`href` 會存進案件的選項快照，看得到案件的
+  人都讀得到，**不要放 token 或私密資料**。
+- **哪些單可以選**：由資料來源的 `query` 依登入者決定，`resolve` 要用同一套判斷。
+- **舊案件**：送出時資料來源還沒回 `href` 的案件沒有連結，選項重新解析後才有。
+
 ### 文字標籤（`static_text`）：只顯示、沒有值
 
 ```ts

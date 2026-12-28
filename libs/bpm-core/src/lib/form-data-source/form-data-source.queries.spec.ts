@@ -75,6 +75,29 @@ describe('FormDataSourceQueries', () => {
     );
   });
 
+  it('passes the page an option links to', async (): Promise<void> => {
+    const service = createService({
+      resolveResult: {
+        dataSourceKey: 'demo.cases',
+        dataSourceVersion: 1,
+        options: [{ href: '/cases/1', label: 'Case 1', value: '1' }],
+        unresolvedValues: [],
+        waitingForFieldKeys: [],
+      },
+    });
+
+    await expect(
+      new FormDataSourceQueries(service).previewResolveFormFieldOptions(
+        new PreviewResolveFormFieldOptionsInput(),
+        authContext,
+      ),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        options: [{ href: '/cases/1', label: 'Case 1', value: '1' }],
+      }),
+    );
+  });
+
   it('maps the resolve result including the values that stayed unresolved', async (): Promise<void> => {
     const service = createService({
       resolveResult: {

@@ -86,6 +86,7 @@ import {
   FORM_LINK_STYLE,
   resolveFormFieldLink,
 } from './form-field-link';
+import { LinkedOptions } from './linked-options';
 import { StaticTextBlock } from './static-text-block';
 import { FORM_CONTROL_MENU_MAX_HEIGHT } from './form-control-menu';
 import { MemberFieldControl } from './member-field';
@@ -2076,11 +2077,24 @@ function renderDynamicOptionControl(
   dataSourceState: FormDataSourceFieldState,
   size: ControlSize = 'main',
 ): ReactElement {
-  const options = dataSourceState.options.map(readFieldOptionAsSelectOption);
-  const selectedOptions = readSelectedFormDataSourceOptions(
+  const selectedFieldOptions = readSelectedFormDataSourceOptions(
     value,
     dataSourceState.options,
-  ).map(readFieldOptionAsSelectOption);
+  );
+
+  if (
+    readonly &&
+    selectedFieldOptions.some(
+      (option) => resolveFormFieldLink(option.href) !== null,
+    )
+  ) {
+    return <LinkedOptions options={selectedFieldOptions} />;
+  }
+
+  const options = dataSourceState.options.map(readFieldOptionAsSelectOption);
+  const selectedOptions = selectedFieldOptions.map(
+    readFieldOptionAsSelectOption,
+  );
   const loading = dataSourceState.status === 'LOADING';
   // An async AutoComplete clears its list while loading; keep the loaded
   // options visible while the next page comes in.
