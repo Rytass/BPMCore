@@ -3,6 +3,10 @@ import type {
   FormUiSchema,
 } from '@rytass/bpm-core-shared/form';
 import {
+  readCaseTitleLaterFilledFieldKeys,
+  type WorkflowDefinition,
+} from '@rytass/bpm-core-shared';
+import {
   isFormRendererFieldVisible,
   type FormRendererValues,
 } from '@rytass/bpm-core-client/form';
@@ -33,4 +37,24 @@ export function readCaseTitleValues(
   return Object.fromEntries(
     Object.entries(values).filter(([fieldKey]) => !hiddenKeys.has(fieldKey)),
   );
+}
+
+/**
+ * The title fields a stored title may lack although they hold a value now:
+ * filled in after submission, or hidden by `visibleWhen` with these values.
+ */
+export function readCaseTitleOmittableFieldKeys(
+  values: FormRendererValues,
+  schema: FormDefinitionSchema | null,
+  definition: WorkflowDefinition,
+): readonly string[] {
+  return [
+    ...readCaseTitleLaterFilledFieldKeys(definition),
+    ...(schema?.fields ?? [])
+      .filter(
+        (field) =>
+          !isFormRendererFieldVisible(field, schema?.fields ?? [], values),
+      )
+      .map((field) => field.fieldKey),
+  ];
 }

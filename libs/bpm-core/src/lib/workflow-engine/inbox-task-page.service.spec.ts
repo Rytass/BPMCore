@@ -67,24 +67,28 @@ interface CaseSeed {
   readonly assignee?: string;
   readonly createdAt?: Date;
   readonly formData?: Stored;
+  readonly formDataOptionSnapshot?: Stored;
+  readonly formDefinitionSnapshot?: Stored;
   readonly initiator?: string;
   readonly slaStartedAt?: Date | null;
   readonly startedAt?: Date;
   readonly templateId?: string;
   readonly title?: string;
+  readonly workflowSnapshot?: Stored;
 }
 
 function createInstance(seed: CaseSeed): Stored {
   return {
     businessKey: null,
     formData: seed.formData ?? {},
-    formDataOptionSnapshot: {},
-    formDefinitionSnapshot: {},
+    formDataOptionSnapshot: seed.formDataOptionSnapshot ?? {},
+    formDefinitionSnapshot: seed.formDefinitionSnapshot ?? {},
     id: `case-${seed.id}`,
     initiatorMemberId: seed.initiator ?? 'alice',
     startedAt: seed.startedAt ?? at(1),
     templateId: seed.templateId ?? 'template-1',
     title: seed.title ?? `Title ${seed.id}`,
+    workflowSnapshot: seed.workflowSnapshot ?? { edges: [], nodes: [] },
   };
 }
 
@@ -364,6 +368,46 @@ describe('InboxTaskPageService', () => {
           ([options]) => options.select.workflowSnapshot,
         ),
       ).toBe(false);
+    });
+
+    it('names a case again when an approver has since filled a title field', async (): Promise<void> => {
+      const field = (fieldKey: string): Stored => ({
+        fieldKey,
+        label: fieldKey,
+        required: false,
+        type: 'text',
+      });
+      const { service } = setup({
+        cases: [
+          {
+            formData: { note: 'OK', reason: 'V1' },
+            formDataOptionSnapshot: {
+              reason: { options: [{ label: 'Move', value: 'V1' }] },
+            },
+            formDefinitionSnapshot: {
+              schema: { fields: [field('reason'), field('note')] },
+              uiSchema: { caseTitleFieldKeys: ['reason', 'note'] },
+            },
+            id: 'a',
+            title: 'V1',
+            workflowSnapshot: {
+              nodes: [
+                {
+                  data: {
+                    fieldAccess: [{ fieldKey: 'note', fill: 'REQUIRED' }],
+                  },
+                  type: 'userTask',
+                },
+              ],
+            },
+          },
+        ],
+      });
+
+      const page = await service.readPage(VIEWER, {});
+
+      // The stored value is named: the workflow says `note` came later.
+      expect(page.items.map((item) => item.caseTitle)).toEqual(['Move']);
     });
 
     it('finds a case by part of its instance id', async (): Promise<void> => {

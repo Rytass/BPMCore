@@ -1,4 +1,8 @@
 import {
+  readApproverFilledFieldKeys,
+  readFormFieldPathTopLevelKey,
+} from './field-access';
+import {
   FormDataSourceValueSnapshots,
   FormDefinitionSchema,
   FormFieldDefinition,
@@ -11,6 +15,7 @@ import {
   isOrgUnitFieldDefinition,
   isTableFieldDefinition,
 } from './form';
+import type { WorkflowDefinition } from './workflow';
 
 /** Goes between the values of a title made of several fields. */
 const CASE_TITLE_PART_SEPARATOR = ' - ';
@@ -36,6 +41,11 @@ export interface CaseTitleInstance {
   };
   readonly id: string;
   readonly title: string;
+  /**
+   * The case's workflow. It says which title fields may have been filled in
+   * after the title was made; without it a title lacking one is left as is.
+   */
+  readonly workflowSnapshot?: unknown;
 }
 
 /**
@@ -57,8 +67,16 @@ export function readApprovalInstanceCaseTitle(
 
   if (instance.title.trim()) {
     // Named again with the snapshot labels, like a one-field title below.
+    // A hidden-then field cannot be told apart from a written title here (no
+    // expression is evaluated), so any conditional field may be missing.
     const parts = readTitledParts({
       formData: instance.formData,
+      omittableFieldKeys: [
+        ...readCaseTitleLaterFilledFieldKeys(instance.workflowSnapshot),
+        ...(schema?.fields ?? [])
+          .filter((field) => field.visibleWhen)
+          .map((field) => field.fieldKey),
+      ],
       optionSnapshots,
       schema,
       title: instance.title,
@@ -107,10 +125,14 @@ export function readApprovalInstanceCaseTitle(
  * field label, such as "廠商：範例公司 採購單 PO-001", was written by the
  * submitter. Any field counts, not only the first one: the launch view builds
  * the title from the applicant's form, which leaves out approver-filled
- * fields. With `uiSchema`, a title made of its `caseTitleFieldKeys` counts too.
+ * fields. With `uiSchema`, a title made of its `caseTitleFieldKeys` counts too:
+ * it has to hold every one of those fields that has a value now, except the
+ * ones in `omittableFieldKeys` (filled in after the title was made, or not
+ * shown then).
  */
 export function isFormDataCaseTitle(input: {
   readonly formData: CaseTitleFormData;
+  readonly omittableFieldKeys?: readonly string[];
   readonly optionSnapshots?: FormDataSourceValueSnapshots;
   readonly schema: FormDefinitionSchema | null;
   readonly title: string;
@@ -120,6 +142,40 @@ export function isFormDataCaseTitle(input: {
     readTitledParts({ ...input, uiSchema: input.uiSchema ?? null }) !== null ||
     readFormDataCaseTitleField(input) !== null
   );
+}
+
+/**
+ * The fields a case can get a value for after it was submitted: the ones an
+ * approver fills in and the ones a `SET_FORM_FIELD` service node writes.
+ * Anything that is not a workflow definition gives none.
+ */
+export function readCaseTitleLaterFilledFieldKeys(
+  definition: unknown,
+): readonly string[] {
+  const nodes = (definition as Partial<WorkflowDefinition> | null | undefined)
+    ?.nodes;
+
+  if (!Array.isArray(nodes)) {
+    return [];
+  }
+
+  const written = (definition as WorkflowDefinition).nodes.flatMap(
+    (node): readonly string[] => {
+      const action =
+        node.type === 'serviceTask' ? node.data?.action : undefined;
+      const fieldKey =
+        action?.type === 'SET_FORM_FIELD'
+          ? readFormFieldPathTopLevelKey(action.fieldPath)
+          : undefined;
+
+      return fieldKey === undefined ? [] : [fieldKey];
+    },
+  );
+
+  return [
+    ...readApproverFilledFieldKeys(definition as WorkflowDefinition),
+    ...written,
+  ];
 }
 
 /**
@@ -172,6 +228,7 @@ export function syncCaseTitleFieldKeys(
 
 interface CaseTitlePartsInput {
   readonly formData: CaseTitleFormData;
+  readonly omittableFieldKeys?: readonly string[];
   readonly optionSnapshots?: FormDataSourceValueSnapshots;
   readonly schema: FormDefinitionSchema | null;
   readonly uiSchema: FormUiSchema | null;
@@ -180,6 +237,8 @@ interface CaseTitlePartsInput {
 /** One field's piece of a title, named from the option snapshot and not. */
 interface CaseTitlePart {
   readonly label: string;
+  /** Whether a stored title may lack this part. */
+  readonly omittable: boolean;
   readonly stored: string;
 }
 
@@ -202,6 +261,7 @@ function readCaseTitlePartText(
 /** The filled-in fields of `caseTitleFieldKeys`, in that order. */
 function readCaseTitleParts({
   formData,
+  omittableFieldKeys,
   optionSnapshots,
   schema,
   uiSchema,
@@ -222,7 +282,15 @@ function readCaseTitleParts({
         optionSnapshots?.[fieldKey]?.options,
       );
 
-      return stored && label ? [{ label, stored }] : [];
+      return stored && label
+        ? [
+            {
+              label,
+              omittable: omittableFieldKeys?.includes(fieldKey) ?? false,
+              stored,
+            },
+          ]
+        : [];
     },
   );
 }
@@ -231,41 +299,39 @@ function joinCaseTitleParts(parts: readonly CaseTitlePart[]): string {
   return parts.map((part) => part.label).join(CASE_TITLE_PART_SEPARATOR);
 }
 
-/** The parts, in order and possibly not all of them, that spell `title`. */
+/** The parts, in order, that spell `title`; only omittable ones may be left out. */
 function matchCaseTitleParts(
   title: string,
   parts: readonly CaseTitlePart[],
   readText: (part: CaseTitlePart) => string,
 ): readonly CaseTitlePart[] | null {
-  for (const [index, part] of parts.entries()) {
-    const text = readText(part);
+  const [part, ...others] = parts;
 
-    if (title === text) {
-      return [part];
-    }
-
-    const start = `${text}${CASE_TITLE_PART_SEPARATOR}`;
-    const rest = title.startsWith(start)
-      ? matchCaseTitleParts(
-          title.slice(start.length),
-          parts.slice(index + 1),
-          readText,
-        )
-      : null;
-
-    if (rest) {
-      return [part, ...rest];
-    }
+  if (!part) {
+    return null;
   }
 
-  return null;
+  const text = readText(part);
+
+  if (title === text && others.every((other) => other.omittable)) {
+    return [part];
+  }
+
+  const start = `${text}${CASE_TITLE_PART_SEPARATOR}`;
+  const rest = title.startsWith(start)
+    ? matchCaseTitleParts(title.slice(start.length), others, readText)
+    : null;
+
+  if (rest) {
+    return [part, ...rest];
+  }
+
+  return part.omittable ? matchCaseTitleParts(title, others, readText) : null;
 }
 
 /**
  * The parts a stored title was made of, by stored value or by label, or `null`
- * when it was not made that way. Some may be missing from the title: a field
- * an approver or a service node filled in after the case was submitted, or one
- * the form did not show then.
+ * when it was not made that way.
  */
 function readTitledParts({
   title,

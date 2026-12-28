@@ -2,7 +2,10 @@ import type {
   FormDefinitionSchema,
   FormUiSchema,
 } from '@rytass/bpm-core-shared/form';
-import { readCaseTitleValues } from './case-title-values';
+import {
+  readCaseTitleOmittableFieldKeys,
+  readCaseTitleValues,
+} from './case-title-values';
 
 const schema: FormDefinitionSchema = {
   fields: [
@@ -35,5 +38,26 @@ describe('readCaseTitleValues', () => {
     const values = { kind: 'B', place: '台北' };
 
     expect(readCaseTitleValues(values, schema, layout)).toBe(values);
+  });
+});
+
+describe('readCaseTitleOmittableFieldKeys', () => {
+  it('lists hidden fields and the ones an approver fills in', () => {
+    const definition = {
+      edges: [],
+      nodes: [
+        {
+          data: { fieldAccess: [{ fieldKey: 'kind', fill: 'REQUIRED' }] },
+          type: 'userTask',
+        },
+      ],
+    } as unknown as Parameters<typeof readCaseTitleOmittableFieldKeys>[2];
+
+    expect(
+      readCaseTitleOmittableFieldKeys({ kind: 'B' }, schema, definition),
+    ).toEqual(['kind', 'place']);
+    expect(
+      readCaseTitleOmittableFieldKeys({ kind: 'A' }, schema, definition),
+    ).toEqual(['kind']);
   });
 });

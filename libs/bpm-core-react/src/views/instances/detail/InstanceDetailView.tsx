@@ -118,7 +118,10 @@ import {
   INSTANCE_NOT_FOUND_MESSAGES,
   isInstanceNotFoundError,
 } from '../instance-error-message';
-import { readCaseTitleValues } from '../case-title-values';
+import {
+  readCaseTitleOmittableFieldKeys,
+  readCaseTitleValues,
+} from '../case-title-values';
 import {
   readActingTask,
   readErrorMessage,
@@ -1360,6 +1363,11 @@ export function InstanceDetailView({
         // it apart from a title the submitter wrote. A written one is kept.
         title: isFormDataCaseTitle({
           formData: instance.formData,
+          omittableFieldKeys: readCaseTitleOmittableFieldKeys(
+            instance.formData,
+            instance.formDefinitionSnapshot.schema ?? null,
+            instance.workflowSnapshot,
+          ),
           optionSnapshots: instance.formDataOptionSnapshot,
           schema: instance.formDefinitionSnapshot.schema ?? null,
           title: instance.title,

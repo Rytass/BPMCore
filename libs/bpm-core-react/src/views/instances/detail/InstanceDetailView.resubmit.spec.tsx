@@ -196,6 +196,49 @@ describe('InstanceDetailView resubmission comment', () => {
     expect(formSection().resubmitComment).toBe('');
   });
 
+  async function resubmittedTitle(title: string): Promise<unknown> {
+    const field = (fieldKey: string): Record<string, unknown> => ({
+      fieldKey,
+      label: fieldKey,
+      required: false,
+      type: 'text',
+    });
+
+    api.resubmitApprovalInstance.mockResolvedValue(undefined);
+    api.readApprovalInstance.mockResolvedValue({
+      activityLogs: [],
+      instance: {
+        ...returnedInstance('instance-a'),
+        formData: { place: '台北', reason: '搬遷' },
+        formDataOptionSnapshot: {},
+        formDefinitionSnapshot: {
+          schema: {
+            fields: [field('reason'), field('place')],
+            schemaVersion: 1,
+          },
+          uiSchema: {
+            caseTitleFieldKeys: ['reason', 'place'],
+            layout: [],
+            schemaVersion: 1,
+          },
+        },
+        title,
+      },
+      tasks: [],
+      workflowTokens: [],
+    } as unknown as Awaited<ReturnType<typeof api.readApprovalInstance>>);
+    await renderCase('instance-a');
+    await act(async (): Promise<void> => {
+      formSection().onResubmitInstance();
+    });
+
+    return api.resubmitApprovalInstance.mock.calls[0]?.[0].title;
+  }
+
+  it('keeps a written title that equals one of the title values', async (): Promise<void> => {
+    expect(await resubmittedTitle('搬遷')).toBe('搬遷');
+  });
+
   // The `earliest` rule counts from the organization's today, which only the
   // page can supply: without it a date from 2000 would be sent to the server.
   it('holds the resubmitted values to the earliest date rule', async (): Promise<void> => {

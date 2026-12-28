@@ -2,6 +2,7 @@ import {
   isCaseTitlePartField,
   isFormDataCaseTitle,
   readApprovalInstanceCaseTitle,
+  readCaseTitleLaterFilledFieldKeys,
   readFormDataCaseTitle,
   syncCaseTitleFieldKeys,
 } from './case-title';
@@ -115,8 +116,19 @@ describe('case title made of chosen fields', () => {
   it('still knows a title once a field missing from it is filled in', () => {
     const keys = ['site', 'subject'];
     const stored = title({ site: 'S1' }, keys);
+    // `subject` is one an approver fills in.
+    const workflowSnapshot = {
+      nodes: [
+        {
+          data: { fieldAccess: [{ fieldKey: 'subject', fill: 'REQUIRED' }] },
+          type: 'userTask',
+        },
+      ],
+    };
     const input = {
       formData: { site: 'S1', subject: 'OK' },
+      omittableFieldKeys:
+        readCaseTitleLaterFilledFieldKeys(workflowSnapshot),
       optionSnapshots: {
         site: { options: [{ label: '台北', value: 'S1' }] },
       } as unknown as FormDataSourceValueSnapshots,
@@ -130,6 +142,7 @@ describe('case title made of chosen fields', () => {
         formDefinitionSnapshot: { schema, uiSchema: input.uiSchema },
         id: 'case-1',
         title: storedTitle,
+        workflowSnapshot,
       });
 
     expect(stored).toBe('S1');
@@ -138,6 +151,77 @@ describe('case title made of chosen fields', () => {
     expect(read('OK - S1')).toBe('OK - S1');
     expect(isFormDataCaseTitle({ ...input, title: stored })).toBe(true);
     expect(isFormDataCaseTitle({ ...input, title: 'S1 - 其他' })).toBe(false);
+  });
+
+  it('does not take a written title equal to one value for its own', () => {
+    const keys = ['subject', 'site'];
+    const input = {
+      formData: { site: 'S1', subject: '搬遷' },
+      schema,
+      title: '搬遷',
+      uiSchema: uiSchema(keys),
+    };
+
+    expect(isFormDataCaseTitle(input)).toBe(false);
+    expect(
+      isFormDataCaseTitle({ ...input, omittableFieldKeys: ['subject'] }),
+    ).toBe(false);
+    expect(
+      isFormDataCaseTitle({ ...input, omittableFieldKeys: ['site'] }),
+    ).toBe(true);
+    expect(
+      readApprovalInstanceCaseTitle({
+        formData: input.formData,
+        formDataOptionSnapshot: {},
+        formDefinitionSnapshot: { schema, uiSchema: input.uiSchema },
+        id: 'case-1',
+        title: input.title,
+      }),
+    ).toBe('搬遷');
+  });
+
+  it('lets a conditional field be missing from a listed title', () => {
+    const conditional: FormDefinitionSchema = {
+      ...schema,
+      fields: fields.map((field) =>
+        field.fieldKey === 'site'
+          ? { ...field, visibleWhen: 'form.kind == "trip"' }
+          : field,
+      ),
+    };
+
+    expect(
+      readApprovalInstanceCaseTitle({
+        formData: { site: 'S1', subject: '搬遷' },
+        formDataOptionSnapshot: {},
+        formDefinitionSnapshot: {
+          schema: conditional,
+          uiSchema: uiSchema(['subject', 'site']),
+        },
+        id: 'case-1',
+        title: '搬遷',
+      }),
+    ).toBe('搬遷');
+  });
+
+  it('names the fields a case can get after it was submitted', () => {
+    expect(
+      readCaseTitleLaterFilledFieldKeys({
+        nodes: [
+          {
+            data: {
+              action: { fieldPath: 'form.site', type: 'SET_FORM_FIELD' },
+            },
+            type: 'serviceTask',
+          },
+          {
+            data: { fieldAccess: [{ fieldKey: 'day', fill: 'OPTIONAL' }] },
+            type: 'userTask',
+          },
+        ],
+      }),
+    ).toEqual(['day', 'site']);
+    expect(readCaseTitleLaterFilledFieldKeys(undefined)).toEqual([]);
   });
 
   it('recognises such a title only with the form layout that made it', () => {
