@@ -137,3 +137,6 @@ export const COMMENT_PHRASE_MAX_LENGTH = 200;
 
 /** How many reusable comments one member may keep. */
 export const COMMENT_PHRASE_MAX_COUNT = 30;
+
+/** Longest launch-form draft kept, as the length of its form data JSON. */
+export const LAUNCH_FORM_DRAFT_MAX_LENGTH = 65_536;
