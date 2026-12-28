@@ -7,9 +7,10 @@ import type {
 } from '@rytass/bpm-core-shared';
 
 import { ExpressionRuntimeError } from '../condition/expression-errors';
+// The return type, from where a host can import it.
+import type { SubmissionApproverPreview } from '.';
 import {
   previewSubmissionApprovers,
-  type SubmissionApproverPreview,
   type SubmissionApproverPreviewEngine,
   type SubmissionApproverSigners,
 } from './submission-approver-preview';
