@@ -218,7 +218,7 @@ Ad-hoc 指令是**執行期（runtime）**能力，不在模板設計階段定�
   席位立刻回來。加簽已結束回 409 `TASK_NOT_PENDING`。
 - **管理員改派**等待中的席位：新的人接著等，不會先收到通知；加簽結束後回到他，撤回權也歸他。
 - **記錄方式**：等待的人存在 `target_value.hold.memberId`，不需要 migration。對外以 `AdhocDirective.heldMemberId`
-  提供，`targetValueJson` 不含 `hold`。加簽結束後 `heldMemberId` 仍在，是否還在等要看加簽 task 是否開啟。
+  提供，`targetValueJson` 不含 `hold`。席位回到他之後記為 `hold.released`，`heldMemberId` 轉為 `null`。
 
 ---
 

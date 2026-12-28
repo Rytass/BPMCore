@@ -28335,6 +28335,8 @@ describe('pre-approval that holds its requester (holdRequester)', (): void => {
       TaskCandidateStatusEnum.PENDING,
     );
     expect(readAssignedMemberIds(fixture)).toEqual(['member-d', REQUESTER]);
+    // Nobody waits any more, whatever becomes of the added task later.
+    expect(fixture.savedAdhocDirectives.at(-1)?.heldMemberId).toBeNull();
     expect(readReleases(fixture)).toEqual([
       expect.objectContaining({
         payload: expect.objectContaining({

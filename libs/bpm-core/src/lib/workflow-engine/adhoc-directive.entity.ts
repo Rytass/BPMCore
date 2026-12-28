@@ -6,7 +6,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { NotificationChannelEnum } from '../notification/notification.enums';
-import { readAdhocHeldMemberId, readAdhocTargetOnly } from './adhoc-hold';
+import { readAdhocTargetOnly, readAdhocWaitingMemberId } from './adhoc-hold';
 import {
   AdhocDirectiveStatusEnum,
   AdhocDirectiveTypeEnum,
@@ -92,11 +92,11 @@ export class AdhocDirectiveEntity {
   @Field(() => String, {
     description:
       'PRE_APPROVAL requested with holdRequester: the member whose turn waits ' +
-      'until it ends. Null for every other directive. Kept after it ended, ' +
-      'so read it together with the status of the ad-hoc task.',
+      'until it ends. Null once they have it back, and for every other ' +
+      'directive.',
     nullable: true,
   })
   get heldMemberId(): string | null {
-    return readAdhocHeldMemberId(this.targetValue);
+    return readAdhocWaitingMemberId(this.targetValue);
   }
 }

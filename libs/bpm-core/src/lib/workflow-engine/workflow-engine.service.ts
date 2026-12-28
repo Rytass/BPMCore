@@ -197,7 +197,12 @@ import { InitiatorOrgUnitScopeOptionObject } from './initiator-org-unit-scope-op
 import { fillMissingFormFields } from './missing-form-fields';
 import { ActivityLogEntity } from './activity-log.entity';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
-import { readAdhocHeldMemberId, withAdhocHeldMember } from './adhoc-hold';
+import {
+  readAdhocHeldMemberId,
+  readAdhocWaitingMemberId,
+  withAdhocHeldMember,
+  withAdhocHoldReleased,
+} from './adhoc-hold';
 import {
   AdhocDirectiveStatusEnum,
   AdhocDirectiveTypeEnum,
@@ -4842,8 +4847,10 @@ export class WorkflowEngineService {
     const directive = await manager
       .getRepository(AdhocDirectiveEntity)
       .findOne({ where: { id: adhocTask.adhocDirectiveId } });
+    // Released once is released for good: the member may be on hold again by
+    // now, for another pre-approval.
     const heldMemberId = directive
-      ? readAdhocHeldMemberId(directive.targetValue)
+      ? readAdhocWaitingMemberId(directive.targetValue)
       : null;
 
     if (!directive || heldMemberId === null) {
@@ -4898,6 +4905,13 @@ export class WorkflowEngineService {
         : originTask;
     const activityRepository = manager.getRepository(ActivityLogEntity);
 
+    // Recorded, not inferred from the added task being closed: a rejection of
+    // a pre-approval asked for on that task can open it again.
+    await manager.getRepository(AdhocDirectiveEntity).save(
+      Object.assign(new AdhocDirectiveEntity(), directive, {
+        targetValue: withAdhocHoldReleased(directive.targetValue),
+      }),
+    );
     await activityRepository.save(
       activityRepository.create({
         actorMemberId: null,
@@ -5026,7 +5040,7 @@ export class WorkflowEngineService {
       await directiveRepository.find({ where: { id: In(directiveIds) } })
     ).filter(
       (directive) =>
-        readAdhocHeldMemberId(directive.targetValue) === fromMemberId,
+        readAdhocWaitingMemberId(directive.targetValue) === fromMemberId,
     );
 
     if (holding.length > 0) {
