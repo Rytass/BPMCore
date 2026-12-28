@@ -1146,6 +1146,33 @@ describe('@rytass/bpm-core-client/workflow', () => {
     });
   });
 
+  describe('requestAdhocPreApproval', () => {
+    it.each([
+      ['off unless asked for', {}, false],
+      ['on when asked for', { holdRequester: true }, true],
+    ])(
+      'sends holdRequester %s',
+      async (_name, options, expected): Promise<void> => {
+        const harness = installFetchMock({ requestAdhocPreApproval: {} });
+        try {
+          await requestAdhocPreApproval({
+            onReject: 'RETURN_TO_ORIGIN',
+            target: { kind: 'MEMBER', memberIds: ['member-002'] },
+            taskId: 'task-1',
+            ...options,
+          });
+
+          const { query, variables } = harness.capture();
+
+          expect(query).toContain('holdRequester: $holdRequester');
+          expect(variables).toMatchObject({ holdRequester: expected });
+        } finally {
+          harness.restore();
+        }
+      },
+    );
+  });
+
   describe('listAdhocTargetCandidates', () => {
     const list = {
       adhocTargetCandidates: {

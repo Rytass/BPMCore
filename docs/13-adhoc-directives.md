@@ -22,7 +22,7 @@ Ad-hoc 指令是**執行期（runtime）**能力，不在模板設計階段定�
 | 指令類型            | 中文        | 效果                                                  | 受 `allowAddSigner` 門控 | 可撤回 | Webhook 目標 |
 | ------------------- | ----------- | ----------------------------------------------------- | ------------------------ | ------ | ------------ |
 | `COUNTERSIGN`       | 臨時會簽    | 在**下一個**簽核關卡注入一個並行任務                  | 是                       | 是     | 否           |
-| `PRE_APPROVAL`      | 臨時加簽    | 在**當前**關卡立即注入一個阻塞任務，先簽完才續行      | 是                       | 否     | 否           |
+| `PRE_APPROVAL`      | 臨時加簽    | 在**當前**關卡立即注入一個阻塞任務，先簽完才續行      | 是                       | 否（§4.3 例外） | 否           |
 | `STAGE_NOTIFY`      | 階段通知    | 當前關卡結束（核准/拒絕/退回）時通知指定對象          | 否                       | 是     | 是           |
 | `COMPLETION_NOTIFY` | 結案通知    | 案件進入終態（核准/拒絕/取消）時通知指定對象          | 否                       | 是     | 是           |
 
@@ -41,7 +41,7 @@ Ad-hoc 指令是**執行期（runtime）**能力，不在模板設計階段定�
 
 1. `taskId` 對應的 task 必須存在。
 2. 對該案件取 `pg_advisory_xact_lock`，序列化同案件的並發操作。
-3. Task 狀態必須為 `PENDING` 或 `IN_PROGRESS`。
+3. Task 狀態必須為 `PENDING` 或 `IN_PROGRESS`；發起人的席位在等加簽（`ON_HOLD`）時回 409 `TASK_ON_HOLD`。
 4. **呼叫者必須是該 task 的 assignee，或其有效候選人（candidate group 成員）**。
 5. 案件狀態必須為 `RUNNING`。
 6. 節點型別必須為 `userTask`。
@@ -98,7 +98,8 @@ Ad-hoc 指令是**執行期（runtime）**能力，不在模板設計階段定�
 | `CANCELLED` | 已撤回，或被流程的 reject / return / cancel 清除 | —                         |
 
 > `PRE_APPROVAL` 因為建立即 `CONSUMED`，**無法經由 `cancelAdhocDirective` 撤回**。
-> 它的「反悔」途徑是在加簽任務上做決策（見 §5.2）。
+> 它的「反悔」途徑是在加簽任務上做決策（見 §4.2）。例外是以 `holdRequester` 發起的加簽，
+> 進行中可以撤回（見 §4.3）。
 
 ---
 
@@ -187,6 +188,35 @@ Ad-hoc 指令是**執行期（runtime）**能力，不在模板設計階段定�
       該關卡的 task 再套用上述規則，不需要資料遷移；查不到轉交紀錄時視同原始
       task 已完成，重新指派給原簽核人。
 
+### 4.3 PRE_APPROVAL + `holdRequester`（對方先簽，簽完再回到我）
+
+情境：簽核人要先看過某人的意見才簽。§4.2 的加簽期間兩邊同時待簽，發起人可以先簽；加上
+`holdRequester: true` 後，發起人要等對方簽完才能處理。預設 `false`，行為與 §4.2 完全相同。
+
+```
+  T0 席位 PENDING ── 發起（holdRequester）──▶ ON_HOLD ── 加簽結束 ──▶ PENDING ＋ 新的待簽通知
+                                               │
+                                               └─ 案件取消／拒絕／退回 ──▶ CANCELLED
+```
+
+- **等待的是席位**（`task_candidates.status = ON_HOLD`），不是整關。同一關還有別人可簽時 task 狀態不變，
+  其他人照常處理；所有可簽的席位都在等時，task 才是 `ON_HOLD`。
+- **等待期間**：不在發起人的待辦，待簽通知標為 `SUPERSEDED`；同意、拒絕、退回、轉派、再加簽都回
+  409 `TASK_ON_HOLD`（加簽對象查詢回 403，同一個 code）。加簽對象只剩發起人自己時不能發起（400）。
+- **回來的時機**：加簽的人全部同意，或有人拒絕且 `onReject` 為 `RETURN_TO_ORIGIN`。回到**同一筆** task 的
+  同一個席位，發新的 `TASK_ASSIGNED` 通知，並寫 `TASK_HOLD_RELEASED`（`outcome`：`APPROVED`／`REJECTED`／
+  `CANCELLED`）。`REJECT_INSTANCE` 照舊整單駁回。
+- **加簽的人**可以照常轉派、退回案件，也可以再往下加簽；巢狀時一層一層回來。
+- **SLA**：task 為 `ON_HOLD` 時不掃描；回來時重新起算整段時限，原本沒有時限的不會多出時限。同一關還有別人
+  可簽時 task 的時限照走，逾時自動同意不會以等待中的人名義送出。
+- **`PARALLEL_ANY`／`QUORUM`**：其他人先讓這關成立時，等待中的席位一併關閉，不會再回來；加簽仍要簽完，
+  流程才往下走。`SEQUENTIAL`：等待的是目前這一位，回來由他簽完才輪到下一位。
+- **撤回**：進行中時，等待的人可以用 `cancelAdhocDirective` 撤回。加簽 task（含往下再加的）轉 `CANCELLED`，
+  席位立刻回來。加簽已結束回 409 `TASK_NOT_PENDING`。
+- **管理員改派**等待中的席位：新的人接著等，不會先收到通知；加簽結束後回到他，撤回權也歸他。
+- **記錄方式**：等待的人存在 `target_value.hold.memberId`，不需要 migration。對外以 `AdhocDirective.heldMemberId`
+  提供，`targetValueJson` 不含 `hold`。加簽結束後 `heldMemberId` 仍在，是否還在等要看加簽 task 是否開啟。
+
 ---
 
 ## 5. 通知型指令詳細流程
@@ -225,7 +255,8 @@ Ad-hoc 指令是**執行期（runtime）**能力，不在模板設計階段定�
 - 條件：`directive.status === 'PENDING'` 且 `directive.createdByMemberId ===
   呼叫者`。只有**建立者本人**能撤回自己登記、尚未生效的指令。
 - 效果：`status -> CANCELLED`，記錄 `ADHOC_DIRECTIVE_CANCELLED` activity log。
-- 因 `PRE_APPROVAL` 建立即 `CONSUMED`，**不適用**此撤回。
+- 因 `PRE_APPROVAL` 建立即 `CONSUMED`，**不適用**此撤回；以 `holdRequester` 發起且仍在進行的除外，
+  由等待的人（`heldMemberId`）撤回，見 §4.3。
 
 ### 6.2 流程事件自動清除 — `cancelPendingAdhocDirectives`
 
@@ -328,7 +359,7 @@ AdminOnly guard** — 授權完全由 §2 的前置驗證（assignee/candidate +
 | Mutation                             | 主要參數                                                              | 回傳               |
 | ------------------------------------ | -------------------------------------------------------------------- | ------------------ |
 | `requestAdhocCountersign`            | `taskId: ID!`, `target: AdhocTargetInput!`, `comment: String`        | `AdhocDirective`   |
-| `requestAdhocPreApproval`            | `taskId: ID!`, `target: AdhocTargetInput!`, `onReject: AdhocPreApprovalRejectBehavior!`, `comment: String` | `Task`（新任務）   |
+| `requestAdhocPreApproval`            | `taskId: ID!`, `target: AdhocTargetInput!`, `onReject: AdhocPreApprovalRejectBehavior!`, `comment: String`, `holdRequester: Boolean` | `Task`（新任務）   |
 | `configureAdhocStageNotification`    | `taskId: ID!`, `input: AdhocNotificationInput!`                      | `AdhocDirective`   |
 | `configureAdhocCompletionNotification` | `taskId: ID!`, `input: AdhocNotificationInput!`                    | `AdhocDirective`   |
 | `cancelAdhocDirective`               | `directiveId: ID!`                                                    | `AdhocDirective`   |
@@ -421,6 +452,14 @@ const blockingTask = await requestAdhocPreApproval({
   onReject: 'RETURN_TO_ORIGIN',
 });
 
+// 對方先簽：法務簽完之前我不能處理，簽完再回到我
+await requestAdhocPreApproval({
+  taskId,
+  target: { kind: 'MEMBER', memberIds: ['member-007'] },
+  onReject: 'RETURN_TO_ORIGIN',
+  holdRequester: true,
+});
+
 // 結案通知：案件結案後打 webhook 給外部系統
 await configureAdhocCompletionNotification({
   taskId,
@@ -470,12 +509,14 @@ SDK 型別重點：
    - 節點 `allowAddSigner = false`：只顯示「通知設定」。
 3. 點按鈕開啟單一 ad-hoc modal（依模式切換欄位）：
    - 會簽 / 加簽：成員 AutoComplete + 說明；加簽額外有「拒簽處理方式」
-     （`REJECT_INSTANCE` / `RETURN_TO_ORIGIN`）。
+     （`REJECT_INSTANCE` / `RETURN_TO_ORIGIN`）與「簽核順序」（預設「同時簽核，我可以先簽」，
+     另一項「對方先簽，簽完再回到我」＝ `holdRequester`）。
    - 通知設定：是兩種通知型共用的單一入口，於 modal 內的「通知時機」Select 切換
      （「階段完成通知」/「結案通知」）；另有「通知對象類型」（「指定成員」/「Webhook」）。
      通知型 modal 無「說明」欄位。
 4. 已登記、尚未生效的指令列在任務表下方的「**待生效的臨時設定**」子表格，欄位
    為類型 / 對象 / 設定者 / 建立時間 / 操作；建立者本人可在此按「撤回」。
+   讓發起人等待中的加簽也列在這裡，由等待的人撤回；任務表的狀態欄顯示「等某某加簽中」。
 5. 會簽 / 加簽產生的 task 會顯示在任務表中，節點名稱後標注「（臨時會簽）」或
    「（臨時加簽）」。
 
@@ -502,7 +543,7 @@ SDK 型別重點：
   該旗標時，簽核人無法臨時加人。
 - Webhook 目標**只能用於通知型**指令；會簽 / 加簽指定 Webhook 會被拒絕（沒有
   「webhook 簽核」的概念）。
-- `PRE_APPROVAL` 一旦建立即生效、不可撤回；要反悔只能在加簽任務上決策。
+- `PRE_APPROVAL` 一旦建立即生效、不可撤回；要反悔只能在加簽任務上決策（`holdRequester` 的除外，見 §4.3）。
 - 自動清除規則使退回（return）保留通知型、清除簽核型指令，設計上是刻意取捨，
   介接方若依賴退回後仍保留會簽，需注意此行為。
 - 通知投遞為 best-effort，失敗不影響流程；需要可靠投遞的整合應改用 Service Task

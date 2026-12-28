@@ -220,6 +220,10 @@ Task 相關欄位（`TaskRecord`／activity payload）：
   candidateMemberId, originalMemberId, sequence, previousMemberId, tokenId }`；
   前四個欄位與 `TASK_CREATED` 的收件人欄位同義，這個事件是 SEQUENTIAL task「現在輪到這位」
   的訊號（細節見 `07-workflow-execution.md` §4.3）。
+- 加簽時選「對方先簽，簽完再回到我」（`holdRequester`）的三個 activity（細節見 `13-adhoc-directives.md` §4.3）：
+  `ADHOC_DIRECTIVE_CREATED`（標題「加簽，等對方先簽」）與 `ADHOC_DIRECTIVE_CANCELLED`（「撤回加簽，回到原簽核人」）
+  只有 payload 帶 `heldMemberId` 時才上時間軸；`TASK_HOLD_RELEASED`（「加簽結束，回到原簽核人」）在
+  `outcome` 為 `CANCELLED` 時不顯示，避免同一次撤回出現兩筆。
 - activity `INSTANCE_RECALLED`（時間軸標題「申請人收回修改」，意見以「收回原因」顯示；申請人在沒人處理前收回案件，見 `07-workflow-execution.md` §5.7）：`actorMemberId` 是發起人，`nodeId`、`taskId` 為 `null`；payload `{ cancelledTaskIds, comment }`，`comment` 沒填時是 `null`。
 - activity `TASK_RECALLED`（時間軸標題「簽核者取回重辦」，意見以「取回原因」顯示；簽核者取回自己的核准，見 `07-workflow-execution.md` §5.6）：`actorMemberId` 是取回者、
   `nodeId` 是取回者那一關、`taskId` 是被取回的那張任務；payload

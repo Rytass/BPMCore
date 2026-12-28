@@ -90,6 +90,9 @@ COMPLETED  TRANSFERRED         CANCELLED
                                  開放中的 task 皆被結束)
 ```
 
+> `ON_HOLD`：能處理這筆 task 的人都在等自己發起的加簽（`holdRequester`）。加簽結束後回到 `PENDING`；
+> 案件取消、拒絕、退回或逾期時同樣轉 `CANCELLED`。等待中不列入待辦，也不做 SLA 掃描（見 `docs/13` §4.3）。
+
 > `TRANSFERRED` 的「本 task 結束、新建一筆」只適用 `SINGLE` 與 `SEQUENTIAL`。群組決策（`PARALLEL_ALL`／`PARALLEL_ANY`／`QUORUM`）
 > 的持有人轉派不結束 task，只在原 task 上替換席位（見 §5.4；未發佈，v0.16.2 之後）。
 
@@ -1295,7 +1298,7 @@ planner 依下表順序檢查，第一條不過就回它的碼；全部通過才
 白名單外的典型例子，全部會被擋：
 
 - `TASK_DECIDED`：任何決定，含轉簽、SLA 自動核准與升級。
-- `TASK_CANDIDATE_ACTIVATED`、`TASK_REASSIGNED`（管理員改派）。
+- `TASK_CANDIDATE_ACTIVATED`、`TASK_REASSIGNED`（管理員改派）、`TASK_HOLD_RELEASED`（加簽結束，回到原簽核人）。
 - `ADHOC_DIRECTIVE_CREATED`：任何人在 s0 之後下的臨時指令，包括 N 的持有人只下通知指令。
 - 其他人（含 N 的持有人）取消指令的 `ADHOC_DIRECTIVE_CANCELLED`；取回者取消非結案通知的指令。
 - `TASK_RECALLED`、`INSTANCE_*`。
@@ -1507,7 +1510,7 @@ async function handleOverdueTask(task) {
       break; // 僅步驟 1 的通知
 
     case 'AUTO_APPROVE':
-      // 以 task 的 assignee（無則第一位 candidate，依 createdAt）名義決策，見下方說明
+      // 以 task 的 assignee（無則第一位 candidate，依 createdAt，不含 `ON_HOLD`）名義決策，見下方說明
       await decideTask({ taskId, action: 'APPROVED', decidedByMemberId: actorId,
                          comment: 'SLA timeout auto-approved this task.' });
       break;
