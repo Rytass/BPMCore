@@ -195,12 +195,25 @@ describe('包含任一個', (): void => {
       'has(form.unit) && (form.unit != null && form.unit in ["u1","gone"])';
 
     renderEditor(stored, jest.fn());
-    expect(picked()).toBe('甲部 · D1,gone（已停用或不存在）');
-    expect(container.textContent).toContain('填單時已選不到');
+    expect(picked()).toBe('甲部 · D1,已停用或不存在的組織');
 
     renderEditor(stored, jest.fn(), []);
-    expect(picked()).toBe('u1,gone');
-    expect(container.textContent).not.toContain('填單時已選不到');
+    expect(picked()).toBe('尚未載入的組織,尚未載入的組織');
+  });
+
+  it('asks for an org unit while none is picked', (): void => {
+    const onChange = jest.fn<void, [string]>();
+
+    renderEditor(
+      'has(form.unit) && (form.unit != null && form.unit in ["u1"])',
+      onChange,
+    );
+    onChange.mockClear();
+    click('甲部 · D1');
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('請選擇組織');
+    expect(container.textContent).not.toContain('至少要有一個值');
   });
 
   it('picks a single org unit by name and stores its bare id', (): void => {
@@ -219,14 +232,13 @@ describe('包含任一個', (): void => {
 
     render('gone');
     expect(container.querySelector('s')?.textContent).toBe(
-      'gone（已停用或不存在）',
+      '已停用或不存在的組織',
     );
     click('乙部 · D2');
     expect(onChange).toHaveBeenLastCalledWith('u2');
 
     render('u2');
     expect(container.querySelector('s')?.textContent).toBe('乙部 · D2');
-    expect(container.textContent).not.toContain('填單時已選不到');
   });
 
   it('takes one typed value per line and follows a change from outside', (): void => {

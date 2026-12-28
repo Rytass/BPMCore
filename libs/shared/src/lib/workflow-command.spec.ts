@@ -498,7 +498,7 @@ describe('applyWorkflowCommand', () => {
           'has(form.unit) && (form.unit != null && form.unit in ["u1","u2"])',
         conditionOperator: 'CONTAINS_ANY',
         conditionValue: '["u1","u2"]',
-        label: '承辦部門 屬於任一個 甲部、u2',
+        label: '承辦部門 屬於任一個 甲部、找不到的組織',
       });
       expect(dataOf(set(state, { operator: 'EQUALS' }))).toMatchObject({
         condition: 'has(form.unit) && (form.unit != null && form.unit == "u1")',

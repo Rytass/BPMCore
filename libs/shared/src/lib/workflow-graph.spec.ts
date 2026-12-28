@@ -2325,7 +2325,7 @@ describe('org_unit field conditions', () => {
     ).toBeUndefined();
   });
 
-  it('labels units by the names given, and an unnamed one by its id', () => {
+  it('labels units by the names given, and never shows an id', () => {
     const names = [{ id: 'o1', name: '甲部' }];
 
     expect(readConditionLabel(ORG_FIELD, 'EQUALS', 'o1', names)).toBe(
@@ -2333,7 +2333,7 @@ describe('org_unit field conditions', () => {
     );
     expect(
       readConditionLabel(ORG_FIELD, 'CONTAINS_ANY', '["o1","gone"]', names),
-    ).toBe(`${ORG_FIELD.label} 屬於任一個 甲部、gone`);
+    ).toBe(`${ORG_FIELD.label} 屬於任一個 甲部、找不到的組織`);
   });
 
   it('compiles emptiness as before and refuses an ordering', () => {

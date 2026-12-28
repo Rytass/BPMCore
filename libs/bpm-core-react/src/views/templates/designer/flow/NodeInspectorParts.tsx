@@ -632,13 +632,14 @@ export function ConditionOrgUnitPicker({
       ? [value]
       : [];
   const options = orgUnits.map(readOrgUnitOption);
-  const isMissing = (id: string): boolean =>
-    orgUnits.length > 0 && !orgUnits.some((unit) => unit.id === id);
+  // Never the bare id: it is a key, and tells the author nothing.
+  const unlistedName =
+    orgUnits.length > 0 ? '已停用或不存在的組織' : '尚未載入的組織';
   const picked = values.map(
     (id): OrgUnitOption =>
       options.find((option) => option.id === id) ?? {
         id,
-        name: isMissing(id) ? `${id}（已停用或不存在）` : id,
+        name: unlistedName,
       },
   );
 
@@ -674,11 +675,6 @@ export function ConditionOrgUnitPicker({
           value={picked[0] ?? null}
         />
       )}
-      {values.some(isMissing) ? (
-        <Typography color="text-warning" variant="caption">
-          選到的組織有的已停用或不存在，填單時已選不到，請改選或移除。
-        </Typography>
-      ) : null}
     </div>
   );
 }
@@ -882,7 +878,9 @@ export function EntryConditionEditor({
         (field?.type === 'org_unit' && needsValue)) &&
       readConditionValueList(draft.value).length === 0 ? (
         <Typography color="text-warning" variant="caption">
-          至少要有一個值；填好之前，這個條件的修改不會存下來。
+          {field?.type === 'org_unit'
+            ? '請選擇組織'
+            : '至少要有一個值；填好之前，這個條件的修改不會存下來。'}
         </Typography>
       ) : null}
       <div>

@@ -3799,7 +3799,10 @@ export function readConditionLabel(
   const operatorLabel = readConditionOperatorLabel(operator, field);
   const readValueLabel = (item: string): string =>
     valueOptions.find((option) => option.id === item)?.name ??
-    readConditionValueLabel(field, item);
+    // Not the id: a key says nothing to whoever reads the line.
+    (field.type === 'org_unit'
+      ? '找不到的組織'
+      : readConditionValueLabel(field, item));
 
   if (!shouldConditionOperatorUseValue(operator)) {
     return `${field.label} ${operatorLabel}`;
