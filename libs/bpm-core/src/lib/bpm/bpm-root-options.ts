@@ -349,8 +349,9 @@ export interface BPMRootRuntimeOptions
    *
    * Know three things before turning it on:
    *
-   * 1. It settles delegation only. An approver who is the applicant, or whom
-   *    the stage keeps out, is treated as before.
+   * 1. It settles delegation only. An approver who is the applicant is treated
+   *    as before. One the stage keeps out for another reason stays out, and
+   *    that reason's own `whenEmpty` applies.
    * 2. It covers nobody else. A delegate kept out only by `excludeNodeActors`
    *    or `excludeFormMembers` still takes the seat with them, so a stage that
    *    is skipped because the delegate signed an earlier one is still skipped.
@@ -359,10 +360,11 @@ export interface BPMRootRuntimeOptions
    *    manager, now waits for the approver, who may be away.
    *
    * When a waiting signer's turn comes, the seat goes back to the approver even
-   * if another delegate was stored for it. In that case a seat that was
-   * transferred or reassigned by hand while it waited stays with whoever
-   * received it, unless the stage now keeps them out, and an approver who
-   * already holds another seat on the task does not get a second one.
+   * if another delegate was stored for it. Two seats keep whoever was stored
+   * instead: one an administrator reassigned while it waited, and one whose
+   * approver has another seat on the task, open or closed. Whoever took over a
+   * waiting seat is not checked again against the stage's exclusions, with the
+   * option on or off.
    *
    * Read when a task is created, when a waiting signer's turn comes, and when a
    * transfer, reassignment or SLA escalation checks its target's delegation.

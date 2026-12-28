@@ -2093,7 +2093,7 @@ to every kind of stage, also without `excludeInitiator`. The activity payload
 records it under `skippedDelegations` with the reason `AGENT_IS_INITIATOR`. A
 delegate the stage keeps out for another reason, for example because they signed
 an earlier stage, is treated as before, and so is an approver who is the
-applicant or whom the stage keeps out.
+applicant.
 
 ## GraphQL Surface
 

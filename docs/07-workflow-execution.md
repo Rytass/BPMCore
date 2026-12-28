@@ -807,14 +807,17 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   也不沿代理鏈往下找別人。每一種簽核來源、臨時加簽／會簽都適用；沒有設 `excludeInitiator` 的節點也算。
   - 只看申請人與代送人：代理人只是被 `excludeNodeActors`、`excludeFormMembers` 排除時照原本的規則，
     例如代理人簽過前面關卡而整關略過（`SKIP_NODE`）的節點仍然略過。代理人同時是申請人或代送人時，以本規則為準。
-  - 只處理代理：簽核人本人就是申請人或被本節點排除的人時，照原本的規則。代送人在沒有排除他的節點是一般簽核人，
+  - 只處理代理：簽核人本人就是申請人時，照原本的規則。代送人在沒有排除他的節點是一般簽核人，
     他把代理設給申請人時同樣退回他本人。
+  - 簽核人本人被本節點排除時仍然移除，沒有人剩下時看排除他本人的那個設定：本人簽過前面關卡、又把代理設給申請人時，
+    走 `excludeNodeActors.whenEmpty`，不是 `excludeInitiator.whenEmpty`。
   - 順序：解析 → 代理 → 職等檢查（主管鏈）→ 本規則 → 排除 → 去重 → `whenEmpty`。職等檢查先擋下的，只記職等的原因。
   - 任務的 activity payload 記一筆 `skippedDelegations`：
     `{ principalMemberId, agentMemberId, excludedMemberId, reason: 'AGENT_IS_INITIATOR' }`；`agentMemberId` 是代理鏈最後的人，
     `excludedMemberId` 是路徑上第一個碰到的申請人或代送人。
   - `SEQUENTIAL` 輪到下一位時重新解析，代理路徑碰到申請人或代送人就由本人簽，不沿用建立時存下的代理人。
-    兩個例外沿用存下的值（被拒絕的代理仍會記錄）：等待期間席位被人工轉簽或改派過（接手人此時沒有被本節點排除才算），以及本人在同一個 task 已有另一列。
+    兩個例外沿用存下的值（被拒絕的代理仍會記錄）：等待期間席位被管理員改派過，以及本人在同一個 task 已有另一列（含已結束的列）。
+    等待中的席位改派後，輪到時不會再檢查接手人是否已被本節點排除；這一點不論選項開關都一樣。
   - 轉簽、改派與 SLA 升級檢查目標的代理關係時也照本規則：目標代理給申請人或代送人，視為由目標本人簽。
   - 開啟後，席位只因代理給申請人或代送人而全部移除的節點不再走 `excludeInitiator.whenEmpty`：原本整關略過或改派主管的，都改等本人簽。
 - **COUNT 門檻**：排除申請人後剩下的人數低於 `QUORUM` 的 COUNT 門檻時，該 task 的
