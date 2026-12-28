@@ -893,7 +893,7 @@ Provider-agnostic LLM toolset (JSON Schema) over the form command layer, the for
 |---|---|---|
 | `FORM_TOOLSET` | const | `readonly WorkflowTool[]`: `list_field_types`, `get_form` (queries); `add_form_field`, `update_form_field`, `move_form_field`, `set_field_width`, `set_field_validation`, `set_field_visibility_condition`, `delete_form_field` (mutations). Tools that target an existing field take `fieldKey`; `add_form_field` takes `key` for the new field |
 | `FORM_TOOL_BY_NAME` | const | `ReadonlyMap<string, WorkflowTool>` lookup |
-| `FormFieldSnapshot` / `FormSnapshot` / `readFormSnapshot` | interface / function | LLM-readable view of the form; each field carries `readonly` (boolean, always read-only) next to `readonlyWhen` |
+| `FormFieldSnapshot` / `FormSnapshot` / `readFormSnapshot` | interface / function | LLM-readable view of the form; each field carries `readonly` (boolean, always read-only) next to `readonlyWhen`. `FormSnapshot.caseTitleFieldKeys?` lists the case title fields when set |
 | `FormToolResult` / `FormToolConfirmation` | type / interface | `{ ok, kind: 'mutation' \| 'query' \| 'confirmation', … }`; a confirmation is `{ action: 'delete_form_field', fieldKey, fieldLabel, references }` |
 | `ExecuteFormToolOptions` | interface | `{ workflowDefinition: WorkflowDefinition \| null, fieldAccess?, confirmedDeletions? }`; `confirmedDeletions` is set only by the host UI after the user confirms, never from model input |
 | `executeFormTool` | function | Run one tool call. `delete_form_field` on a referenced field returns a `confirmation` and deletes nothing until the host runs it again with that field in `confirmedDeletions` (the tool schema has no way for the model to confirm) |
