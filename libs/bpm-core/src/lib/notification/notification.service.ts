@@ -1596,9 +1596,13 @@ export class NotificationService {
       return task.assigneeMemberId;
     }
 
+    // A member who put the stage on hold for a pre-approval cannot act on it.
     const candidate = await this.taskCandidateRepository.findOne({
       order: { createdAt: 'ASC' },
-      where: { taskId: task.id },
+      where: {
+        status: Not(TaskCandidateStatusEnum.ON_HOLD),
+        taskId: task.id,
+      },
     });
 
     if (!candidate) {

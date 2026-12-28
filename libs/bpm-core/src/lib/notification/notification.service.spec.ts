@@ -8,6 +8,7 @@ import { ConflictException } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import {
   EntityManager,
+  FindOperator,
   In,
   IsNull,
   Not,
@@ -1867,6 +1868,29 @@ describe('NotificationService', () => {
       );
     });
 
+    it('never approves in the name of a seat on hold for a pre-approval', async (): Promise<void> => {
+      const fixture = createReassignmentFixture({
+        assigneeMemberId: null,
+        candidates: [
+          Object.assign(createTaskCandidate('seat-held', 'member-a'), {
+            status: TaskCandidateStatusEnum.ON_HOLD,
+          }),
+          Object.assign(createTaskCandidate('seat-open', 'member-b'), {
+            createdAt: new Date('2026-05-10T09:10:00.000Z'),
+          }),
+        ],
+      });
+
+      // The fixture's first approval always fails; only its member matters.
+      await expect(
+        fixture.service.runSlaScan(overdueAt),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(fixture.decideTask).toHaveBeenLastCalledWith(
+        expect.objectContaining({ decidedByMemberId: 'member-b' }),
+        { automatic: 'SLA_AUTO_APPROVE' },
+      );
+    });
+
     it('asks the engine to approve as the seat that was replaced when the task has no assignee', async (): Promise<void> => {
       const fixture = createReassignmentFixture({
         assigneeMemberId: null,
@@ -2513,8 +2537,23 @@ function createReassignmentFixture({
     {
       find: (): Promise<readonly TaskCandidateEntity[]> =>
         Promise.resolve(sortByCreatedAt(seats)),
-      findOne: (): Promise<TaskCandidateEntity | null> =>
-        Promise.resolve(sortByCreatedAt(seats)[0] ?? null),
+      // Only the `status: Not(...)` condition is read here.
+      findOne: ({
+        where,
+      }: {
+        readonly where: Readonly<Record<string, unknown>>;
+      }): Promise<TaskCandidateEntity | null> => {
+        const status = where['status'];
+        const excluded =
+          status instanceof FindOperator && status.type === 'not'
+            ? (status.value as unknown)
+            : null;
+
+        return Promise.resolve(
+          sortByCreatedAt(seats).find((seat) => seat.status !== excluded) ??
+            null,
+        );
+      },
     } as unknown as Repository<TaskCandidateEntity>,
     {
       findOne: (): Promise<ApprovalInstanceEntity> =>
