@@ -307,7 +307,10 @@ function instanceWithLabels(
       edges: [],
       meta: { schemaVersion: 1 },
       nodes: Object.entries(labels).map(([id, label]) => ({
-        data: { label },
+        data: {
+          label,
+          returnBehavior: { allowReturn: false, allowedTargets: 'PREVIOUS' },
+        },
         id,
         position: { x: 0, y: 0 },
         type: 'userTask',
