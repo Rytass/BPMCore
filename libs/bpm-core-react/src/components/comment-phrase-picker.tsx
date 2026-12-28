@@ -131,7 +131,7 @@ export function CommentPhrasePicker({
             ? { icon: CloseIcon, iconType: 'trailing' as const }
             : {})}
         >
-          {item.phrase}
+          <span>{item.phrase}</span>
         </Button>
       ))}
       {editingShown ? null : (
