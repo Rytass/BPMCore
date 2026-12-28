@@ -44535,6 +44535,40 @@ describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
     ).resolves.toEqual([]);
   });
 
+  it.each([
+    [false, 'member-001'],
+    [true, 'member-finance'],
+  ])(
+    'names who gets the seat of an approver delegating to the applicant (keep: %s)',
+    async (keepPrincipalWhenDelegateIsInitiator, memberId): Promise<void> => {
+      const fixture = createServiceFixture({
+        currentVersionId: 'template-version-1',
+        delegationResolutionByMember: {
+          'member-finance': {
+            delegationChain: [
+              {
+                from: 'member-finance',
+                reason: 'ALL',
+                ruleId: 'delegation-rule-1',
+                to: 'member-001',
+              },
+            ],
+            finalAssigneeMemberId: 'member-001',
+          },
+        },
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        rootOptions: {
+          keepPrincipalWhenDelegateIsInitiator,
+          submissionApproverPreviewEnabled: true,
+        },
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        templateWorkflowDefinition: createLinearUserTaskWorkflow(),
+      });
+
+      expect((await preview(fixture)).stages[0]?.memberIds).toEqual([memberId]);
+    },
+  );
+
   it('answers with the delegate who would really get the task, and stores nothing', async (): Promise<void> => {
     const fixture = createPreviewFixture({
       submissionApproverPreviewEnabled: true,
