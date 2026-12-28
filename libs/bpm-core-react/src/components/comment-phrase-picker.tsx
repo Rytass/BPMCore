@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactElement } from 'react';
 import { CloseIcon, PlusIcon } from '@mezzanine-ui/icons';
-import { Button, Typography } from '@mezzanine-ui/react';
+import { Button, Modal, Typography } from '@mezzanine-ui/react';
 import {
   addCommentPhrase,
   deleteCommentPhrase,
@@ -11,6 +11,7 @@ import {
   type CommentPhraseRecord,
 } from '@rytass/bpm-core-client/workflow';
 import { COMMENT_PHRASE_MAX_LENGTH } from '@rytass/bpm-core-shared/status';
+import { useCompactViewport } from '../lib/responsive';
 import styles from './comment-phrase-picker.module.scss';
 
 interface CommentPhrasePickerProps {
@@ -27,7 +28,8 @@ export function insertCommentPhrase(comment: string, phrase: string): string {
 
 /**
  * The member's own reusable comments, under a comment box: a click puts one
- * in, 存成常用意見 keeps what is typed, 編輯 turns the clicks into deletions.
+ * in, 存成常用意見 keeps what is typed, 編輯 turns the clicks into deletions,
+ * each confirmed first.
  * Turned off, or a list that cannot be read (an older API, a failed request),
  * shows nothing,
  * so it never stands in the way of a decision.
@@ -43,6 +45,33 @@ export function CommentPhrasePicker({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<CommentPhraseRecord | null>(null);
+  const compactViewport = useCompactViewport();
+  const confirming = removing !== null;
+
+  // Escape closes the confirmation only. This runs before every overlay's own
+  // listener on `document`: the comment dialog underneath must not take the
+  // same key press and lose what was typed.
+  useEffect((): (() => void) | undefined => {
+    if (!confirming) {
+      return undefined;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setRemoving(null);
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+
+    return (): void =>
+      window.removeEventListener('keydown', handleKeyDown, true);
+  }, [confirming]);
 
   useEffect((): (() => void) => {
     let cancelled = false;
@@ -122,7 +151,7 @@ export function CommentPhrasePicker({
           key={item.id}
           onClick={(): void => {
             if (editingShown) {
-              void handleDelete(item.id);
+              setRemoving(item);
             } else {
               onChange(insertCommentPhrase(value, item.phrase));
             }
@@ -167,6 +196,32 @@ export function CommentPhrasePicker({
           {error}
         </Typography>
       ) : null}
+      <Modal
+        cancelText="取消"
+        confirmButtonProps={{ variant: 'destructive-primary' }}
+        confirmText="刪除"
+        fullScreen={compactViewport}
+        modalStatusType="error"
+        modalType="standard"
+        onCancel={(): void => setRemoving(null)}
+        onClose={(): void => setRemoving(null)}
+        onConfirm={(): void => {
+          setRemoving(null);
+
+          if (removing) {
+            void handleDelete(removing.id);
+          }
+        }}
+        open={confirming}
+        showModalFooter
+        showModalHeader
+        size="tight"
+        title="刪除常用意見"
+      >
+        <Typography color="text-neutral" variant="body">
+          {removing ? `確定刪除「${removing.phrase}」？` : ''}
+        </Typography>
+      </Modal>
     </div>
   );
 }

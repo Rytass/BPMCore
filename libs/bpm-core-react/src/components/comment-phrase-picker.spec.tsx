@@ -35,6 +35,27 @@ jest.mock('@mezzanine-ui/react', () => ({
   }: {
     readonly children: ReactNode;
   }): ReactElement => <p role="alert">{children}</p>,
+  Modal: ({
+    children,
+    onCancel,
+    onConfirm,
+    open,
+  }: {
+    readonly children: ReactNode;
+    readonly onCancel: () => void;
+    readonly onConfirm: () => void;
+    readonly open: boolean;
+  }): ReactElement | null =>
+    open ? (
+      <div role="dialog">
+        {children}
+        <button onClick={onCancel}>取消</button>
+        <button onClick={onConfirm}>刪除</button>
+      </div>
+    ) : null,
+}));
+jest.mock('../lib/responsive', () => ({
+  useCompactViewport: (): boolean => false,
 }));
 jest.mock('@rytass/bpm-core-client/workflow', () => ({
   addCommentPhrase: jest.fn(),
@@ -133,6 +154,18 @@ describe('CommentPhrasePicker', (): void => {
     await render('');
     await click('編輯');
     await click('同意');
+
+    // Nothing is deleted before the member confirms.
+    expect(container.querySelector('[role="dialog"]')?.textContent).toContain(
+      '確定刪除「同意」？',
+    );
+    expect(deleteMock).not.toHaveBeenCalled();
+    await click('取消');
+    expect(deleteMock).not.toHaveBeenCalled();
+    expect(button('同意')).toBeDefined();
+
+    await click('同意');
+    await click('刪除');
 
     expect(deleteMock).toHaveBeenCalledWith('p1');
     expect(onChange).not.toHaveBeenCalled();
