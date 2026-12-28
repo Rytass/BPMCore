@@ -4649,11 +4649,13 @@ export class WorkflowEngineService {
     const instance = await manager
       .getRepository(ApprovalInstanceEntity)
       .findOne({ where: { id: directive.instanceId } });
-    const openTasks = (
-      await taskRepository.find({ where: { instanceId: directive.instanceId } })
-    ).filter((task) => OPEN_TASK_STATUSES.includes(task.status));
-    const adhocTask = openTasks.find(
-      (task) => task.adhocDirectiveId === directive.id,
+    const instanceTasks = await taskRepository.find({
+      where: { instanceId: directive.instanceId },
+    });
+    const adhocTask = instanceTasks.find(
+      (task) =>
+        task.adhocDirectiveId === directive.id &&
+        OPEN_TASK_STATUSES.includes(task.status),
     );
 
     if (!instance || !adhocTask) {
@@ -4664,7 +4666,12 @@ export class WorkflowEngineService {
     }
 
     const cancelledAt = new Date();
-    const cancelledTasks = readWithNestedPreApprovals(adhocTask, openTasks);
+    // Through finished tasks as well: whoever signed one of them may have asked
+    // somebody who has not.
+    const cancelledTasks = readWithNestedPreApprovals(
+      adhocTask,
+      instanceTasks,
+    ).filter((task) => OPEN_TASK_STATUSES.includes(task.status));
     const cancelledTaskIds = cancelledTasks.map((task) => task.id);
 
     await taskRepository.save(
@@ -4746,7 +4753,11 @@ export class WorkflowEngineService {
       );
     }
 
-    return cancelledDirective;
+    // The release wrote to it as well.
+    return (
+      (await directiveRepository.findOne({ where: { id: directive.id } })) ??
+      cancelledDirective
+    );
   }
 
   /**
@@ -4955,7 +4966,8 @@ export class WorkflowEngineService {
    * recipient and type).
    *
    * Nobody can sign, or ask for a pre-approval on, a task that is on hold, so
-   * the last time either happened is when its hold began.
+   * the last time either happened is when its hold began. An administrator can
+   * move a seat meanwhile, which closes the old row without a signature.
    */
   private async readSlaAfterHold(
     manager: EntityManager,
@@ -4975,7 +4987,9 @@ export class WorkflowEngineService {
         .find({ where: { originTaskId: task.id } }),
     ]);
     const heldSince = Math.max(
-      ...candidates.map(({ decidedAt }) => decidedAt?.getTime() ?? 0),
+      ...candidates
+        .filter(({ status }) => status === TaskCandidateStatusEnum.COMPLETED)
+        .map(({ decidedAt }) => decidedAt?.getTime() ?? 0),
       ...directives
         .filter(
           ({ targetValue }) => readAdhocHeldMemberId(targetValue) !== null,
@@ -17093,20 +17107,20 @@ function isEveryOpenSeatOnHold(
   );
 }
 
-/** `task` and the open pre-approvals requested on it, on those, and so on. */
+/** `task` and the pre-approvals requested on it, on those, and so on. */
 function readWithNestedPreApprovals(
   task: TaskEntity,
-  openTasks: readonly TaskEntity[],
+  tasks: readonly TaskEntity[],
 ): readonly TaskEntity[] {
   return [
     task,
-    ...openTasks
+    ...tasks
       .filter(
         (candidate) =>
           candidate.adhocOriginTaskId === task.id &&
           candidate.adhocType === AdhocDirectiveTypeEnum.PRE_APPROVAL,
       )
-      .flatMap((nested) => readWithNestedPreApprovals(nested, openTasks)),
+      .flatMap((nested) => readWithNestedPreApprovals(nested, tasks)),
   ];
 }
 

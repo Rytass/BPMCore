@@ -28642,6 +28642,25 @@ describe('pre-approval that holds its requester (holdRequester)', (): void => {
       });
     });
 
+    it('does not count it either when an administrator moved the seat meanwhile', async (): Promise<void> => {
+      const fixture = createWindowFixture();
+      const adhocTask = await hold(fixture);
+
+      jest.setSystemTime(Date.now() + 4 * HOUR);
+      await fixture.service.reassignTask('task-1', {
+        actorMemberId: 'admin-001',
+        fromMemberId: REQUESTER,
+        reason: '原簽核人離職',
+        toMemberId: 'member-to',
+      });
+      jest.setSystemTime(Date.now() + HOUR);
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readLatestTask(fixture, 'task-1')?.slaDueAt).toEqual(
+        new Date(DUE.getTime() + 5 * HOUR),
+      );
+    });
+
     it('gains nothing from asking and withdrawing at once', async (): Promise<void> => {
       const fixture = createWindowFixture();
       const adhocTask = await hold(fixture);
@@ -28868,6 +28887,7 @@ describe('pre-approval that holds its requester (holdRequester)', (): void => {
       const cancelled = await withdraw(fixture, first);
 
       expect(cancelled.status).toBe(AdhocDirectiveStatusEnum.CANCELLED);
+      expect(cancelled.heldMemberId).toBeNull();
       expect(readLatestTask(fixture, first.id)?.status).toBe(
         TaskStatusEnum.CANCELLED,
       );
@@ -28894,6 +28914,36 @@ describe('pre-approval that holds its requester (holdRequester)', (): void => {
       expect(readReleases(fixture).map((log) => log.payload['outcome'])).toEqual(
         ['CANCELLED'],
       );
+    });
+
+    it('reaches a signer who was asked by one that already signed', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+      const first = await hold(fixture);
+      const second = await hold(fixture, {
+        memberIds: ['member-e'],
+        requestedByMemberId: 'member-d',
+        taskId: first.id,
+      });
+      const third = await fixture.service.requestAdhocPreApproval({
+        onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+        requestedByMemberId: 'member-e',
+        target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-f'] },
+        taskId: second.id,
+      });
+
+      await decide(fixture, second.id, 'member-e');
+      await withdraw(fixture, first);
+
+      expect(
+        [first, second, third].map(
+          ({ id }) => readLatestTask(fixture, id)?.status,
+        ),
+      ).toEqual([
+        TaskStatusEnum.CANCELLED,
+        // What was signed stays on record.
+        TaskStatusEnum.COMPLETED,
+        TaskStatusEnum.CANCELLED,
+      ]);
     });
 
     it('is refused to anyone else, and after the added signer approved', async (): Promise<void> => {
