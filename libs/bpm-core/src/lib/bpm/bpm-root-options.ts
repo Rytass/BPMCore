@@ -318,9 +318,10 @@ export interface BPMRootRuntimeOptions
    *    `minPositionLevel`, and `whenEmpty` applies only when nobody is left.
    *    The same goes for a manager who delegates to a lower manager on the
    *    chain, who then holds one seat for both.
-   *    `keepPrincipalWhenDelegateExcluded` keeps the manager on the stage when
-   *    the delegate is the applicant or someone excluded, here and in point 2.
-   *    It does nothing about a delegate who is a lower manager.
+   *    `keepPrincipalWhenDelegateIsInitiator` keeps the manager on the stage
+   *    when the delegate is the applicant or the submitter, here and in point 2.
+   *    It does nothing about a delegate who is excluded for another reason or
+   *    who is a lower manager.
    * 4. A stage that continues an earlier chain (`CHAIN_CONTINUATION`) goes by
    *    the level of whoever really signed, so after a lower delegate signed
    *    the earlier stage, it can ask for the same manager again.
@@ -334,30 +335,28 @@ export interface BPMRootRuntimeOptions
 
   /**
    * What happens to an approver's seat when their delegation ends at, or passes
-   * through, someone who must not sign the case: the applicant, whoever
-   * submitted it for them, or anyone the stage keeps out (`excludeInitiator`,
-   * `excludeNodeActors`, `excludeFormMembers`).
+   * through, the applicant or whoever submitted the case for them.
    *
    * `true` leaves the seat with the approver. The delegation is not applied,
    * nobody further down the chain is tried, and the task's activity records it
-   * under `skippedDelegations` with the reason `AGENT_EXCLUDED`. The applicant
-   * and the submitter count on every stage, also one without
+   * under `skippedDelegations` with the reason `AGENT_IS_INITIATOR` (for the
+   * submitter too). It holds on every stage, also one without
    * `excludeInitiator`.
    *
-   * Default `false`: on a stage that excludes them the whole seat is removed,
-   * and `whenEmpty` decides once nobody is left; on any other stage the
-   * delegation applies, so the applicant can sign their own case.
+   * Default `false`: with `excludeInitiator` the whole seat is removed, and
+   * `whenEmpty` decides once nobody is left; without it the delegation applies,
+   * so the applicant can sign their own case.
    *
    * Know three things before turning it on:
    *
-   * 1. It settles delegation only. An approver who is the applicant, or who is
-   *    kept out for another reason, is treated as before.
-   * 2. A stage whose only seats were lost to excluded delegates no longer
-   *    reaches `whenEmpty`. One that was skipped (`SKIP_NODE`), for example
-   *    because the delegate had signed an earlier stage, or handed to a manager
-   *    now waits for the approver, who may be away.
-   * 3. A transfer or reassignment to someone whose own delegate is kept out is
-   *    allowed, since the seat would stay with them.
+   * 1. It settles delegation only. An approver who is the applicant, or whom
+   *    the stage keeps out, is treated as before.
+   * 2. It covers nobody else. A delegate kept out only by `excludeNodeActors`
+   *    or `excludeFormMembers` still takes the seat with them, so a stage that
+   *    is skipped because the delegate signed an earlier one is still skipped.
+   * 3. A stage whose only seats were lost to such delegates no longer reaches
+   *    `excludeInitiator.whenEmpty`: one that was skipped, or handed to a
+   *    manager, now waits for the approver, who may be away.
    *
    * When a waiting signer's turn comes, the seat goes back to the approver even
    * if another delegate was stored for it. In that case a seat that was
@@ -366,10 +365,10 @@ export interface BPMRootRuntimeOptions
    * already holds another seat on the task does not get a second one.
    *
    * Read when a task is created, when a waiting signer's turn comes, and when a
-   * transfer or reassignment is checked. Tasks already assigned stay as they
-   * are.
+   * transfer, reassignment or SLA escalation checks its target's delegation.
+   * Tasks already assigned stay as they are.
    */
-  readonly keepPrincipalWhenDelegateExcluded?: boolean;
+  readonly keepPrincipalWhenDelegateIsInitiator?: boolean;
 
   /**
    * Names the templates whose cases a reader's read-all role or permission

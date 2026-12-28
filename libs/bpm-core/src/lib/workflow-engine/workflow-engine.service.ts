@@ -970,8 +970,8 @@ interface ResolvedApproverCandidate {
 /**
  * A delegation that was resolved for a candidate but not applied: on a manager
  * chain because the delegate's grade is below the grade of the member they
- * would replace, or because the delegation runs into someone who must not sign
- * ({@link applyExcludedDelegateGate}). Recorded on the activity payload (not in
+ * would replace, or because the delegation runs into the initiator or submitter
+ * ({@link applyInitiatorDelegateGate}). Recorded on the activity payload (not in
  * `delegationChain`, which consumers read as a real delegation).
  */
 type SkippedDelegation =
@@ -984,11 +984,11 @@ type SkippedDelegation =
     }
   | {
       readonly agentMemberId: string;
-      // The member on the delegation path the stage keeps out: the delegate
+      // The initiator or submitter on the delegation path: the delegate
       // themselves, or someone the delegation passed through.
       readonly excludedMemberId: string;
       readonly principalMemberId: string;
-      readonly reason: 'AGENT_EXCLUDED';
+      readonly reason: 'AGENT_IS_INITIATOR';
     };
 
 interface RuntimeTaskCandidate {
@@ -999,11 +999,12 @@ interface RuntimeTaskCandidate {
   readonly sourceType: CandidateSourceType;
 }
 
-/** See {@link applyExcludedDelegateGate}. */
+/** See {@link applyInitiatorDelegateGate}. */
 interface DelegationExclusions {
   /**
-   * Nobody's delegate: the people the node keeps out, plus the initiator and
-   * the submitter whether or not the node excludes them.
+   * Nobody's delegate: the initiator and the submitter, whether or not the
+   * node excludes them. Not the others a node keeps out: a delegate who signed
+   * an earlier stage still leaves the seat to the node's own rules.
    */
   readonly delegateMemberIds: readonly string[];
   /**
@@ -1395,8 +1396,8 @@ export class WorkflowEngineService {
     // On unless the host turned it off, unlike the switches above.
     this.managerChainDelegateGradeCheckEnabled =
       rootOptions?.managerChainDelegateGradeCheckEnabled !== false;
-    this.keepPrincipalWhenDelegateExcluded =
-      rootOptions?.keepPrincipalWhenDelegateExcluded === true;
+    this.keepPrincipalWhenDelegateIsInitiator =
+      rootOptions?.keepPrincipalWhenDelegateIsInitiator === true;
     // Same three-way order as the guard: a host binding under the token, then
     // the runtime instance, then no policy at all.
     this.workflowReadPolicy =
@@ -1583,8 +1584,8 @@ export class WorkflowEngineService {
   /** See `BPMRootRuntimeOptions.managerChainDelegateGradeCheckEnabled`; on unless the host turned it off. */
   private readonly managerChainDelegateGradeCheckEnabled: boolean;
 
-  /** See `BPMRootRuntimeOptions.keepPrincipalWhenDelegateExcluded`; off unless the host set it. */
-  private readonly keepPrincipalWhenDelegateExcluded: boolean;
+  /** See `BPMRootRuntimeOptions.keepPrincipalWhenDelegateIsInitiator`; off unless the host set it. */
+  private readonly keepPrincipalWhenDelegateIsInitiator: boolean;
 
   private readonly serviceTaskDispatcher: BPMWorkflowServiceTaskDispatcher;
 
@@ -9630,8 +9631,8 @@ export class WorkflowEngineService {
    * as well when the new delegation path would run through one of them:
    * creation already filtered such paths out, and a delegation added while the
    * candidate waited must not bring them back. With
-   * `keepPrincipalWhenDelegateExcluded` such a path returns the candidate to
-   * the member it was meant for instead, unless somebody transferred or
+   * `keepPrincipalWhenDelegateIsInitiator` a path through the initiator or
+   * submitter returns the candidate to the member it was meant for instead, unless somebody transferred or
    * reassigned the waiting seat by hand: that choice stands while the node
    * does not keep out whoever received it.
    */
@@ -9674,7 +9675,7 @@ export class WorkflowEngineService {
     );
 
     const handedOver =
-      skippedDelegation?.reason === 'AGENT_EXCLUDED' &&
+      skippedDelegation?.reason === 'AGENT_IS_INITIATOR' &&
       !excludedMemberIds.includes(candidate.memberId) &&
       readDelegationSteps(candidate.delegationChain).some(
         (step) => step.ruleId === null,
@@ -11977,7 +11978,7 @@ export class WorkflowEngineService {
   }
 
   /**
-   * What {@link applyExcludedDelegateGate} goes by on a node that keeps out
+   * What {@link applyInitiatorDelegateGate} goes by on a node that keeps out
    * `excludedMemberIds`. `null` while the host has the option off, which
    * leaves every delegation as it is.
    */
@@ -11985,12 +11986,9 @@ export class WorkflowEngineService {
     instance: ApprovalInstanceEntity,
     excludedMemberIds: readonly string[],
   ): DelegationExclusions | null {
-    return this.keepPrincipalWhenDelegateExcluded
+    return this.keepPrincipalWhenDelegateIsInitiator
       ? {
-          delegateMemberIds: uniqueTexts([
-            ...readInitiatorAndSubmitter(instance),
-            ...excludedMemberIds,
-          ]),
+          delegateMemberIds: readInitiatorAndSubmitter(instance),
           principalMemberIds: uniqueTexts([
             instance.initiatorMemberId,
             ...excludedMemberIds,
@@ -12032,7 +12030,7 @@ export class WorkflowEngineService {
 
     return resolved.map(({ candidate, resolution }): RuntimeTaskCandidate => {
       const { skippedDelegation, ...delegationResolution } =
-        applyExcludedDelegateGate(
+        applyInitiatorDelegateGate(
           candidate.memberId,
           applyGradeGate(candidate.memberId, resolution, gradeGated, levels),
           delegationExclusions,
@@ -12050,7 +12048,7 @@ export class WorkflowEngineService {
 
   /**
    * One member's delegation, gated as {@link applyGradeGate} and
-   * {@link applyExcludedDelegateGate} say.
+   * {@link applyInitiatorDelegateGate} say.
    */
   private async resolveDelegation(
     manager: EntityManager,
@@ -12075,7 +12073,7 @@ export class WorkflowEngineService {
           )
         : new Map<string, number | null>();
 
-    return applyExcludedDelegateGate(
+    return applyInitiatorDelegateGate(
       principalMemberId,
       applyGradeGate(principalMemberId, resolution, gradeGated, levels),
       delegationExclusions,
@@ -15441,14 +15439,14 @@ function applyGradeGate(
 }
 
 /**
- * A delegation that ends at, or passes through, someone who may not be a
- * delegate is not applied: the member stays and the refusal is returned so it
+ * A delegation that ends at, or passes through, the initiator or the submitter
+ * is not applied: the member stays and the refusal is returned so it
  * can be recorded. As with {@link applyGradeGate}, nobody further down the
  * chain is tried instead. The initiator, or a member the node keeps out, gets
  * nothing back: their delegation is left alone for the node's own exclusion
  * rules to judge.
  */
-function applyExcludedDelegateGate(
+function applyInitiatorDelegateGate(
   principalMemberId: string,
   resolution: GatedDelegation,
   exclusions: DelegationExclusions | null,
@@ -15477,7 +15475,7 @@ function applyExcludedDelegateGate(
       agentMemberId: resolution.finalAssigneeMemberId,
       excludedMemberId,
       principalMemberId,
-      reason: 'AGENT_EXCLUDED',
+      reason: 'AGENT_IS_INITIATOR',
     },
   };
 }

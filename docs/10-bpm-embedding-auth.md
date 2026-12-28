@@ -211,7 +211,7 @@ BPMCore 不再提供 mock fallback；
       signerRecallEnabled: false, // 預設值，見 docs/11 §2f
       initiatorRecallEnabled: false, // 預設值，見 docs/07 §5.7；打開前先處理 INSTANCE_RECALLED 事件
       managerChainDelegateGradeCheckEnabled: true, // 預設值，見 docs/07 §4.1.1；false 時主管鏈的代理不看職等
-      keepPrincipalWhenDelegateExcluded: false, // 預設值，見 docs/07 §4.4；true 時代理人是被排除的人就退回本人簽
+      keepPrincipalWhenDelegateIsInitiator: false, // 預設值，見 docs/07 §4.4；true 時代理人是申請人或代送人就退回本人簽
       notificationEmailEnabled: 'auto',
       notificationEmailSmtpHost: 'smtp.example.com',
       notificationEmailSmtpPort: 587,

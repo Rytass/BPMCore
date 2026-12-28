@@ -12050,18 +12050,37 @@ describe('WorkflowEngineService', () => {
             ).resolves.toEqual(['member-b']);
           });
 
-          it('keeps a candidate who delegated to the earlier approver when the host keeps the principal', async (): Promise<void> => {
+          it('still skips the node when the delegate signed the earlier one and the host keeps the principal', async (): Promise<void> => {
+            const fixture = exclusionFixture({
+              delegationResolutionByMember: {
+                'member-d': delegateTo('member-d', 'member-a'),
+              },
+              excludeInitiator: { whenEmpty: 'FAIL' },
+              excludeNodeActors: nodeActors(['ACT3'], 'SKIP_NODE'),
+              resolver: directOf('member-d'),
+              rootOptions: { keepPrincipalWhenDelegateIsInitiator: true },
+            });
+
+            await fixture.service.processInstance('instance-1');
+
+            expect(fixture.savedTasks).toEqual([]);
+            expect(
+              fixture.savedSingleActivityLogs.some(
+                (log) => log.payload['skippedByNodeActorExclusion'] === true,
+              ),
+            ).toBe(true);
+          });
+
+          it('returns the seat on such a node when the delegate is the initiator', async (): Promise<void> => {
             await expect(
               candidatesAfterProcessing({
                 delegationResolutionByMember: {
-                  'member-a': delegateTo('member-a', 'member-x'),
-                  'member-d': delegateTo('member-d', 'member-a'),
+                  'member-d': delegateTo('member-d', 'member-001'),
                 },
-                excludeNodeActors: nodeActors(['ACT3']),
-                // member-a signed ACT3: their own seat, delegated or not,
-                // still goes.
-                resolver: directOf('member-a', 'member-d'),
-                rootOptions: { keepPrincipalWhenDelegateExcluded: true },
+                excludeInitiator: { whenEmpty: 'FAIL' },
+                excludeNodeActors: nodeActors(['ACT3'], 'SKIP_NODE'),
+                resolver: directOf('member-d'),
+                rootOptions: { keepPrincipalWhenDelegateIsInitiator: true },
               }),
             ).resolves.toEqual(['member-d']);
           });
@@ -12695,21 +12714,18 @@ describe('WorkflowEngineService', () => {
             await expect(attempt).rejects.toThrow(ConflictException);
           });
 
-          it('hands the task to someone who delegated to the signer of the earlier node when the host keeps the principal', async (): Promise<void> => {
-            const fixture = transferFixture(
-              nodeActors(['ACT3']),
-              { 'member-b': delegateTo('member-b', 'member-a') },
-              undefined,
-              { keepPrincipalWhenDelegateExcluded: true },
+          it('still refuses someone who delegated to the signer of the earlier node when the host keeps the principal', async (): Promise<void> => {
+            const attempt = transferTo(
+              transferFixture(
+                nodeActors(['ACT3']),
+                { 'member-b': delegateTo('member-b', 'member-a') },
+                undefined,
+                { keepPrincipalWhenDelegateIsInitiator: true },
+              ),
+              'member-b',
             );
 
-            await transferTo(fixture, 'member-b');
-
-            expect(
-              fixture.savedTasks.some(
-                (task) => task.assigneeMemberId === 'member-b',
-              ),
-            ).toBe(true);
+            await expect(attempt).rejects.toThrow(ConflictException);
           });
 
           it('lets the task go to the signer of a listed node that was skipped the last time', async (): Promise<void> => {
@@ -18890,11 +18906,11 @@ describe('WorkflowEngineService', () => {
     });
   });
 
-  describe('keepPrincipalWhenDelegateExcluded', () => {
+  describe('keepPrincipalWhenDelegateIsInitiator', () => {
     const INITIATOR = 'member-001';
     const SUBMITTER = 'member-assistant';
     const rootOptions: BPMRootRuntimeOptions = {
-      keepPrincipalWhenDelegateExcluded: true,
+      keepPrincipalWhenDelegateIsInitiator: true,
     };
     const delegateAlong = (
       ...path: readonly string[]
@@ -18960,7 +18976,7 @@ describe('WorkflowEngineService', () => {
             agentMemberId: INITIATOR,
             excludedMemberId: INITIATOR,
             principalMemberId: 'member-finance',
-            reason: 'AGENT_EXCLUDED',
+            reason: 'AGENT_IS_INITIATOR',
           },
         ]);
       });
@@ -18998,7 +19014,7 @@ describe('WorkflowEngineService', () => {
               agentMemberId: path[2],
               excludedMemberId: INITIATOR,
               principalMemberId: 'member-finance',
-              reason: 'AGENT_EXCLUDED',
+              reason: 'AGENT_IS_INITIATOR',
             },
           ]);
         },
@@ -19110,7 +19126,7 @@ describe('WorkflowEngineService', () => {
           ['member-m2', 0],
         ]);
         expect(readSkipped(fixture)).toMatchObject([
-          { principalMemberId: 'member-m2', reason: 'AGENT_EXCLUDED' },
+          { principalMemberId: 'member-m2', reason: 'AGENT_IS_INITIATOR' },
         ]);
       });
 
@@ -19187,7 +19203,7 @@ describe('WorkflowEngineService', () => {
             log.eventType === ActivityLogEventTypeEnum.TASK_CANDIDATE_ACTIVATED,
         )?.payload['skippedDelegations'],
       ).toMatchObject([
-        { principalMemberId: 'member-b', reason: 'AGENT_EXCLUDED' },
+        { principalMemberId: 'member-b', reason: 'AGENT_IS_INITIATOR' },
       ]);
     });
 
@@ -19387,7 +19403,7 @@ describe('WorkflowEngineService', () => {
         }),
       ).resolves.toMatchObject({ assigneeMemberId: 'member-d' });
       expect(readSkipped(fixture)).toMatchObject([
-        { principalMemberId: 'member-d', reason: 'AGENT_EXCLUDED' },
+        { principalMemberId: 'member-d', reason: 'AGENT_IS_INITIATOR' },
       ]);
     });
   });
@@ -29680,48 +29696,38 @@ describe('administrator task reassignment', (): void => {
     },
   );
 
-  it.each([
-    [
-      'member-to',
-      'member-earlier',
-      'member-to',
-      null,
-      TaskReassignmentOutcomeEnum.WOULD_REASSIGN,
-    ],
-    [
-      'member-earlier',
-      'member-to',
-      'member-to',
-      TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_NODE_ACTOR,
-      TaskReassignmentOutcomeEnum.REJECTED,
-    ],
-  ])(
-    'with keepPrincipalWhenDelegateExcluded, %s delegating to %s and %s taking over gives %s',
-    async (from, to, toMemberId, errorCode, outcome): Promise<void> => {
-      const { fixture } = createOpenTaskFixture({
-        assigneeMemberId: 'member-from',
-        delegationResolutionByMember: {
-          [from]: {
-            delegationChain: [
-              { from, reason: 'ALL', ruleId: 'rule-excluded', to },
-            ],
-            finalAssigneeMemberId: to,
-          },
+  it('still rejects a target who delegated to an earlier signer when the host keeps the principal', async (): Promise<void> => {
+    const { fixture } = createOpenTaskFixture({
+      assigneeMemberId: 'member-from',
+      delegationResolutionByMember: {
+        'member-to': {
+          delegationChain: [
+            {
+              from: 'member-to',
+              reason: 'ALL',
+              ruleId: 'rule-excluded',
+              to: 'member-earlier',
+            },
+          ],
+          finalAssigneeMemberId: 'member-earlier',
         },
-        earlierApproval: { memberId: 'member-earlier' },
-        excludeNodeActors: { nodeIds: ['ACT3'], whenEmpty: 'FAIL' },
-        rootOptions: { keepPrincipalWhenDelegateExcluded: true },
-      });
+      },
+      earlierApproval: { memberId: 'member-earlier' },
+      excludeNodeActors: { nodeIds: ['ACT3'], whenEmpty: 'FAIL' },
+      rootOptions: { keepPrincipalWhenDelegateIsInitiator: true },
+    });
 
-      await expect(
-        reassign(fixture, {
-          dryRun: true,
-          fromMemberId: 'member-from',
-          toMemberId,
-        }),
-      ).resolves.toMatchObject({ errorCode, outcome });
-    },
-  );
+    await expect(
+      reassign(fixture, {
+        dryRun: true,
+        fromMemberId: 'member-from',
+        toMemberId: 'member-to',
+      }),
+    ).resolves.toMatchObject({
+      errorCode: TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_NODE_ACTOR,
+      outcome: TaskReassignmentOutcomeEnum.REJECTED,
+    });
+  });
 
   it('reassigns to a member who approved an earlier node when the node omits excludeNodeActors (control)', async (): Promise<void> => {
     const { fixture } = createOpenTaskFixture({
@@ -42321,7 +42327,7 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
       await expect(approversOf(fixture)).resolves.toEqual(['member-director']);
     });
 
-    it('keeps the approver who delegated to the picked person when the host keeps the principal', async (): Promise<void> => {
+    it('still climbs from the approver who delegated to the picked person when the host keeps the principal', async (): Promise<void> => {
       const fixture = fixtureFor(
         workflow({
           excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
@@ -42331,11 +42337,11 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
           delegationResolutionByMember: {
             'member-head': delegateTo('member-head', 'member-x'),
           },
-          rootOptions: { keepPrincipalWhenDelegateExcluded: true },
+          rootOptions: { keepPrincipalWhenDelegateIsInitiator: true },
         },
       );
 
-      await expect(approversOf(fixture)).resolves.toEqual(['member-head']);
+      await expect(approversOf(fixture)).resolves.toEqual(['member-director']);
     });
 
     it('climbs from the picked person who delegated their seat away', async (): Promise<void> => {
