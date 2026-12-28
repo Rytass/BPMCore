@@ -557,6 +557,17 @@ UNIQUE (task_id, recipient_member_id, type, channel)
   WHERE task_id IS NOT NULL AND type IN ('SLA_WARNING', 'SLA_OVERDUE')  -- UQ_notifications_sla_once
 ```
 
+### `member_comment_phrases`
+
+每位成員自己的常用簽核意見，只有本人讀得到、刪得掉。與已送出的決議沒有關聯，刪除不影響歷程。
+
+| 欄位         | 型別        | 說明                               |
+| ------------ | ----------- | ---------------------------------- |
+| `id`         | uuid        | PK                                 |
+| `member_id`  | text        | 擁有者；與 `phrase` 合起來唯一     |
+| `phrase`     | text        | 內容，服務端限 200 字、每人 30 句  |
+| `created_at` | timestamptz | 建立時間，清單由舊到新             |
+
 ### `notification_preferences`
 
 ```

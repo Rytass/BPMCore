@@ -134,6 +134,7 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | The applicant as approver or notify recipient: `ApproverResolver` takes `{ type: 'INITIATOR' }`, the case's `initiatorMemberId` (never the member who submitted on their behalf). The designer offers it as 申請人本人 in the 簽核人 and 知會對象 pickers, the workflow toolset reads it, and a dry run names the member it is run for. A stage using it cannot set `excludeInitiator`: new export `readInitiatorApproverExcludedIssue` says so when the designer saves a draft, and the publish lint adds `WORKFLOW_LINT_MESSAGES.initiatorApproverExcluded`. Stored templates are unaffected; an engine from before this refuses the source by name at run time, so **deploy the API before the client** | `v0.34.0` |
 | An optional member field can name an approver: publishing accepts a user task's `DYNAMIC_FORM`, `FORM_MEMBER_MANAGER` or manager-chain `FORM_MEMBER` start on a field that is not required, when the node's `entryCondition` is exactly the designer's 「已填寫」 condition on that field (new shared exports `isFieldFilledByEntryCondition`, `readFilledEntryCondition`). A blank field then skips the stage; without the condition publishing refuses it as before. The designer says so under the field picker, and the toolset's `list_form_fields` returns the condition as `filledCondition` | `v0.34.0` |
 | Condition operator `CONTAINS_ANY` (包含任一個) for multiple-selection fields: true when at least one of the listed options is picked. `WorkflowEdgeConditionOperator` and `CONDITION_OPERATOR_OPTIONS` gain it, `readConditionOperatorIds` offers it only for those fields, `conditionValue` then holds a JSON array of option values (new shared exports `readConditionValueList`, `writeConditionValueList`, `convertConditionValue`), and the toolset's `set_edge_condition` (and the `setEdgeCondition` command) takes `values`, refused when the condition would not be `CONTAINS_ANY`. Stored conditions and the text the other operators compile to are unchanged. An exhaustive `switch` or `Record` over the operator type needs the new member; **deploy the API before the client** — an older API reads a `CONTAINS_ANY` condition on a filled field as not met and takes the default path, so rolling the API back does the same | `v0.34.0` |
+| Reusable comments, private to each member: under the comment box of 同意 / 拒絕 / 退回 / 轉派 (instance page) and of 同意 / 拒絕 (notification drawer), a click puts one of the member's own phrases in, 存成常用意見 keeps what is typed and 編輯 deletes. New table `member_comment_phrases` and migration `CommentPhrases0000000041000`, `CommentPhraseModule` / `CommentPhraseService` / `CommentPhraseEntity`, GraphQL query `myCommentPhrases` and mutations `addCommentPhrase` / `deleteCommentPhrase` (signed-in member, own rows only), client `listMyCommentPhrases` / `addCommentPhrase` / `deleteCommentPhrase` / `CommentPhraseRecord`, shared `COMMENT_PHRASE_MAX_LENGTH` (200) / `COMMENT_PHRASE_MAX_COUNT` (30). **Run the migration before the new API serves traffic**; without it, or against an older API, the phrases stay hidden and deciding works as before. A host that maps permissions per operation has these three to add; one that lists its entities itself must add `CommentPhraseEntity` | Not yet released |
 
 ### Upgrading from 0.32.x
 
@@ -686,6 +687,7 @@ Form-schema definitions.
 | `INITIATOR_RECALL_ERROR_CODES` | const | Why the initiator may not take a case back. The values are each prefixed `INITIATOR_RECALL_`: `DISABLED`, `NOT_THE_INITIATOR`, `INSTANCE_NOT_RUNNING`, `TEMPLATE_DEACTIVATED`, `ALREADY_ACTED`. The `code` in the 409 body of a refused `recallApprovalInstance` is one of these values |
 | `InitiatorRecallErrorCode` | type | `(typeof INITIATOR_RECALL_ERROR_CODES)[keyof typeof INITIATOR_RECALL_ERROR_CODES]` |
 | `TASK_ACTION_ERROR_CODES` | const | Why a task can no longer be acted on: `NOT_PENDING` (`TASK_NOT_PENDING`, the task is not open) and `ALREADY_DECIDED` (`TASK_ALREADY_DECIDED_BY_MEMBER`, this member already decided it). The `code` in the 409 body of a refused `decideTask` or ad-hoc signer operation; reload the case on either |
+| `COMMENT_PHRASE_MAX_LENGTH` / `COMMENT_PHRASE_MAX_COUNT` | const | `200` characters per reusable comment and `30` per member; the server refuses beyond them |
 | `TaskActionErrorCode` | type | `(typeof TASK_ACTION_ERROR_CODES)[keyof typeof TASK_ACTION_ERROR_CODES]` |
 
 ## `@rytass/bpm-core-shared/workflow`
@@ -1187,6 +1189,8 @@ gap instead of failing, while submit/resubmit stay all-or-nothing.
 Task notification payloads (`TASK_ASSIGNED`, `TASK_TRANSFERRED`) carry `hasFillableFields: boolean` next to `allowReject`: `!task.isAdhoc` and the node has at least one `fieldAccess` entry whose `fill` is not `NONE`, computed once where the payload is built, so every path that creates one reports it: first assignment, sequential activation, transfer, administrator reassignment, the task an ad-hoc directive opens (always `false`: it is ad-hoc) and the origin task reopened after an ad-hoc pre-approval is rejected (a normal task, so it follows its node like the others). The key is absent on notifications created before this release; treat absent as `false`. Hosts reading `payloadJson` should treat `true` as "the recipient must open the case to fill in fields" and not offer a one-tap approve.
 
 The same payloads carry `requireApprovalComment: true` when the node has `UserTaskNodeData.requireApprovalComment` on, and the key is **absent** otherwise (never written as `false`, so the payload of every other node is unchanged). Unlike `hasFillableFields` it also follows an ad-hoc task, because that task runs on the main node and its approval needs the comment too. Hosts reading `payloadJson` should treat `true` as "the recipient must open the case to write the approval comment" and not offer a one-tap approve; the built-in `NotificationDrawer` does that: 同意 becomes 開啟案件. A notification created before this release has no such key, so the drawer still offers 同意 for it and the engine's refusal (「此節點要求同意時填寫意見，請輸入意見後再同意。」) is the only guard, shown inside the approve dialog.
+
+`listMyCommentPhrases()`, `addCommentPhrase(phrase)`, `deleteCommentPhrase(id)` (`CommentPhraseRecord`): the signed-in member's reusable comments.
 
 `listNotifications({ ... })` (accepts `includeArchived`, `beforeId` keyset paging and `changedSince`; records carry `NotificationRecord.updatedAt`), `readUnreadNotificationCount(memberId)`, `readNotificationEmailEnabled()` (whether the API host sends email; rejects on an API older than the query), `readNotificationSummary()` (`NotificationSummaryRecord` — `{ unreadCount, latestUpdatedAt }`), `markNotificationRead({ ... })`, `markNotificationsRead({ ids })` (resolves to the ids that changed), `markAllNotificationsRead({ ... })`, `archiveNotifications({ ids })`, `unarchiveNotifications({ ids })`, `readNotificationPreference(memberId)`, `updateNotificationPreference({ ... })`.
 
@@ -2478,6 +2482,17 @@ Root export (`export * from './lib/ai-conversation'`); no subpath.
 | Resolvers | `BPMAiConversationQueries` (`bpmAiConversations`, `bpmAiConversation`), `BPMAiConversationMutations` (`saveBPMAiConversation`, `renameBPMAiConversation`, `deleteBPMAiConversation`); all `@BPMAuthenticated()` |
 | Module | `BPMAiConversationModule` (imported by `BPMRootModule`) |
 
+### Reusable comments — `comment-phrase/`
+
+Not yet released.
+
+| Kind | Exports |
+| --- | --- |
+| Entity | `CommentPhraseEntity` (GraphQL `CommentPhrase`: `id`, `phrase`, `createdAt`; table `member_comment_phrases`) |
+| Service | `CommentPhraseService` (`listPhrases`, `addPhrase`, `deletePhrase`; every call is scoped to the member id) |
+| Module | `CommentPhraseModule` (imported by `BPMRootModule`) |
+| GraphQL | `myCommentPhrases`, `addCommentPhrase(phrase)`, `deleteCommentPhrase(id)`: `false` when the member keeps no such phrase |
+
 ## `@rytass/bpm-core-nestjs-module/calendar`
 
 Business-day SLA scheduling. BPMCore ships **no** national holiday data — hosts that need real working-day semantics register their own calendar.
@@ -2808,6 +2823,7 @@ window as the backstop.
 39. `ApprovalInstanceInitiatorOrgUnitScope0000000038000` — released in v0.28.6 (issue #235). Adds the nullable `approval_instances.initiator_org_unit_scope_ids` (`jsonb`). Nothing is backfilled: NULL means the case was submitted without a scope, which is also how every earlier row reads.
 40. `TaskDecisionRecalledAt0000000039000` — released in v0.32.0 (issue #182). Adds the nullable `task_decisions.recalled_at` (`timestamptz`): when the signer took that approval back, NULL while it stands. Recalls made earlier are filled in from their `TASK_RECALLED` records.
 41. `TemplateViewerGrants0000000040000` — released in v0.33.0. Creates `approval_template_viewer_grants` (org units and positions that may read every case of a template; `template_id` FK to `approval_templates`, `target_type` `ORG_UNIT` / `POSITION`, `target_id`, `include_descendants`, who created and revoked it) with a partial unique index on live rows. `down()` drops the table. A host that keeps its own migration list must add it before the new API serves traffic.
+42. `CommentPhrases0000000041000` — not yet released. Creates `member_comment_phrases` (`member_id`, `phrase`, unique together): the comments each member keeps to reuse. Only adds a table.
 
 ---
 

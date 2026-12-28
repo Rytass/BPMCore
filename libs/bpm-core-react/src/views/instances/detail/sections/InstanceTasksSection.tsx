@@ -57,6 +57,7 @@ import {
 } from '../../../../lib/responsive';
 import { readTaskNodeText } from '../../../../lib/task-node-label';
 import { BPMFormField } from '../../../../components/bpm-form-field';
+import { CommentPhrasePicker } from '../../../../components/comment-phrase-picker';
 import {
   readFillFieldCount,
   readFillFieldCountLabel,
@@ -1690,6 +1691,11 @@ export const InstanceTasksSection = forwardRef<
               style={REJECT_REASON_TEXTAREA_STYLE}
               value={approveComment}
             />
+            <CommentPhrasePicker
+              disabled={deciding}
+              onChange={setApproveComment}
+              value={approveComment}
+            />
           </BPMFormField>
         </div>
       </Modal>
@@ -1730,6 +1736,14 @@ export const InstanceTasksSection = forwardRef<
               rows={4}
               style={REJECT_REASON_TEXTAREA_STYLE}
               type={rejectReasonError ? 'error' : 'default'}
+              value={rejectReason}
+            />
+            <CommentPhrasePicker
+              disabled={deciding}
+              onChange={(nextReason): void => {
+                setRejectReason(nextReason);
+                setRejectReasonError(null);
+              }}
               value={rejectReason}
             />
           </BPMFormField>
@@ -1808,6 +1822,11 @@ export const InstanceTasksSection = forwardRef<
               style={REJECT_REASON_TEXTAREA_STYLE}
               value={transferComment}
             />
+            <CommentPhrasePicker
+              disabled={deciding}
+              onChange={setTransferComment}
+              value={transferComment}
+            />
           </BPMFormField>
         </div>
       </Modal>
@@ -1867,6 +1886,11 @@ export const InstanceTasksSection = forwardRef<
               resize="vertical"
               rows={4}
               style={REJECT_REASON_TEXTAREA_STYLE}
+              value={returnComment}
+            />
+            <CommentPhrasePicker
+              disabled={deciding}
+              onChange={setReturnComment}
               value={returnComment}
             />
           </BPMFormField>
