@@ -242,9 +242,9 @@ describe('applyFormCommand addField', () => {
       '只有表格',
     ],
     [
-      'textarea column',
+      'radio column',
       {
-        columns: [{ label: 'x', type: 'textarea' as never }],
+        columns: [{ label: 'x', type: 'radio' as never }],
         fieldType: 'table',
         label: 'x',
         type: 'addField',

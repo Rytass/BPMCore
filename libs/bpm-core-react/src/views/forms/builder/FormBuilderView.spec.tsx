@@ -1229,6 +1229,23 @@ describe('FormBuilderView field settings', () => {
     }
   });
 
+  it('retypes a text column to long text with its settings, unasked', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema([createTableField()]));
+
+    try {
+      expandTableRow(harness.container, 0);
+      typeInto(harness.container, 'fieldMaxLength', '30');
+      selectColumnType(harness.container, 0, 'textarea');
+
+      expect(readColumns(harness.readSchema())[0]).toMatchObject({
+        maxLength: 30,
+        type: 'textarea',
+      });
+    } finally {
+      await unmount(harness);
+    }
+  });
+
   it('edits the row bounds and the add-row label', async (): Promise<void> => {
     const harness = await mountBuilder(createSchema([createTableField()]));
 

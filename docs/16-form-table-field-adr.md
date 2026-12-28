@@ -48,7 +48,7 @@ binding 要能引用**同一列**的其他欄（例：第 3 列選了「工廠�
 
 ```ts
 export type TableColumnDefinition =
-  | TextFieldDefinition        // 僅 'text'；'textarea' 不開放（見 §3.10）
+  | TextFieldDefinition        // 'text' 與 'textarea'（見 §3.10）
   | NumberFieldDefinition      // 'number' | 'money'
   | DateFieldDefinition        // 'date' | 'datetime'
   | SelectFieldDefinition
@@ -271,11 +271,11 @@ errors key 用 instance path，`firstInvalidFieldKey` 可為 cell path，聚焦�
 - `TableFieldDefinition`、`FormTableRowValue`、`ROW_FIELD` 等公開 contract 屬
   package API 變更：四套件依 release policy 同步 minor 升版，`docs/api-reference.md`
   同 commit 更新。
-- Column 型別集合刻意排除：`textarea`（cell 內多行輸入以 `text` 承接）、
-  `radio` / `checkbox`（cell 空間不適合展開整組，語意由 `select` 的
+- Column 型別集合刻意排除：`radio` / `checkbox`（cell 空間不適合展開整組，語意由 `select` 的
   single/multiple mode 完整覆蓋，且 select 才有 DataSource 分頁能力）、
-  `file_upload`（列生命週期 × 附件 ref 生命週期的交互另需設計）。三者都可在
-  後續版本 additive 開放，不構成 breaking change。
+  `file_upload`（列生命週期 × 附件 ref 生命週期的交互另需設計）。都可在
+  後續版本 additive 開放，不構成 breaking change。`textarea` 原本也排除，已開放：
+  cell 是多行輸入框，欄寬下限 240px，其餘設定與 `text` 欄相同。
 
 ## 4. 發布前驗證不變式
 
@@ -350,7 +350,7 @@ migration、既有讀取端全部不動；巢狀結構要改型別與所有讀�
 ## 7. V1 不在範圍
 
 - 巢狀 table、group/section 容器。
-- `textarea`、`radio`、`checkbox`、`file_upload` 作為 column 型別。
+- `radio`、`checkbox`、`file_upload` 作為 column 型別。
 - Column 層級條件式（row-scoped `visibleWhen` 等）。
 - 彙總列（SUM／AVG footer）與跨列驗證（如 column 值唯一性）。
 - Cell 層級的 workflow 條件 operand、designer 產生 row-path CEL 的 UI。

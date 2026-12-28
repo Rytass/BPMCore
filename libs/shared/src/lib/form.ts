@@ -388,9 +388,9 @@ export function readMemberSelectableSourceTypes(
 export type OrgUnitFieldDefinition = BaseFormFieldDefinition<'org_unit'>;
 
 /**
- * Field types a table column may use. `textarea`, `radio`, `checkbox`,
- * `file_upload` and nested `table` are intentionally excluded in V1
- * (ADR 16 §3.10); opening any of them later is an additive change.
+ * Field types a table column may use. `radio`, `checkbox`, `file_upload` and
+ * nested `table` are intentionally excluded (ADR 16 §3.10); opening any of
+ * them later is an additive change.
  */
 export type TableColumnDefinition =
   | TextFieldDefinition
@@ -401,9 +401,7 @@ export type TableColumnDefinition =
   | BooleanFieldDefinition;
 
 /**
- * The column types the structural lint accepts. `text` is listed without
- * `textarea` on purpose — {@link TextFieldDefinition} covers both, and only
- * `text` is allowed inside a table cell.
+ * The column types the structural lint accepts.
  */
 export const TABLE_COLUMN_FIELD_TYPES: readonly TableColumnDefinition['type'][] =
   [
@@ -415,6 +413,7 @@ export const TABLE_COLUMN_FIELD_TYPES: readonly TableColumnDefinition['type'][] 
     'number',
     'select',
     'text',
+    'textarea',
   ];
 
 /**
