@@ -734,6 +734,13 @@ export function retargetFormDateRules(
 }
 
 export interface FormUiSchema {
+  /**
+   * The fields whose values, in this order, make the title of a case started
+   * from the launch page: "Office move - Taipei - 2026-01-05". Absent or empty:
+   * the first field that can title a case does, with its label. Only fields
+   * {@link isCaseTitlePartField} accepts may be listed.
+   */
+  readonly caseTitleFieldKeys?: readonly string[];
   readonly layout: readonly FormLayoutItem[];
   readonly schemaVersion: 1;
 }

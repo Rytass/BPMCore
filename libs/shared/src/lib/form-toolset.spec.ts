@@ -131,6 +131,18 @@ describe('executeFormTool queries', () => {
     );
   });
 
+  it('get_form names the fields of the case title once one is set', () => {
+    const state = empty();
+
+    expect(readFormSnapshot(state)).not.toHaveProperty('caseTitleFieldKeys');
+    expect(
+      readFormSnapshot({
+        ...state,
+        uiSchema: { ...state.uiSchema, caseTitleFieldKeys: ['reason'] },
+      }).caseTitleFieldKeys,
+    ).toEqual(['reason']);
+  });
+
   it('get_form summarises fields', async () => {
     const state = await mutate(
       await withFields(),

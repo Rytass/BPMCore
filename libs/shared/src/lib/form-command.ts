@@ -29,6 +29,7 @@ import {
   syncTableDateRuleColumns,
   syncTableMasterDetailColumns,
 } from './form';
+import { syncCaseTitleFieldKeys } from './case-title';
 import { isFormDataValueEmpty } from './field-access';
 
 /**
@@ -401,7 +402,7 @@ function withFields(
   return {
     schema: { ...state.schema, fields },
     uiSchema: {
-      ...state.uiSchema,
+      ...syncCaseTitleFieldKeys(state.uiSchema, fields),
       layout: syncLayout(fields, state.uiSchema.layout),
     },
   };
