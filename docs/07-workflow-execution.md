@@ -1490,7 +1490,8 @@ async function handleOverdueTask(task) {
   const policy = node.sla.onTimeout ?? 'REMIND'; // 'REMIND' | 'AUTO_APPROVE' | 'ESCALATE' | 'TERMINATE_INSTANCE'
 
   // 1. 先寫 SLA_OVERDUE 通知（同一 task／收件人只寫一次，有唯一索引防重）。
-  //    已存在就直接結束：步驟 2、3 只在「首次建立通知」時執行，因此每個逾時 task 的動作至多執行一次
+  //    一則都沒新建就直接結束：步驟 2、3 只在「有收件人首次收到通知」時執行。
+  //    持有人或席位換人後會再執行一次，各動作自己的次數限制見下文
   const created = await notifications.createSlaNotificationOnce(task, 'SLA_OVERDUE');
   if (!created) return;
 
@@ -1507,14 +1508,14 @@ async function handleOverdueTask(task) {
       break; // 僅步驟 1 的通知
 
     case 'AUTO_APPROVE':
-      // 以 task 的 assignee（無則第一位 candidate，依 createdAt）名義決策，見下方說明
+      // 以 task 的 assignee（無、或已簽過時取最早一位還沒簽的 candidate）名義決策，見下方說明
       await decideTask({ taskId, action: 'APPROVED', decidedByMemberId: actorId,
                          comment: 'SLA timeout auto-approved this task.' });
       break;
 
     case 'ESCALATE':
-      // 若 delegation chain 已有 SLA_ESCALATION 步驟就跳過（防止逐層一路升到頂）
-      if (hasSlaEscalationStep(task)) break;
+      // 若 task 或（多人關卡）任一席位的 delegation chain 已有 SLA_ESCALATION 步驟就跳過（防止逐層一路升到頂）
+      if ([task, ...groupSeats].some(hasSlaEscalationStep)) break;
       // 目標 = 以 actor 為起點往上 escalateLevelsUp 層（至少 1 層）的主管；找不到或等於 actor 就跳過
       const target = await resolveEscalationTarget(actorId, node.sla.escalateLevelsUp); // 示意，非實際 API
       if (!target || target === actorId) break;
@@ -1535,19 +1536,28 @@ async function handleOverdueTask(task) {
 ```
 
 **AUTO_APPROVE 的稽核面（決策已定案，維持現況）**：系統並未以獨立的「系統 actor」決策，而是以 task 的 assignee
-（無 assignee 時為 `task_candidates` 中 `createdAt` 最早的一位）名義呼叫 `decideTask`。因此：
+（無 assignee、或 assignee 已簽過時，為 `task_candidates` 中 `createdAt` 最早且還沒簽的一位）名義呼叫 `decideTask`。因此：
 
 - `task_decisions`、簽章（`signatures.signer_member_id`）與 `TASK_DECIDED` 活動紀錄都歸屬於該成員，看起來像他本人同意。
 - 辨識方式：決策的 `comment` 為固定字串 `SLA timeout auto-approved this task.`，且同一 task 之前有一筆 `SLA_TRIGGERED`（`actor_member_id` 為 null）。
 - 稽核時必須以這兩筆紀錄判斷是否為逾時自動同意，不能只看簽章人。
 
-**AUTO_APPROVE 失敗之後**：自動同意只會試一次，不會自動重試（逾期通知已建立，下一輪掃描不再執行動作）。失敗若屬 §5.5 的範圍，
-會留下 `ADVANCE_FAILED`（`automatic: 'SLA_AUTO_APPROVE'`）。該 task 有 assignee 時，管理員改派給新持有人後，新持有人還沒收過逾期通知，
-下一輪掃描會以新持有人名義再自動同意一次。
+**AUTO_APPROVE 失敗之後**：同一批收件人不會自動重試（逾期通知已建立，下一輪掃描不再執行動作）。失敗若屬 §5.5 的範圍，
+會留下 `ADVANCE_FAILED`（`automatic: 'SLA_AUTO_APPROVE'`）。管理員改派給新持有人後，新持有人還沒收過逾期通知，
+下一輪掃描會再試一次：單人關卡以新持有人名義，多人關卡以最早還沒簽的席位名義。
+
+**AUTO_APPROVE 的次數**：多人關卡（`PARALLEL_ALL`／`PARALLEL_ANY`／`QUORUM`）每筆 task 只成功代簽一次，依同一 task 是否已有
+`payload.automatic = 'SLA_AUTO_APPROVE'` 的 `TASK_DECIDED` 判斷；這筆紀錄與決策同一交易，失敗的嘗試不會留下，因此可重試。
+`SEQUENTIAL` 不受此限，輪到的每一位逾時都各自自動同意。`automatic` 自 v0.18.1 起才寫入，更早版本的代簽不計。
 
 **ESCALATE 的細節**：升級目標不是 delegation rule 查到的，而是組織主管解析（`NotificationService.resolveEscalationTargetMemberId`，逐層呼叫 `OrganizationService.resolveManagerMemberId`，從 actor 往上
 `escalateLevelsUp` 層，至少 1 層）。實際轉交走 `decideTask(TRANSFERRED)` 並帶 `transferReason: 'SLA_ESCALATION'`，
 不受 `allowTransfer` 與主管鏈職等檢查約束。
+
+**多人關卡**（`PARALLEL_ALL`／`PARALLEL_ANY`／`QUORUM`）：第一位簽完後 `tasks.assignee_member_id` 會停在他身上，
+所以掃描改看還開著的席位：通知發給所有還沒簽的人；AUTO_APPROVE 與 ESCALATE 每次只對其中最早的一位做，
+其餘的人仍要自己簽。ESCALATE 與成功的 AUTO_APPROVE 整筆 task 都只做一次，之後席位轉派或改派只補發通知。
+升級目標已簽過這筆、或本來就是待簽的人時不升級，同樣寫一筆 `payload.escalationSkipped: true`。
 
 找到的主管若被這一關的 `excludeInitiator`（§4.4）、`excludeNodeActors`（§4.5）或 `excludeFormMembers`（§4.6）排除
 （含代理關係，由 `WorkflowEngineService.isMemberExcludedFromTask` 判斷），就再往上一層找，直到找到可簽的人。

@@ -1867,7 +1867,7 @@ describe('NotificationService', () => {
       );
     });
 
-    it('asks the engine to approve as the seat that was replaced when the task has no assignee', async (): Promise<void> => {
+    it('approves again in the name of the seat that is open now when the task has no assignee', async (): Promise<void> => {
       const fixture = createReassignmentFixture({
         assigneeMemberId: null,
         candidates: [createTaskCandidate('seat-old', 'member-a')],
@@ -1894,19 +1894,270 @@ describe('NotificationService', () => {
         ],
       });
 
-      // The engine refuses that member (see "refuses the old holder of a
-      // reassigned group task" in the engine spec), and the refusal ends the
-      // scan with an error.
-      fixture.decideTask.mockRejectedValueOnce(
-        new ConflictException('Task was already decided by this member'),
-      );
-
-      await expect(fixture.service.runSlaScan(nextScanAt)).rejects.toBeInstanceOf(
-        ConflictException,
-      );
+      // Not as the seat that was replaced: the engine refuses that member (see
+      // "refuses the old holder of a reassigned group task" in the engine
+      // spec), and the refusal ended the scan with an error.
+      await expect(fixture.service.runSlaScan(nextScanAt)).resolves.toEqual({
+        overdueCount: 1,
+        warningCount: 0,
+      });
       expect(fixture.decideTask).toHaveBeenCalledTimes(2);
       expect(fixture.decideTask).toHaveBeenLastCalledWith(
-        expect.objectContaining({ decidedByMemberId: 'member-a' }),
+        expect.objectContaining({ decidedByMemberId: 'member-new' }),
+        { automatic: 'SLA_AUTO_APPROVE' },
+      );
+    });
+  });
+
+  describe('a timeout approval on a task whose holder changes afterwards', (): void => {
+    const overdueAt = new Date('2026-05-10T09:01:00.000Z');
+    const nextScanAt = new Date('2026-05-10T09:31:00.000Z');
+    const signedSeat = createTaskCandidate(
+      'seat-a',
+      'member-a',
+      TaskCandidateStatusEnum.COMPLETED,
+    );
+    const transferredSeat = createTaskCandidate(
+      'seat-c',
+      'member-c',
+      TaskCandidateStatusEnum.TRANSFERRED,
+    );
+    const newSeat = createTaskCandidate('seat-d', 'member-d');
+
+    it.each(['PARALLEL_ALL', 'QUORUM'])(
+      'does not sign for a second member of a %s task',
+      async (policyType): Promise<void> => {
+        const fixture = createReassignmentFixture({
+          assigneeMemberId: null,
+          candidates: [
+            createTaskCandidate('seat-a', 'member-a'),
+            createTaskCandidate('seat-b', 'member-b'),
+            createTaskCandidate('seat-c', 'member-c'),
+          ],
+          firstApprovalFails: false,
+          policyType,
+        });
+
+        await fixture.service.runSlaScan(overdueAt);
+        fixture.reassign({
+          assigneeMemberId: 'member-a',
+          candidates: [
+            signedSeat,
+            createTaskCandidate('seat-b', 'member-b'),
+            transferredSeat,
+            newSeat,
+          ],
+        });
+
+        await expect(fixture.service.runSlaScan(nextScanAt)).resolves.toEqual({
+          overdueCount: 1,
+          warningCount: 0,
+        });
+        expect(fixture.readNotifiedMemberIds()).toContain('member-d');
+        expect(fixture.decideTask).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('tries a failed group approval again, and stops once one goes through', async (): Promise<void> => {
+      const fixture = createReassignmentFixture({
+        assigneeMemberId: null,
+        candidates: [createTaskCandidate('seat-a', 'member-a')],
+        policyType: 'PARALLEL_ALL',
+      });
+
+      await expect(
+        fixture.service.runSlaScan(overdueAt),
+      ).rejects.toBeInstanceOf(ConflictException);
+      fixture.reassign({
+        candidates: [createTaskCandidate('seat-b', 'member-b')],
+      });
+      await fixture.service.runSlaScan(nextScanAt);
+
+      expect(fixture.decideTask).toHaveBeenCalledTimes(2);
+      expect(fixture.decideTask).toHaveBeenLastCalledWith(
+        expect.objectContaining({ decidedByMemberId: 'member-b' }),
+        { automatic: 'SLA_AUTO_APPROVE' },
+      );
+
+      fixture.reassign({ candidates: [newSeat] });
+      await fixture.service.runSlaScan(nextScanAt);
+
+      expect(fixture.decideTask).toHaveBeenCalledTimes(2);
+    });
+
+    it('still approves the next turn of a SEQUENTIAL task', async (): Promise<void> => {
+      const fixture = createReassignmentFixture({
+        assigneeMemberId: 'member-a',
+        candidates: [],
+        firstApprovalFails: false,
+        policyType: 'SEQUENTIAL',
+      });
+
+      await fixture.service.runSlaScan(overdueAt);
+      fixture.reassign({ assigneeMemberId: 'member-b' });
+      await fixture.service.runSlaScan(nextScanAt);
+
+      expect(fixture.decideTask).toHaveBeenCalledTimes(2);
+      expect(fixture.decideTask).toHaveBeenLastCalledWith(
+        expect.objectContaining({ decidedByMemberId: 'member-b' }),
+        { automatic: 'SLA_AUTO_APPROVE' },
+      );
+    });
+  });
+
+  describe('escalating a task that several members sign', (): void => {
+    const overdueAt = new Date('2026-05-10T09:01:00.000Z');
+    const groupTask = Object.assign(new TaskEntity(), {
+      // Signed first, so still the assignee.
+      assigneeMemberId: 'member-a',
+      createdAt: new Date('2026-05-10T08:00:00.000Z'),
+      decisionPolicySnapshot: { type: 'PARALLEL_ALL' },
+      delegationChain: [],
+      id: 'f4fae7b0-eab0-40de-8dfa-7dfbff746980',
+      instanceId: 'd6f61a56-8b12-4ab8-9424-a2f7c27874e2',
+      nodeId: 'task_review',
+      slaDueAt: new Date('2026-05-10T09:00:00.000Z'),
+      status: TaskStatusEnum.IN_PROGRESS,
+    });
+    const seat = (
+      memberId: string,
+      status: TaskCandidateStatusEnum = TaskCandidateStatusEnum.PENDING,
+      delegationChain: TaskCandidateEntity['delegationChain'] = [],
+    ): TaskCandidateEntity =>
+      Object.assign(createTaskCandidate(`seat-${memberId}`, memberId, status), {
+        delegationChain,
+      });
+    const signed = seat('member-a', TaskCandidateStatusEnum.COMPLETED);
+
+    it('moves the seat of a member who has not signed', async (): Promise<void> => {
+      const fixture = createEscalationFixture({
+        delegationChain: [],
+        managers: { 'member-b': 'manager-b' },
+        seats: [signed, seat('member-b'), seat('member-c')],
+        tasks: [groupTask],
+      });
+
+      await fixture.service.runSlaScan(overdueAt);
+
+      expect(fixture.decideTask).toHaveBeenCalledTimes(1);
+      expect(fixture.decideTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          decidedByMemberId: 'member-b',
+          transferToMemberId: 'manager-b',
+        }),
+        { transferReason: SLA_ESCALATION_DELEGATION_REASON },
+      );
+    });
+
+    it('does so once, though only the seat records it', async (): Promise<void> => {
+      const fixture = createEscalationFixture({
+        delegationChain: [],
+        managers: { 'manager-b': 'director', 'member-c': 'manager-c' },
+        seats: [
+          signed,
+          seat('member-b', TaskCandidateStatusEnum.TRANSFERRED),
+          seat('member-c'),
+          seat('manager-b', TaskCandidateStatusEnum.PENDING, [
+            {
+              from: 'member-b',
+              reason: SLA_ESCALATION_DELEGATION_REASON,
+              ruleId: null,
+              to: 'manager-b',
+            },
+          ]),
+        ],
+        tasks: [groupTask],
+      });
+
+      await fixture.service.runSlaScan(overdueAt);
+
+      expect(fixture.decideTask).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['already signed', 'member-a'],
+      ['is one of the signers left', 'member-c'],
+    ])(
+      'leaves the seat where it is when the manager %s',
+      async (_name, manager): Promise<void> => {
+        const fixture = createEscalationFixture({
+          delegationChain: [],
+          managers: { 'member-b': manager },
+          seats: [signed, seat('member-b'), seat('member-c')],
+          tasks: [groupTask],
+        });
+
+        await fixture.service.runSlaScan(overdueAt);
+
+        expect(fixture.decideTask).not.toHaveBeenCalled();
+        expect(fixture.savedActivityLogs.at(-1)?.payload).toMatchObject({
+          escalationSkipped: true,
+        });
+      },
+    );
+  });
+
+  describe('a task that some of its members already signed', (): void => {
+    // The engine leaves the first signer as the assignee of a PARALLEL_ALL or
+    // QUORUM task that stays open for the others.
+    const createPartlySignedFixture = (): ReturnType<
+      typeof createReassignmentFixture
+    > => {
+      const fixture = createReassignmentFixture({
+        assigneeMemberId: 'member-a',
+        candidates: [
+          createTaskCandidate(
+            'seat-a',
+            'member-a',
+            TaskCandidateStatusEnum.COMPLETED,
+          ),
+          createTaskCandidate('seat-b', 'member-b'),
+          createTaskCandidate('seat-c', 'member-c'),
+        ],
+      });
+
+      fixture.decideTask.mockReset().mockResolvedValue({});
+
+      return fixture;
+    };
+
+    it('names each recipient as the holder in their own overdue notice', async (): Promise<void> => {
+      const fixture = createPartlySignedFixture();
+
+      await fixture.service.runSlaScan(new Date('2026-05-10T09:01:00.000Z'));
+
+      fixture.readNotifications().forEach((notification): void => {
+        expect(notification.payload['assigneeMemberId']).toBe(
+          notification.recipientMemberId,
+        );
+        expect(notification.body).toContain(
+          `處理者：${notification.recipientMemberId}。`,
+        );
+      });
+      expect(fixture.readNotifications()).toHaveLength(2);
+    });
+
+    it('warns the members who have not signed', async (): Promise<void> => {
+      const fixture = createPartlySignedFixture();
+
+      await expect(
+        fixture.service.runSlaScan(new Date('2026-05-10T08:45:00.000Z')),
+      ).resolves.toEqual({ overdueCount: 0, warningCount: 1 });
+      expect(fixture.readNotifiedMemberIds()).toEqual(['member-b', 'member-c']);
+    });
+
+    it('notifies them, and approves as one of them, once overdue', async (): Promise<void> => {
+      const fixture = createPartlySignedFixture();
+
+      await fixture.service.runSlaScan(new Date('2026-05-10T09:01:00.000Z'));
+
+      expect(fixture.readNotifiedMemberIds()).toEqual(['member-b', 'member-c']);
+      expect(fixture.decideTask).toHaveBeenCalledTimes(1);
+      expect(fixture.decideTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: TaskDecisionActionEnum.APPROVED,
+          decidedByMemberId: 'member-b',
+        }),
         { automatic: 'SLA_AUTO_APPROVE' },
       );
     });
@@ -2303,6 +2554,7 @@ function createEscalationFixture({
   managers = { 'member-a': 'member-manager' },
   onTimeout = 'ESCALATE',
   readTask,
+  seats = [],
   taskManager,
   tasks,
 }: {
@@ -2318,6 +2570,7 @@ function createEscalationFixture({
    * scan started with (a task closed while the scan was running).
    */
   readonly readTask?: (taskId: string) => TaskEntity | null;
+  readonly seats?: readonly TaskCandidateEntity[];
   /** The task repository's `manager`, through which the scan claims a task. */
   readonly taskManager?: Readonly<Record<string, unknown>>;
   readonly tasks?: readonly TaskEntity[];
@@ -2373,7 +2626,10 @@ function createEscalationFixture({
         ),
       ...(taskManager ? { manager: taskManager } : {}),
     } as unknown as Repository<TaskEntity>,
-    createRepository<TaskCandidateEntity>(),
+    {
+      find: (): Promise<readonly TaskCandidateEntity[]> =>
+        Promise.resolve(seats),
+    } as unknown as Repository<TaskCandidateEntity>,
     {
       findOne: (): Promise<ApprovalInstanceEntity> =>
         Promise.resolve(createApprovalInstance(onTimeout)),
@@ -2441,29 +2697,57 @@ function createGuardedDecision(
 }
 
 /**
- * One overdue AUTO_APPROVE task whose first approval fails in the engine, with
- * the notification and seat rows kept between scans so a later scan sees what
- * an earlier one wrote and what `reassign` changed.
+ * One overdue AUTO_APPROVE task whose first approval fails in the engine unless
+ * `firstApprovalFails` is off, with the notification, seat and activity rows
+ * kept between scans so a later scan sees what an earlier one wrote and what
+ * `reassign` changed.
  */
 function createReassignmentFixture({
   assigneeMemberId,
   candidates,
+  firstApprovalFails = true,
+  policyType,
 }: {
   readonly assigneeMemberId: string | null;
   readonly candidates: readonly TaskCandidateEntity[];
+  readonly firstApprovalFails?: boolean;
+  readonly policyType?: string;
 }): {
   readonly decideTask: jest.Mock;
+  readonly readNotifications: () => readonly NotificationEntity[];
+  readonly readNotifiedMemberIds: () => readonly string[];
   readonly reassign: (change: {
     readonly assigneeMemberId?: string | null;
     readonly candidates?: readonly TaskCandidateEntity[];
   }) => void;
   readonly service: NotificationService;
 } {
-  const decideTask = jest
-    .fn((): Promise<Record<string, unknown>> => Promise.resolve({}))
-    .mockRejectedValueOnce(
+  let activityLogs: readonly ActivityLogEntity[] = [];
+  // A decision that goes through leaves the row the engine writes with it.
+  const decideTask = jest.fn(
+    (
+      { taskId }: { readonly taskId: string },
+      { automatic }: { readonly automatic: string },
+    ): Promise<Record<string, unknown>> => {
+      activityLogs = [
+        ...activityLogs,
+        Object.assign(new ActivityLogEntity(), {
+          eventType: ActivityLogEventTypeEnum.TASK_DECIDED,
+          payload: { automatic },
+          taskId,
+        }),
+      ];
+
+      return Promise.resolve({});
+    },
+  );
+
+  if (firstApprovalFails) {
+    decideTask.mockRejectedValueOnce(
       new ConflictException('did not resolve to any member id'),
     );
+  }
+
   const baseTask = Object.assign(new TaskEntity(), {
     createdAt: new Date('2026-05-10T08:00:00.000Z'),
     delegationChain: [],
@@ -2473,7 +2757,10 @@ function createReassignmentFixture({
     slaDueAt: new Date('2026-05-10T09:00:00.000Z'),
     status: TaskStatusEnum.PENDING,
   });
-  let task = Object.assign(new TaskEntity(), baseTask, { assigneeMemberId });
+  let task = Object.assign(new TaskEntity(), baseTask, {
+    assigneeMemberId,
+    ...(policyType ? { decisionPolicySnapshot: { type: policyType } } : {}),
+  });
   let seats = candidates;
   let notifications: readonly NotificationEntity[] = [];
   const service = new NotificationService(
@@ -2513,8 +2800,6 @@ function createReassignmentFixture({
     {
       find: (): Promise<readonly TaskCandidateEntity[]> =>
         Promise.resolve(sortByCreatedAt(seats)),
-      findOne: (): Promise<TaskCandidateEntity | null> =>
-        Promise.resolve(sortByCreatedAt(seats)[0] ?? null),
     } as unknown as Repository<TaskCandidateEntity>,
     {
       findOne: (): Promise<ApprovalInstanceEntity> =>
@@ -2523,6 +2808,18 @@ function createReassignmentFixture({
     {
       create: (entity: Partial<ActivityLogEntity>): ActivityLogEntity =>
         Object.assign(new ActivityLogEntity(), entity),
+      find: ({
+        where,
+      }: {
+        readonly where: Readonly<Record<string, unknown>>;
+      }): Promise<readonly ActivityLogEntity[]> =>
+        Promise.resolve(
+          activityLogs.filter(
+            (log): boolean =>
+              log.eventType === where['eventType'] &&
+              log.taskId === where['taskId'],
+          ),
+        ),
       save: (entity: ActivityLogEntity): Promise<ActivityLogEntity> =>
         Promise.resolve(entity),
     } as unknown as Repository<ActivityLogEntity>,
@@ -2544,6 +2841,9 @@ function createReassignmentFixture({
 
   return {
     decideTask,
+    readNotifications: (): readonly NotificationEntity[] => notifications,
+    readNotifiedMemberIds: (): readonly string[] =>
+      notifications.map(({ recipientMemberId }) => recipientMemberId),
     reassign: (change): void => {
       task =
         change.assigneeMemberId === undefined

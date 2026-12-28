@@ -1774,9 +1774,12 @@ BPMRootModule.forRoot({
 
 SLA timeout actions that change workflow state are disabled by default:
 
-- `AUTO_APPROVE` decides the overdue task as its assignee (or as the first
-  candidate when there is no assignee), with the comment `SLA timeout
-auto-approved this task.`. The decision, its signature and the `TASK_DECIDED`
+- `AUTO_APPROVE` decides the overdue task as its assignee, or, when there is no
+  assignee or they have already signed, as the member whose open seat was
+  created first, with the comment `SLA timeout
+auto-approved this task.`. A task that several members sign (`PARALLEL_ALL`,
+  `PARALLEL_ANY`, `QUORUM`) is approved this way once; the others still sign
+  for themselves. A `SEQUENTIAL` task is approved one turn at a time. The decision, its signature and the `TASK_DECIDED`
   event are attributed to that member, not to the system. Only the comment and
   the `SLA_TRIGGERED` activity entry show that the decision was automatic, so
   audit reviews must read them.
