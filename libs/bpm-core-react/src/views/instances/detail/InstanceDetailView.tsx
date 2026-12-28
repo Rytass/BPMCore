@@ -1361,6 +1361,7 @@ export function InstanceDetailView({
           optionSnapshots: instance.formDataOptionSnapshot,
           schema: instance.formDefinitionSnapshot.schema ?? null,
           title: instance.title,
+          uiSchema: instance.formDefinitionSnapshot.uiSchema ?? null,
         })
           ? readFormDataCaseTitle({
               fallbackTitle: instance.title,

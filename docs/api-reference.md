@@ -134,6 +134,7 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | The applicant as approver or notify recipient: `ApproverResolver` takes `{ type: 'INITIATOR' }`, the case's `initiatorMemberId` (never the member who submitted on their behalf). The designer offers it as 申請人本人 in the 簽核人 and 知會對象 pickers, the workflow toolset reads it, and a dry run names the member it is run for. A stage using it cannot set `excludeInitiator`: new export `readInitiatorApproverExcludedIssue` says so when the designer saves a draft, and the publish lint adds `WORKFLOW_LINT_MESSAGES.initiatorApproverExcluded`. Stored templates are unaffected; an engine from before this refuses the source by name at run time, so **deploy the API before the client** | `v0.34.0` |
 | An optional member field can name an approver: publishing accepts a user task's `DYNAMIC_FORM`, `FORM_MEMBER_MANAGER` or manager-chain `FORM_MEMBER` start on a field that is not required, when the node's `entryCondition` is exactly the designer's 「已填寫」 condition on that field (new shared exports `isFieldFilledByEntryCondition`, `readFilledEntryCondition`). A blank field then skips the stage; without the condition publishing refuses it as before. The designer says so under the field picker, and the toolset's `list_form_fields` returns the condition as `filledCondition` | `v0.34.0` |
 | Condition operator `CONTAINS_ANY` (包含任一個) for multiple-selection fields: true when at least one of the listed options is picked. `WorkflowEdgeConditionOperator` and `CONDITION_OPERATOR_OPTIONS` gain it, `readConditionOperatorIds` offers it only for those fields, `conditionValue` then holds a JSON array of option values (new shared exports `readConditionValueList`, `writeConditionValueList`, `convertConditionValue`), and the toolset's `set_edge_condition` (and the `setEdgeCondition` command) takes `values`, refused when the condition would not be `CONTAINS_ANY`. Stored conditions and the text the other operators compile to are unchanged. An exhaustive `switch` or `Record` over the operator type needs the new member; **deploy the API before the client** — an older API reads a `CONTAINS_ANY` condition on a filled field as not met and takes the default path, so rolling the API back does the same | `v0.34.0` |
+| Case title from chosen fields: `FormUiSchema.caseTitleFieldKeys?: readonly string[]`, set in the form builder (「案件主旨」). A case submitted from the launch page is titled with those fields' values in that order, joined by ` - `, without labels; blank ones are left out. Unset, or none filled in: the first field that can title a case, as before. `@rytass/bpm-core-shared` adds `isCaseTitlePartField(field)` and `syncCaseTitleFieldKeys(uiSchema, fields, renamed?)`; `isFormDataCaseTitle` takes an optional `uiSchema`, without which it does not recognise such a title. The publish check refuses unknown, repeated and unsuitable fields. No migration; submitted cases and titles a host writes do not change | Not yet released |
 
 ### Upgrading from 0.32.x
 
@@ -546,6 +547,8 @@ The title a list shows for a case, in `libs/shared/src/lib/case-title.ts`, expor
 | `readApprovalInstanceCaseTitle(instance)` | function | Display title of a case: the title the submitter wrote, or the form-built one rebuilt from its field; `instance.id` when nothing can title it |
 | `isFormDataCaseTitle({ formData, optionSnapshots?, schema, title })` | function | Whether a stored title is exactly `<field label>：<value>` for a field that can title a case |
 | `readFormDataCaseTitle({ fallbackTitle, formData, optionSnapshots?, schema, uiSchema })` | function | Title built from the first field that can title a case, else `fallbackTitle` |
+| `isCaseTitlePartField(field)` | function | Whether a field may be listed in `FormUiSchema.caseTitleFieldKeys` |
+| `syncCaseTitleFieldKeys(uiSchema, fields, renamed?)` | function | `uiSchema` with `caseTitleFieldKeys` following a rename and without fields that are gone or unsuitable; the same object when nothing changes |
 | `CaseTitleInstance` | interface | What `readApprovalInstanceCaseTitle` reads: `id`, `title`, `formData`, `formDataOptionSnapshot`, `formDefinitionSnapshot` (`schema?`, `uiSchema?`). A client `ApprovalInstanceRecord` fits it |
 | `CaseTitleFormData` | type | Form values by field key |
 
@@ -635,7 +638,7 @@ Form-schema definitions.
 | `TableColumnDefinition` | type | Union of the field types a table column may use |
 | `TABLE_COLUMN_FIELD_TYPES` | const | Field types the structural lint accepts as a column |
 | `FORM_TABLE_MAX_ROWS` | const | Hard ceiling (100) on table rows |
-| `FormUiSchema` | interface | Layout description for renderer |
+| `FormUiSchema` | interface | Layout description for renderer; optional `caseTitleFieldKeys` names the fields that make a case's title (docs/08 §7) |
 | `FormLayoutItem` | interface | One cell in the layout grid |
 | `isFormOptionFieldDefinition()` | function | Option-control type guard |
 | `isFormDataSourceFieldDefinition()` | function | DataSource-backed option type guard |

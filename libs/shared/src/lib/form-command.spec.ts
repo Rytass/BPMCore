@@ -53,6 +53,21 @@ const field = (state: FormDesignerState, key: string): FormFieldDefinition => {
   return found;
 };
 
+describe('caseTitleFieldKeys', () => {
+  it('drops a removed field from the case title', () => {
+    const state = seeded();
+    const next = run(
+      {
+        ...state,
+        uiSchema: { ...state.uiSchema, caseTitleFieldKeys: ['kind', 'name'] },
+      },
+      { key: 'kind', type: 'deleteField' },
+    );
+
+    expect(next.uiSchema.caseTitleFieldKeys).toEqual(['name']);
+  });
+});
+
 describe('applyFormCommand addField', () => {
   it('adds a field with builder defaults and a layout item', () => {
     const state = run(empty(), {

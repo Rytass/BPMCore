@@ -12,6 +12,12 @@ import {
   isTableFieldDefinition,
 } from './form';
 
+/** Goes between the values of a title made of several fields. */
+const CASE_TITLE_PART_SEPARATOR = ' - ';
+
+/** Longest value one field adds to such a title, in characters. */
+const CASE_TITLE_PART_MAX_LENGTH = 50;
+
 /** A case's form values by field key, as far as its title needs them. */
 export type CaseTitleFormData = Readonly<
   Record<string, FormFieldValue | undefined>
@@ -39,15 +45,37 @@ export interface CaseTitleInstance {
  * from the form (see `isFormDataCaseTitle`) is built again from the field it
  * was built from, so a data-source value is named from the option snapshot;
  * an approver-filled field that comes first in the snapshot does not take its
- * place. An empty title is built from the first field that can title a case.
+ * place. An empty title is built like the launch view builds one: from the
+ * form's `caseTitleFieldKeys`, else the first field that can title a case.
  */
 export function readApprovalInstanceCaseTitle(
   instance: CaseTitleInstance,
 ): string {
   const schema = instance.formDefinitionSnapshot.schema ?? null;
+  const uiSchema = instance.formDefinitionSnapshot.uiSchema ?? null;
   const optionSnapshots = instance.formDataOptionSnapshot;
 
   if (instance.title.trim()) {
+    // Named again with the snapshot labels, like a one-field title below.
+    if (
+      isCaseTitleFromParts({
+        formData: instance.formData,
+        optionSnapshots,
+        schema,
+        title: instance.title,
+        uiSchema,
+      })
+    ) {
+      return (
+        readCaseTitleFromParts({
+          formData: instance.formData,
+          optionSnapshots,
+          schema,
+          uiSchema,
+        }) ?? instance.title
+      );
+    }
+
     const titleField = readFormDataCaseTitleField({
       formData: instance.formData,
       optionSnapshots,
@@ -73,7 +101,7 @@ export function readApprovalInstanceCaseTitle(
     formData: instance.formData,
     optionSnapshots,
     schema,
-    uiSchema: instance.formDefinitionSnapshot.uiSchema ?? null,
+    uiSchema,
   });
 }
 
@@ -86,15 +114,130 @@ export function readApprovalInstanceCaseTitle(
  * field label, such as "廠商：範例公司 採購單 PO-001", was written by the
  * submitter. Any field counts, not only the first one: the launch view builds
  * the title from the applicant's form, which leaves out approver-filled
- * fields.
+ * fields. With `uiSchema`, a title made of its `caseTitleFieldKeys` counts too.
  */
 export function isFormDataCaseTitle(input: {
   readonly formData: CaseTitleFormData;
   readonly optionSnapshots?: FormDataSourceValueSnapshots;
   readonly schema: FormDefinitionSchema | null;
   readonly title: string;
+  readonly uiSchema?: FormUiSchema | null;
 }): boolean {
-  return readFormDataCaseTitleField(input) !== null;
+  return (
+    isCaseTitleFromParts({ ...input, uiSchema: input.uiSchema ?? null }) ||
+    readFormDataCaseTitleField(input) !== null
+  );
+}
+
+/**
+ * Whether a field may be listed in `caseTitleFieldKeys`: one whose value reads
+ * as text without its label. A table, member, org unit or attachment field
+ * holds rows or ids, a date-time value has no time zone here to be shown in,
+ * and a bare 是／否 says nothing.
+ */
+export function isCaseTitlePartField(field: FormFieldDefinition): boolean {
+  return (
+    isCaseTitleField(field) &&
+    field.type !== 'boolean' &&
+    field.type !== 'datetime' &&
+    field.type !== 'file_upload'
+  );
+}
+
+/**
+ * Keeps `caseTitleFieldKeys` in step with the fields after an edit: a renamed
+ * field keeps its place, and one that is gone or can no longer be part of a
+ * title leaves. The same object comes back when nothing changes.
+ */
+export function syncCaseTitleFieldKeys(
+  uiSchema: FormUiSchema,
+  fields: readonly FormFieldDefinition[],
+  renamed?: { readonly from: string; readonly to: string },
+): FormUiSchema {
+  const { caseTitleFieldKeys, ...rest } = uiSchema;
+
+  if (!Array.isArray(caseTitleFieldKeys)) {
+    return uiSchema;
+  }
+
+  const allowedKeys = new Set(
+    fields.filter(isCaseTitlePartField).map((field) => field.fieldKey),
+  );
+  const nextKeys = caseTitleFieldKeys
+    .map((key: string) => (key === renamed?.from ? renamed.to : key))
+    .filter((key) => allowedKeys.has(key));
+
+  if (
+    nextKeys.length === caseTitleFieldKeys.length &&
+    nextKeys.every((key, index) => key === caseTitleFieldKeys[index])
+  ) {
+    return uiSchema;
+  }
+
+  return nextKeys.length > 0 ? { ...rest, caseTitleFieldKeys: nextKeys } : rest;
+}
+
+interface CaseTitlePartsInput {
+  readonly formData: CaseTitleFormData;
+  readonly optionSnapshots?: FormDataSourceValueSnapshots;
+  readonly schema: FormDefinitionSchema | null;
+  readonly uiSchema: FormUiSchema | null;
+}
+
+/**
+ * The title made of `caseTitleFieldKeys`, or `null` when none are set or none
+ * of them is filled in. A blank field is left out with its separator.
+ */
+function readCaseTitleFromParts({
+  formData,
+  optionSnapshots,
+  schema,
+  uiSchema,
+}: CaseTitlePartsInput): string | null {
+  const fieldKeys = uiSchema?.caseTitleFieldKeys ?? [];
+  const parts = fieldKeys.flatMap((fieldKey): readonly string[] => {
+    const field = schema?.fields.find((item) => item.fieldKey === fieldKey);
+
+    if (!field || !isCaseTitlePartField(field)) {
+      return [];
+    }
+
+    const characters = [
+      ...(
+        readFieldValueLabel(
+          field,
+          formData[fieldKey],
+          optionSnapshots?.[fieldKey]?.options,
+        ) ?? ''
+      )
+        .replace(/\s+/g, ' ')
+        .trim(),
+    ];
+
+    if (characters.length === 0) {
+      return [];
+    }
+
+    return [
+      characters.length > CASE_TITLE_PART_MAX_LENGTH
+        ? `${characters.slice(0, CASE_TITLE_PART_MAX_LENGTH).join('')}…`
+        : characters.join(''),
+    ];
+  });
+
+  return parts.length > 0 ? parts.join(CASE_TITLE_PART_SEPARATOR) : null;
+}
+
+/** Whether `title` is what the parts make, by stored value or by label. */
+function isCaseTitleFromParts({
+  title,
+  ...input
+}: CaseTitlePartsInput & { readonly title: string }): boolean {
+  return (
+    title ===
+      readCaseTitleFromParts({ ...input, optionSnapshots: undefined }) ||
+    title === readCaseTitleFromParts(input)
+  );
 }
 
 /** The field a form-built case title was built from, if it was. */
@@ -146,6 +289,17 @@ export function readFormDataCaseTitle({
   readonly schema: FormDefinitionSchema | null;
   readonly uiSchema: FormUiSchema | null;
 }): string {
+  const titleFromParts = readCaseTitleFromParts({
+    formData,
+    optionSnapshots,
+    schema,
+    uiSchema,
+  });
+
+  if (titleFromParts !== null) {
+    return titleFromParts;
+  }
+
   const firstField = readFirstCaseTitleField(schema, uiSchema);
 
   if (!firstField) {
