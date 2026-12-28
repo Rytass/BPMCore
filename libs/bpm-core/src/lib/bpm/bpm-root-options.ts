@@ -323,6 +323,85 @@ export interface BPMRootRuntimeOptions
   readonly submissionApproverPreviewEnabled?: boolean;
 
   /**
+   * Whether a delegate on a manager-chain stage (`ORG_MANAGER_CHAIN`) must hold
+   * at least the position level of the manager they stand in for. Default
+   * `true`: a delegate with a lower level, or with none, is not applied, the
+   * manager keeps the task, and the refusal is recorded as
+   * `skippedDelegations`; a manager without a level is never held to it.
+   * `false` applies the delegation whatever the levels, as on every other kind
+   * of stage.
+   *
+   * Know four things before turning it off:
+   *
+   * 1. It loosens delegation only. The level check on a manual transfer and on
+   *    an administrator's reassignment stays, measured from the manager the
+   *    delegate stands in for.
+   * 2. A manager may then delegate to the applicant, whom the level check used
+   *    to refuse when they ranked lower. Set `excludeInitiator` on a stage
+   *    where the applicant must not sign their own case; without it nothing
+   *    keeps them out.
+   * 3. An exclusion (`excludeInitiator`, `excludeNodeActors`,
+   *    `excludeFormMembers`) removes the whole seat when the delegate is
+   *    someone it keeps out: the manager does not get the task back. The
+   *    managers left can then finish the stage without anyone at
+   *    `minPositionLevel`, and `whenEmpty` applies only when nobody is left.
+   *    The same goes for a manager who delegates to a lower manager on the
+   *    chain, who then holds one seat for both.
+   *    `keepPrincipalWhenDelegateIsInitiator` keeps the manager on the stage
+   *    when the delegate is the applicant or the submitter, here and in point 2.
+   *    It does nothing about a delegate who is excluded for another reason or
+   *    who is a lower manager.
+   * 4. A stage that continues an earlier chain (`CHAIN_CONTINUATION`) goes by
+   *    the level of whoever really signed, so after a lower delegate signed
+   *    the earlier stage, it can ask for the same manager again.
+   *
+   * Read when a task is created, when a waiting signer's turn comes, and when a
+   * transfer or reassignment checks whether its target stands in for someone
+   * the stage excludes (off, more delegations count, so more targets are
+   * refused). Tasks already assigned stay as they are.
+   */
+  readonly managerChainDelegateGradeCheckEnabled?: boolean;
+
+  /**
+   * What happens to an approver's seat when their delegation ends at, or passes
+   * through, the applicant or whoever submitted the case for them.
+   *
+   * `true` leaves the seat with the approver. The delegation is not applied,
+   * nobody further down the chain is tried, and the task's activity records it
+   * under `skippedDelegations` with the reason `AGENT_IS_INITIATOR` (for the
+   * submitter too). It holds on every stage, also one without
+   * `excludeInitiator`.
+   *
+   * Default `false`: with `excludeInitiator` the whole seat is removed, and
+   * `whenEmpty` decides once nobody is left; without it the delegation applies,
+   * so the applicant can sign their own case.
+   *
+   * Know three things before turning it on:
+   *
+   * 1. It settles delegation only. An approver who is the applicant is treated
+   *    as before. One the stage keeps out for another reason stays out, and
+   *    that reason's own `whenEmpty` applies.
+   * 2. It covers nobody else. A delegate kept out only by `excludeNodeActors`
+   *    or `excludeFormMembers` still takes the seat with them, so a stage that
+   *    is skipped because the delegate signed an earlier one is still skipped.
+   * 3. A stage whose only seats were lost to such delegates no longer reaches
+   *    `excludeInitiator.whenEmpty`: one that was skipped, or handed to a
+   *    manager, now waits for the approver, who may be away.
+   *
+   * When a waiting signer's turn comes, the seat goes back to the approver even
+   * if another delegate was stored for it. Three seats keep whoever was stored
+   * instead: one an administrator reassigned while it waited, one whose approver
+   * has another seat on the task, open or closed, and one whose approver the
+   * stage now keeps out. Whoever took over a waiting seat is not checked again
+   * against the stage's exclusions, with the option on or off.
+   *
+   * Read when a task is created, when a waiting signer's turn comes, and when a
+   * transfer, reassignment or SLA escalation checks its target's delegation.
+   * Tasks already assigned stay as they are.
+   */
+  readonly keepPrincipalWhenDelegateIsInitiator?: boolean;
+
+  /**
    * Names the templates whose cases a reader's read-all role or permission
    * does not open. Read-all is the role `BPM_ADMIN` or the permission `bpm:*`,
    * `bpm.workflow.read_all`, `bpm:workflow:read_all` or `workflow.read_all`,

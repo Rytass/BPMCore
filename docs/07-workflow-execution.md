@@ -532,11 +532,21 @@ async function resolveApprovers(
     且代理人沒有職等或職等較低，**這一關不套用代理、保留原主管**（`delegation_chain` 為空），
     也不沿代理鏈往下找別人。順序仍是：解析 → 代理（含職等檢查）→ 排除申請人 → 去重 → `whenEmpty`；
     被拒絕的代理人若剛好是申請人，因為代理沒有套用，主管不會因此被排除。
+  - **宿主可以關掉代理的檢查**：`BPMRootModule` 設 `managerChainDelegateGradeCheckEnabled: false`（預設 `true`）時，
+    主管鏈節點的代理跟其他節點一樣，不看職等，沒有職等的代理人也會套用，`delegation_chain` 照記，也就不會有
+    `skippedDelegations`。人工轉簽與管理員改派的職等檢查**不受這個選項影響**。排除申請人與去重照常；但主管把代理設給申請人時，
+    不再有職等檢查擋著，節點要設 `excludeInitiator` 才擋得住申請人簽自己的案件。
+    設了之後，代理人是被排除的人（`excludeNodeActors`、`excludeFormMembers` 同理）時，主管那一席會整個移除、不會退回主管本人：
+    沒有人剩下才走 `whenEmpty`，還有職等較低的主管時，由他們簽完這一關，可能沒有任何人達到 `minPositionLevel`。
+    主管代理給同一條鏈上職等較低的主管時，兩席去重成一席，結果相同。
+    宿主開 `keepPrincipalWhenDelegateIsInitiator` 時，代理人是申請人或代送人就退回主管本人，不會整席移除，也不會由申請人簽到自己的案件（§4.4）；因其他設定被排除的代理人，以及代理給職等較低的主管而去重成一席的情況不受影響。
+    接續型主管鏈的 T 仍看實際按同意的人（見上方「怎麼算 T」），前一段由職等較低的代理人簽核時，本關可能再請同一位主管簽一次。
   - **為什麼沒套用要查得到**：不寫進 `delegation_chain`（時間軸與外送 payload 會把那裡的每一筆當成真的代理），
     也沒有新的 `ActivityLogEventTypeEnum` 值；改成在記錄該任務／候選人的 activity payload 加一個可選欄位
     `skippedDelegations`：`TASK_CREATED`（建立時，所有仍在任務上的成員被拒絕的代理——排除申請人之後、去重之前蒐集，所以只被去重擠掉的那一列仍有記錄，而申請人本人被移除的席位不會留下記錄；同一組主管與代理人只記一筆）與 `TASK_CANDIDATE_ACTIVATED`（輪到時重新解析被拒絕的那一筆；即使因代理人已在 task 上或代理路徑經過申請人而沿用原記下的值，被拒絕這件事仍會記錄），
     元素為 `{ principalMemberId, agentMemberId, reason: 'AGENT_POSITION_LEVEL_TOO_LOW', principalLevel, agentLevel }`
     （`agentLevel` 為 `null` 表示代理人沒有職等）。沒有被拒絕的代理時不會出現這個欄位。
+    代理人是申請人或代送人而退回本人時也記在這裡，`reason` 是 `AGENT_IS_INITIATOR`，見 §4.4。
   - **人工轉簽**（GraphQL `decideTask` 與宿主的 S2S 決策端點都走 `decideTask`）：被取代的成員是這位簽核人
     **原本的主管**——若他是代理人，就是 `delegation_chain` 的第一個 `from`，否則是本人。目標沒有職等或職等較低時，
     回 `ForbiddenException`：`簽核節點「{label}」需由職等 {N} 以上的成員簽核，不能轉簽給職等不足的成員`
@@ -724,7 +734,7 @@ async function createTasksForNode(node, token) {
   （讓「通知這個 task 所有人」的消費端不會提前通知還沒輪到的人）；完整順序放在新增的
   `sequentialCandidateMemberIds`。
 - **`TASK_CANDIDATE_ACTIVATED` payload**（`actorMemberId` 為 `null`）：
-  `{ assigneeMemberId, candidateMemberIds: [同一位], originalAssigneeMemberId, assignmentType, candidateMemberId, originalMemberId, sequence, previousMemberId, skippedDelegations?, tokenId }`（`skippedDelegations` 只在主管鏈節點拒絕了代理時出現，見 §4.1.1）。
+  `{ assigneeMemberId, candidateMemberIds: [同一位], originalAssigneeMemberId, assignmentType, candidateMemberId, originalMemberId, sequence, previousMemberId, skippedDelegations?, tokenId }`（`skippedDelegations` 只在代理被拒絕時出現：主管鏈的職等檢查見 §4.1.1，代理人是申請人或代送人見 §4.4）。
   前四個欄位與 `TASK_CREATED` 的收件人欄位同名同義，其餘是這個事件專屬。
 - **給事件消費端（BREAKING）**：SEQUENTIAL task 的 `TASK_CREATED` 只點名第一位簽核人；
   **`TASK_CANDIDATE_ACTIVATED` 才是「現在輪到這位」的訊號**，必須和 `TASK_CREATED` 用同一套
@@ -795,6 +805,26 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   `memberId`）——代理人替申請人簽，等於申請人自己簽。這一步在「沒有任何候選人」的檢查之前，
   而且在同一個 `memberId` 的去重之前：申請人把席位代理給名單中另一位簽核人時，
   那位簽核人自己的那一筆不會被申請人的那一筆蓋掉。
+- **代理人是申請人時，可以改成退回本人**：`BPMRootModule` 設 `keepPrincipalWhenDelegateIsInitiator: true`（預設 `false`）時，
+  簽核人的代理路徑若終點是、或中途經過申請人或代送人，**不套用代理，席位留給簽核人本人**（`delegation_chain` 為空），
+  也不沿代理鏈往下找別人。每一種簽核來源、臨時加簽／會簽都適用；沒有設 `excludeInitiator` 的節點也算。
+  - 只看申請人與代送人：代理人只是被 `excludeNodeActors`、`excludeFormMembers` 排除時照原本的規則，
+    例如代理人簽過前面關卡而整關略過（`SKIP_NODE`）的節點仍然略過。代理人同時是申請人或代送人時，以本規則為準。
+  - 只處理代理：簽核人本人就是申請人時，照原本的規則。代送人在沒有排除他的節點是一般簽核人，
+    他把代理設給申請人時同樣退回他本人。
+  - 簽核人本人被本節點排除時仍然移除，沒有人剩下時看排除他本人的那個設定：本人簽過前面關卡、又把代理設給申請人時，
+    走 `excludeNodeActors.whenEmpty`，不是 `excludeInitiator.whenEmpty`；
+    兩者設定不同時結果會跟著變，例如原本略過的節點可能改成報錯。
+  - 順序：解析 → 代理 → 職等檢查（主管鏈）→ 本規則 → 排除 → 去重 → `whenEmpty`。職等檢查先擋下的，只記職等的原因。
+  - 任務的 activity payload 記一筆 `skippedDelegations`：
+    `{ principalMemberId, agentMemberId, excludedMemberId, reason: 'AGENT_IS_INITIATOR' }`；`agentMemberId` 是代理鏈最後的人，
+    `excludedMemberId` 是路徑上第一個碰到的申請人或代送人。
+  - `SEQUENTIAL` 輪到下一位時重新解析，代理路徑碰到申請人或代送人就由本人簽，不沿用建立時存下的代理人。
+    三個例外沿用存下的值（被拒絕的代理仍會記錄）：等待期間席位被管理員改派過、本人在同一個 task 已有另一列（含已結束的列）、
+    本人此時已被本節點排除。職等檢查先擋下代理時不是本規則，改派過的席位會回到本人。
+    等待中的席位改派後，輪到時不會再檢查接手人是否已被本節點排除；這一點不論選項開關都一樣。
+  - 轉簽、改派與 SLA 升級檢查目標的代理關係時也照本規則：目標代理給申請人或代送人，視為由目標本人簽。
+  - 開啟後，席位只因代理給申請人或代送人而全部移除的節點不再走 `excludeInitiator.whenEmpty`：原本整關略過或改派主管的，都改等本人簽。
 - **COUNT 門檻**：排除申請人後剩下的人數低於 `QUORUM` 的 COUNT 門檻時，該 task 的
   `decisionPolicySnapshot` 會把門檻降到剩下的人數（「兩人要同意」變成「其餘的人都要同意」），
   否則任務永遠無法完成。PERCENTAGE 由實際候選人數計算，不需處理。`INITIATOR_MANAGER` 改派的名單同樣適用。

@@ -998,18 +998,28 @@ interface ResolvedApproverCandidate {
 }
 
 /**
- * A delegation that was resolved for a manager-chain candidate but not applied
- * because the delegate's grade is below the grade of the member they would
- * replace. Recorded on the activity payload (not in `delegationChain`, which
- * consumers read as a real delegation).
+ * A delegation that was resolved for a candidate but not applied: on a manager
+ * chain because the delegate's grade is below the grade of the member they
+ * would replace, or because the delegation runs into the initiator or submitter
+ * ({@link applyInitiatorDelegateGate}). Recorded on the activity payload (not in
+ * `delegationChain`, which consumers read as a real delegation).
  */
-interface SkippedDelegation {
-  readonly agentLevel: number | null;
-  readonly agentMemberId: string;
-  readonly principalLevel: number;
-  readonly principalMemberId: string;
-  readonly reason: 'AGENT_POSITION_LEVEL_TOO_LOW';
-}
+type SkippedDelegation =
+  | {
+      readonly agentLevel: number | null;
+      readonly agentMemberId: string;
+      readonly principalLevel: number;
+      readonly principalMemberId: string;
+      readonly reason: 'AGENT_POSITION_LEVEL_TOO_LOW';
+    }
+  | {
+      readonly agentMemberId: string;
+      // The initiator or submitter on the delegation path: the delegate
+      // themselves, or someone the delegation passed through.
+      readonly excludedMemberId: string;
+      readonly principalMemberId: string;
+      readonly reason: 'AGENT_IS_INITIATOR';
+    };
 
 interface RuntimeTaskCandidate {
   readonly delegationChain: readonly DelegationStep[];
@@ -1019,7 +1029,15 @@ interface RuntimeTaskCandidate {
   readonly sourceType: CandidateSourceType;
 }
 
-interface GradeGatedDelegation extends DelegationResolution {
+/** See {@link applyInitiatorDelegateGate}. */
+interface InitiatorDelegateRule {
+  /** Whose own delegation is left alone. */
+  readonly initiatorMemberId: string;
+  /** Nobody's delegate: the initiator and the submitter. */
+  readonly memberIds: readonly string[];
+}
+
+interface GatedDelegation extends DelegationResolution {
   readonly skippedDelegation?: SkippedDelegation;
 }
 
@@ -1401,6 +1419,11 @@ export class WorkflowEngineService {
       rootOptions?.initiatorOrgUnitScopeEnabled === true;
     this.submissionApproverPreviewEnabled =
       rootOptions?.submissionApproverPreviewEnabled === true;
+    // On unless the host turned it off, unlike the switches above.
+    this.managerChainDelegateGradeCheckEnabled =
+      rootOptions?.managerChainDelegateGradeCheckEnabled !== false;
+    this.keepPrincipalWhenDelegateIsInitiator =
+      rootOptions?.keepPrincipalWhenDelegateIsInitiator === true;
     // Same three-way order as the guard: a host binding under the token, then
     // the runtime instance, then no policy at all.
     this.workflowReadPolicy =
@@ -1586,6 +1609,11 @@ export class WorkflowEngineService {
 
   /** See `BPMRootRuntimeOptions.submissionApproverPreviewEnabled`; off unless the host set it. */
   readonly submissionApproverPreviewEnabled: boolean;
+  /** See `BPMRootRuntimeOptions.managerChainDelegateGradeCheckEnabled`; on unless the host turned it off. */
+  private readonly managerChainDelegateGradeCheckEnabled: boolean;
+
+  /** See `BPMRootRuntimeOptions.keepPrincipalWhenDelegateIsInitiator`; off unless the host set it. */
+  private readonly keepPrincipalWhenDelegateIsInitiator: boolean;
 
   private readonly serviceTaskDispatcher: BPMWorkflowServiceTaskDispatcher;
 
@@ -5751,6 +5779,7 @@ export class WorkflowEngineService {
       readAdhocTargetValue(directive),
     );
     const primaryCandidate = candidates[0];
+    const skippedDelegations = collectSkippedDelegations(candidates, false, []);
     const task = await taskRepository.save(
       taskRepository.create({
         adhocDirectiveId: directive.id,
@@ -5826,6 +5855,7 @@ export class WorkflowEngineService {
             (candidate) => candidate.memberId,
           ),
           originTaskId: directive.originTaskId,
+          ...(skippedDelegations.length > 0 ? { skippedDelegations } : {}),
           tokenId,
         },
         taskId: task.id,
@@ -5876,6 +5906,7 @@ export class WorkflowEngineService {
       node.id,
       resolvedCandidates,
       false,
+      this.readInitiatorDelegateRule(instance),
     );
     const candidates = selectNodeCandidates(
       delegatedCandidates,
@@ -10329,7 +10360,9 @@ export class WorkflowEngineService {
         excludedMemberIds: (
           await this.readNodeExclusions(manager, instance, node)
         ).memberIds,
-        gradeGated: isGradeGatedCandidate(node, nextCandidate.sourceType),
+        gradeGated:
+          this.managerChainDelegateGradeCheckEnabled &&
+          isGradeGatedCandidate(node, nextCandidate.sourceType),
         instance,
         manager,
         nodeId: task.nodeId,
@@ -10400,7 +10433,10 @@ export class WorkflowEngineService {
    * submitter, or the approvers of earlier stages) the stored values are kept
    * as well when the new delegation path would run through one of them:
    * creation already filtered such paths out, and a delegation added while the
-   * candidate waited must not bring them back.
+   * candidate waited must not bring them back. With
+   * `keepPrincipalWhenDelegateIsInitiator` a path through the initiator or
+   * submitter returns the candidate to the member it was meant for instead,
+   * unless an administrator reassigned the waiting seat: that choice stands.
    */
   private async resolveActivationDelegation({
     candidate,
@@ -10432,6 +10468,7 @@ export class WorkflowEngineService {
       candidate.originalMemberId,
       this.buildDelegationContext(instance, nodeId),
       gradeGated,
+      this.readInitiatorDelegateRule(instance),
     );
     const collides = candidates.some(
       (other) =>
@@ -10439,8 +10476,15 @@ export class WorkflowEngineService {
         other.memberId === resolution.finalAssigneeMemberId,
     );
 
+    const handedOver =
+      skippedDelegation?.reason === 'AGENT_IS_INITIATOR' &&
+      readDelegationSteps(candidate.delegationChain).some(
+        (step) => step.ruleId === null,
+      );
+
     if (
       collides ||
+      handedOver ||
       isExcludedMemberOnCandidatePath(
         {
           delegationChain: resolution.delegationChain,
@@ -11823,7 +11867,8 @@ export class WorkflowEngineService {
       instance,
       node.id,
       resolvedCandidates,
-      isOrgManagerChainNode(node),
+      this.isDelegateGradeGatedNode(node),
+      this.readInitiatorDelegateRule(instance),
     );
     const hasExclusion = hasSeatExclusion(node);
     const hasSubmitter = readDistinctSubmitterMemberId(instance) !== null;
@@ -12330,12 +12375,13 @@ export class WorkflowEngineService {
     }
 
     const context = this.buildDelegationContext(instance, node.id);
-    const gradeGated = isOrgManagerChainNode(node);
+    const gradeGated = this.isDelegateGradeGatedNode(node);
     const ownDelegation = await this.resolveDelegation(
       manager,
       targetMemberId,
       context,
       gradeGated,
+      this.readInitiatorDelegateRule(instance),
     );
 
     if (
@@ -12358,6 +12404,9 @@ export class WorkflowEngineService {
           memberId,
           context,
           gradeGated,
+          // Whoever stands in for an excluded member counts as them, however the
+          // delegation runs.
+          null,
         );
 
         return isExcludedMemberOnCandidatePath(
@@ -12654,7 +12703,8 @@ export class WorkflowEngineService {
       instance,
       node.id,
       managerMemberIds.map((memberId) => ({ memberId, sourceType })),
-      isOrgManagerChainNode(node),
+      this.isDelegateGradeGatedNode(node),
+      this.readInitiatorDelegateRule(instance),
     );
 
     return {
@@ -12713,6 +12763,31 @@ export class WorkflowEngineService {
     };
   }
 
+  /**
+   * Whether delegations on `node` go through {@link applyGradeGate}. Manual
+   * transfers have their own check and never ask this.
+   */
+  private isDelegateGradeGatedNode(node: UserTaskNode): boolean {
+    return (
+      this.managerChainDelegateGradeCheckEnabled && isOrgManagerChainNode(node)
+    );
+  }
+
+  /**
+   * What {@link applyInitiatorDelegateGate} goes by for `instance`. `null`
+   * while the host has the option off, which leaves every delegation as it is.
+   */
+  private readInitiatorDelegateRule(
+    instance: ApprovalInstanceEntity,
+  ): InitiatorDelegateRule | null {
+    return this.keepPrincipalWhenDelegateIsInitiator
+      ? {
+          initiatorMemberId: instance.initiatorMemberId,
+          memberIds: readInitiatorAndSubmitter(instance),
+        }
+      : null;
+  }
+
   // Not deduplicated: a node that excludes the initiator filters first, so a
   // first-seen entry that must be dropped cannot shadow a legitimate one.
   private async delegateResolvedCandidates(
@@ -12721,6 +12796,7 @@ export class WorkflowEngineService {
     nodeId: string,
     resolvedCandidates: readonly ResolvedApproverCandidate[],
     gradeGated: boolean,
+    initiatorRule: InitiatorDelegateRule | null,
   ): Promise<readonly RuntimeTaskCandidate[]> {
     // One batch for the node, so the host directory is asked once for every
     // candidate's delegation agents rather than once per candidate.
@@ -12744,12 +12820,12 @@ export class WorkflowEngineService {
       : new Map<string, number | null>();
 
     return resolved.map(({ candidate, resolution }): RuntimeTaskCandidate => {
-      const { skippedDelegation, ...delegationResolution } = applyGradeGate(
-        candidate.memberId,
-        resolution,
-        gradeGated,
-        levels,
-      );
+      const { skippedDelegation, ...delegationResolution } =
+        applyInitiatorDelegateGate(
+          candidate.memberId,
+          applyGradeGate(candidate.memberId, resolution, gradeGated, levels),
+          initiatorRule,
+        );
 
       return {
         delegationChain: delegationResolution.delegationChain,
@@ -12761,13 +12837,17 @@ export class WorkflowEngineService {
     });
   }
 
-  /** One member's delegation, grade-gated as {@link applyGradeGate} says. */
+  /**
+   * One member's delegation, gated as {@link applyGradeGate} and
+   * {@link applyInitiatorDelegateGate} say.
+   */
   private async resolveDelegation(
     manager: EntityManager,
     principalMemberId: string,
     context: Parameters<DelegationService['resolveAssignee']>[1],
     gradeGated: boolean,
-  ): Promise<GradeGatedDelegation> {
+    initiatorRule: InitiatorDelegateRule | null,
+  ): Promise<GatedDelegation> {
     const resolution = await this.delegationService.resolveAssignee(
       principalMemberId,
       { ...context, manager },
@@ -12784,7 +12864,11 @@ export class WorkflowEngineService {
           )
         : new Map<string, number | null>();
 
-    return applyGradeGate(principalMemberId, resolution, gradeGated, levels);
+    return applyInitiatorDelegateGate(
+      principalMemberId,
+      applyGradeGate(principalMemberId, resolution, gradeGated, levels),
+      initiatorRule,
+    );
   }
 
   /**
@@ -16098,14 +16182,15 @@ function readGradeGateMemberIds(
  * the refused delegation is returned so it can be recorded. Resolution does
  * not walk further down the delegation chain once it has been refused. A
  * member without a grade (or a delegate that stays the member) is never
- * constrained. `levels` holds the grades of `readGradeGateMemberIds`.
+ * constrained. `levels` holds the grades of `readGradeGateMemberIds`. A host
+ * that turned `managerChainDelegateGradeCheckEnabled` off is never gated.
  */
 function applyGradeGate(
   principalMemberId: string,
   resolution: DelegationResolution,
   gradeGated: boolean,
   levels: ReadonlyMap<string, number | null>,
-): GradeGatedDelegation {
+): GatedDelegation {
   if (!gradeGated || resolution.finalAssigneeMemberId === principalMemberId) {
     return resolution;
   }
@@ -16131,6 +16216,49 @@ function applyGradeGate(
       principalLevel,
       principalMemberId,
       reason: 'AGENT_POSITION_LEVEL_TOO_LOW',
+    },
+  };
+}
+
+/**
+ * A delegation that ends at, or passes through, the initiator or the submitter
+ * is not applied: the member stays and the refusal is returned so it can be
+ * recorded. As with {@link applyGradeGate}, nobody further down the chain is
+ * tried instead. The initiator's own delegation is left alone for the node's
+ * exclusion rules to judge. Another member the node keeps out stays kept out,
+ * and is then judged for themselves: one who signed an earlier stage empties
+ * the node as an earlier signer, not as the initiator.
+ */
+function applyInitiatorDelegateGate(
+  principalMemberId: string,
+  resolution: GatedDelegation,
+  rule: InitiatorDelegateRule | null,
+): GatedDelegation {
+  if (
+    rule === null ||
+    resolution.finalAssigneeMemberId === principalMemberId ||
+    principalMemberId === rule.initiatorMemberId
+  ) {
+    return resolution;
+  }
+
+  const excludedMemberId = [
+    ...resolution.delegationChain.map((step) => step.to),
+    resolution.finalAssigneeMemberId,
+  ].find((memberId) => rule.memberIds.includes(memberId));
+
+  if (excludedMemberId === undefined) {
+    return resolution;
+  }
+
+  return {
+    delegationChain: [],
+    finalAssigneeMemberId: principalMemberId,
+    skippedDelegation: {
+      agentMemberId: resolution.finalAssigneeMemberId,
+      excludedMemberId,
+      principalMemberId,
+      reason: 'AGENT_IS_INITIATOR',
     },
   };
 }
