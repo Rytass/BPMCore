@@ -106,6 +106,25 @@ describe('evaluateWorkflowEdgeCondition with CONTAINS_ANY', () => {
   });
 });
 
+describe('evaluateWorkflowEdgeCondition on an org unit field', () => {
+  it.each([
+    ['u1', 'EQUALS', 'u1', true],
+    ['u10', 'EQUALS', 'u1', false],
+    ['u1', 'NOT_EQUALS', 'u1', false],
+    ['u10', 'NOT_EQUALS', 'u1', true],
+    [null, 'NOT_EQUALS', 'u1', true],
+    ['u2', 'CONTAINS_ANY', '["u1","u2"]', true],
+    ['u10', 'CONTAINS_ANY', '["u1","u2"]', false],
+    [null, 'CONTAINS_ANY', '["u1","u2"]', false],
+  ] as const)('%j %s %s is %s', (value, operator, wanted, expected): void => {
+    expect(
+      evaluateWorkflowEdgeCondition(createEdge('unit', operator, wanted), {
+        formData: { unit: value },
+      }),
+    ).toBe(expected);
+  });
+});
+
 describe('evaluateWorkflowEdgeCondition on an unfilled field', () => {
   type Operator = Parameters<typeof createEdge>[1];
 
