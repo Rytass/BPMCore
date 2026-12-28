@@ -1510,6 +1510,17 @@ export class NotificationService {
     );
 
     if (timeoutAction === 'AUTO_APPROVE') {
+      // A member given a seat later gets the overdue notice, which brings the
+      // scan back here; on a task that several members sign it would sign for
+      // another of them. SEQUENTIAL is left out: each turn times out in turn.
+      if (isGroupTask(task) && (await this.hasSlaAutoApproval(task.id))) {
+        this.logger.log(
+          `SLA auto-approve already applied for task ${task.id}; skipping.`,
+        );
+
+        return;
+      }
+
       const actorMemberId = await this.resolveTaskActorMemberId(task);
 
       try {
@@ -1625,6 +1636,20 @@ export class NotificationService {
       nodeId: node.id,
       taskId: task.id,
     });
+  }
+
+  /**
+   * Whether a timeout approval of this task was committed. A failed one rolls
+   * its activity row back with it, so it can be tried again.
+   */
+  private async hasSlaAutoApproval(taskId: string): Promise<boolean> {
+    const decisions = await this.activityLogRepository.find({
+      where: { eventType: ActivityLogEventTypeEnum.TASK_DECIDED, taskId },
+    });
+
+    return decisions.some(
+      ({ payload }) => payload['automatic'] === 'SLA_AUTO_APPROVE',
+    );
   }
 
   private async resolveTaskActorMemberId(task: TaskEntity): Promise<string> {

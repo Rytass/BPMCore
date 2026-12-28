@@ -1490,7 +1490,8 @@ async function handleOverdueTask(task) {
   const policy = node.sla.onTimeout ?? 'REMIND'; // 'REMIND' | 'AUTO_APPROVE' | 'ESCALATE' | 'TERMINATE_INSTANCE'
 
   // 1. 先寫 SLA_OVERDUE 通知（同一 task／收件人只寫一次，有唯一索引防重）。
-  //    已存在就直接結束：步驟 2、3 只在「首次建立通知」時執行，因此每個逾時 task 的動作至多執行一次
+  //    一則都沒新建就直接結束：步驟 2、3 只在「有收件人首次收到通知」時執行。
+  //    持有人或席位換人後會再執行一次，各動作自己的次數限制見下文
   const created = await notifications.createSlaNotificationOnce(task, 'SLA_OVERDUE');
   if (!created) return;
 
@@ -1541,9 +1542,13 @@ async function handleOverdueTask(task) {
 - 辨識方式：決策的 `comment` 為固定字串 `SLA timeout auto-approved this task.`，且同一 task 之前有一筆 `SLA_TRIGGERED`（`actor_member_id` 為 null）。
 - 稽核時必須以這兩筆紀錄判斷是否為逾時自動同意，不能只看簽章人。
 
-**AUTO_APPROVE 失敗之後**：自動同意只會試一次，不會自動重試（逾期通知已建立，下一輪掃描不再執行動作）。失敗若屬 §5.5 的範圍，
+**AUTO_APPROVE 失敗之後**：同一批收件人不會自動重試（逾期通知已建立，下一輪掃描不再執行動作）。失敗若屬 §5.5 的範圍，
 會留下 `ADVANCE_FAILED`（`automatic: 'SLA_AUTO_APPROVE'`）。管理員改派給新持有人後，新持有人還沒收過逾期通知，
-下一輪掃描會再自動同意一次：單人關卡以新持有人名義，多人關卡以最早還沒簽的席位名義。
+下一輪掃描會再試一次：單人關卡以新持有人名義，多人關卡以最早還沒簽的席位名義。
+
+**AUTO_APPROVE 的次數**：多人關卡（`PARALLEL_ALL`／`PARALLEL_ANY`／`QUORUM`）每筆 task 只成功代簽一次，依同一 task 是否已有
+`payload.automatic = 'SLA_AUTO_APPROVE'` 的 `TASK_DECIDED` 判斷；這筆紀錄與決策同一交易，失敗的嘗試不會留下，因此可重試。
+`SEQUENTIAL` 不受此限，輪到的每一位逾時都各自自動同意。`automatic` 自 v0.18.1 起才寫入，更早版本的代簽不計。
 
 **ESCALATE 的細節**：升級目標不是 delegation rule 查到的，而是組織主管解析（`NotificationService.resolveEscalationTargetMemberId`，逐層呼叫 `OrganizationService.resolveManagerMemberId`，從 actor 往上
 `escalateLevelsUp` 層，至少 1 層）。實際轉交走 `decideTask(TRANSFERRED)` 並帶 `transferReason: 'SLA_ESCALATION'`，
@@ -1551,7 +1556,7 @@ async function handleOverdueTask(task) {
 
 **多人關卡**（`PARALLEL_ALL`／`PARALLEL_ANY`／`QUORUM`）：第一位簽完後 `tasks.assignee_member_id` 會停在他身上，
 所以掃描改看還開著的席位：通知發給所有還沒簽的人；AUTO_APPROVE 與 ESCALATE 每次只對其中最早的一位做，
-其餘的人仍要自己簽。ESCALATE 整筆 task 只做一次；AUTO_APPROVE 在席位轉派或改派給沒收過逾期通知的人後會再做一次。
+其餘的人仍要自己簽。ESCALATE 與成功的 AUTO_APPROVE 整筆 task 都只做一次，之後席位轉派或改派只補發通知。
 升級目標已簽過這筆、或本來就是待簽的人時不升級，同樣寫一筆 `payload.escalationSkipped: true`。
 
 找到的主管若被這一關的 `excludeInitiator`（§4.4）、`excludeNodeActors`（§4.5）或 `excludeFormMembers`（§4.6）排除
