@@ -178,6 +178,9 @@ Ad-hoc 指令是**執行期（runtime）**能力，不在模板設計階段定�
       `SEQUENTIAL` task 的 assignee 會隨輪次更換、最後停在最後一位簽核人，
       所以這種 task 重新建立的 task 改指派給**發起加簽的人**（沿用他在原 task 上的
       候選資料：原始成員與代理鏈）。
+      原始 task 本身是加簽時，新 task 仍是同一筆加簽（保留 `isAdhoc`、`adhocType`、
+      `adhocDirectiveId`、`adhocOriginTaskId`）：簽的人不算該關卡的簽核人，再拒絕時依
+      它自己的 `onReject` 處理。
     - 找不到有效原簽核人：退回機制無法套用，fall back 到一般拒絕路徑。
     - 加簽期間原始 task 被轉交（`TRANSFERRED`）：仍開啟（`PENDING` /
       `IN_PROGRESS`）的加簽 task 會跟著改指向轉交後的新 task，退回與通知對象是

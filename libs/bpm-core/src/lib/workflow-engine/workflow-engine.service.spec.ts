@@ -24469,6 +24469,153 @@ describe('WorkflowEngineService', () => {
     ]);
   });
 
+  describe('reopening a task that was itself a pre-approval', (): void => {
+    /**
+     * The approver asks member-d first, member-d asks member-e in turn, and
+     * everybody but member-e approves. Then member-e rejects, which reopens
+     * the task of member-d.
+     */
+    const reopenForAddedSigner = async (
+      onReject: AdhocPreApprovalRejectBehaviorEnum,
+    ): Promise<{
+      readonly fixture: ServiceFixture;
+      readonly first: TaskEntity;
+      readonly reopened: TaskEntity;
+    }> => {
+      const fixture = createServiceFixture({
+        currentVersionId: 'template-version-1',
+        decisionTask: createTask({}),
+        decisionToken: createWorkflowToken({
+          currentNodeId: 'task_finance',
+          status: WorkflowTokenStatusEnum.WAITING,
+        }),
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        processWorkflowSnapshot: createLinearUserTaskWorkflow({
+          allowAddSigner: true,
+        }),
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+      const first = await fixture.service.requestAdhocPreApproval({
+        onReject,
+        requestedByMemberId: 'member-finance',
+        target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-d'] },
+        taskId: 'task-1',
+      });
+      const second = await fixture.service.requestAdhocPreApproval({
+        onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+        requestedByMemberId: 'member-d',
+        target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-e'] },
+        taskId: first.id,
+      });
+
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        decidedByMemberId: 'member-finance',
+        taskId: 'task-1',
+      });
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        decidedByMemberId: 'member-d',
+        taskId: first.id,
+      });
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.REJECTED,
+        comment: '需要更多資訊',
+        decidedByMemberId: 'member-e',
+        taskId: second.id,
+      });
+
+      const reopened = fixture.savedTasks.find(
+        (task) =>
+          task.assigneeMemberId === 'member-d' &&
+          task.status === TaskStatusEnum.PENDING &&
+          task.id !== first.id,
+      );
+
+      if (!reopened) {
+        throw new Error('The pre-approval was not reopened');
+      }
+
+      return { first, fixture, reopened };
+    };
+
+    it('keeps it a pre-approval, so its signer is not taken for the approver of the stage', async (): Promise<void> => {
+      const { first, reopened } = await reopenForAddedSigner(
+        AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      );
+
+      expect(reopened).toMatchObject({
+        adhocDirectiveId: first.adhocDirectiveId,
+        adhocOriginTaskId: 'task-1',
+        adhocType: AdhocDirectiveTypeEnum.PRE_APPROVAL,
+        isAdhoc: true,
+      });
+    });
+
+    it('still completes the stage when it is approved', async (): Promise<void> => {
+      const { fixture, reopened } = await reopenForAddedSigner(
+        AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      );
+
+      expect(fixture.savedInstance).toBeNull();
+
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        decidedByMemberId: 'member-d',
+        taskId: reopened.id,
+      });
+
+      expect(fixture.savedInstance?.state).toBe(
+        ApprovalInstanceStateEnum.APPROVED,
+      );
+    });
+
+    it('hands a second rejection back to the approver instead of rejecting the case', async (): Promise<void> => {
+      const { fixture, reopened } = await reopenForAddedSigner(
+        AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      );
+      const savedBefore = fixture.savedTasks.length;
+
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.REJECTED,
+        comment: '仍不同意',
+        decidedByMemberId: 'member-d',
+        taskId: reopened.id,
+      });
+
+      expect(fixture.savedInstance).toBeNull();
+
+      const returned = fixture.savedTasks
+        .slice(savedBefore)
+        .find(
+          (task) =>
+            task.assigneeMemberId === 'member-finance' &&
+            task.status === TaskStatusEnum.PENDING,
+        );
+
+      // The approver's own task is a normal one, reopened as such.
+      expect(returned).toBeDefined();
+      expect(returned?.isAdhoc ?? false).toBe(false);
+    });
+
+    it('rejects the case when that is what the approver asked for', async (): Promise<void> => {
+      const { fixture, reopened } = await reopenForAddedSigner(
+        AdhocPreApprovalRejectBehaviorEnum.REJECT_INSTANCE,
+      );
+
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.REJECTED,
+        comment: '不同意',
+        decidedByMemberId: 'member-d',
+        taskId: reopened.id,
+      });
+
+      expect(fixture.savedInstance?.state).toBe(
+        ApprovalInstanceStateEnum.REJECTED,
+      );
+    });
+  });
+
   it('returns a rejected pre-approval to whoever holds the origin task after a transfer', async (): Promise<void> => {
     const fixture = createServiceFixture({
       additionalProcessTasks: [
