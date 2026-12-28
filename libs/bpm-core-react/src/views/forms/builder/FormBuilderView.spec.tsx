@@ -1122,6 +1122,7 @@ describe('FormBuilderView field settings', () => {
           '[data-mock-select-option="owner"]',
         ),
       ).toBeNull();
+      expect(harness.container.textContent).not.toContain('當主旨');
 
       clickRuleOption(harness.container, '案件主旨', 'day');
       clickRuleOption(harness.container, '案件主旨', 'subject');
@@ -1129,6 +1130,10 @@ describe('FormBuilderView field settings', () => {
         'day',
         'subject',
       ]);
+      expect(harness.container.textContent).toContain(
+        '案件會叫做「日期 - 事由」',
+      );
+      expect(harness.container.textContent).not.toContain('沒填的略過');
 
       clickRuleOption(harness.container, '案件主旨', 'day');
       clickRuleOption(harness.container, '案件主旨', 'subject');

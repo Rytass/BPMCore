@@ -2483,12 +2483,11 @@ export function FormBuilderView({
 
     return (
       <BPMFormField
-        hintText={
-          picked.length > 0
-            ? `案件會叫做「${picked.map((option) => option.name).join(' - ')}」，換成申請人填的內容，沒填的略過`
-            : '沒有選就用第一個欄位當主旨'
-        }
-        info="由這張表單發起的案件，在待簽、搜尋等清單上顯示的名稱。照選取的順序組合。"
+        {...(picked.length > 0
+          ? {
+              hintText: `案件會叫做「${picked.map((option) => option.name).join(' - ')}」`,
+            }
+          : {})}
         label="案件主旨"
         layout={FormFieldLayout.VERTICAL}
         name="caseTitleFieldKeys"
