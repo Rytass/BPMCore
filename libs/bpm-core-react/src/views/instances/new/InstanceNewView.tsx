@@ -348,6 +348,19 @@ function NewApprovalInstanceContent({
     [formValues, submissionScopeKey],
   );
 
+  function readSubmittedTitle(
+    launch: LaunchContext,
+    schema: FormDefinitionSchema,
+    formData: FormRendererValues,
+  ): string {
+    return readFormDataCaseTitle({
+      fallbackTitle: launch.template.name,
+      formData,
+      schema,
+      uiSchema: launch.formVersion.uiSchema,
+    });
+  }
+
   /**
    * The values a submission sends, or `null` after showing what has to be
    * fixed first.
@@ -433,12 +446,7 @@ function NewApprovalInstanceContent({
         initiatorMemberId: currentMemberId,
         initiatorOrgUnitScopeIds: submissionScopeIds,
         templateId: context.template.id,
-        title: readFormDataCaseTitle({
-          fallbackTitle: context.template.name,
-          formData: submittedValues,
-          schema: applicantSchema,
-          uiSchema: context.formVersion.uiSchema,
-        }),
+        title: readSubmittedTitle(context, applicantSchema, submittedValues),
       });
 
       router.push(routes.caseDetail(instanceId));
@@ -560,6 +568,11 @@ function NewApprovalInstanceContent({
                       formData && {
                         formData,
                         initiatorOrgUnitScopeIds: submissionScopeIds,
+                        title: readSubmittedTitle(
+                          context,
+                          applicantSchema,
+                          formData,
+                        ),
                       }
                     );
                   }}

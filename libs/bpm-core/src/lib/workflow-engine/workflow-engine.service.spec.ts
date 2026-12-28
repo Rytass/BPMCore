@@ -42393,6 +42393,45 @@ describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
     expect(fixture.savedTasks).toEqual([]);
   });
 
+  it.each([
+    ['the title the submission would carry', '急件', 'RESOLVED'],
+    ['the template name when none is given', undefined, 'NONE'],
+  ])('reads %s in an entry condition', async (_, title, expected): Promise<void> => {
+    const linear = createLinearUserTaskWorkflow();
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions: { submissionApproverPreviewEnabled: true },
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: {
+        ...linear,
+        nodes: linear.nodes.map((node) =>
+          node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  entryCondition: 'instance.title == "急件"',
+                },
+              }
+            : node,
+        ),
+      },
+    });
+
+    const { stages } = await fixture.service.previewSubmissionApprovers(
+      {
+        formDataJson: '{"amount":1000}',
+        memberId: 'member-001',
+        templateId: 'template-1',
+        title,
+      },
+      createAuthContext('member-001'),
+    );
+
+    expect(stages[0]?.status ?? 'NONE').toBe(expected);
+  });
+
   it('leaves a later stage open when it finds who an earlier signer acts for', async (): Promise<void> => {
     const linear = createLinearUserTaskWorkflow();
     const first = createLinearUserTaskWorkflow().nodes.find(

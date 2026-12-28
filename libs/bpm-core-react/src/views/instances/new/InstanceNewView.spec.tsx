@@ -453,6 +453,7 @@ describe('InstanceNewView approver preview', () => {
         expect.objectContaining({
           formData: expect.objectContaining({ items: expect.anything() }),
           templateId: 'template-1',
+          title: '請購單',
         }),
       );
       expect(harness.container.textContent).toContain(

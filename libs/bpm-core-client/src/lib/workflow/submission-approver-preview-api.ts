@@ -56,11 +56,14 @@ export async function previewSubmissionApprovers({
   formData,
   initiatorOrgUnitScopeIds,
   templateId,
+  title,
 }: {
   readonly formData: Readonly<Record<string, unknown>>;
   /** What the submission would carry; see `submitApprovalInstance`. */
   readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
   readonly templateId: string;
+  /** What the submission would be titled; conditions may read it. */
+  readonly title?: string | null;
 }): Promise<SubmissionApproverPreviewRecord> {
   const data = await requestGraphQl<{
     readonly submissionApproverPreview: SubmissionApproverPreviewRecord;
@@ -69,11 +72,13 @@ export async function previewSubmissionApprovers({
       $formDataJson: String!
       $initiatorOrgUnitScopeIds: [ID!]
       $templateId: String!
+      $title: String
     ) {
       submissionApproverPreview(
         formDataJson: $formDataJson
         initiatorOrgUnitScopeIds: $initiatorOrgUnitScopeIds
         templateId: $templateId
+        title: $title
       ) {
         complete
         routeUnresolved
@@ -95,6 +100,7 @@ export async function previewSubmissionApprovers({
         ? [...initiatorOrgUnitScopeIds]
         : null,
       templateId,
+      title: title ?? null,
     },
   );
 

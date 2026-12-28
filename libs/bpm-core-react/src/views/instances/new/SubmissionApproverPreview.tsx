@@ -29,12 +29,13 @@ export interface SubmissionApproverPreviewProps {
   readonly disabled: boolean;
   readonly onError: (error: unknown) => void;
   /**
-   * The validated form values and scope a submission would send, or `null`
+   * The validated form values, scope and title a submission would send, or `null`
    * when the form cannot be submitted as it is (the page shows why).
    */
   readonly readSubmission: () => Promise<{
     readonly formData: Readonly<Record<string, unknown>>;
     readonly initiatorOrgUnitScopeIds: readonly string[] | null;
+    readonly title: string;
   } | null>;
   /** The answer is dropped whenever this changes: it no longer describes the form. */
   readonly revision: unknown;

@@ -6000,6 +6000,8 @@ export class WorkflowEngineService {
       readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
       readonly memberId: string;
       readonly templateId: string;
+      /** What the submission would be titled; conditions may read it. */
+      readonly title?: string | null;
     },
     authContext: BPMAuthContext,
   ): Promise<SubmissionApproverPreview> {
@@ -6121,7 +6123,7 @@ export class WorkflowEngineService {
       submittedByMemberId: memberId,
       templateId: template.id,
       templateVersionId: templateVersion.id,
-      title: template.name,
+      title: input.title?.trim() || template.name,
       workflowSnapshot: templateVersion.workflowDefinition,
     });
 

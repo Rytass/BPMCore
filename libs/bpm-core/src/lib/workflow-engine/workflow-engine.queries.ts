@@ -524,6 +524,8 @@ export class WorkflowEngineQueries {
     initiatorOrgUnitScopeIds: readonly string[] | null,
     @BPMCurrentMemberId() currentMemberId: string,
     @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
+    @Args('title', { nullable: true, type: () => String })
+    title?: string | null,
   ): Promise<SubmissionApproverPreviewObject> {
     return this.workflowEngineService.previewSubmissionApprovers(
       {
@@ -531,6 +533,7 @@ export class WorkflowEngineQueries {
         initiatorOrgUnitScopeIds,
         memberId: currentMemberId,
         templateId,
+        title,
       },
       currentAuthContext,
     );
