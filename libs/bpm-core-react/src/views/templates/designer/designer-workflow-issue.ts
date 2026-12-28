@@ -1,3 +1,4 @@
+import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import type {
   WorkflowDefinition,
   WorkflowEdge,
@@ -14,6 +15,7 @@ import {
   readExcludeNodeActorsShapeIssue,
   readNotifyServiceTaskIssue,
 } from '@rytass/bpm-core-shared/workflow-graph';
+import { readConditionLineLabel } from '../../condition-line-label';
 import { readDesignerExcludeFormMembersShapeIssue } from './exclude-form-members-options';
 
 /**
@@ -47,11 +49,26 @@ function isPassThroughSource(
 }
 
 /**
- * The text drawn on an edge: its own label, else the path label of the
+ * The text drawn on an edge: `readEdgeLabel`, with a long list of condition
+ * values cut short.
+ */
+export function readEdgeCanvasLabel(
+  edge: WorkflowEdge,
+  definition: Pick<WorkflowDefinition, 'edges' | 'nodes'>,
+  formSchema: FormDefinitionSchema | null,
+): string | undefined {
+  return (
+    readConditionLineLabel(edge.data, formSchema) ||
+    readEdgeLabel(edge, definition)
+  );
+}
+
+/**
+ * What an edge says in full: its own label, else the path label of the
  * gateway it leaves. An exclusive gateway the engine moves straight through
  * (`isPassThroughExclusiveGateway`) has no path to name, so its edge gets none.
  */
-export function readEdgeCanvasLabel(
+export function readEdgeLabel(
   edge: WorkflowEdge,
   definition: Pick<WorkflowDefinition, 'edges' | 'nodes'>,
 ): string | undefined {
