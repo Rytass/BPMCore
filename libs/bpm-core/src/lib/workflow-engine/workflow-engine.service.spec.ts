@@ -43540,6 +43540,55 @@ describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
       createAuthContext('member-001'),
     );
 
+  it('takes the route of an org unit however its id is spelled', async (): Promise<void> => {
+    const unitId = '3f2b8c1e-5d4a-4b7e-9c0a-1d2e3f4a5b6c';
+    const workflow = createLinearUserTaskWorkflow();
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formSchema: {
+        fields: [
+          { fieldKey: 'unit', label: '部門', required: true, type: 'org_unit' },
+        ],
+        schemaVersion: 1,
+      },
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions: { submissionApproverPreviewEnabled: true },
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: {
+        ...workflow,
+        nodes: workflow.nodes.map((node) =>
+          node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  entryCondition: `form.unit == "${unitId}"`,
+                },
+              }
+            : node,
+        ),
+      },
+    });
+    const readStages = async (unit: string): Promise<readonly unknown[]> =>
+      (
+        await fixture.service.previewSubmissionApprovers(
+          {
+            formDataJson: JSON.stringify({ unit }),
+            memberId: 'member-001',
+            templateId: 'template-1',
+          },
+          createAuthContext('member-001'),
+        )
+      ).stages;
+
+    await expect(readStages(` ${unitId.toUpperCase()}`)).resolves.toHaveLength(
+      1,
+    );
+    await expect(
+      readStages('00000000-0000-4000-8000-000000000000'),
+    ).resolves.toEqual([]);
+  });
+
   it('answers with the delegate who would really get the task, and stores nothing', async (): Promise<void> => {
     const fixture = createPreviewFixture({
       submissionApproverPreviewEnabled: true,
