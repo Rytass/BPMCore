@@ -12,8 +12,9 @@ import type {
 /**
  * The nodes that have produced a non-ad-hoc task (docs/08 §8.3): every
  * `TASK_CREATED` whose task is not ad hoc. The task decides, not the log
- * payload — the original task reopened after a refused pre-approval carries an
- * `adhocDirectiveId` too, yet it is the node's own task. A log whose task is
+ * payload — a task reopened after a refused pre-approval carries an
+ * `adhocDirectiveId` too, yet it is the node's own task unless the task it
+ * replaces was ad hoc itself. A log whose task is
  * not in `tasks` is skipped, since nothing tells whether it was ad hoc.
  */
 export function readRevealedNodeIds(
