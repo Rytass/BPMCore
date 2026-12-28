@@ -4652,10 +4652,12 @@ export class WorkflowEngineService {
     const instanceTasks = await taskRepository.find({
       where: { instanceId: directive.instanceId },
     });
-    const adhocTask = instanceTasks.find(
-      (task) =>
-        task.adhocDirectiveId === directive.id &&
-        OPEN_TASK_STATUSES.includes(task.status),
+    // More than one when the added signer handed the task on.
+    const adhocTasks = instanceTasks.filter(
+      (task) => task.adhocDirectiveId === directive.id,
+    );
+    const adhocTask = adhocTasks.find((task) =>
+      OPEN_TASK_STATUSES.includes(task.status),
     );
 
     if (!instance || !adhocTask) {
@@ -4666,12 +4668,11 @@ export class WorkflowEngineService {
     }
 
     const cancelledAt = new Date();
-    // Through finished tasks as well: whoever signed one of them may have asked
-    // somebody who has not.
-    const cancelledTasks = readWithNestedPreApprovals(
-      adhocTask,
-      instanceTasks,
-    ).filter((task) => OPEN_TASK_STATUSES.includes(task.status));
+    // Through finished tasks as well: whoever signed one of them, or handed it
+    // on, may have asked somebody who has not signed.
+    const cancelledTasks = adhocTasks
+      .flatMap((task) => readWithNestedPreApprovals(task, instanceTasks))
+      .filter((task) => OPEN_TASK_STATUSES.includes(task.status));
     const cancelledTaskIds = cancelledTasks.map((task) => task.id);
 
     await taskRepository.save(

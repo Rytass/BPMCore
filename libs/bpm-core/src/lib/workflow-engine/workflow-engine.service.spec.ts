@@ -28916,35 +28916,52 @@ describe('pre-approval that holds its requester (holdRequester)', (): void => {
       );
     });
 
-    it('reaches a signer who was asked by one that already signed', async (): Promise<void> => {
-      const fixture = createHoldFixture();
-      const first = await hold(fixture);
-      const second = await hold(fixture, {
-        memberIds: ['member-e'],
-        requestedByMemberId: 'member-d',
-        taskId: first.id,
-      });
-      const third = await fixture.service.requestAdhocPreApproval({
-        onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
-        requestedByMemberId: 'member-e',
-        target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-f'] },
-        taskId: second.id,
-      });
+    it.each([
+      ['signed', false],
+      ['signed, for a signer who then handed the task on', true],
+    ])(
+      'reaches a signer who was asked by one that %s',
+      async (_name, handedOn): Promise<void> => {
+        const fixture = createHoldFixture();
+        const first = await hold(fixture);
+        const second = await hold(fixture, {
+          memberIds: ['member-e'],
+          requestedByMemberId: 'member-d',
+          taskId: first.id,
+        });
+        const third = await fixture.service.requestAdhocPreApproval({
+          onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+          requestedByMemberId: 'member-e',
+          target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-f'] },
+          taskId: second.id,
+        });
 
-      await decide(fixture, second.id, 'member-e');
-      await withdraw(fixture, first);
+        await decide(fixture, second.id, 'member-e');
 
-      expect(
-        [first, second, third].map(
-          ({ id }) => readLatestTask(fixture, id)?.status,
-        ),
-      ).toEqual([
-        TaskStatusEnum.CANCELLED,
-        // What was signed stays on record.
-        TaskStatusEnum.COMPLETED,
-        TaskStatusEnum.CANCELLED,
-      ]);
-    });
+        if (handedOn) {
+          await decide(
+            fixture,
+            first.id,
+            'member-d',
+            TaskDecisionActionEnum.TRANSFERRED,
+            { transferToMemberId: 'member-g' },
+          );
+        }
+
+        await withdraw(fixture, first);
+
+        expect(
+          [first, second, third].map(
+            ({ id }) => readLatestTask(fixture, id)?.status,
+          ),
+        ).toEqual([
+          handedOn ? TaskStatusEnum.TRANSFERRED : TaskStatusEnum.CANCELLED,
+          // What was signed stays on record.
+          TaskStatusEnum.COMPLETED,
+          TaskStatusEnum.CANCELLED,
+        ]);
+      },
+    );
 
     it('is refused to anyone else, and after the added signer approved', async (): Promise<void> => {
       const fixture = createHoldFixture();
