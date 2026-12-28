@@ -43,6 +43,7 @@ const FIELDS: readonly FormFieldDefinition[] = [
     required: false,
     type: 'checkbox',
   },
+  { fieldKey: 'unit', label: '部門', required: false, type: 'org_unit' },
 ] as readonly FormFieldDefinition[];
 
 const SCHEMA = {
@@ -57,6 +58,7 @@ const SAMPLE_VALUE: Readonly<Record<string, string>> = {
   plant: 'TW01',
   price: '5',
   tags: 'A',
+  unit: '00000000-0000-4000-8000-000000000001',
   urgent: 'true',
 };
 
@@ -149,6 +151,65 @@ describe('designer-compiled conditions under cel-v2', (): void => {
       expect(matches(['C'])).toBe(false);
       expect(matches([])).toBe(false);
       expect(matches(null)).toBe(false);
+    },
+  );
+
+  it.each([
+    ['cel-legacy', 'unit'],
+    ['cel-v2', 'unit'],
+    ['cel-legacy', 'unit-id'],
+    ['cel-v2', 'unit-id'],
+  ] as const)(
+    'compares an org unit with one unit and with forty under %s (key %s)',
+    (dialect, fieldKey): void => {
+      const field: FormFieldDefinition = {
+        fieldKey,
+        label: '部門',
+        required: false,
+        type: 'org_unit',
+      };
+      const units = Array.from(
+        { length: 41 },
+        (_unused, index) =>
+          `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      );
+      const listed = units.slice(0, 40);
+      const outside = units[40];
+      const matches = (
+        operator: WorkflowEdgeConditionOperator,
+        wanted: string,
+        value: unknown,
+      ): boolean => {
+        const expression =
+          readConditionExpression(field, operator, wanted) ?? '';
+
+        expect(
+          service.lintExpression(expression, 'edge', {
+            dialect,
+            formSchema: { fields: [field], schemaVersion: 1 },
+            usagePoint: 'FLOW_CONDITION',
+          }),
+        ).toEqual([]);
+
+        return service.evaluateBoolean(
+          expression,
+          { form: { [fieldKey]: value } },
+          'edge',
+          { dialect },
+        );
+      };
+      const list = JSON.stringify(listed);
+
+      expect(matches('CONTAINS_ANY', list, listed[0])).toBe(true);
+      expect(matches('CONTAINS_ANY', list, listed[39])).toBe(true);
+      expect(matches('CONTAINS_ANY', list, outside)).toBe(false);
+      expect(matches('CONTAINS_ANY', list, '')).toBe(false);
+      expect(matches('CONTAINS_ANY', list, null)).toBe(false);
+      expect(matches('EQUALS', listed[0], listed[0])).toBe(true);
+      expect(matches('EQUALS', listed[0], outside)).toBe(false);
+      expect(matches('NOT_EQUALS', listed[0], listed[0])).toBe(false);
+      expect(matches('NOT_EQUALS', listed[0], outside)).toBe(true);
+      expect(matches('NOT_EQUALS', listed[0], null)).toBe(true);
     },
   );
 

@@ -253,7 +253,7 @@ trim(form.vendorName) + "／" + upper(form.paymentType)
 - **設計器編出的條件**（`readConditionExpression`）對識別字 key（`form.x`）加上守衛：`has(form.x) && (form.x != null && …)`，
   右向巢狀，因為 cel-js 0.8.2 的 `||` 不短路、攤平的 `a && b && c` 只有第一個運算元短路。缺 key 與 `null` 視為未填：
   已填寫／等於／大小比較為 `false`，未填寫／不等於為 `true`。大小比較另把 `""` 視為未填；識別字 key 的多選欄位（勾選、多選下拉／搜尋）已填寫／未填寫也把 `""` 視為未填，與成員欄位一致。非識別字 key（`form["a-b"]`）
-  無法用 `has()` 守衛，維持原本輸出。多選欄位的「包含任一個」（`CONTAINS_ANY`）編成守衛後的 `("A" in form.x || "B" in form.x)`，未填為 `false`。這些條件在兩種方言都通過發布 lint，求值結果一致
+  無法用 `has()` 守衛，維持原本輸出。多選欄位的「包含任一個」（`CONTAINS_ANY`）編成守衛後的 `("A" in form.x || "B" in form.x)`，未填為 `false`。組織選擇欄位（單一 id）的「屬於任一個」用同一個運算子，編成守衛後的 `form.x in ["id1","id2"]`（未發佈），未填為 `false`。這些條件在兩種方言都通過發布 lint，求值結果一致
   （`designer-condition.cel-v2.real-engine.spec.ts`）。
 - **已儲存的定義**不會重編，仍帶舊的 CEL。引擎照舊先求值存下來的 CEL；只有它丟 `EXPRESSION_MISSING_KEY` 或
   `EXPRESSION_TYPE_ERROR`、edge 帶有設計器的結構化欄位（`conditionFieldKey` ＋ `conditionOperator`），**且該欄位確實未填**時，
