@@ -15,6 +15,7 @@ import {
   type SubmissionApproverStageRecord,
 } from '@rytass/bpm-core-client/workflow';
 import { resolveMemberProfilesPerIdOnFailure } from '../../../lib/member-profile-resolution';
+import { UNKNOWN_MEMBER_NAME } from '../../forms/renderer/member-field-options';
 
 const PREVIEW_STYLE: CSSProperties = {
   display: 'grid',
@@ -150,13 +151,13 @@ export function SubmissionApproverPreview({
             <Typography variant="body">
               {shown.preview.routeUnresolved
                 ? '目前無法決定後續簽核路線，請洽系統管理員'
-                : '後面可能還有關卡，要等前面簽完或補填內容後才能確定。'}
+                : '後續關卡尚未確定'}
             </Typography>
           )}
           <Typography color="text-neutral" variant="caption">
             {shown.preview.complete && shown.preview.stages.length === 0
               ? '照目前填寫的內容，送出後不需要簽核。'
-              : '依現在的組織和代理設定試算，實際以送出後為準。號碼相同的關卡同時進行。'}
+              : '實際以送出後為準'}
           </Typography>
         </>
       ) : null}
@@ -168,9 +169,7 @@ function readStageText(
   stage: SubmissionApproverStageRecord,
   namesById: ReadonlyMap<string, string>,
 ): string {
-  const skipNote = stage.mayBeSkipped
-    ? '其他分支先簽完時，這關可能不用簽'
-    : null;
+  const skipNote = stage.mayBeSkipped ? '此關可能略過' : null;
 
   if (stage.status !== 'RESOLVED') {
     const text = readPendingText(stage.status);
@@ -179,7 +178,7 @@ function readStageText(
   }
 
   const names = stage.memberIds.map(
-    (memberId) => namesById.get(memberId) || memberId,
+    (memberId) => namesById.get(memberId) || UNKNOWN_MEMBER_NAME,
   );
   const listed = names.slice(0, MAX_LISTED_NAMES).join('、');
   const who =
@@ -188,9 +187,7 @@ function readStageText(
       : listed;
   const notes = [
     names.length > 1 ? readPolicyText(stage.decisionPolicyType) : null,
-    stage.mayChange
-      ? '前面簽過的人不會在這關簽，實際簽核人可能不同或略過這關'
-      : null,
+    stage.mayChange ? '實際簽核人可能不同或略過' : null,
     skipNote,
   ].filter((note): note is string => note !== null);
 
@@ -202,7 +199,7 @@ function readPendingText(
 ): string {
   switch (status) {
     case 'DECIDED_LATER':
-      return '要等前面的關卡處理完才知道';
+      return '待前面關卡處理後確定';
     case 'UNKNOWN':
       return '目前無法判斷簽核人';
     case 'UNRESOLVED':

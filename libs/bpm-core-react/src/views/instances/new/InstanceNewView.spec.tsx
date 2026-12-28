@@ -457,12 +457,14 @@ describe('InstanceNewView approver preview', () => {
         }),
       );
       expect(harness.container.textContent).toContain(
-        '1. 主管：Alice、m2（其中一人簽即可）',
+        '1. 主管：Alice、未知會員（其中一人簽即可）',
       );
       expect(harness.container.textContent).toContain(
-        '2. 覆核：要等前面的關卡處理完才知道',
+        '2. 覆核：待前面關卡處理後確定',
       );
-      expect(harness.container.textContent).toContain('後面可能還有關卡');
+      expect(harness.container.textContent).toContain('後續關卡尚未確定');
+      expect(harness.container.textContent).toContain('實際以送出後為準');
+      expect(harness.container.textContent).not.toContain('m2');
       expect(submitMock).not.toHaveBeenCalled();
 
       typeIntoCell(harness.container, 'name', 0, '螺絲');
@@ -514,7 +516,7 @@ describe('InstanceNewView approver preview', () => {
       await clickPreview(harness.container);
 
       expect(harness.container.textContent).toContain('目前無法決定後續簽核路線');
-      expect(harness.container.textContent).not.toContain('後面可能還有關卡');
+      expect(harness.container.textContent).not.toContain('後續關卡尚未確定');
     } finally {
       await unmountLaunchView(harness);
     }
