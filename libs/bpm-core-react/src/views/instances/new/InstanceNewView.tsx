@@ -61,6 +61,13 @@ import { useFileUploadFieldStates } from '../../forms/renderer/file-upload-field
 import { readErrorMessage } from '../instance-error-message';
 import { InitiatorScopeSelect } from './InitiatorScopeSelect';
 import { useCaseCopyPrefill } from './use-case-copy-prefill';
+import { useLaunchFormDraft } from './use-launch-form-draft';
+
+/**
+ * Nothing vouches for a data-source value in a draft: each is resolved against
+ * its source again.
+ */
+const DRAFT_INITIAL_VALUES: FormRendererValues = {};
 
 const FORM_SECTION_STYLE: CSSProperties = {
   display: 'grid',
@@ -146,6 +153,7 @@ function NewApprovalInstanceContent({
   >({});
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [draftBusy, setDraftBusy] = useState(false);
   const [dataSourceStates, setDataSourceStates] = useState<
     Readonly<
       Record<
@@ -171,6 +179,12 @@ function NewApprovalInstanceContent({
     onPrefill: setFormValues,
     templateId,
   });
+  const draft = useLaunchFormDraft({
+    context,
+    copying: copyFromInstanceId !== null,
+    onPrefill: setFormValues,
+  });
+  const prefillPending = caseCopy.pending || draft.pending;
 
   // The form the applicant sees: approver-filled fields are not theirs to fill
   // (the server drops them), so they are left out of everything below.
@@ -331,7 +345,7 @@ function NewApprovalInstanceContent({
   }
 
   async function handleSubmit(): Promise<void> {
-    if (!context || !applicantSchema || !currentMemberId || caseCopy.pending) {
+    if (!context || !applicantSchema || !currentMemberId || prefillPending) {
       return;
     }
 
@@ -406,12 +420,51 @@ function NewApprovalInstanceContent({
         }),
       });
 
+      draft.forget();
       router.push(routes.caseDetail(instanceId));
     } catch (requestError: unknown) {
       setError(readErrorMessage(requestError, language));
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function runDraftAction(action: () => Promise<void>): Promise<void> {
+    setDraftBusy(true);
+    setError(null);
+
+    try {
+      await action();
+    } catch (requestError: unknown) {
+      setError(readErrorMessage(requestError, language));
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
+  function handleSaveDraft(): Promise<void> {
+    return runDraftAction(async (): Promise<void> => {
+      if (!applicantSchema) {
+        return;
+      }
+
+      // Not in the value yet: the draft would silently lack the file.
+      if (fileUploads.blockMessage) {
+        setError(fileUploads.blockMessage);
+
+        return;
+      }
+
+      await draft.save(buildFormRendererValues(applicantSchema.fields, formValues));
+    });
+  }
+
+  function handleDiscardDraft(): Promise<void> {
+    return runDraftAction(async (): Promise<void> => {
+      await draft.discard();
+      setFormErrors({});
+      setDataSourceStates({});
+    });
   }
 
   async function handleUploadAttachment(
@@ -441,9 +494,18 @@ function NewApprovalInstanceContent({
             }
             title="發起簽核"
           >
+            {context && draft.available ? (
+              <Button
+                disabled={loading || submitting || draftBusy || prefillPending}
+                onClick={handleSaveDraft}
+                variant="base-secondary"
+              >
+                存草稿
+              </Button>
+            ) : null}
             {context ? (
               <Button
-                disabled={loading || submitting || caseCopy.pending}
+                disabled={loading || submitting || draftBusy || prefillPending}
                 icon={CheckedIcon}
                 iconType="leading"
                 onClick={handleSubmit}
@@ -471,7 +533,27 @@ function NewApprovalInstanceContent({
                 />
               ) : null}
 
-              {loading || caseCopy.pending ? (
+              {draft.notice ? (
+                <InlineMessage
+                  content={draft.notice.content}
+                  severity={draft.notice.severity}
+                />
+              ) : null}
+
+              {draft.current ? (
+                <div>
+                  <Button
+                    disabled={submitting || draftBusy}
+                    onClick={handleDiscardDraft}
+                    size="sub"
+                    variant="base-secondary"
+                  >
+                    捨棄草稿，重新填寫
+                  </Button>
+                </div>
+              ) : null}
+
+              {loading || prefillPending ? (
                 <Typography color="text-neutral" variant="body">
                   載入中...
                 </Typography>
@@ -486,15 +568,19 @@ function NewApprovalInstanceContent({
                 />
               ) : null}
 
-              {context && applicantSchema && !caseCopy.pending ? (
+              {context && applicantSchema && !prefillPending ? (
                 <FormRenderer
+                  attachments={draft.attachments}
                   dataSourceContext={{
                     kind: 'runtime',
                     templateId: context.template.id,
                   }}
-                  dataSourceInitialValues={caseCopy.dataSourceInitialValues}
+                  dataSourceInitialValues={
+                    caseCopy.dataSourceInitialValues ??
+                    (draft.restored ? DRAFT_INITIAL_VALUES : undefined)
+                  }
                   errors={formErrors}
-                  key={caseCopy.key}
+                  key={caseCopy.key ?? draft.key}
                   onChange={(values): void => {
                     setFormValues(values);
                     setFormErrors({});

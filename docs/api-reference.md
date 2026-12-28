@@ -134,6 +134,7 @@ The "First released in" column is the earliest `v*` tag that contains the change
 | The applicant as approver or notify recipient: `ApproverResolver` takes `{ type: 'INITIATOR' }`, the case's `initiatorMemberId` (never the member who submitted on their behalf). The designer offers it as 申請人本人 in the 簽核人 and 知會對象 pickers, the workflow toolset reads it, and a dry run names the member it is run for. A stage using it cannot set `excludeInitiator`: new export `readInitiatorApproverExcludedIssue` says so when the designer saves a draft, and the publish lint adds `WORKFLOW_LINT_MESSAGES.initiatorApproverExcluded`. Stored templates are unaffected; an engine from before this refuses the source by name at run time, so **deploy the API before the client** | `v0.34.0` |
 | An optional member field can name an approver: publishing accepts a user task's `DYNAMIC_FORM`, `FORM_MEMBER_MANAGER` or manager-chain `FORM_MEMBER` start on a field that is not required, when the node's `entryCondition` is exactly the designer's 「已填寫」 condition on that field (new shared exports `isFieldFilledByEntryCondition`, `readFilledEntryCondition`). A blank field then skips the stage; without the condition publishing refuses it as before. The designer says so under the field picker, and the toolset's `list_form_fields` returns the condition as `filledCondition` | `v0.34.0` |
 | Condition operator `CONTAINS_ANY` (包含任一個) for multiple-selection fields: true when at least one of the listed options is picked. `WorkflowEdgeConditionOperator` and `CONDITION_OPERATOR_OPTIONS` gain it, `readConditionOperatorIds` offers it only for those fields, `conditionValue` then holds a JSON array of option values (new shared exports `readConditionValueList`, `writeConditionValueList`, `convertConditionValue`), and the toolset's `set_edge_condition` (and the `setEdgeCondition` command) takes `values`, refused when the condition would not be `CONTAINS_ANY`. Stored conditions and the text the other operators compile to are unchanged. An exhaustive `switch` or `Record` over the operator type needs the new member; **deploy the API before the client** — an older API reads a `CONTAINS_ANY` condition on a filled field as not met and takes the default path, so rolling the API back does the same | `v0.34.0` |
+| Launch-form drafts: 「存草稿」 on the launch page keeps the form unfinished and unchecked, one per member and template, private to the member. Opening the template again fills the form from it (on a newer version, only the fields that still fit); submitting or 「捨棄草稿，重新填寫」 deletes it. New table `launch_form_drafts` and migration `LaunchFormDrafts0000000042000`, `LaunchFormDraftModule` / `LaunchFormDraftService` / `LaunchFormDraftEntity`, GraphQL query `myLaunchFormDrafts` and mutations `saveLaunchFormDraft` / `deleteLaunchFormDraft` (signed-in member, own rows only), client `readMyLaunchFormDraft` / `saveLaunchFormDraft` / `deleteLaunchFormDraft` / `readLaunchFormVersion` / `LaunchFormDraftRecord` / `LaunchFormVersionRecord`, shared `LAUNCH_FORM_DRAFT_MAX_LENGTH`. **Run the migration before the new API serves traffic**; without it, or against an older API, the button stays hidden and launching works as before. A host that maps permissions per operation has these three to add; one that lists its entities itself must add `LaunchFormDraftEntity` | Not yet released |
 
 ### Upgrading from 0.32.x
 
@@ -687,6 +688,7 @@ Form-schema definitions.
 | `InitiatorRecallErrorCode` | type | `(typeof INITIATOR_RECALL_ERROR_CODES)[keyof typeof INITIATOR_RECALL_ERROR_CODES]` |
 | `TASK_ACTION_ERROR_CODES` | const | Why a task can no longer be acted on: `NOT_PENDING` (`TASK_NOT_PENDING`, the task is not open) and `ALREADY_DECIDED` (`TASK_ALREADY_DECIDED_BY_MEMBER`, this member already decided it). The `code` in the 409 body of a refused `decideTask` or ad-hoc signer operation; reload the case on either |
 | `TaskActionErrorCode` | type | `(typeof TASK_ACTION_ERROR_CODES)[keyof typeof TASK_ACTION_ERROR_CODES]` |
+| `LAUNCH_FORM_DRAFT_MAX_LENGTH` | const | `65536`: longest form data JSON kept as a launch-form draft |
 
 ## `@rytass/bpm-core-shared/workflow`
 
@@ -1177,6 +1179,8 @@ gap instead of failing, while submit/resubmit stay all-or-nothing.
 ### Member helpers (in workflow subpath)
 
 `resolveMemberProfiles(ids)`, `searchMembers(query)`, `listMemberDirectoryPage({ ... })`.
+
+`readMyLaunchFormDraft(templateId)`, `saveLaunchFormDraft({ formData, templateId, templateVersionId })`, `deleteLaunchFormDraft(templateId)` (`LaunchFormDraftRecord`): the signed-in member's draft of a template. `readLaunchFormVersion(templateVersionId)` (`LaunchFormVersionRecord`): the form and workflow an older draft was filled in on.
 
 ### Delegation
 
@@ -1994,6 +1998,17 @@ Known limits of this round:
 - The guard covers SUBMIT, RESUBMIT, DECIDE and, when implemented, signer recall. Initiator recall, cancel, expire, close and
   the other engine-driven state changes are not guarded.
 
+### Launch-form drafts — `launch-form-draft/`
+
+Not yet released. Root export; no subpath.
+
+| Kind | Exports |
+| --- | --- |
+| Entity | `LaunchFormDraftEntity` (GraphQL `LaunchFormDraft`: `id`, `templateId`, `templateVersionId`, `formDataJson`, `attachments`, `updatedAt`; table `launch_form_drafts`) |
+| Service | `LaunchFormDraftService` (`listDrafts`, `saveDraft`, `deleteDraft`, `listUsableAttachments`; every call is scoped to the member id) |
+| Module | `LaunchFormDraftModule` (imported by `BPMRootModule`) |
+| GraphQL | `myLaunchFormDrafts(templateId?)`, `saveLaunchFormDraft(templateId, templateVersionId, formDataJson)`: replaces the member's earlier draft of the template, unchecked; `deleteLaunchFormDraft(templateId)`: `false` when there is none |
+
 ### Instance lifecycle events (ADR 27 §1, released in v0.23.0)
 
 Exported from the package root (`@rytass/bpm-core-nestjs-module`). A host
@@ -2808,6 +2823,7 @@ window as the backstop.
 39. `ApprovalInstanceInitiatorOrgUnitScope0000000038000` — released in v0.28.6 (issue #235). Adds the nullable `approval_instances.initiator_org_unit_scope_ids` (`jsonb`). Nothing is backfilled: NULL means the case was submitted without a scope, which is also how every earlier row reads.
 40. `TaskDecisionRecalledAt0000000039000` — released in v0.32.0 (issue #182). Adds the nullable `task_decisions.recalled_at` (`timestamptz`): when the signer took that approval back, NULL while it stands. Recalls made earlier are filled in from their `TASK_RECALLED` records.
 41. `TemplateViewerGrants0000000040000` — released in v0.33.0. Creates `approval_template_viewer_grants` (org units and positions that may read every case of a template; `template_id` FK to `approval_templates`, `target_type` `ORG_UNIT` / `POSITION`, `target_id`, `include_descendants`, who created and revoked it) with a partial unique index on live rows. `down()` drops the table. A host that keeps its own migration list must add it before the new API serves traffic.
+42. `LaunchFormDrafts0000000042000` — not yet released. Creates `launch_form_drafts` (`member_id`, `template_id`, unique together; deleted with the template): launch forms a member keeps unfinished. Only adds a table.
 
 ---
 

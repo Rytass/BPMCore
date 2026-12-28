@@ -3,10 +3,15 @@ import { createRoot } from 'react-dom/client';
 import type { WorkflowDefinition } from '@rytass/bpm-core-shared';
 import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import {
+  deleteLaunchFormDraft,
   listInitiatorOrgUnitScopeOptions,
   readApprovalInstance,
   readLaunchContext,
+  readLaunchFormVersion,
+  readMyLaunchFormDraft,
+  saveLaunchFormDraft,
   submitApprovalInstance,
+  type LaunchFormDraftRecord,
 } from '@rytass/bpm-core-client/workflow';
 import {
   readFormFieldOptions,
@@ -182,6 +187,12 @@ jest.mock(
 
     return {
       ...actual,
+      deleteLaunchFormDraft: jest.fn(() => Promise.resolve(true)),
+      readLaunchFormVersion: jest.fn(),
+      readMyLaunchFormDraft: jest.fn(() => Promise.resolve(null)),
+      saveLaunchFormDraft: jest.fn(() =>
+        Promise.resolve('2026-01-05T02:00:00.000Z'),
+      ),
       listInitiatorOrgUnitScopeOptions: jest.fn(() => Promise.resolve([])),
       listLaunchableTemplates: jest.fn(),
       readApprovalInstance: jest.fn(),
@@ -1126,3 +1137,187 @@ function createWorkflowDefinition(
     ],
   };
 }
+
+describe('InstanceNewView drafts', () => {
+  const readDraftMock = jest.mocked(readMyLaunchFormDraft);
+  const readVersionMock = jest.mocked(readLaunchFormVersion);
+  const saveDraftMock = jest.mocked(saveLaunchFormDraft);
+  const deleteDraftMock = jest.mocked(deleteLaunchFormDraft);
+  const schema: FormDefinitionSchema = {
+    fields: [
+      { fieldKey: 'reason', label: '事由', required: true, type: 'text' },
+      { fieldKey: 'files', label: '收據', required: false, type: 'file_upload' },
+    ],
+    schemaVersion: 1,
+  };
+  const draft = (
+    overrides: Partial<LaunchFormDraftRecord> = {},
+  ): LaunchFormDraftRecord => ({
+    attachments: [],
+    formData: { reason: '搬遷' },
+    id: 'draft-1',
+    templateId: 'template-1',
+    templateVersionId: 'version-2',
+    updatedAt: '2026-01-05T01:00:00.000Z',
+    ...overrides,
+  });
+  const inputValues = (container: HTMLElement): readonly string[] =>
+    [...container.querySelectorAll('[data-mock-input]')].map(
+      (input) => (input as HTMLInputElement).value,
+    );
+  const readNotice = (container: HTMLElement): string =>
+    container.querySelector('[data-mock-inline]')?.textContent ?? '';
+  const click = async (container: HTMLElement, name: string): Promise<void> => {
+    await act(async (): Promise<void> => {
+      (
+        container.querySelector(
+          `[data-mock-button="${name}"]`,
+        ) as HTMLButtonElement
+      ).click();
+    });
+  };
+
+  beforeEach((): void => {
+    readLaunchContextMock.mockResolvedValue({
+      formVersion: {
+        schema,
+        uiSchema: {
+          layout: schema.fields.map(({ fieldKey }) => ({
+            fieldKey,
+            width: 'FULL',
+          })),
+          schemaVersion: 1,
+        },
+      },
+      template: { id: 'template-1', name: '請購單' },
+      templateVersion: {
+        id: 'version-2',
+        workflowDefinition: createWorkflowDefinition([]),
+      },
+    } as unknown as Awaited<ReturnType<typeof readLaunchContext>>);
+    readDraftMock.mockResolvedValue(null);
+    submitMock.mockResolvedValue('instance-2');
+  });
+
+  afterEach((): void => {
+    jest.clearAllMocks();
+    readDraftMock.mockResolvedValue(null);
+  });
+
+  it('keeps an unfinished form without checking it', async (): Promise<void> => {
+    const harness = await mountLaunchView();
+
+    await click(harness.container, '存草稿');
+
+    expect(saveDraftMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateId: 'template-1',
+        templateVersionId: 'version-2',
+      }),
+    );
+    expect(readNotice(harness.container)).toContain('草稿已存');
+    expect(harness.container.textContent).not.toContain('必填');
+    expect(submitMock).not.toHaveBeenCalled();
+
+    await unmountLaunchView(harness);
+  });
+
+  it('fills the form from the draft and drops the draft once submitted', async (): Promise<void> => {
+    readDraftMock.mockResolvedValue(draft());
+
+    const harness = await mountLaunchView();
+
+    expect(inputValues(harness.container)).toContain('搬遷');
+    expect(readNotice(harness.container)).toContain('已帶入');
+
+    await clickSubmit(harness.container);
+
+    expect(submitMock.mock.calls[0]?.[0].formData).toMatchObject({
+      reason: '搬遷',
+    });
+    expect(deleteDraftMock).toHaveBeenCalledWith('template-1');
+
+    await unmountLaunchView(harness);
+  });
+
+  it('names a file that can no longer be submitted', async (): Promise<void> => {
+    readDraftMock.mockResolvedValue(
+      draft({
+        attachments: [{ filename: 'a.pdf', id: 'file-1', sizeBytes: '10' }],
+        formData: { files: ['file-1', 'file-2'], reason: '搬遷' },
+      }),
+    );
+
+    const harness = await mountLaunchView();
+
+    expect(readNotice(harness.container)).toContain(
+      '這些欄位的附件請重新上傳：收據。',
+    );
+
+    await clickSubmit(harness.container);
+
+    expect(submitMock.mock.calls[0]?.[0].formData.files).toEqual(['file-1']);
+
+    await unmountLaunchView(harness);
+  });
+
+  it('takes what still fits when the form has a new version', async (): Promise<void> => {
+    readDraftMock.mockResolvedValue(
+      draft({
+        formData: { place: '台中', reason: '搬遷' },
+        templateVersionId: 'version-1',
+      }),
+    );
+    readVersionMock.mockResolvedValue({
+      definition: createWorkflowDefinition([]),
+      schema: {
+        fields: [
+          schema.fields[0],
+          { fieldKey: 'place', label: '地點', required: false, type: 'text' },
+        ],
+        schemaVersion: 1,
+      },
+    });
+
+    const harness = await mountLaunchView();
+
+    expect(readVersionMock).toHaveBeenCalledWith('version-1');
+    expect(inputValues(harness.container)).toContain('搬遷');
+    expect(readNotice(harness.container)).toContain(
+      '這些欄位已不在目前的表單：地點。',
+    );
+
+    await unmountLaunchView(harness);
+  });
+
+  it('starts blank again when the draft is discarded', async (): Promise<void> => {
+    readDraftMock.mockResolvedValue(draft());
+
+    const harness = await mountLaunchView();
+
+    await click(harness.container, '捨棄草稿，重新填寫');
+
+    expect(deleteDraftMock).toHaveBeenCalledWith('template-1');
+    expect(inputValues(harness.container)).not.toContain('搬遷');
+    expect(readNotice(harness.container)).toBe('');
+
+    await unmountLaunchView(harness);
+  });
+
+  it('offers no draft when the API cannot keep one', async (): Promise<void> => {
+    readDraftMock.mockRejectedValue(new Error('Cannot query field'));
+
+    const harness = await mountLaunchView();
+
+    expect(
+      harness.container.querySelector('[data-mock-button="存草稿"]'),
+    ).toBeNull();
+    expect(inputValues(harness.container)).toHaveLength(1);
+
+    await clickSubmit(harness.container);
+
+    expect(deleteDraftMock).not.toHaveBeenCalled();
+
+    await unmountLaunchView(harness);
+  });
+});

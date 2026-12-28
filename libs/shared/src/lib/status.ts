@@ -118,3 +118,6 @@ export const TASK_ACTION_ERROR_CODES = {
 
 export type TaskActionErrorCode =
   (typeof TASK_ACTION_ERROR_CODES)[keyof typeof TASK_ACTION_ERROR_CODES];
+
+/** Longest launch-form draft kept, as the length of its form data JSON. */
+export const LAUNCH_FORM_DRAFT_MAX_LENGTH = 65_536;

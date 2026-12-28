@@ -40,6 +40,7 @@ import { AttachmentSource0000000037000 } from './0000000037000-attachment-source
 import { ApprovalInstanceInitiatorOrgUnitScope0000000038000 } from './0000000038000-approval-instance-initiator-org-unit-scope';
 import { TaskDecisionRecalledAt0000000039000 } from './0000000039000-task-decision-recalled-at';
 import { TemplateViewerGrants0000000040000 } from './0000000040000-template-viewer-grants';
+import { LaunchFormDrafts0000000042000 } from './0000000042000-launch-form-drafts';
 
 export const BPM_CORE_MIGRATIONS: readonly (new () => MigrationInterface)[] = [
   EnablePostgresExtensions0000000000001,
@@ -83,6 +84,7 @@ export const BPM_CORE_MIGRATIONS: readonly (new () => MigrationInterface)[] = [
   ApprovalInstanceInitiatorOrgUnitScope0000000038000,
   TaskDecisionRecalledAt0000000039000,
   TemplateViewerGrants0000000040000,
+  LaunchFormDrafts0000000042000,
 ];
 
 export * from './0000000000001-enable-postgres-extensions';
@@ -126,3 +128,4 @@ export * from './0000000037000-attachment-source';
 export * from './0000000038000-approval-instance-initiator-org-unit-scope';
 export * from './0000000039000-task-decision-recalled-at';
 export * from './0000000040000-template-viewer-grants';
+export * from './0000000042000-launch-form-drafts';

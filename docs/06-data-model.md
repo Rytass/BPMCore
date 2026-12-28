@@ -557,6 +557,19 @@ UNIQUE (task_id, recipient_member_id, type, channel)
   WHERE task_id IS NOT NULL AND type IN ('SLA_WARNING', 'SLA_OVERDUE')  -- UQ_notifications_sla_once
 ```
 
+### `launch_form_drafts`
+
+發起頁「存草稿」的內容，每位成員每個範本一份，只有本人讀得到。不是案件：沒有單號、簽核人或歷程；送出或捨棄後刪除，範本刪除時一併刪除。
+
+| 欄位                        | 型別        | 說明                                 |
+| --------------------------- | ----------- | ------------------------------------ |
+| `id`                        | uuid        | PK                                   |
+| `member_id`                 | text        | 擁有者；與 `template_id` 合起來唯一  |
+| `template_id`               | uuid        | 範本                                 |
+| `template_version_id`       | uuid        | 填寫時的版本；目前版本可能更新       |
+| `form_data`                 | jsonb       | 填到一半的內容，未驗證               |
+| `created_at` / `updated_at` | timestamptz | 第一次存、最後一次存                 |
+
 ### `notification_preferences`
 
 ```
