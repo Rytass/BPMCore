@@ -76,6 +76,7 @@ import {
   CapabilityCheckbox,
   DecisionPolicyRadios,
   ConditionAnyValuePicker,
+  ConditionOrgUnitPicker,
   EntryConditionEditor,
   ExceptionSummaryList,
   GatewayRouteList,
@@ -4696,6 +4697,7 @@ export function TemplateDesignerView({
       operator,
       type: 'setEdgeCondition',
       value,
+      valueOptions: orgUnits.map(({ id, name }) => ({ id, name })),
     });
   }
 
@@ -5965,6 +5967,7 @@ export function TemplateDesignerView({
                     setWorkflowNodeEntryCondition(definition, node.id, condition),
                   )
                 }
+                orgUnits={orgUnits}
                 renderExpressionField={(): ReactElement => (
                   <ExpressionField
                     dialect={expressionDialect}
@@ -7443,6 +7446,7 @@ export function TemplateDesignerView({
                       ),
                     )
                   }
+                  orgUnits={orgUnits}
                   renderExpressionField={(): ReactElement => (
                     <ExpressionField
                       dialect={expressionDialect}
@@ -8837,7 +8841,19 @@ export function TemplateDesignerView({
             {selectedConditionOperator &&
             shouldConditionOperatorUseValue(selectedConditionOperator.id) ? (
               <BPMFormField label="條件值" name="edgeConditionValue" required>
-                {selectedConditionOperator.id === 'CONTAINS_ANY' ? (
+                {selectedConditionField?.type === 'org_unit' ? (
+                  <ConditionOrgUnitPicker
+                    multiple={selectedConditionOperator.id === 'CONTAINS_ANY'}
+                    onChange={(value): void =>
+                      updateSelectedEdgeConditionState({
+                        edgeId: edge.id,
+                        value,
+                      })
+                    }
+                    orgUnits={orgUnits}
+                    value={edge.data.conditionValue ?? ''}
+                  />
+                ) : selectedConditionOperator.id === 'CONTAINS_ANY' ? (
                   <ConditionAnyValuePicker
                     key={`${edge.id}:${edge.data.conditionFieldKey ?? ''}`}
                     onChange={(value): void =>
