@@ -22,6 +22,7 @@ import { DelegationModule } from '../delegation/delegation.module';
 import { ExpressionFunctionModule } from '../expression-function/expression-function.module';
 import type { BPMExpressionFunction } from '../expression-function/expression-function.types';
 import { FormModule } from '../form/form.module';
+import { LaunchFormDraftModule } from '../launch-form-draft/launch-form-draft.module';
 import {
   BPMFormDataSourceRegistry,
   FormDataSourceModule,
@@ -445,6 +446,7 @@ function createBPMFeatureModules(wiring: BPMRootWiring): BPMModuleImport[] {
     } satisfies FormDataSourceModuleOptions),
     TemplateModule,
     DelegationModule,
+    LaunchFormDraftModule,
     BPMAiConversationModule,
     CommentPhraseModule,
     NotificationModule,

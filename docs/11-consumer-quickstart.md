@@ -751,6 +751,18 @@ BPMRootModule.forRoot({ commentPhrasesEnabled: true }); // 預設 false
 - 有 GraphQL 操作白名單的宿主要放行 `commentPhrasesEnabled`、`myCommentPhrases`、`addCommentPhrase`、`deleteCommentPhrase`。
 - 關閉時常用意見的操作一律回 403，畫面沒有入口。
 
+### 2k. 發起表單草稿（選用）
+
+```typescript
+BPMRootModule.forRoot({ launchFormDraftsEnabled: true }); // 預設 false
+```
+
+- 先跑 migration `LaunchFormDrafts0000000042000`；自行維護 entity 清單的宿主要加 `LaunchFormDraftEntity`。
+- 開啟後，發起頁多一個「存草稿」：填到一半的整份表單（不驗證，含個資或機敏欄位）存進 `launch_form_drafts`，只有本人讀得到。
+- **草稿不會自動清除**：本人送出或捨棄前一直保留。有資料保存期限的宿主要自行清理。
+- 有 GraphQL 操作白名單的宿主要放行 `launchFormDraftsEnabled`、`myLaunchFormDrafts`、`saveLaunchFormDraft`、`deleteLaunchFormDraft`。
+- 關閉時草稿操作一律回 403，畫面沒有入口。
+
 ## B. Next.js / React 前端
 
 ### 1. 安裝
