@@ -16,6 +16,7 @@ import {
   type ActivityLogRecord,
   type AdhocDirectiveRecord,
   type ApprovalInstanceRecord,
+  type MemberProfileRecord,
   type TaskRecord,
 } from '@rytass/bpm-core-client/workflow';
 import {
@@ -378,6 +379,150 @@ describe('InstanceTasksSection node column', () => {
     );
 
     expect(nodeCell('task-1')).toBe('band-0');
+  });
+});
+
+describe('InstanceTasksSection pre-approval that holds its requester', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const onChanged = jest.fn();
+  const held = {
+    createdAt: '2026-10-01T00:00:00.000Z',
+    createdByMemberId: 'member-001',
+    heldMemberId: 'member-001',
+    id: 'directive-1',
+    originTaskId: 'task-1',
+    status: 'CONSUMED',
+    targetValueJson: '{"memberIds":["member-002"]}',
+    type: 'PRE_APPROVAL',
+  } as unknown as AdhocDirectiveRecord;
+  const originTask = task({ id: 'task-1', status: 'ON_HOLD' });
+  const addedTask = task({
+    adhocDirectiveId: 'directive-1',
+    adhocOriginTaskId: 'task-1',
+    adhocType: 'PRE_APPROVAL',
+    assigneeMemberId: 'member-002',
+    id: 'task-2',
+    isAdhoc: true,
+  });
+
+  beforeEach((): void => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    onChanged.mockReset();
+    jest.mocked(cancelAdhocDirective).mockReset();
+  });
+
+  afterEach((): void => {
+    act((): void => root.unmount());
+    container.remove();
+  });
+
+  async function show({
+    currentMemberId = 'member-001',
+    directive = held,
+    tasks = [originTask, addedTask],
+  }: {
+    readonly currentMemberId?: string;
+    readonly directive?: AdhocDirectiveRecord;
+    readonly tasks?: readonly TaskRecord[];
+  } = {}): Promise<void> {
+    await act(async (): Promise<void> => {
+      root.render(
+        <InstanceTasksSection
+          adhocDirectives={[directive]}
+          currentMemberId={currentMemberId}
+          instance={instanceWithLabels({ 'band-0': '主管' })}
+          memberProfilesById={
+            new Map([
+              [
+                'member-002',
+                {
+                  email: 'b@example.com',
+                  memberId: 'member-002',
+                  name: '乙',
+                } as unknown as MemberProfileRecord,
+              ],
+            ])
+          }
+          onChanged={onChanged}
+          tasks={tasks}
+        />,
+      );
+    });
+  }
+
+  const status = (taskId: string): string | undefined =>
+    container.querySelector(`[data-row="${taskId}"] [data-column="狀態"]`)
+      ?.textContent ?? undefined;
+  const withdrawButton = (): HTMLButtonElement | null =>
+    container.querySelector<HTMLButtonElement>('[data-button="撤回"]');
+
+  it('names who the task waits for', async (): Promise<void> => {
+    await show();
+
+    expect(status('task-1')).toBe('等 乙 加簽中');
+    expect(status('task-2')).toBe('待處理');
+  });
+
+  it('says who waits on a stage that others can still sign', async (): Promise<void> => {
+    await show({
+      tasks: [task({ id: 'task-1', status: 'PENDING' }), addedTask],
+    });
+
+    expect(status('task-1')).toBe('待處理（member-001 等 乙 加簽中）');
+  });
+
+  it('offers the withdrawal to the member on hold only', async (): Promise<void> => {
+    await show();
+    expect(withdrawButton()).not.toBeNull();
+
+    await show({ currentMemberId: 'member-002' });
+    expect(withdrawButton()).toBeNull();
+
+    // An administrator moved the seat: it is the new member's to withdraw.
+    await show({
+      currentMemberId: 'member-003',
+      directive: { ...held, heldMemberId: 'member-003' },
+    });
+    expect(withdrawButton()).not.toBeNull();
+  });
+
+  it('drops the wait and the withdrawal once the pre-approval ended', async (): Promise<void> => {
+    await show({
+      tasks: [
+        task({ id: 'task-1', status: 'PENDING' }),
+        { ...addedTask, status: 'COMPLETED' },
+      ],
+    });
+
+    expect(status('task-1')).toBe('待處理');
+    expect(withdrawButton()).toBeNull();
+  });
+
+  it('leaves an ordinary pre-approval as it was', async (): Promise<void> => {
+    await show({
+      directive: { ...held, heldMemberId: null },
+      tasks: [task({ id: 'task-1' }), addedTask],
+    });
+
+    expect(status('task-1')).toBe('待處理');
+    expect(withdrawButton()).toBeNull();
+  });
+
+  it('says in Chinese that the pre-approval ended first, and reloads', async (): Promise<void> => {
+    jest
+      .mocked(cancelAdhocDirective)
+      .mockRejectedValue(
+        new BPMGraphQLRequestError('not pending', [], 'TASK_NOT_PENDING'),
+      );
+    await show();
+    await act(async (): Promise<void> => withdrawButton()?.click());
+
+    expect(container.textContent).toContain('這筆加簽已經結束，不能撤回了');
+    expect(container.textContent).not.toContain('not pending');
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1324,6 +1469,41 @@ describe('InstanceTasksSection add-signer dialog lookup', () => {
       expect(pick(memberPicker)).not.toBeNull();
     },
   );
+
+  it.each([
+    ['TOGETHER', false],
+    ['HOLD', true],
+  ] as const)(
+    'sends the signing order %s of a pre-approval',
+    async (order, holdRequester): Promise<void> => {
+      jest.mocked(requestAdhocPreApproval).mockReset();
+      await openDialog('PRE_APPROVAL');
+      await addByName('m-a');
+
+      if (order === 'HOLD') {
+        await click(
+          '[data-select="TOGETHER,HOLD"] [data-select-option="HOLD"]',
+        );
+      }
+
+      await click('[data-modal-confirm="臨時加簽"]');
+
+      expect(requestAdhocPreApproval).toHaveBeenCalledWith(
+        expect.objectContaining({ holdRequester }),
+      );
+    },
+  );
+
+  it('starts every pre-approval with both signing at the same time', async (): Promise<void> => {
+    await openDialog('PRE_APPROVAL');
+    await click('[data-select="TOGETHER,HOLD"] [data-select-option="HOLD"]');
+    await click('[data-modal-close="臨時加簽"]');
+    await openDialog('PRE_APPROVAL');
+
+    expect(
+      pick('[data-select="TOGETHER,HOLD"] [data-select-value]')?.textContent,
+    ).toBe('同時簽核，我可以先簽');
+  });
 
   it('warns that everyone must approve once two or more signers are on the list', async (): Promise<void> => {
     const hint = '多人加簽時，所有人都要核准。';

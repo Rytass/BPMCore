@@ -95,6 +95,10 @@ function readTaskStatusLabel(status: TaskRecord['status']): string {
     return '處理中';
   }
 
+  if (status === 'ON_HOLD') {
+    return '等待加簽';
+  }
+
   if (status === 'COMPLETED') {
     return '已完成';
   }
