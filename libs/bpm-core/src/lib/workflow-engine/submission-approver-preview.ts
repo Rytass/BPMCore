@@ -417,8 +417,10 @@ function createLaterFactTest(
 }
 
 /**
- * Every string and key in a piece of configuration, as written. Not its JSON:
- * there a line break is an escape whose letter sticks to the next word.
+ * Every string value in a piece of configuration, as written. Not its JSON:
+ * there a line break is an escape whose letter sticks to the next word. Not
+ * its keys: they name settings (no node or edge setting is keyed by field), and
+ * a field may well be called `type` or `condition`.
  */
 function readTexts(config: unknown): readonly string[] {
   if (typeof config === 'string') {
@@ -426,10 +428,7 @@ function readTexts(config: unknown): readonly string[] {
   }
 
   return typeof config === 'object' && config !== null
-    ? Object.entries(config).flatMap(([key, value]) => [
-        key,
-        ...readTexts(value),
-      ])
+    ? Object.values(config).flatMap(readTexts)
     : [];
 }
 

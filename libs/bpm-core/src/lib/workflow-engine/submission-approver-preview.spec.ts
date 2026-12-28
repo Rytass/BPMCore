@@ -234,6 +234,33 @@ describe('previewSubmissionApprovers', () => {
     },
   );
 
+  it.each(['type', 'condition', 'memberIds', 'label'])(
+    'does not take a setting name for a filled-in field called %s',
+    async (fieldKey) => {
+      const definition = workflow(
+        [
+          task('a', {
+            fieldAccess: [{ fieldKey, fill: 'REQUIRED' }],
+          } as unknown as Partial<UserTaskNodeData>),
+          task('b'),
+        ],
+        [
+          edge('start', 'a'),
+          edge('a', 'b', {
+            condition: 'form.amount > 1',
+            label: '大額',
+          } as WorkflowEdge['data']),
+          edge('b', 'end'),
+        ],
+      );
+
+      expect(await run(definition)).toMatchObject({
+        complete: true,
+        stages: [{ status: 'RESOLVED' }, { status: 'RESOLVED' }],
+      });
+    },
+  );
+
   it('marks what the first arrival at an OR join cancels, and starts the join early', async () => {
     const definition = workflow(
       [
