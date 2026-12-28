@@ -1362,6 +1362,56 @@ describe('InstanceNewView drafts', () => {
     await unmountLaunchView(harness);
   });
 
+  it.each([
+    ['whether drafts are on', 'enabled'],
+    ['the draft', 'draft'],
+  ])('shows the form when the question of %s gets no answer in time', async (_, which): Promise<void> => {
+    const pending: { resolve?: () => void } = {};
+    const hang = <T,>(answer: T): Promise<T> =>
+      new Promise((resolve): void => {
+        pending.resolve = (): void => resolve(answer);
+      });
+
+    if (which === 'enabled') {
+      jest
+        .mocked(readLaunchFormDraftsEnabled)
+        .mockImplementationOnce(() => hang(true));
+      readDraftMock.mockResolvedValue(draft());
+    } else {
+      readDraftMock.mockImplementationOnce(() => hang(draft()));
+    }
+
+    jest.useFakeTimers();
+
+    try {
+      const harness = await mountLaunchView();
+
+      expect(inputValues(harness.container)).toEqual([]);
+
+      await act(async (): Promise<void> => {
+        await jest.advanceTimersByTimeAsync(5000);
+      });
+
+      expect(inputValues(harness.container)).toEqual(['']);
+
+      typeInto(harness.container, '', '自己填的');
+      await act(async (): Promise<void> => {
+        pending.resolve?.();
+        await jest.advanceTimersByTimeAsync(0);
+      });
+
+      expect(inputValues(harness.container)).toEqual(['自己填的']);
+      expect(readNotice(harness.container)).toBe('');
+      expect(
+        harness.container.querySelector('[data-mock-button="存草稿"]'),
+      ).toBeNull();
+
+      await unmountLaunchView(harness);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('names a file that can no longer be submitted', async (): Promise<void> => {
     readDraftMock.mockResolvedValue(
       draft({

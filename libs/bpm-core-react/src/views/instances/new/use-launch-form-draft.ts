@@ -19,6 +19,9 @@ import {
 } from './launch-form-draft-values';
 import type { CaseCopyNotice } from './use-case-copy-prefill';
 
+/** A draft not read by then counts as none, so the form is not held back. */
+const DRAFT_LOOKUP_TIMEOUT_MS = 5000;
+
 /** The launch page leaves once this is over, whatever the delete does. */
 const DRAFT_DELETE_TIMEOUT_MS = 3000;
 
@@ -166,7 +169,12 @@ export function useLaunchFormDraft({
     let cancelled = false;
 
     setLookup(null);
-    void lookUpDraft(context).then((result): void => {
+    // Unavailable, not merely empty: saving would replace a draft not seen.
+    void settleWithin<DraftLookup>(
+      lookUpDraft(context),
+      DRAFT_LOOKUP_TIMEOUT_MS,
+      { status: 'unavailable', templateId: context.template.id },
+    ).then((result): void => {
       if (!cancelled) {
         setLookup(result);
       }
