@@ -52,6 +52,8 @@ import {
   readDefaultExcludeFormMembersWhenEmpty,
   readConditionField,
   readConditionValueList,
+  convertConditionValue,
+  shouldConditionOperatorUseValue,
   readFilledEntryCondition,
   readNextConditionOperator,
 } from './workflow-graph';
@@ -1179,8 +1181,9 @@ export async function executeWorkflowTool(
 
 /**
  * A condition on a 組織選擇 field with the directory's names for its label.
- * Throws on an id the directory does not have: the command cannot tell, and
- * would store a finished condition that never holds.
+ * Throws on an id the directory does not have, given or carried over from the
+ * stored condition: the command cannot tell, and would store a finished
+ * condition that never holds.
  */
 async function withOrgUnitConditionNames(
   command: WorkflowCommand,
@@ -1207,14 +1210,43 @@ async function withOrgUnitConditionNames(
     field,
     command.operator ?? stored?.conditionOperator ?? null,
   );
+
+  if (!operator || !shouldConditionOperatorUseValue(operator)) {
+    return command;
+  }
+
+  const storedField = readConditionField(
+    state.formSchema,
+    stored?.conditionFieldKey ?? null,
+  );
+  // As `applySetEdgeCondition` does: without a new value the stored one stays.
+  const nextValue =
+    command.value ??
+    (storedField?.type === 'org_unit'
+      ? convertConditionValue(
+          stored?.conditionValue ?? null,
+          stored?.conditionOperator,
+          operator,
+        )
+      : null);
   const writtenIds =
     command.values ??
     (operator === 'CONTAINS_ANY'
-      ? readConditionValueList(command.value)
-      : command.value
-        ? [command.value]
+      ? readConditionValueList(nextValue)
+      : nextValue
+        ? [nextValue]
         : []);
+
+  if (writtenIds.length === 0) {
+    return command;
+  }
+
   const units = await directory.listOrgUnits();
+
+  if (units.length === 0) {
+    throw new Error('組織清單是空的，可能還沒載入；條件沒有寫入，請稍後再試。');
+  }
+
   const unknownId = writtenIds.find(
     (id) => !units.some((unit) => unit.id === id),
   );

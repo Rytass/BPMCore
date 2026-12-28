@@ -3624,19 +3624,22 @@ describe('set_edge_condition with several values', () => {
           (node) => node.id === edge.source && node.type === 'exclusiveGateway',
         ),
       )?.id ?? '';
+    const units = [
+      { id: 'u1', name: '甲部' },
+      { id: 'u2', name: '乙部' },
+    ];
     const run = (
       input: Readonly<Record<string, unknown>>,
+      state: WorkflowDesignerState = added,
+      orgUnits: typeof units = units,
     ): ReturnType<typeof executeWorkflowTool> =>
       executeWorkflowTool(
-        added,
+        state,
         'set_edge_condition',
         { edgeId, fieldKey: 'unit', ...input },
         {
           directory: {
-            listOrgUnits: async () => [
-              { id: 'u1', name: '甲部' },
-              { id: 'u2', name: '乙部' },
-            ],
+            listOrgUnits: async () => orgUnits,
             listPositions: async () => [],
             searchMembers: async () => [],
           },
@@ -3669,6 +3672,29 @@ describe('set_edge_condition with several values', () => {
         error: expect.stringContaining('找不到這個組織'),
         ok: false,
       });
+    });
+
+    const compared =
+      stored.ok && stored.kind === 'mutation' ? stored.result.state : added;
+
+    // u1 has been retired since: changing only the operator would keep it.
+    expect(
+      await run({ operator: 'EQUALS' }, compared, units.slice(1)),
+    ).toMatchObject({
+      error: expect.stringContaining('找不到這個組織：u1'),
+      ok: false,
+    });
+    expect(await run({ operator: 'EQUALS' }, compared)).toMatchObject({
+      ok: true,
+    });
+    expect(
+      await run({ operator: 'EQUALS', value: 'u1' }, added, []),
+    ).toMatchObject({
+      error: expect.stringContaining('組織清單是空的'),
+      ok: false,
+    });
+    expect(await run({ operator: 'IS_FILLED' }, compared, [])).toMatchObject({
+      ok: true,
     });
   });
 });
