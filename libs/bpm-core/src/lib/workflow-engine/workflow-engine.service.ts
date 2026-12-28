@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isUUID } from 'class-validator';
 import {
   isFormDataValueEmpty,
@@ -271,6 +272,10 @@ import {
 } from './workflow-dry-run.object';
 import { runWithinTimeBudget, TimeBudgetExceededError } from './time-budget';
 import { runExpressionOperation } from '../condition/expression-budget';
+import {
+  previewSubmissionApprovers,
+  type SubmissionApproverPreview,
+} from './submission-approver-preview';
 import { ExpressionRuntimeError } from '../condition/expression-errors';
 import {
   isExpressionDialect,
@@ -1394,6 +1399,8 @@ export class WorkflowEngineService {
       rootOptions?.initiatorRecallEnabled === true;
     this.initiatorOrgUnitScopeEnabled =
       rootOptions?.initiatorOrgUnitScopeEnabled === true;
+    this.submissionApproverPreviewEnabled =
+      rootOptions?.submissionApproverPreviewEnabled === true;
     // Same three-way order as the guard: a host binding under the token, then
     // the runtime instance, then no policy at all.
     this.workflowReadPolicy =
@@ -1576,6 +1583,9 @@ export class WorkflowEngineService {
 
   /** See `BPMRootRuntimeOptions.initiatorOrgUnitScopeEnabled`; off unless the host set it. */
   private readonly initiatorOrgUnitScopeEnabled: boolean;
+
+  /** See `BPMRootRuntimeOptions.submissionApproverPreviewEnabled`; off unless the host set it. */
+  readonly submissionApproverPreviewEnabled: boolean;
 
   private readonly serviceTaskDispatcher: BPMWorkflowServiceTaskDispatcher;
 
@@ -6567,6 +6577,196 @@ export class WorkflowEngineService {
     );
   }
 
+  /**
+   * Who would sign if this member submitted this form now. It passes the same
+   * checks as `submitApprovalInstance` for an end user, except that it does
+   * not ask the data sources to confirm their values again nor call
+   * `BPM_INSTANCE_GUARD`, and it writes nothing: the case it routes exists
+   * only in memory, under an id no row has.
+   */
+  async previewSubmissionApprovers(
+    input: {
+      readonly formDataJson: string;
+      readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
+      readonly memberId: string;
+      readonly templateId: string;
+      /** What the submission would be titled; conditions may read it. */
+      readonly title?: string | null;
+    },
+    authContext: BPMAuthContext,
+  ): Promise<SubmissionApproverPreview> {
+    if (!this.submissionApproverPreviewEnabled) {
+      throw new ForbiddenException('這個系統未開放送出前查看簽核人');
+    }
+
+    const { memberId } = input;
+    const manager = this.approvalInstanceRepository.manager;
+    const submittedFormData = parseJsonObject(
+      input.formDataJson,
+      'formDataJson',
+    );
+    const scopeIds = normalizeInitiatorOrgUnitScopeIds(
+      input.initiatorOrgUnitScopeIds,
+    );
+
+    if (scopeIds !== null && !this.initiatorOrgUnitScopeEnabled) {
+      throw new BadRequestException(
+        '這個系統未開放送件指定歸屬範圍（initiatorOrgUnitScopeEnabled），請不要帶 initiatorOrgUnitScopeIds',
+      );
+    }
+
+    const template = await this.getTemplateOrThrow(input.templateId);
+
+    if (!template.isActive || !template.currentVersionId) {
+      throw new ConflictException(
+        'Approval template is deactivated or has no published version',
+      );
+    }
+
+    const templateVersion = await this.getPublishedTemplateVersionOrThrow(
+      template.currentVersionId,
+    );
+
+    assertEndUserMayLaunch(templateVersion);
+
+    if (scopeIds !== null) {
+      await this.assertInitiatorOrgUnitScope(manager, memberId, scopeIds);
+    }
+
+    const formVersion = await this.getPublishedFormVersionOrThrow(
+      templateVersion.formDefinitionVersionId,
+    );
+    const deferral = readApproverFilledDeferral(
+      templateVersion.workflowDefinition,
+    );
+    const formData = canonicalizeOrgUnitValues(
+      formVersion.schema.fields,
+      applyOpenColumnCells(
+        omitFormDataKeys(submittedFormData, deferral.wholeKeys),
+        null,
+        deferral,
+      ),
+    );
+
+    validateSubmittedFormData(
+      projectOpenColumnsOptional(formVersion.schema, deferral),
+      formData,
+      {
+        clock: this.readFormDateRuleClock(),
+        deferredFieldKeys: deferral.wholeKeys,
+      },
+    );
+    await this.assertMemberValuesInSelectableScope(manager, {
+      fields: readSubmittedScopedMemberFields(formVersion.schema, formData),
+      fillerMemberId: memberId,
+      formData,
+    });
+
+    const initiatorMetadataSnapshot = await this.buildInitiatorMetadataSnapshot(
+      {
+        authContext,
+        memberId,
+        preview: true,
+        submission: {
+          formData,
+          templateId: template.id,
+          templateVersionId: templateVersion.id,
+        },
+      },
+    );
+
+    if (
+      !this.conditionService.evaluateBoolean(
+        templateVersion.initiatorPolicyCel,
+        buildInitiatorPolicyContext(initiatorMetadataSnapshot),
+        'initiatorPolicyCel',
+        readExpressionDialectOptions(
+          templateVersion.initiatorPolicyCel,
+          templateVersion.workflowDefinition,
+        ),
+      )
+    ) {
+      throw new ConflictException(
+        'Current member is not allowed to start this approval template',
+      );
+    }
+
+    const instance = Object.assign(new ApprovalInstanceEntity(), {
+      businessKey: null,
+      completedAt: null,
+      formData,
+      formDataOptionSnapshot: {},
+      formDefinitionSnapshot: {
+        formDefinitionVersionId: formVersion.id,
+        schema: formVersion.schema,
+        uiSchema: formVersion.uiSchema,
+        version: formVersion.version,
+      },
+      id: randomUUID(),
+      initiatorMemberId: memberId,
+      initiatorMetadataSnapshot,
+      initiatorOrgUnitScopeIds:
+        scopeIds ??
+        (await this.resolveInitiatorPolicyOrgUnitScopeIds(
+          manager,
+          memberId,
+          templateVersion,
+        )),
+      startedAt: new Date(),
+      state: ApprovalInstanceStateEnum.RUNNING,
+      submittedByMemberId: memberId,
+      templateId: template.id,
+      templateVersionId: templateVersion.id,
+      title: input.title?.trim() || template.name,
+      workflowSnapshot: templateVersion.workflowDefinition,
+    });
+
+    // One preview is one operation: its evaluations share one budget.
+    return runExpressionOperation(() =>
+      previewSubmissionApprovers(templateVersion.workflowDefinition, {
+        isEntryConditionMet: (node) =>
+          this.isNodeEntryConditionMet(instance, node),
+        readOutgoingEdges: (node) =>
+          this.readAvailableOutgoingEdges(manager, instance, node),
+        resolveSigners: async (node) => {
+          const resolved = await this.resolveRuntimeTaskCandidates(
+            manager,
+            instance,
+            node,
+          );
+
+          return 'skippedBy' in resolved
+            ? null
+            : {
+                memberIds: resolved.candidates.map(
+                  (candidate) => candidate.memberId,
+                ),
+                pathMemberIds: uniqueTexts(
+                  resolved.candidates.flatMap((candidate) => [
+                    candidate.memberId,
+                    candidate.originalMemberId,
+                    ...candidate.delegationChain.flatMap((step) => [
+                      step.from,
+                      step.to,
+                    ]),
+                  ]),
+                ),
+                principalMemberIds: uniqueTexts(
+                  resolved.candidates.flatMap((candidate) =>
+                    readRuleDelegatorMemberIds({
+                      delegationChain: candidate.delegationChain.map(
+                        (step) => ({ ...step }),
+                      ),
+                      originalMemberId: candidate.originalMemberId,
+                    }),
+                  ),
+                ),
+              };
+        },
+      }),
+    );
+  }
+
   dryRunApprovalWorkflow(
     input: DryRunApprovalWorkflowInput,
   ): WorkflowDryRunResultObject {
@@ -8959,6 +9159,7 @@ export class WorkflowEngineService {
     authContext,
     formOptions = null,
     memberId,
+    preview = false,
     submission,
   }: {
     readonly authContext: BPMAuthContext;
@@ -8968,6 +9169,8 @@ export class WorkflowEngineService {
       readonly templateVersionId: string;
     } | null;
     readonly memberId: string;
+    /** Set when the submission is only being previewed. */
+    readonly preview?: boolean;
     readonly submission: {
       readonly formData: Readonly<Record<string, unknown>>;
       readonly templateId: string;
@@ -8989,6 +9192,7 @@ export class WorkflowEngineService {
       defaultSnapshot: cloneJsonObject(defaultSnapshot),
       formData: submission ? cloneJsonObject(submission.formData) : null,
       memberId,
+      ...(preview ? { preview: true as const } : {}),
       purpose: readInitiatorCustomFieldsPurpose({ formOptions, submission }),
       templateId: template?.templateId ?? null,
       templateVersionId: template?.templateVersionId ?? null,

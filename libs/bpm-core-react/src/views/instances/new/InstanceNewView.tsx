@@ -27,6 +27,7 @@ import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { CheckedIcon } from '@mezzanine-ui/icons';
 import type { TableActions } from '@mezzanine-ui/core/table';
 import {
+  FormDefinitionSchema,
   FormFieldDefinition,
   FormFieldOption,
 } from '@rytass/bpm-core-shared/form';
@@ -69,6 +70,7 @@ import {
 import { useFileUploadFieldStates } from '../../forms/renderer/file-upload-field';
 import { readErrorMessage } from '../instance-error-message';
 import { InitiatorScopeSelect } from './InitiatorScopeSelect';
+import { SubmissionApproverPreview } from './SubmissionApproverPreview';
 import { useCaseCopyPrefill } from './use-case-copy-prefill';
 import { useLaunchFormDraft } from './use-launch-form-draft';
 
@@ -359,12 +361,50 @@ function NewApprovalInstanceContent({
     }
   }
 
-  async function handleSubmit(): Promise<void> {
-    if (!context || !applicantSchema || !currentMemberId || prefillPending) {
-      return;
-    }
+  const submissionScopeIds =
+    initiatorOrgUnitScopeIds ?? (scopeChoiceId ? [scopeChoiceId] : null);
+  // By content: a host may pass an equal list as a new array on every render.
+  const submissionScopeKey = submissionScopeIds?.join('\n') ?? null;
+  // A new object whenever what would be submitted changes, so an answer about
+  // the form as it was is not shown beside the form as it is.
+  const submissionRevision = useMemo(
+    (): Readonly<Record<string, unknown>> => ({
+      formValues,
+      submissionScopeKey,
+    }),
+    [formValues, submissionScopeKey],
+  );
 
-    setSubmitting(true);
+  function readSubmittedTitle(
+    launch: LaunchContext,
+    schema: FormDefinitionSchema,
+    formData: FormRendererValues,
+  ): string {
+    return readFormDataCaseTitle({
+      fallbackTitle: launch.template.name,
+      formData: readCaseTitleValues(
+        formData,
+        schema,
+        launch.formVersion.uiSchema,
+      ),
+      // Data-source title fields are named, not shown as their values.
+      optionSnapshots: readCaseTitleOptionNames(
+        launch.formVersion.uiSchema,
+        dataSourceStates,
+      ),
+      schema,
+      uiSchema: launch.formVersion.uiSchema,
+    });
+  }
+
+  /**
+   * The values a submission sends, or `null` after showing what has to be
+   * fixed first.
+   */
+  async function readSubmittedValues(
+    launch: LaunchContext,
+    schema: FormDefinitionSchema,
+  ): Promise<FormRendererValues | null> {
     setError(null);
     setFormErrors({});
 
@@ -374,18 +414,16 @@ function NewApprovalInstanceContent({
 
     if (dataSourceBlockMessage) {
       setError(dataSourceBlockMessage);
-      setSubmitting(false);
 
-      return;
+      return null;
     }
 
     // A file still uploading, or one that failed, is listed in its field but
     // is not in the value; submitting now would leave it off the case.
     if (fileUploads.blockMessage) {
       setError(fileUploads.blockMessage);
-      setSubmitting(false);
 
-      return;
+      return null;
     }
 
     // What the renderer shows, not just what has been touched: a table seeds
@@ -394,54 +432,57 @@ function NewApprovalInstanceContent({
     // submitting the raw state would reject a table the user can plainly see
     // rows in — and submit a default the backend never receives.
     const submittedValues = readApplicantSubmission(
-      buildFormRendererValues(applicantSchema.fields, formValues),
-      context.templateVersion.workflowDefinition,
+      buildFormRendererValues(schema.fields, formValues),
+      launch.templateVersion.workflowDefinition,
     );
+    // The format patterns run in a worker under the engine's time budget, so
+    // a pattern that backtracks cannot freeze the page.
+    const validation = await validateFormRendererValuesInWorker({
+      clock: readFormDateRuleClock(),
+      schema,
+      uiSchema: launch.formVersion.uiSchema,
+      values: submittedValues,
+    });
+
+    if (!validation.valid) {
+      setFormErrors(validation.errors);
+      setError('請先修正表單中標示的欄位。');
+
+      if (validation.firstInvalidFieldKey) {
+        focusFormRendererField(validation.firstInvalidFieldKey);
+      }
+
+      return null;
+    }
+
+    return submittedValues;
+  }
+
+  async function handleSubmit(): Promise<void> {
+    if (!context || !applicantSchema || !currentMemberId || prefillPending) {
+      return;
+    }
+
+    setSubmitting(true);
+
     // Inside the `try`, so a validation that throws still clears `submitting`
     // and shows its error instead of leaving the button busy for good.
     try {
-      // The format patterns run in a worker under the engine's time budget, so
-      // a pattern that backtracks cannot freeze the page.
-      const validation = await validateFormRendererValuesInWorker({
-        clock: readFormDateRuleClock(),
-        schema: applicantSchema,
-        uiSchema: context.formVersion.uiSchema,
-        values: submittedValues,
-      });
+      const submittedValues = await readSubmittedValues(
+        context,
+        applicantSchema,
+      );
 
-      if (!validation.valid) {
-        setFormErrors(validation.errors);
-        setError('請先修正表單中標示的欄位。');
-
-        if (validation.firstInvalidFieldKey) {
-          focusFormRendererField(validation.firstInvalidFieldKey);
-        }
-
+      if (!submittedValues) {
         return;
       }
 
       const instanceId = await submitApprovalInstance({
         formData: submittedValues,
         initiatorMemberId: currentMemberId,
-        initiatorOrgUnitScopeIds:
-          initiatorOrgUnitScopeIds ??
-          (scopeChoiceId ? [scopeChoiceId] : null),
+        initiatorOrgUnitScopeIds: submissionScopeIds,
         templateId: context.template.id,
-        title: readFormDataCaseTitle({
-          fallbackTitle: context.template.name,
-          formData: readCaseTitleValues(
-            submittedValues,
-            applicantSchema,
-            context.formVersion.uiSchema,
-          ),
-          // Data-source title fields are named, not shown as their values.
-          optionSnapshots: readCaseTitleOptionNames(
-            context.formVersion.uiSchema,
-            dataSourceStates,
-          ),
-          schema: applicantSchema,
-          uiSchema: context.formVersion.uiSchema,
-        }),
+        title: readSubmittedTitle(context, applicantSchema, submittedValues),
       });
 
       await draft.forget();
@@ -618,6 +659,35 @@ function NewApprovalInstanceContent({
                   schema={applicantSchema}
                   uiSchema={context.formVersion.uiSchema}
                   value={formValues}
+                />
+              ) : null}
+
+              {context && applicantSchema && !prefillPending ? (
+                <SubmissionApproverPreview
+                  disabled={loading || submitting || draftBusy}
+                  onError={(previewError): void =>
+                    setError(readErrorMessage(previewError, language))
+                  }
+                  readSubmission={async () => {
+                    const formData = await readSubmittedValues(
+                      context,
+                      applicantSchema,
+                    );
+
+                    return (
+                      formData && {
+                        formData,
+                        initiatorOrgUnitScopeIds: submissionScopeIds,
+                        title: readSubmittedTitle(
+                          context,
+                          applicantSchema,
+                          formData,
+                        ),
+                      }
+                    );
+                  }}
+                  revision={submissionRevision}
+                  templateId={context.template.id}
                 />
               ) : null}
 

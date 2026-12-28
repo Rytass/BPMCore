@@ -32,6 +32,7 @@ import {
   MemberOpenTaskRecord,
   StuckApprovalInstanceRecord,
 } from './workflow-engine.service';
+import { SubmissionApproverPreviewObject } from './submission-approver-preview.object';
 import { InitiatorOrgUnitScopeOptionObject } from './initiator-org-unit-scope-option.object';
 import { ActivityLogEntity } from './activity-log.entity';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
@@ -496,6 +497,45 @@ export class WorkflowEngineQueries {
     return this.workflowEngineService.listInitiatorOrgUnitScopeOptions(
       currentMemberId,
       templateId,
+    );
+  }
+
+  @Query(() => Boolean, {
+    description:
+      'Whether the host turned submissionApproverPreviewEnabled on, so ' +
+      'submissionApproverPreview may be asked.',
+  })
+  submissionApproverPreviewEnabled(): boolean {
+    return this.workflowEngineService.submissionApproverPreviewEnabled;
+  }
+
+  @Query(() => SubmissionApproverPreviewObject, {
+    description:
+      'Who would sign if the signed-in member submitted this form now, by ' +
+      'the current organisation and delegations. Nothing is stored. It ' +
+      'answers as submitting would for a member who may not start the ' +
+      'template or a form that does not validate, and 403 while the host has ' +
+      'not turned submissionApproverPreviewEnabled on.',
+  })
+  async submissionApproverPreview(
+    @Args('templateId', { type: () => String }) templateId: string,
+    @Args('formDataJson', { type: () => String }) formDataJson: string,
+    @Args('initiatorOrgUnitScopeIds', { nullable: true, type: () => [ID] })
+    initiatorOrgUnitScopeIds: readonly string[] | null,
+    @BPMCurrentMemberId() currentMemberId: string,
+    @BPMCurrentAuthContext() currentAuthContext: BPMAuthContext,
+    @Args('title', { nullable: true, type: () => String })
+    title?: string | null,
+  ): Promise<SubmissionApproverPreviewObject> {
+    return this.workflowEngineService.previewSubmissionApprovers(
+      {
+        formDataJson,
+        initiatorOrgUnitScopeIds,
+        memberId: currentMemberId,
+        templateId,
+        title,
+      },
+      currentAuthContext,
     );
   }
 

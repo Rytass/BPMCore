@@ -40,6 +40,13 @@ export interface BPMInitiatorCustomFieldsInput {
   /** The initiator the snapshot is for. */
   readonly memberId: string;
 
+  /**
+   * Present only while `submissionApproverPreview` asks, with purpose
+   * `SUBMISSION`: nothing is being submitted and nothing is stored. Answer as
+   * for a submission, and leave out whatever should happen only for a real one.
+   */
+  readonly preview?: true;
+
   readonly purpose: BPMInitiatorCustomFieldsPurpose;
 
   /**
@@ -66,7 +73,9 @@ export interface BPMInitiatorCustomFieldsInput {
  *   `submitApprovalInstance` mutation, which never accepts a snapshot from the
  *   client, or a host calls `WorkflowEngineService.submitApprovalInstance`
  *   without `initiatorMetadataSnapshotJson`. A snapshot the caller passes in is
- *   stored as it is and this is not called.
+ *   stored as it is and this is not called. The approver preview
+ *   (`submissionApproverPreview`) asks the same way and sets `preview`, so a
+ *   call is not by itself a submission.
  * - `LAUNCHABLE_TEMPLATES`: once per request for the list of templates a
  *   member may start, so an initiator policy that reads
  *   `initiator.customFields` is judged there as it will be at submission.

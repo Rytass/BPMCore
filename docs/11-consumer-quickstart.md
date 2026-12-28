@@ -740,16 +740,21 @@ BPMRootModule.forRoot({ organizationWriteHook: hostOrganizationWriteHook }); // 
 - 組織資料每次寫入時，`beforeWrite` 會在同一個交易裡、任何寫入之前被呼叫一次；丟錯就整筆回滾。
 - 用途、呼叫時機與限制見 `docs/10-bpm-embedding-auth.md` 的「組織資料寫入掛勾」。
 
-### 2l. 常用簽核意見（選用）
+### 2j. 送出前查看簽核人（選用）
 
 ```typescript
-BPMRootModule.forRoot({ commentPhrasesEnabled: true }); // 預設 false
+BPMRootModule.forRoot({ submissionApproverPreviewEnabled: true }); // 預設 false
 ```
 
-- 先跑 migration `CommentPhrases0000000041000`；自行維護 entity 清單的宿主要加 `CommentPhraseEntity`。
-- 開啟後，簽核的意見欄下方可點選、儲存與刪除自己的常用意見；每人最多 30 句、每句 200 字，只有本人讀得到。
-- 有 GraphQL 操作白名單的宿主要放行 `commentPhrasesEnabled`、`myCommentPhrases`、`addCommentPhrase`、`deleteCommentPhrase`。
-- 關閉時常用意見的操作一律回 403，畫面沒有入口。
+- 開啟後，發起頁多一個「看後面由誰簽」：照目前填寫的內容，列出每一關的名稱、順序與簽核人。用正式派工的同一套程式找人
+  （含代理與排除設定），不建立任何資料。有 GraphQL 操作白名單的宿主要放行 `submissionApproverPreviewEnabled` 與
+  `submissionApproverPreview`。
+- 只回關卡名稱、順序、簽核人，**不回**條件、運算式、被略過的關卡與找不到人的原因。
+- 要看前面誰簽、或簽核人補填欄位才能決定的關卡，顯示「待前面關卡處理後確定」；連走哪條分支都要等之後的資料時，顯示「後續關卡尚未確定」；照目前內容引擎選不出路線（沒有符合的出口、條件出錯）時，顯示目前無法決定後續簽核路線（`routeUnresolved`）。運算式時間額度用完時，該關顯示目前無法判斷簽核人。
+- 申請人改變填寫內容再查一次，就能看到其他情況由誰簽。簽核人名單本身要保密的宿主不要開。
+- 不會呼叫 `BPM_INSTANCE_GUARD`，也不會請資料來源再驗一次選項；送出時照常檢查。
+- 前面簽過的人要排除的關卡（`excludeNodeActors`）會註明實際簽核人可能不同；「任一分支到達即開始」的關卡，會註明它前面各分支的關卡可能不用簽。
+- 會照送出時的方式呼叫 `initiatorCustomFields` resolver（`purpose: 'SUBMISSION'`，輸入另帶 `preview: true`）；只該在真正送出時做的事（記錄、扣額度）看到 `preview` 就略過，回傳值要和送出時一樣。
 
 ### 2k. 發起表單草稿（選用）
 
@@ -762,6 +767,17 @@ BPMRootModule.forRoot({ launchFormDraftsEnabled: true }); // 預設 false
 - **草稿不會自動清除**：本人送出或捨棄前一直保留。有資料保存期限的宿主要自行清理。
 - 有 GraphQL 操作白名單的宿主要放行 `launchFormDraftsEnabled`、`myLaunchFormDrafts`、`saveLaunchFormDraft`、`deleteLaunchFormDraft`。
 - 關閉時草稿操作一律回 403，畫面沒有入口。
+
+### 2l. 常用簽核意見（選用）
+
+```typescript
+BPMRootModule.forRoot({ commentPhrasesEnabled: true }); // 預設 false
+```
+
+- 先跑 migration `CommentPhrases0000000041000`；自行維護 entity 清單的宿主要加 `CommentPhraseEntity`。
+- 開啟後，簽核的意見欄下方可點選、儲存與刪除自己的常用意見；每人最多 30 句、每句 200 字，只有本人讀得到。
+- 有 GraphQL 操作白名單的宿主要放行 `commentPhrasesEnabled`、`myCommentPhrases`、`addCommentPhrase`、`deleteCommentPhrase`。
+- 關閉時常用意見的操作一律回 403，畫面沒有入口。
 
 ## B. Next.js / React 前端
 
