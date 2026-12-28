@@ -1,3 +1,67 @@
+## 0.35.0 (2026-12-28)
+
+### 🚀 Features
+
+- **workflow:** tell the customFields resolver when a submission is only previewed ([eca9fcd1](https://github.com/Rytass/BPMCore/commit/eca9fcd1))
+- **workflow:** make reusable comments opt-in ([a58447f0](https://github.com/Rytass/BPMCore/commit/a58447f0))
+- **workflow-engine:** let an approver keep the seat when the delegate is excluded ([6b978d73](https://github.com/Rytass/BPMCore/commit/6b978d73))
+- **workflow:** make launch form drafts opt-in ([3be03e20](https://github.com/Rytass/BPMCore/commit/3be03e20))
+- **workflow-engine:** let the host turn off the delegate grade check ([91fe911d](https://github.com/Rytass/BPMCore/commit/91fe911d))
+- **workflow:** keep a draft of the launch form ([845618bc](https://github.com/Rytass/BPMCore/commit/845618bc))
+- **workflow:** let applicants preview the approvers before submitting ([cb09d6bd](https://github.com/Rytass/BPMCore/commit/cb09d6bd))
+- **comment-phrase:** let members keep their own reusable approval comments ([ca7d15b5](https://github.com/Rytass/BPMCore/commit/ca7d15b5))
+- **form:** build the case title from chosen fields ([7ff9db80](https://github.com/Rytass/BPMCore/commit/7ff9db80))
+- **form:** allow long-text columns in table fields ([0ad201c3](https://github.com/Rytass/BPMCore/commit/0ad201c3))
+- **client:** request a pre-approval that goes first ([113acdb4](https://github.com/Rytass/BPMCore/commit/113acdb4))
+- **workflow-engine:** let a pre-approval go before its requester ([d6656000](https://github.com/Rytass/BPMCore/commit/d6656000))
+- **designer:** shorten long value lists on condition lines ([b4bc3dbf](https://github.com/Rytass/BPMCore/commit/b4bc3dbf))
+- **workflow:** compare an org unit field with org units in conditions ([a70dc101](https://github.com/Rytass/BPMCore/commit/a70dc101))
+
+### 🩹 Fixes
+
+- **workflow-engine:** find org units in a field filter under either spelling ([27c5c2a9](https://github.com/Rytass/BPMCore/commit/27c5c2a9))
+- **workflow-engine:** skip for an earlier signer who delegated to the applicant ([28704dfa](https://github.com/Rytass/BPMCore/commit/28704dfa))
+- **react:** confirm before deleting a reusable comment ([e784c726](https://github.com/Rytass/BPMCore/commit/e784c726))
+- **workflow-engine:** do not keep a reassigned seat for someone now kept out ([e0e7ee7f](https://github.com/Rytass/BPMCore/commit/e0e7ee7f))
+- **instances:** show no member ids in the approver preview and shorten its wording ([abd8a0e3](https://github.com/Rytass/BPMCore/commit/abd8a0e3))
+- **workflow:** preview approvers with the title the submission will carry ([19b8e97b](https://github.com/Rytass/BPMCore/commit/19b8e97b))
+- **workflow-engine:** return the seat of a submitter who delegated to the applicant ([7cf15cb7](https://github.com/Rytass/BPMCore/commit/7cf15cb7))
+- **workflow:** match only configuration values against filled-in field names ([b07d3f9e](https://github.com/Rytass/BPMCore/commit/b07d3f9e))
+- **workflow:** compare who approvers act for when previewing excluded stages ([14ae7b3b](https://github.com/Rytass/BPMCore/commit/14ae7b3b))
+- **assistant:** tell the assistant about the case title setting ([b05cc936](https://github.com/Rytass/BPMCore/commit/b05cc936))
+- **form:** name data-source options in composed case titles ([bdb8c060](https://github.com/Rytass/BPMCore/commit/bdb8c060))
+- **adhoc:** read the held member on its own so an older server keeps answering ([37f44a47](https://github.com/Rytass/BPMCore/commit/37f44a47))
+- **notification:** name the recipient as the holder in SLA notices ([3cbb79e6](https://github.com/Rytass/BPMCore/commit/3cbb79e6))
+- **react:** show the launch form when the draft lookup stalls ([cb3409ab](https://github.com/Rytass/BPMCore/commit/cb3409ab))
+- **workflow:** call a preview stage unknown when expression time runs out ([6d761f5a](https://github.com/Rytass/BPMCore/commit/6d761f5a))
+- **workflow:** keep a draft saved elsewhere when one is submitted ([d79e2709](https://github.com/Rytass/BPMCore/commit/d79e2709))
+- **form:** only allow unfilled or hidden fields to be missing from a composed title ([1e119755](https://github.com/Rytass/BPMCore/commit/1e119755))
+- **workflow:** tell a route the engine refuses from one still to be decided ([18855fe8](https://github.com/Rytass/BPMCore/commit/18855fe8))
+- **react:** confirm before discarding a launch form draft ([3801cd1b](https://github.com/Rytass/BPMCore/commit/3801cd1b))
+- **workflow:** read prefixed service task field paths in the approver preview ([9e40d5c2](https://github.com/Rytass/BPMCore/commit/9e40d5c2))
+- **notification:** auto-approve a task that several members sign only once ([6129910a](https://github.com/Rytass/BPMCore/commit/6129910a))
+- **workflow-engine:** store org unit form values the way the directory spells them ([c60e47c1](https://github.com/Rytass/BPMCore/commit/c60e47c1))
+- **react:** keep a late draft answer off the next launch form ([acbd0a29](https://github.com/Rytass/BPMCore/commit/acbd0a29))
+- **workflow:** do not name approvers the preview cannot be sure of ([769fd4e6](https://github.com/Rytass/BPMCore/commit/769fd4e6))
+- **form:** keep composed case titles after later fills and assistant undo ([7375b737](https://github.com/Rytass/BPMCore/commit/7375b737))
+- **workflow:** check the org units a condition keeps, not only new ones ([165662c6](https://github.com/Rytass/BPMCore/commit/165662c6))
+- **designer:** never show an org unit id in a condition ([22211ced](https://github.com/Rytass/BPMCore/commit/22211ced))
+- **notification:** skip an escalation to any manager who has a seat ([80802088](https://github.com/Rytass/BPMCore/commit/80802088))
+- **workflow-engine:** withdraw pre-approvals asked for before a transfer ([d280d097](https://github.com/Rytass/BPMCore/commit/d280d097))
+- **notification:** escalate a task that several members sign only once ([ce7c4422](https://github.com/Rytass/BPMCore/commit/ce7c4422))
+- **workflow-engine:** count the whole wait and withdraw every open pre-approval ([e8c75cf8](https://github.com/Rytass/BPMCore/commit/e8c75cf8))
+- **workflow-engine:** keep a reopened pre-approval a pre-approval ([3c49a6e9](https://github.com/Rytass/BPMCore/commit/3c49a6e9))
+- **notification:** send SLA notices to the members who still have to sign ([7a3c4929](https://github.com/Rytass/BPMCore/commit/7a3c4929))
+- **workflow-engine:** record that a pre-approval handed the stage back ([c25462a8](https://github.com/Rytass/BPMCore/commit/c25462a8))
+- **workflow-engine:** pause the SLA while a pre-approval holds its requester ([d6d19308](https://github.com/Rytass/BPMCore/commit/d6d19308))
+- **notification:** never auto-approve as a signer who is on hold ([fe5cd113](https://github.com/Rytass/BPMCore/commit/fe5cd113))
+- **workflow:** drop a leftover value when its condition field is gone ([caedad33](https://github.com/Rytass/BPMCore/commit/caedad33))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.34.0 (2026-12-26)
 
 ### 🚀 Features
