@@ -1148,11 +1148,11 @@ describe('@rytass/bpm-core-client/workflow', () => {
 
   describe('requestAdhocPreApproval', () => {
     it.each([
-      ['off unless asked for', {}, false],
-      ['on when asked for', { holdRequester: true }, true],
+      ['left out', {}],
+      ['off', { holdRequester: false }],
     ])(
-      'sends holdRequester %s',
-      async (_name, options, expected): Promise<void> => {
+      'does not name holdRequester when it is %s, as an older server needs',
+      async (_name, options): Promise<void> => {
         const harness = installFetchMock({ requestAdhocPreApproval: {} });
         try {
           await requestAdhocPreApproval({
@@ -1164,13 +1164,33 @@ describe('@rytass/bpm-core-client/workflow', () => {
 
           const { query, variables } = harness.capture();
 
-          expect(query).toContain('holdRequester: $holdRequester');
-          expect(variables).toMatchObject({ holdRequester: expected });
+          expect(query).not.toContain('holdRequester');
+          expect(variables).not.toHaveProperty('holdRequester');
         } finally {
           harness.restore();
         }
       },
     );
+
+    it('sends holdRequester when asked for', async (): Promise<void> => {
+      const harness = installFetchMock({ requestAdhocPreApproval: {} });
+      try {
+        await requestAdhocPreApproval({
+          holdRequester: true,
+          onReject: 'RETURN_TO_ORIGIN',
+          target: { kind: 'MEMBER', memberIds: ['member-002'] },
+          taskId: 'task-1',
+        });
+
+        const { query, variables } = harness.capture();
+
+        expect(query).toContain('$holdRequester: Boolean');
+        expect(query).toContain('holdRequester: $holdRequester');
+        expect(variables).toMatchObject({ holdRequester: true });
+      } finally {
+        harness.restore();
+      }
+    });
   });
 
   describe('listAdhocTargetCandidates', () => {

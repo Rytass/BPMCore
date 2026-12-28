@@ -3577,7 +3577,8 @@ export async function requestAdhocCountersign({
  * ends the caller cannot act on the stage and it leaves their inbox; then it
  * is assigned to them again, with a new notification. Off by default, when
  * both can sign at the same time. The member on hold can take it back with
- * {@link cancelAdhocDirective}.
+ * {@link cancelAdhocDirective}. The argument is sent only when `true`: a server
+ * that predates it rejects that request and still accepts every other one.
  *
  * Only the current task's assignee/candidate may call this, and only on
  * nodes whose template sets `allowAddSigner: true`. Returns the spawned
@@ -3596,15 +3597,18 @@ export async function requestAdhocPreApproval({
   readonly target: AdhocTargetOptions;
   readonly taskId: string;
 }): Promise<TaskRecord> {
+  // A server that predates the argument rejects a document that declares it.
+  const holdDeclaration = holdRequester ? ', $holdRequester: Boolean' : '';
+  const holdArgument = holdRequester ? ', holdRequester: $holdRequester' : '';
   const data = await requestGraphQl<RequestAdhocPreApprovalMutationData>(
-    `mutation RequestAdhocPreApproval($taskId: ID!, $target: AdhocTargetInput!, $onReject: AdhocPreApprovalRejectBehavior!, $comment: String, $holdRequester: Boolean) {
-      requestAdhocPreApproval(taskId: $taskId, target: $target, onReject: $onReject, comment: $comment, holdRequester: $holdRequester) {
+    `mutation RequestAdhocPreApproval($taskId: ID!, $target: AdhocTargetInput!, $onReject: AdhocPreApprovalRejectBehavior!, $comment: String${holdDeclaration}) {
+      requestAdhocPreApproval(taskId: $taskId, target: $target, onReject: $onReject, comment: $comment${holdArgument}) {
         ${ADHOC_TASK_FIELDS}
       }
     }`,
     {
       comment,
-      holdRequester,
+      ...(holdRequester ? { holdRequester } : {}),
       onReject,
       target: buildAdhocTargetInput(target),
       taskId,
