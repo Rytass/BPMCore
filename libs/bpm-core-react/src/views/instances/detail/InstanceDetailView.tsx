@@ -147,6 +147,7 @@ import {
   readNodeDisplayLabel,
   readFormMemberSkippedNodeIds,
 } from './sections/shared';
+import { readConditionLineLabel } from '../../condition-line-label';
 import { readInitiatorOrgUnitScopeLabel } from './initiator-org-unit-scope';
 import { readSubmittedOnBehalfLabel } from './submitted-by';
 import {
@@ -913,9 +914,9 @@ export function InstanceDetailView({
   const flowEdges = useMemo(
     (): RuntimeFlowEdge[] =>
       layoutedWorkflowSnapshot
-        ? readRuntimeFlowEdges(layoutedWorkflowSnapshot)
+        ? readRuntimeFlowEdges(layoutedWorkflowSnapshot, schemaSnapshot)
         : [],
-    [layoutedWorkflowSnapshot],
+    [layoutedWorkflowSnapshot, schemaSnapshot],
   );
   const edgeSummaries = useMemo(
     (): readonly string[] =>
@@ -2146,9 +2147,14 @@ function layoutRuntimeWorkflowDefinition(
   };
 }
 
-function readRuntimeFlowEdges(workflow: WorkflowDefinition): RuntimeFlowEdge[] {
+function readRuntimeFlowEdges(
+  workflow: WorkflowDefinition,
+  formSchema: FormDefinitionSchema | null,
+): RuntimeFlowEdge[] {
   return workflow.edges.map((edge): RuntimeFlowEdge => {
-    const label = readEdgeLabel(edge);
+    // The whole label is in the list under the diagram.
+    const label =
+      readConditionLineLabel(edge.data, formSchema) || readEdgeLabel(edge);
 
     return {
       animated: false,

@@ -337,6 +337,7 @@ import {
   isIncompleteConditionEdge,
   readDesignerWorkflowIssue,
   readEdgeCanvasLabel,
+  readEdgeLabel,
   readEdgeEndpointsLabel,
 } from './designer-workflow-issue';
 import { readMinPositionLevelOptions } from './position-level-options';
@@ -1620,18 +1621,6 @@ export function TemplateDesignerView({
       orgUnits,
     ],
   );
-  const flowEdges = useMemo(
-    (): FlowEdge[] =>
-      workflowDefinition.edges.map((edge) =>
-        readFlowEdge(
-          edge,
-          workflowDefinition,
-          selectedEdgeIds.includes(edge.id),
-        ),
-      ),
-    [selectedEdgeIds, workflowDefinition],
-  );
-
   const selectedFormVersionOption = useMemo(
     (): FormVersionSelectOption | null =>
       readSelectOption(formVersionOptions, formDefinitionVersionId) ??
@@ -1656,6 +1645,18 @@ export function TemplateDesignerView({
       record?.formVersionIndex,
       record?.formVersions,
     ],
+  );
+  const flowEdges = useMemo(
+    (): FlowEdge[] =>
+      workflowDefinition.edges.map((edge) =>
+        readFlowEdge(
+          edge,
+          workflowDefinition,
+          selectedEdgeIds.includes(edge.id),
+          selectedFormVersionOption?.schema ?? null,
+        ),
+      ),
+    [selectedEdgeIds, selectedFormVersionOption, workflowDefinition],
   );
   const visibleFormVersionOptions = useMemo(
     (): readonly FormVersionSelectOption[] =>
@@ -6010,7 +6011,7 @@ export function TemplateDesignerView({
       (edge): GatewayRoute => ({
         condition: edge.data.isDefault
           ? '其他情況'
-          : (readEdgeCanvasLabel(edge, workflowDefinition) ?? '尚未設定條件'),
+          : (readEdgeLabel(edge, workflowDefinition) ?? '尚未設定條件'),
         edgeId: edge.id,
         isDefault: Boolean(edge.data.isDefault),
         targetName: labelOf(edge.target),
@@ -8676,7 +8677,11 @@ export function TemplateDesignerView({
   }
 
   function renderConditionEdgeSettingsForm(edge: WorkflowEdge): ReactElement {
-    const pathLabelPreview = readEdgeCanvasLabel(edge, workflowDefinition);
+    const pathLabelPreview = readEdgeCanvasLabel(
+      edge,
+      workflowDefinition,
+      selectedFormVersionOption?.schema ?? null,
+    );
     const conditionFieldOptions = readConditionFieldOptions(
       selectedFormVersionOption?.schema ?? null,
     );
@@ -9049,8 +9054,9 @@ function readFlowEdge(
   edge: WorkflowEdge,
   definition: Pick<WorkflowDefinition, 'edges' | 'nodes'>,
   selected: boolean,
+  formSchema: FormDefinitionSchema | null,
 ): FlowEdge {
-  const label = readEdgeCanvasLabel(edge, definition);
+  const label = readEdgeCanvasLabel(edge, definition, formSchema);
   const isConditionEdge = isExclusiveGatewaySourceEdge(edge, definition.nodes);
   const incomplete = isIncompleteConditionEdge(edge, definition);
   const labelColor = incomplete
