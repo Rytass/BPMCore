@@ -13,6 +13,12 @@ import {
   listApprovalHistoryTasks,
   listApprovalHistoryTasksPage,
   listApprovalInstances,
+  cancelAdhocDirective,
+  configureAdhocCompletionNotification,
+  configureAdhocStageNotification,
+  listAdhocDirectives,
+  readAdhocHeldMemberIds,
+  requestAdhocCountersign,
   listAdhocTargetCandidates,
   listApprovalInstancesPage,
   listFilterableFieldIssues,
@@ -1140,6 +1146,122 @@ describe('@rytass/bpm-core-client/workflow', () => {
         const [first] = await listInboxTasks('member-001');
 
         expect(first?.nodeLabel).toBe('部門主管簽核');
+      } finally {
+        harness.restore();
+      }
+    });
+  });
+
+  describe('requestAdhocPreApproval', () => {
+    it.each([
+      ['left out', {}],
+      ['off', { holdRequester: false }],
+    ])(
+      'does not name holdRequester when it is %s, as an older server needs',
+      async (_name, options): Promise<void> => {
+        const harness = installFetchMock({ requestAdhocPreApproval: {} });
+        try {
+          await requestAdhocPreApproval({
+            onReject: 'RETURN_TO_ORIGIN',
+            target: { kind: 'MEMBER', memberIds: ['member-002'] },
+            taskId: 'task-1',
+            ...options,
+          });
+
+          const { query, variables } = harness.capture();
+
+          expect(query).not.toContain('holdRequester');
+          expect(variables).not.toHaveProperty('holdRequester');
+        } finally {
+          harness.restore();
+        }
+      },
+    );
+
+    it('sends holdRequester when asked for', async (): Promise<void> => {
+      const harness = installFetchMock({ requestAdhocPreApproval: {} });
+      try {
+        await requestAdhocPreApproval({
+          holdRequester: true,
+          onReject: 'RETURN_TO_ORIGIN',
+          target: { kind: 'MEMBER', memberIds: ['member-002'] },
+          taskId: 'task-1',
+        });
+
+        const { query, variables } = harness.capture();
+
+        expect(query).toContain('$holdRequester: Boolean');
+        expect(query).toContain('holdRequester: $holdRequester');
+        expect(variables).toMatchObject({ holdRequester: true });
+      } finally {
+        harness.restore();
+      }
+    });
+  });
+
+  describe('the member a pre-approval holds', () => {
+    it.each([
+      [
+        'listAdhocDirectives',
+        async (): Promise<unknown> => listAdhocDirectives('instance-1'),
+      ],
+      [
+        'cancelAdhocDirective',
+        async (): Promise<unknown> => cancelAdhocDirective('directive-1'),
+      ],
+      [
+        'requestAdhocCountersign',
+        async (): Promise<unknown> =>
+          requestAdhocCountersign({
+            target: { kind: 'MEMBER', memberIds: ['member-002'] },
+            taskId: 'task-1',
+          }),
+      ],
+      [
+        'configureAdhocStageNotification',
+        async (): Promise<unknown> =>
+          configureAdhocStageNotification({
+            target: { kind: 'MEMBER', memberIds: ['member-002'] },
+            taskId: 'task-1',
+          }),
+      ],
+      [
+        'configureAdhocCompletionNotification',
+        async (): Promise<unknown> =>
+          configureAdhocCompletionNotification({
+            target: { kind: 'MEMBER', memberIds: ['member-002'] },
+            taskId: 'task-1',
+          }),
+      ],
+    ])(
+      'is not selected by %s, which an older server must accept',
+      async (_name, call): Promise<void> => {
+        const harness = installFetchMock({});
+        try {
+          await call();
+
+          expect(harness.capture().query).not.toContain('heldMemberId');
+        } finally {
+          harness.restore();
+        }
+      },
+    );
+
+    it('is read by its own query, by directive id', async (): Promise<void> => {
+      const harness = installFetchMock({
+        adhocDirectives: [
+          { heldMemberId: 'member-001', id: 'directive-1' },
+          { heldMemberId: null, id: 'directive-2' },
+        ],
+      });
+      try {
+        const held = await readAdhocHeldMemberIds('instance-1');
+        const { query, variables } = harness.capture();
+
+        expect(query).toContain('adhocDirectives(instanceId: $instanceId)');
+        expect(query).toContain('heldMemberId');
+        expect(variables).toEqual({ instanceId: 'instance-1' });
+        expect([...held]).toEqual([['directive-1', 'member-001']]);
       } finally {
         harness.restore();
       }

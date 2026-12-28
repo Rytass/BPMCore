@@ -306,7 +306,9 @@ export class WorkflowEngineMutations {
     description:
       'Ad-hoc pre-approval: spawns a blocking task for the target on the '
       + 'CURRENT stage; the flow stays until the pre-approver approves. '
-      + 'onReject chooses REJECT_INSTANCE or RETURN_TO_ORIGIN. Requires '
+      + 'onReject chooses REJECT_INSTANCE or RETURN_TO_ORIGIN. With '
+      + 'holdRequester the caller cannot act on the stage until the '
+      + 'pre-approval ends, and is assigned it again then. Requires '
       + 'allowAddSigner on the node. Instance-scoped.',
   })
   async requestAdhocPreApproval(
@@ -316,10 +318,13 @@ export class WorkflowEngineMutations {
     onReject: AdhocPreApprovalRejectBehaviorEnum,
     @Args('comment', { nullable: true, type: () => String })
     comment: string | null,
+    @Args('holdRequester', { nullable: true, type: () => Boolean })
+    holdRequester: boolean | null,
     @BPMCurrentMemberId() currentMemberId: string,
   ): Promise<TaskEntity> {
     return this.workflowEngineService.requestAdhocPreApproval({
       comment,
+      holdRequester: holdRequester ?? false,
       onReject,
       requestedByMemberId: currentMemberId,
       target,
@@ -368,7 +373,9 @@ export class WorkflowEngineMutations {
   @Mutation(() => AdhocDirectiveEntity, {
     description:
       'Withdraw a still-pending ad-hoc directive. Only the creator may '
-      + 'withdraw it.',
+      + 'withdraw it. A pre-approval requested with holdRequester can also '
+      + 'be withdrawn while its signers have not finished, by the member it '
+      + 'holds; the stage is theirs to sign again at once.',
   })
   async cancelAdhocDirective(
     @Args('directiveId', { type: () => ID }) directiveId: string,

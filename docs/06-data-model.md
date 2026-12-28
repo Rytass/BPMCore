@@ -363,7 +363,7 @@ assignee_member_id          text (nullable)       -- 套用 delegation 後的實
 assignment_type             text DEFAULT 'DIRECT_MEMBER' -- 'DIRECT_MEMBER' | 'CANDIDATE_GROUP'
 decision_policy_snapshot    jsonb DEFAULT '{"type":"SINGLE"}'  -- 建立時的決策政策快照
 delegation_chain            jsonb                 -- 代理鏈紀錄 [{from, to, ruleId, reason}]
-status                      text                  -- 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'TRANSFERRED' | 'CANCELLED'
+status                      text                  -- 'PENDING' | 'IN_PROGRESS' | 'ON_HOLD'（等加簽，見 13 §4.3）| 'COMPLETED' | 'TRANSFERRED' | 'CANCELLED'
 sla_due_at                  timestamptz (nullable)
 sla_started_at              timestamptz (nullable) -- 目前 SLA 視窗的起點；SEQUENTIAL 輪到下一位時重設，NULL 表示從 created_at 起算
 is_adhoc                    boolean DEFAULT false
@@ -395,7 +395,7 @@ original_member_id          text
 source_type                 text                  -- 解出此候選人的 resolver 型別（見下），或 EXCLUDE_INITIATOR_MANAGER / EXCLUDE_FORM_MEMBER_MANAGER
 delegation_chain            jsonb
 sequence                    integer (nullable)    -- SEQUENTIAL task 內的簽核順序（0 起算）；其他 task 與舊資料為 NULL
-status                      text                  -- PENDING / CLAIMED / COMPLETED / CANCELLED / TRANSFERRED / SUPERSEDED / WAITING（SEQUENTIAL 尚未輪到）
+status                      text                  -- PENDING / CLAIMED / COMPLETED / CANCELLED / TRANSFERRED / SUPERSEDED / WAITING（SEQUENTIAL 尚未輪到）/ ON_HOLD（等自己發起的加簽，見 13 §4.3）
 claimed_at                  timestamptz (nullable)
 decided_at                  timestamptz (nullable)
 created_at                  timestamptz
@@ -448,7 +448,7 @@ ad-hoc 指令（`task_adhoc_directives`）的結構見 `docs/13` §8.1。
 ```
 id                          uuid PK
 instance_id                 uuid FK → approval_instances.id
-event_type                  text          -- 例：INSTANCE_STARTED / TOKEN_ADVANCED / TASK_CREATED / TASK_DECIDED / TASK_CANDIDATE_ACTIVATED / TASK_RECALLED / SLA_TRIGGERED / INSTANCE_EXPIRED（未發佈，v0.16.2 之後）/ ...
+event_type                  text          -- 例：INSTANCE_STARTED / TOKEN_ADVANCED / TASK_CREATED / TASK_DECIDED / TASK_CANDIDATE_ACTIVATED / TASK_HOLD_RELEASED / TASK_RECALLED / SLA_TRIGGERED / INSTANCE_EXPIRED（未發佈，v0.16.2 之後）/ ...
 actor_member_id             text (nullable)  -- null = 系統事件（如 SLA 逾時、逾期終止）
 node_id                     text (nullable)
 task_id                     uuid (nullable)

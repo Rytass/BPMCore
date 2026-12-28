@@ -70,6 +70,7 @@ export async function readMemberProfilesForTimeline({
         ),
         ...adhocDirectives.flatMap((directive) => [
           directive.createdByMemberId,
+          directive.heldMemberId ?? null,
           ...readAdhocDirectiveTargetMemberIds(directive.targetValueJson),
         ]),
       ].filter(isPresentText),

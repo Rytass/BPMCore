@@ -1867,6 +1867,29 @@ describe('NotificationService', () => {
       );
     });
 
+    it('never approves in the name of a seat on hold for a pre-approval', async (): Promise<void> => {
+      const fixture = createReassignmentFixture({
+        assigneeMemberId: null,
+        candidates: [
+          Object.assign(createTaskCandidate('seat-held', 'member-a'), {
+            status: TaskCandidateStatusEnum.ON_HOLD,
+          }),
+          Object.assign(createTaskCandidate('seat-open', 'member-b'), {
+            createdAt: new Date('2026-05-10T09:10:00.000Z'),
+          }),
+        ],
+      });
+
+      // The fixture's first approval always fails; only its member matters.
+      await expect(
+        fixture.service.runSlaScan(overdueAt),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(fixture.decideTask).toHaveBeenLastCalledWith(
+        expect.objectContaining({ decidedByMemberId: 'member-b' }),
+        { automatic: 'SLA_AUTO_APPROVE' },
+      );
+    });
+
     it('approves again in the name of the seat that is open now when the task has no assignee', async (): Promise<void> => {
       const fixture = createReassignmentFixture({
         assigneeMemberId: null,

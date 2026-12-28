@@ -46,8 +46,17 @@ export type ApprovalInstanceState =
   | 'RETURNED'
   | 'RUNNING';
 
+/**
+ * `ON_HOLD`: everyone who could act is waiting for a pre-approval they asked
+ * for with `holdRequester`. Nobody can decide the task until it ends.
+ */
 export type TaskStatus =
-  'CANCELLED' | 'COMPLETED' | 'IN_PROGRESS' | 'PENDING' | 'TRANSFERRED';
+  | 'CANCELLED'
+  | 'COMPLETED'
+  | 'IN_PROGRESS'
+  | 'ON_HOLD'
+  | 'PENDING'
+  | 'TRANSFERRED';
 
 export type TaskAssignmentType = 'CANDIDATE_GROUP' | 'DIRECT_MEMBER';
 
@@ -98,6 +107,13 @@ export interface AdhocDirectiveRecord {
   readonly consumedAt: string | null;
   readonly createdAt: string;
   readonly createdByMemberId: string;
+  /**
+   * `PRE_APPROVAL` requested with `holdRequester`: the member whose turn waits
+   * until it ends, `null` once they have it back. The bundled directive queries
+   * do not select it, so an older server keeps answering them: merge it in
+   * from {@link readAdhocHeldMemberIds}.
+   */
+  readonly heldMemberId?: string | null;
   readonly id: string;
   readonly instanceId: string;
   readonly onReject: AdhocPreApprovalRejectBehavior | null;
@@ -3498,6 +3514,13 @@ interface AdhocDirectivesQueryData {
   readonly adhocDirectives: readonly AdhocDirectiveRecord[];
 }
 
+interface AdhocHeldMembersQueryData {
+  readonly adhocDirectives?: readonly Pick<
+    AdhocDirectiveRecord,
+    'heldMemberId' | 'id'
+  >[];
+}
+
 function buildAdhocTargetInput(
   target: AdhocTargetOptions,
 ): Readonly<Record<string, unknown>> {
@@ -3557,29 +3580,42 @@ export async function requestAdhocCountersign({
  * `RETURN_TO_ORIGIN` hands the decision back to the original approver
  * (re-opening their task if they had already approved).
  *
+ * `holdRequester: true` lets the target sign first: until the pre-approval
+ * ends the caller cannot act on the stage and it leaves their inbox; then it
+ * is assigned to them again, with a new notification. Off by default, when
+ * both can sign at the same time. The member on hold can take it back with
+ * {@link cancelAdhocDirective}. The argument is sent only when `true`: a server
+ * that predates it rejects that request and still accepts every other one.
+ *
  * Only the current task's assignee/candidate may call this, and only on
  * nodes whose template sets `allowAddSigner: true`. Returns the spawned
  * ad-hoc task. Never alters the workflow template.
  */
 export async function requestAdhocPreApproval({
   comment = null,
+  holdRequester = false,
   onReject,
   target,
   taskId,
 }: {
   readonly comment?: string | null;
+  readonly holdRequester?: boolean;
   readonly onReject: AdhocPreApprovalRejectBehavior;
   readonly target: AdhocTargetOptions;
   readonly taskId: string;
 }): Promise<TaskRecord> {
+  // A server that predates the argument rejects a document that declares it.
+  const holdDeclaration = holdRequester ? ', $holdRequester: Boolean' : '';
+  const holdArgument = holdRequester ? ', holdRequester: $holdRequester' : '';
   const data = await requestGraphQl<RequestAdhocPreApprovalMutationData>(
-    `mutation RequestAdhocPreApproval($taskId: ID!, $target: AdhocTargetInput!, $onReject: AdhocPreApprovalRejectBehavior!, $comment: String) {
-      requestAdhocPreApproval(taskId: $taskId, target: $target, onReject: $onReject, comment: $comment) {
+    `mutation RequestAdhocPreApproval($taskId: ID!, $target: AdhocTargetInput!, $onReject: AdhocPreApprovalRejectBehavior!, $comment: String${holdDeclaration}) {
+      requestAdhocPreApproval(taskId: $taskId, target: $target, onReject: $onReject, comment: $comment${holdArgument}) {
         ${ADHOC_TASK_FIELDS}
       }
     }`,
     {
       comment,
+      ...(holdRequester ? { holdRequester } : {}),
       onReject,
       target: buildAdhocTargetInput(target),
       taskId,
@@ -3672,6 +3708,12 @@ export async function configureAdhocCompletionNotification({
  * completion-notify) before it takes effect. Only the directive's creator
  * may withdraw it; pre-approval directives are consumed immediately on
  * creation and therefore cannot be withdrawn.
+ *
+ * The exception is a pre-approval requested with `holdRequester`: while it
+ * runs, the member it holds (see {@link readAdhocHeldMemberIds}) may withdraw
+ * it. The added tasks are cancelled and the stage is assigned to that member
+ * again. Once it ended, that member is refused with 409 `TASK_NOT_PENDING`;
+ * anyone else gets a 409 without a code, ended or not.
  */
 export async function cancelAdhocDirective(
   directiveId: string,
@@ -3708,6 +3750,34 @@ export async function listAdhocDirectives(
   // Tolerate hosts (and test mocks) whose GraphQL layer does not answer the
   // adhocDirectives query yet.
   return data.adhocDirectives ?? [];
+}
+
+/**
+ * Who each pre-approval of `instanceId` keeps waiting, by directive id (see
+ * {@link AdhocDirectiveRecord.heldMemberId}); directives that hold nobody are
+ * left out. A separate query rather than a field of the directive queries: a
+ * server that predates `holdRequester` rejects only this one, and callers treat
+ * a failure as nobody.
+ */
+export async function readAdhocHeldMemberIds(
+  instanceId: string,
+): Promise<ReadonlyMap<string, string>> {
+  const data = await requestGraphQl<AdhocHeldMembersQueryData>(
+    `query AdhocHeldMembers($instanceId: String!) {
+      adhocDirectives(instanceId: $instanceId) {
+        id
+        heldMemberId
+      }
+    }`,
+    { instanceId },
+  );
+
+  return new Map(
+    (data.adhocDirectives ?? []).flatMap(
+      ({ heldMemberId, id }): readonly (readonly [string, string])[] =>
+        heldMemberId ? [[id, heldMemberId]] : [],
+    ),
+  );
 }
 
 /**
