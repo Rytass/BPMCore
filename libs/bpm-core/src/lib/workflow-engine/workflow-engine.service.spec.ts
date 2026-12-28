@@ -5264,6 +5264,20 @@ describe('WorkflowEngineService', () => {
           expect(fixture.savedInstance?.formData.ownerUnit).toBe(UNIT_ID);
         });
 
+        it('stores an id in upper case as the directory spells it', async (): Promise<void> => {
+          const fixture = createDecideFixture({
+            formData: baseFormData,
+            formSchema: orgUnitFormSchema(),
+            workflow: orgUnitWorkflow('OPTIONAL'),
+          });
+
+          await decide(fixture, {
+            formDataJson: JSON.stringify({ ownerUnit: UNIT_ID.toUpperCase() }),
+          });
+
+          expect(fixture.savedInstance?.formData.ownerUnit).toBe(UNIT_ID);
+        });
+
         it('leaves a missing value to the required check', async (): Promise<void> => {
           const fixture = createDecideFixture({
             formData: baseFormData,
@@ -6306,6 +6320,103 @@ describe('WorkflowEngineService', () => {
     await expect(
       submit({ unit: unitId, backupUnit: unitId }),
     ).resolves.toMatchObject({ id: 'instance-1' });
+  });
+
+  describe('an org_unit value in another spelling of the same id', () => {
+    const UNIT_ID = '3f2b8c1e-5d4a-4b7e-9c0a-1d2e3f4a5b6c';
+    const SENT = ` ${UNIT_ID.toUpperCase()} `;
+    const formSchema: FormDefinitionSchema = {
+      fields: [
+        { fieldKey: 'unit', label: '部門', required: true, type: 'org_unit' },
+      ],
+      schemaVersion: 1,
+    };
+    const versions = {
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    };
+
+    it('is stored as the directory spells it on submit', async (): Promise<void> => {
+      const fixture = createServiceFixture({ ...versions, formSchema });
+
+      await fixture.service.submitApprovalInstance({
+        formDataJson: JSON.stringify({ unit: SENT }),
+        initiatorMemberId: 'member-001',
+        initiatorMetadataSnapshotJson: null,
+        templateId: 'template-1',
+        title: 'Request',
+      });
+
+      expect(fixture.savedInstance?.formData).toEqual({ unit: UNIT_ID });
+    });
+
+    it('is stored the same way on resubmit', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...versions,
+        instanceState: ApprovalInstanceStateEnum.RETURNED,
+        processFormData: { unit: UNIT_ID },
+        processFormDefinitionSnapshot: { schema: formSchema },
+      });
+
+      await fixture.service.resubmitApprovalInstance({
+        formDataJson: JSON.stringify({ unit: SENT }),
+        initiatorMemberId: 'member-001',
+        instanceId: 'instance-1',
+        title: 'Request',
+      });
+
+      expect(fixture.savedInstance?.formData).toEqual({ unit: UNIT_ID });
+    });
+
+    it('is stored the same way by a service task', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...versions,
+        processFormData: {},
+        processFormDefinitionSnapshot: { schema: formSchema },
+        processWorkflowSnapshot: createSetFormFieldServiceTaskWorkflow({
+          fieldPath: 'form.unit',
+          value: JSON.stringify(SENT),
+        }),
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(fixture.savedInstance?.formData).toEqual({ unit: UNIT_ID });
+    });
+
+    it('takes the route its condition names in a dry run', (): void => {
+      const fixture = createServiceFixture(versions);
+      const workflow = createEntryConditionNotifyWorkflow();
+      const dryRun = (unit: string): readonly unknown[] =>
+        fixture.service
+          .dryRunApprovalWorkflow({
+            formDataJson: JSON.stringify({ unit }),
+            formSchemaJson: JSON.stringify(formSchema),
+            initiatorMemberId: 'member-001',
+            initiatorMetadataSnapshotJson: null,
+            workflowDefinitionJson: JSON.stringify({
+              ...workflow,
+              nodes: workflow.nodes.map((node) =>
+                node.type === 'serviceTask'
+                  ? {
+                      ...node,
+                      data: {
+                        ...node.data,
+                        entryCondition: `form.unit == "${UNIT_ID}"`,
+                      },
+                    }
+                  : node,
+              ),
+            }),
+          })
+          .steps.map((step) => step.status);
+
+      expect(dryRun(SENT)).toEqual(dryRun(UNIT_ID));
+      expect(dryRun(SENT)).not.toEqual(
+        dryRun('00000000-0000-4000-8000-000000000000'),
+      );
+    });
   });
 
   it('reports a malformed member before a malformed org unit, and that before a malformed table', async (): Promise<void> => {

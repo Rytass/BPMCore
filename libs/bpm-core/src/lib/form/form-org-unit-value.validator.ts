@@ -57,3 +57,31 @@ export function readSubmittedOrgUnitValueErrors(
         ];
   });
 }
+
+/**
+ * `formData` with the value of every org_unit field in the one spelling the
+ * directory uses: trimmed, lower case. PostgreSQL finds the same unit under any
+ * spelling, but a condition compares text, so another spelling would skip a
+ * route while the case still shows the unit. A value the shape check refuses is
+ * left as sent, for that check to report.
+ *
+ * Internal helper, not exported from the package index.
+ */
+export function canonicalizeOrgUnitValues(
+  fields: readonly FormFieldDefinition[],
+  formData: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const canonical = Object.fromEntries(
+    fields.filter(isOrgUnitFieldDefinition).flatMap(({ fieldKey }) => {
+      const value = Object.prototype.hasOwnProperty.call(formData, fieldKey)
+        ? formData[fieldKey]
+        : undefined;
+
+      return typeof value === 'string' && isSubmittableOrgUnitValue(value)
+        ? [[fieldKey, value.trim().toLowerCase()] as const]
+        : [];
+    }),
+  );
+
+  return { ...formData, ...canonical };
+}
