@@ -218,6 +218,7 @@ const LINE_BREAK_PATTERN = /\r\n|\r|\n/;
 // rows, then scrolls, so a value with hundreds of lines cannot stretch the
 // case page.
 const READONLY_TEXT_MAX_ROWS = 8;
+const LONG_TEXT_ROWS = 3;
 // What an empty read-only control shows instead of an input hint: the hint
 // asks for input nobody can give there, and a blank box reads as missing.
 const READONLY_EMPTY_PLACEHOLDER = '—';
@@ -735,6 +736,14 @@ const TABLE_CELL_STYLE: CSSProperties = {
   gap: 4,
   minWidth: 0,
 };
+
+/** A read-only long-text cell shows its lines, within the shared limit. */
+function readReadonlyCellRows(text: string): number {
+  return Math.min(
+    Math.max(text.split(LINE_BREAK_PATTERN).length, LONG_TEXT_ROWS),
+    READONLY_TEXT_MAX_ROWS,
+  );
+}
 
 function readTableColumnMinWidth(column: TableColumnDefinition): number {
   return column.type === 'textarea'
@@ -1833,7 +1842,11 @@ function renderStaticControl(
         placeholder={readControlPlaceholder(field, readonly, '請輸入多行文字')}
         readOnly={readonly}
         ref={applyFullWidthTextareaHost}
-        rows={3}
+        rows={
+          readonly && size === 'sub'
+            ? readReadonlyCellRows(readStringValue(value))
+            : LONG_TEXT_ROWS
+        }
         style={TEXTAREA_STYLE}
         value={readStringValue(value)}
       />

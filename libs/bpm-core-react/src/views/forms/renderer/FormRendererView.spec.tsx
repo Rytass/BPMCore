@@ -1777,6 +1777,33 @@ describe('FormRenderer long-text table column', () => {
       await unmountRenderer(harness);
     }
   });
+
+  it.each([
+    [true, 1, 3],
+    [true, 5, 5],
+    [true, 20, 8],
+    [false, 20, 3],
+  ])(
+    'with readonly %s shows %i lines in %i rows',
+    async (readonly, lineCount, rows): Promise<void> => {
+      const note = Array.from({ length: lineCount }, () => '行').join('\n');
+      const harness = await mountRenderer({
+        readonly,
+        schema,
+        value: { items: [{ name: 'Drill', note }] },
+      });
+
+      try {
+        expect(
+          harness.container.querySelector<HTMLTextAreaElement>(
+            '[data-mock-textarea]',
+          )?.rows,
+        ).toBe(rows);
+      } finally {
+        await unmountRenderer(harness);
+      }
+    },
+  );
 });
 
 describe('FormRenderer member field', () => {
