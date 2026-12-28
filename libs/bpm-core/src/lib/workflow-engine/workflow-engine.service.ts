@@ -5502,6 +5502,13 @@ export class WorkflowEngineService {
         : originTask.delegationChain;
       const reopenedTask = await taskRepository.save(
         taskRepository.create({
+          // The origin may itself be an ad-hoc task (its signer asked for this
+          // pre-approval in turn). It stays the same ad-hoc task when it is
+          // opened again; without these its signer became the approver of the
+          // stage, and rejecting it ignored the onReject of its own directive.
+          adhocDirectiveId: originTask.adhocDirectiveId,
+          adhocOriginTaskId: originTask.adhocOriginTaskId,
+          adhocType: originTask.adhocType,
           assigneeMemberId: reopenedAssigneeMemberId,
           assignmentType: TaskAssignmentTypeEnum.DIRECT_MEMBER,
           completedAt: null,
@@ -5509,6 +5516,7 @@ export class WorkflowEngineService {
           decisionPolicySnapshot: { type: 'SINGLE' },
           delegationChain: reopenedDelegationChain,
           instanceId: instance.id,
+          isAdhoc: originTask.isAdhoc,
           nodeId: originTask.nodeId,
           openedAt: null,
           originalAssigneeMemberId: reopenedOriginalMemberId,
