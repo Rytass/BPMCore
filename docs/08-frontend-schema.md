@@ -909,7 +909,8 @@ lock 之後會重讀 task，輸給鎖的那一筆核准現在回 `Task <id> is n
 從活動紀錄算：取 `TASK_CREATED` 的紀錄，且其 `taskId` 對應的 task `isAdhoc === false`，取它的 `nodeId`。
 
 - **不要**用 payload 有沒有 `adhocDirectiveId` 判斷：臨時加簽被拒絕後重開原任務那筆 `TASK_CREATED`
-  （payload 帶 `reopenedFromTaskId`）也帶 `adhocDirectiveId`，但那是原節點的一般任務，要算進去。
+  （payload 帶 `reopenedFromTaskId`）也帶 `adhocDirectiveId`，但原任務若是節點的一般任務，重開的也是，要算進去；
+  原任務本身是加簽時，重開的仍是加簽，不算。
 - 補填節點被 `entryCondition` 排除，或被閘道略過 ⇒ 沒有建立任務，不揭露、核准時也不驗證
   ＝ 這張單不需要補填。流程後段若要讀該欄位，該補填節點就不能帶 `entryCondition`（見 §8.6，發布檢查會擋）。
 - 不用 `TOKEN_ADVANCED` 判斷：節點被抵達就會寫，被跳過的節點也會寫，會把「不適用」與「走過」混在一起。
