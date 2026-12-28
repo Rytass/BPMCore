@@ -80,6 +80,7 @@ import {
   cancelApprovalInstance,
   isFormDataCaseTitle,
   listAdhocDirectives,
+  readAdhocHeldMemberIds,
   listAttachments,
   readApprovalInstance,
   readAttachmentDownloadUrl,
@@ -1008,7 +1009,7 @@ export function InstanceDetailView({
       // value and does not hold back the others.
       // Attachments come first: their uploaders are named in the page.
       const [directivesResult, attachmentsResult] = await Promise.allSettled([
-        listAdhocDirectives(nextRecord.instance.id),
+        readAdhocDirectivesWithHolds(nextRecord.instance.id),
         listAttachments(nextRecord.instance.id),
       ]);
       const [
@@ -1129,6 +1130,28 @@ export function InstanceDetailView({
         setLoading(false);
       }
     }
+  }
+
+  // The held member comes from a query of its own: a server that predates it
+  // must not lose the directives, and only a pre-approval can hold anyone.
+  async function readAdhocDirectivesWithHolds(
+    targetInstanceId: string,
+  ): Promise<readonly AdhocDirectiveRecord[]> {
+    const directives = await listAdhocDirectives(targetInstanceId);
+
+    if (!directives.some((directive) => directive.type === 'PRE_APPROVAL')) {
+      return directives;
+    }
+
+    const heldMemberIds = await readAdhocHeldMemberIds(targetInstanceId).catch(
+      (): ReadonlyMap<string, string> => new Map(),
+    );
+
+    return directives.map((directive): AdhocDirectiveRecord => {
+      const heldMemberId = heldMemberIds.get(directive.id);
+
+      return heldMemberId ? { ...directive, heldMemberId } : directive;
+    });
   }
 
   async function readWebhookDeliveries(

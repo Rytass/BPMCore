@@ -14,6 +14,7 @@ export type WorkflowTokenStatus = 'ACTIVE' | 'WAITING' | 'CONSUMED';
 export type TaskStatus =
   | 'PENDING'
   | 'IN_PROGRESS'
+  | 'ON_HOLD'
   | 'COMPLETED'
   | 'TRANSFERRED'
   | 'CANCELLED';
@@ -118,3 +119,15 @@ export const TASK_ACTION_ERROR_CODES = {
 
 export type TaskActionErrorCode =
   (typeof TASK_ACTION_ERROR_CODES)[keyof typeof TASK_ACTION_ERROR_CODES];
+
+/**
+ * The `code` of the 409 when a member acts on a stage they put on hold: they
+ * asked someone to sign first (`requestAdhocPreApproval` with
+ * `holdRequester`), and it is not back with them yet. Same body as the
+ * {@link TASK_ACTION_ERROR_CODES} refusals; a client should reload the case.
+ *
+ * Kept out of `TASK_ACTION_ERROR_CODES` on purpose: the task is not over, and
+ * a consumer that maps every `TaskActionErrorCode` with a `Record` would stop
+ * compiling on upgrade.
+ */
+export const TASK_ON_HOLD_ERROR_CODE = 'TASK_ON_HOLD';

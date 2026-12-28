@@ -292,6 +292,9 @@ wherever `InstanceDetailView` (or the `pages/instances/detail` shim) is
 mounted, provided the backend module is up to date. The standalone
 `InstanceTasksSection` component requires the `adhocDirectives` prop
 (fetch with `listAdhocDirectives` from `@rytass/bpm-core-client/workflow`).
+For pre-approvals requested with `holdRequester`, also set each directive's
+`heldMemberId` from `readAdhocHeldMemberIds` (treat a failure as nobody);
+without it the section cannot say whom a task waits for or offer the withdrawal.
 
 ### Signer recall on the instance detail page
 

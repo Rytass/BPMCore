@@ -843,6 +843,51 @@ describe('sequential signing in the instance timeline', () => {
     ).toBe(false);
   });
 
+  it('shows a pre-approval that holds its requester, and its end', () => {
+    const result = steps([
+      log('held', 'ADHOC_DIRECTIVE_CREATED', {
+        candidateMemberIds: ['bob', 'carol'],
+        heldMemberId: 'alice',
+      }),
+      log('back', 'TASK_HOLD_RELEASED', {
+        assigneeMemberId: 'alice',
+        candidateMemberIds: ['alice'],
+        outcome: 'APPROVED',
+      }),
+    ]);
+
+    expect(result[0].title).toBe('加簽，等對方先簽');
+    expect(textOf(result[0])).toContain(
+      '先簽：BOB（bob@example.com）、CAROL（carol@example.com） → 簽完回到：ALICE（alice@example.com）',
+    );
+    expect(result[1].title).toBe('加簽結束，回到原簽核人');
+    expect(textOf(result[1])).toContain('輪到：ALICE（alice@example.com）');
+  });
+
+  it('shows a withdrawn hold once, and keeps other directives off the timeline', () => {
+    expect(
+      [
+        log('w', 'ADHOC_DIRECTIVE_CANCELLED', { heldMemberId: 'alice' }),
+        log('r', 'TASK_HOLD_RELEASED', { outcome: 'CANCELLED' }),
+        log('c', 'ADHOC_DIRECTIVE_CREATED', {}),
+        log('d', 'ADHOC_DIRECTIVE_CANCELLED', {}),
+      ]
+        .filter(isUserMeaningfulActivity)
+        .map(({ id }) => id),
+    ).toEqual(['w']);
+  });
+
+  it('collects the member ids of a hold', () => {
+    expect(
+      readSequentialActivityPayloadMemberIds(
+        log('h', 'ADHOC_DIRECTIVE_CREATED', {
+          candidateMemberIds: ['bob'],
+          heldMemberId: 'alice',
+        }),
+      ),
+    ).toEqual(['bob', 'alice']);
+  });
+
   it('collects the member ids that only appear in sequential payloads', () => {
     expect(
       readSequentialActivityPayloadMemberIds(
