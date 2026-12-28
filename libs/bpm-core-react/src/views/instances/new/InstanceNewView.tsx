@@ -461,9 +461,10 @@ function NewApprovalInstanceContent({
 
   function handleDiscardDraft(): Promise<void> {
     return runDraftAction(async (): Promise<void> => {
-      await draft.discard();
-      setFormErrors({});
-      setDataSourceStates({});
+      if (await draft.discard()) {
+        setFormErrors({});
+        setDataSourceStates({});
+      }
     });
   }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormRendererValues } from '@rytass/bpm-core-client/form';
 import {
   deleteLaunchFormDraft,
@@ -43,7 +43,8 @@ export interface LaunchFormDraftControl {
   readonly available: boolean;
   /** The form on screen came from, or was kept as, the draft. */
   readonly current: boolean;
-  readonly discard: () => Promise<void>;
+  /** `false` when another form was opened meanwhile, which is left alone. */
+  readonly discard: () => Promise<boolean>;
   /** After a submission: the draft has become a case. */
   readonly forget: () => void;
   /** Remounts the form when a draft is put in or taken out. */
@@ -119,6 +120,11 @@ export function useLaunchFormDraft({
   const templateId = context?.template.id ?? null;
   // A copy and a plain launch of one template are two different forms.
   const scope = templateId ? `${templateId}/${copying ? 'copy' : 'new'}` : null;
+  // The form on screen now: a slow answer about another one must not touch it.
+  const scopeRef = useRef(scope);
+  const discardCountRef = useRef(0);
+
+  scopeRef.current = scope;
 
   useEffect((): (() => void) | undefined => {
     if (!context) {
@@ -216,19 +222,27 @@ export function useLaunchFormDraft({
     attachments: shown?.attachments ?? [],
     available: shown !== null && lookup?.status === 'ready',
     current: shown?.current ?? false,
-    discard: async (): Promise<void> => {
+    discard: async (): Promise<boolean> => {
       if (!templateId || !scope) {
-        return;
+        return false;
       }
 
       await deleteLaunchFormDraft(templateId);
+
+      if (scopeRef.current !== scope) {
+        return false;
+      }
+
+      discardCountRef.current += 1;
       onPrefill({});
       setState({
         attachments: [],
         current: false,
-        key: `${scope}/discarded`,
+        key: `${scope}/discarded-${discardCountRef.current}`,
         notice: null,
       });
+
+      return true;
     },
     forget: (): void => {
       if (templateId && shown?.current) {
@@ -250,6 +264,10 @@ export function useLaunchFormDraft({
         templateId: context.template.id,
         templateVersionId: context.templateVersion.id,
       });
+
+      if (scopeRef.current !== scope) {
+        return;
+      }
 
       setState({
         ...shown,

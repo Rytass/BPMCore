@@ -1304,6 +1304,49 @@ describe('InstanceNewView drafts', () => {
     await unmountLaunchView(harness);
   });
 
+  it.each([
+    ['save', '存草稿', saveDraftMock],
+    ['discard', '捨棄草稿，重新填寫', deleteDraftMock],
+  ] as const)(
+    'leaves the next template alone when a %s answers late',
+    async (_, button, request): Promise<void> => {
+      const first = await readLaunchContextMock('template-1');
+      const pending: { resolve?: () => void } = {};
+
+      readLaunchContextMock.mockImplementation((id) =>
+        Promise.resolve({ ...first, template: { ...first.template, id } }),
+      );
+      readDraftMock.mockImplementation((id) =>
+        Promise.resolve(id === 'template-1' ? draft() : null),
+      );
+      (request as jest.Mock).mockImplementationOnce(
+        () =>
+          new Promise((resolve): void => {
+            pending.resolve = (): void => resolve('2026-01-05T02:00:00.000Z');
+          }),
+      );
+
+      const harness = await mountLaunchView();
+
+      await click(harness.container, button);
+      await act(async (): Promise<void> => {
+        harness.root.render(<InstanceNewView templateId="template-2" />);
+      });
+
+      expect(inputValues(harness.container)).toEqual(['']);
+
+      typeInto(harness.container, '', '第二張');
+      await act(async (): Promise<void> => {
+        pending.resolve?.();
+      });
+
+      expect(inputValues(harness.container)).toEqual(['第二張']);
+      expect(readNotice(harness.container)).toBe('');
+
+      await unmountLaunchView(harness);
+    },
+  );
+
   it('offers no draft when the API cannot keep one', async (): Promise<void> => {
     readDraftMock.mockRejectedValue(new Error('Cannot query field'));
 
