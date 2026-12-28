@@ -4,6 +4,7 @@ import {
   addCommentPhrase,
   deleteCommentPhrase,
   listMyCommentPhrases,
+  readCommentPhrasesEnabled,
 } from '@rytass/bpm-core-client/workflow';
 import {
   CommentPhrasePicker,
@@ -39,6 +40,7 @@ jest.mock('@rytass/bpm-core-client/workflow', () => ({
   addCommentPhrase: jest.fn(),
   deleteCommentPhrase: jest.fn(),
   listMyCommentPhrases: jest.fn(),
+  readCommentPhrasesEnabled: jest.fn(),
 }));
 
 const listMock = jest.mocked(listMyCommentPhrases);
@@ -87,6 +89,7 @@ describe('CommentPhrasePicker', (): void => {
 
   beforeEach((): void => {
     jest.resetAllMocks();
+    jest.mocked(readCommentPhrasesEnabled).mockResolvedValue(true);
     listMock.mockResolvedValue([
       { id: 'p1', phrase: '同意' },
       { id: 'p2', phrase: '請補附件' },
@@ -153,6 +156,20 @@ describe('CommentPhrasePicker', (): void => {
     listMock.mockRejectedValue(new Error('Cannot query field'));
     await render('同意');
 
+    expect(container.innerHTML).toBe('');
+  });
+
+  it.each([
+    ['the host left phrases off', (): Promise<boolean> => Promise.resolve(false)],
+    [
+      'the API is older',
+      (): Promise<boolean> => Promise.reject(new Error('Cannot query field')),
+    ],
+  ])('shows and asks for nothing when %s', async (_, answer): Promise<void> => {
+    jest.mocked(readCommentPhrasesEnabled).mockImplementation(answer);
+    await render('同意');
+
+    expect(listMock).not.toHaveBeenCalled();
     expect(container.innerHTML).toBe('');
   });
 

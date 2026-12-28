@@ -9,6 +9,14 @@ import { CommentPhraseService } from './comment-phrase.service';
 export class CommentPhraseResolver {
   constructor(private readonly commentPhraseService: CommentPhraseService) {}
 
+  @Query(() => Boolean, {
+    description:
+      'Whether the host turned commentPhrasesEnabled on; while it is off the other phrase operations answer 403.',
+  })
+  commentPhrasesEnabled(): boolean {
+    return this.commentPhraseService.enabled;
+  }
+
   @Query(() => [CommentPhraseEntity], {
     description: 'The comments the signed-in member keeps to reuse.',
   })

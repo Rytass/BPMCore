@@ -6,6 +6,19 @@ export interface CommentPhraseRecord {
   readonly phrase: string;
 }
 
+/** Whether the host lets members keep comments to reuse. */
+export async function readCommentPhrasesEnabled(): Promise<boolean> {
+  const data = await requestGraphQl<{
+    readonly commentPhrasesEnabled: boolean;
+  }>(
+    `query CommentPhrasesEnabled {
+      commentPhrasesEnabled
+    }`,
+  );
+
+  return data.commentPhrasesEnabled;
+}
+
 /** The member's own phrases, oldest first. Rejects on an API older than it. */
 export async function listMyCommentPhrases(): Promise<
   readonly CommentPhraseRecord[]

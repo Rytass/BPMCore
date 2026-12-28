@@ -1,5 +1,6 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Repository } from 'typeorm';
+import type { BPMRootRuntimeOptions } from '../bpm/bpm-root-options';
 import { CommentPhraseEntity } from './comment-phrase.entity';
 import { CommentPhraseService } from './comment-phrase.service';
 
@@ -19,6 +20,7 @@ const createPhrase = (memberId: string, phrase: string): CommentPhraseEntity =>
 
 const createHarness = (
   stored: readonly CommentPhraseEntity[] = [],
+  options: BPMRootRuntimeOptions | null = { commentPhrasesEnabled: true },
 ): Harness => {
   let rows = stored;
   const insertValues = jest.fn();
@@ -75,11 +77,33 @@ const createHarness = (
             : Promise.reject(new Error('not found'));
         },
       ),
-    } as unknown as Repository<CommentPhraseEntity>),
+    } as unknown as Repository<CommentPhraseEntity>, options),
   };
 };
 
 describe('CommentPhraseService', (): void => {
+  it.each([
+    ['no host options', null],
+    ['the option unset', {}],
+    ['the option off', { commentPhrasesEnabled: false }],
+  ])('refuses every read and write with %s', async (_, options) => {
+    const kept = createPhrase('member-1', 'OK');
+    const { deleteRow, insertValues, service } = createHarness([kept], options);
+
+    expect(service.enabled).toBe(false);
+    await expect(service.listPhrases('member-1')).rejects.toThrow(
+      ForbiddenException,
+    );
+    await expect(service.addPhrase('member-1', 'new')).rejects.toThrow(
+      ForbiddenException,
+    );
+    await expect(service.deletePhrase('member-1', kept.id)).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(insertValues).not.toHaveBeenCalled();
+    expect(deleteRow).not.toHaveBeenCalled();
+  });
+
   it('keeps a trimmed phrase for the member only', async (): Promise<void> => {
     const { service } = createHarness();
 

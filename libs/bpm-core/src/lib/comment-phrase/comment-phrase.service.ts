@@ -1,10 +1,20 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Optional,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
   COMMENT_PHRASE_MAX_COUNT,
   COMMENT_PHRASE_MAX_LENGTH,
 } from '@rytass/bpm-core-shared/status';
+import {
+  BPM_ROOT_OPTIONS,
+  type BPMRootRuntimeOptions,
+} from '../bpm/bpm-root-options';
 import { CommentPhraseEntity } from './comment-phrase.entity';
 
 @Injectable()
@@ -12,10 +22,20 @@ export class CommentPhraseService {
   constructor(
     @InjectRepository(CommentPhraseEntity)
     private readonly phraseRepository: Repository<CommentPhraseEntity>,
+    @Optional()
+    @Inject(BPM_ROOT_OPTIONS)
+    private readonly rootOptions?: BPMRootRuntimeOptions | null,
   ) {}
+
+  /** See `BPMRootRuntimeOptions.commentPhrasesEnabled`. */
+  get enabled(): boolean {
+    return this.rootOptions?.commentPhrasesEnabled === true;
+  }
 
   /** The member's own phrases, oldest first, so their order never jumps. */
   async listPhrases(memberId: string): Promise<readonly CommentPhraseEntity[]> {
+    this.assertEnabled();
+
     return this.phraseRepository.find({
       order: { createdAt: 'ASC', id: 'ASC' },
       where: { memberId },
@@ -31,6 +51,8 @@ export class CommentPhraseService {
     memberId: string,
     rawPhrase: string,
   ): Promise<CommentPhraseEntity> {
+    this.assertEnabled();
+
     const phrase = rawPhrase.trim();
 
     if (!phrase) {
@@ -68,8 +90,16 @@ export class CommentPhraseService {
 
   /** `false` when the member has no such phrase, someone else's included. */
   async deletePhrase(memberId: string, id: string): Promise<boolean> {
+    this.assertEnabled();
+
     const result = await this.phraseRepository.delete({ id, memberId });
 
     return (result.affected ?? 0) > 0;
+  }
+
+  private assertEnabled(): void {
+    if (!this.enabled) {
+      throw new ForbiddenException('這個系統未開放常用意見');
+    }
   }
 }

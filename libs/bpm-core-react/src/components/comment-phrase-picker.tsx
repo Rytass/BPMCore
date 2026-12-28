@@ -7,6 +7,7 @@ import {
   addCommentPhrase,
   deleteCommentPhrase,
   listMyCommentPhrases,
+  readCommentPhrasesEnabled,
   type CommentPhraseRecord,
 } from '@rytass/bpm-core-client/workflow';
 import { COMMENT_PHRASE_MAX_LENGTH } from '@rytass/bpm-core-shared/status';
@@ -27,7 +28,8 @@ export function insertCommentPhrase(comment: string, phrase: string): string {
 /**
  * The member's own reusable comments, under a comment box: a click puts one
  * in, 存成常用意見 keeps what is typed, 編輯 turns the clicks into deletions.
- * A list that cannot be read (an older API, a failed request) shows nothing,
+ * Turned off, or a list that cannot be read (an older API, a failed request),
+ * shows nothing,
  * so it never stands in the way of a decision.
  */
 export function CommentPhrasePicker({
@@ -47,7 +49,9 @@ export function CommentPhrasePicker({
 
     async function load(): Promise<void> {
       try {
-        const loaded = await listMyCommentPhrases();
+        const loaded = (await readCommentPhrasesEnabled())
+          ? await listMyCommentPhrases()
+          : null;
 
         if (!cancelled) {
           setPhrases(loaded);
