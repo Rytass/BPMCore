@@ -1965,9 +1965,9 @@ describe('NotificationService', () => {
         policyType: 'PARALLEL_ALL',
       });
 
-      await expect(fixture.service.runSlaScan(overdueAt)).rejects.toBeInstanceOf(
-        ConflictException,
-      );
+      await expect(
+        fixture.service.runSlaScan(overdueAt),
+      ).rejects.toBeInstanceOf(ConflictException);
       fixture.reassign({
         candidates: [createTaskCandidate('seat-b', 'member-b')],
       });
@@ -2120,6 +2120,22 @@ describe('NotificationService', () => {
 
       return fixture;
     };
+
+    it('names each recipient as the holder in their own overdue notice', async (): Promise<void> => {
+      const fixture = createPartlySignedFixture();
+
+      await fixture.service.runSlaScan(new Date('2026-05-10T09:01:00.000Z'));
+
+      fixture.readNotifications().forEach((notification): void => {
+        expect(notification.payload['assigneeMemberId']).toBe(
+          notification.recipientMemberId,
+        );
+        expect(notification.body).toContain(
+          `處理者：${notification.recipientMemberId}。`,
+        );
+      });
+      expect(fixture.readNotifications()).toHaveLength(2);
+    });
 
     it('warns the members who have not signed', async (): Promise<void> => {
       const fixture = createPartlySignedFixture();
@@ -2698,6 +2714,7 @@ function createReassignmentFixture({
   readonly policyType?: string;
 }): {
   readonly decideTask: jest.Mock;
+  readonly readNotifications: () => readonly NotificationEntity[];
   readonly readNotifiedMemberIds: () => readonly string[];
   readonly reassign: (change: {
     readonly assigneeMemberId?: string | null;
@@ -2742,9 +2759,7 @@ function createReassignmentFixture({
   });
   let task = Object.assign(new TaskEntity(), baseTask, {
     assigneeMemberId,
-    ...(policyType
-      ? { decisionPolicySnapshot: { type: policyType } }
-      : {}),
+    ...(policyType ? { decisionPolicySnapshot: { type: policyType } } : {}),
   });
   let seats = candidates;
   let notifications: readonly NotificationEntity[] = [];
@@ -2826,6 +2841,7 @@ function createReassignmentFixture({
 
   return {
     decideTask,
+    readNotifications: (): readonly NotificationEntity[] => notifications,
     readNotifiedMemberIds: (): readonly string[] =>
       notifications.map(({ recipientMemberId }) => recipientMemberId),
     reassign: (change): void => {

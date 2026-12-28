@@ -1218,7 +1218,9 @@ export class NotificationService {
           customTemplate: node.data.notification?.customTemplate ?? null,
           instanceId: instance.id,
           payload: {
-            assigneeMemberId: task.assigneeMemberId,
+            // Whoever this notice is for, as in an assignment notice: a task
+            // that several members sign may have no assignee.
+            assigneeMemberId: recipientMemberId,
             instanceId: instance.id,
             instanceTitle: instance.title,
             nodeId: node.id,
