@@ -532,7 +532,10 @@ async function resolveApprovers(
   - **宿主可以關掉代理的檢查**：`BPMRootModule` 設 `managerChainDelegateGradeCheckEnabled: false`（預設 `true`）時，
     主管鏈節點的代理跟其他節點一樣，不看職等，沒有職等的代理人也會套用，`delegation_chain` 照記，也就不會有
     `skippedDelegations`。人工轉簽與管理員改派的職等檢查**不受這個選項影響**。排除申請人與去重照常；但主管把代理設給申請人時，
-    不再有職等檢查擋著，節點要設 `excludeInitiator` 才擋得住申請人簽自己的案件（設了之後那一席整個移除，沒有人剩下就走 `whenEmpty`）。
+    不再有職等檢查擋著，節點要設 `excludeInitiator` 才擋得住申請人簽自己的案件。
+    設了之後，代理人是被排除的人（`excludeNodeActors`、`excludeFormMembers` 同理）時，主管那一席會整個移除、不會退回主管本人：
+    沒有人剩下才走 `whenEmpty`，還有職等較低的主管時，由他們簽完這一關，可能沒有任何人達到 `minPositionLevel`。
+    主管代理給同一條鏈上職等較低的主管時，兩席去重成一席，結果相同。
     接續型主管鏈的 T 仍看實際按同意的人（見上方「怎麼算 T」），前一段由職等較低的代理人簽核時，本關可能再請同一位主管簽一次。
   - **為什麼沒套用要查得到**：不寫進 `delegation_chain`（時間軸與外送 payload 會把那裡的每一筆當成真的代理），
     也沒有新的 `ActivityLogEventTypeEnum` 值；改成在記錄該任務／候選人的 activity payload 加一個可選欄位

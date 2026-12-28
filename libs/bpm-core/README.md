@@ -2072,14 +2072,17 @@ someone has a delegation rule that applies to it.
 > Unreleased: the option to turn the level check off.
 
 On a manager-chain stage (`ORG_MANAGER_CHAIN`) a delegate must hold at least the
-position level of the manager they stand in for. A delegate with a lower level,
-or none, is not applied: the manager keeps the task and the activity payload
+position level of the manager they stand in for, when that manager has one. A
+delegate with a lower level, or none, is not applied: the manager keeps the task and the activity payload
 records it under `skippedDelegations`. Set
 `managerChainDelegateGradeCheckEnabled: false` on `BPMRootModule` (default
 `true`) to apply delegations there whatever the levels, as on any other stage.
 Manual transfers and administrator reassignments keep their level check either
 way. With the check off, a manager may delegate to the applicant, so set
 `excludeInitiator` on a stage where the applicant must not sign their own case.
+An exclusion removes the manager's whole seat when their delegate is someone it
+keeps out, so the lower managers left on the chain can finish the stage without
+anyone at `minPositionLevel`; `whenEmpty` applies only when nobody is left.
 
 ## GraphQL Surface
 

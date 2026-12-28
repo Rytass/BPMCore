@@ -298,10 +298,11 @@ export interface BPMRootRuntimeOptions
    * at least the position level of the manager they stand in for. Default
    * `true`: a delegate with a lower level, or with none, is not applied, the
    * manager keeps the task, and the refusal is recorded as
-   * `skippedDelegations`. `false` applies the delegation whatever the levels,
-   * as on every other kind of stage.
+   * `skippedDelegations`; a manager without a level is never held to it.
+   * `false` applies the delegation whatever the levels, as on every other kind
+   * of stage.
    *
-   * Know three things before turning it off:
+   * Know four things before turning it off:
    *
    * 1. It loosens delegation only. The level check on a manual transfer and on
    *    an administrator's reassignment stays, measured from the manager the
@@ -310,12 +311,21 @@ export interface BPMRootRuntimeOptions
    *    to refuse when they ranked lower. Set `excludeInitiator` on a stage
    *    where the applicant must not sign their own case; without it nothing
    *    keeps them out.
-   * 3. A stage that continues an earlier chain (`CHAIN_CONTINUATION`) goes by
+   * 3. An exclusion (`excludeInitiator`, `excludeNodeActors`,
+   *    `excludeFormMembers`) removes the whole seat when the delegate is
+   *    someone it keeps out: the manager does not get the task back. The
+   *    managers left can then finish the stage without anyone at
+   *    `minPositionLevel`, and `whenEmpty` applies only when nobody is left.
+   *    The same goes for a manager who delegates to a lower manager on the
+   *    chain, who then holds one seat for both.
+   * 4. A stage that continues an earlier chain (`CHAIN_CONTINUATION`) goes by
    *    the level of whoever really signed, so after a lower delegate signed
    *    the earlier stage, it can ask for the same manager again.
    *
-   * Read when a task is created or a waiting signer's turn comes; tasks already
-   * assigned stay as they are.
+   * Read when a task is created, when a waiting signer's turn comes, and when a
+   * transfer or reassignment checks whether its target stands in for someone
+   * the stage excludes (off, more delegations count, so more targets are
+   * refused). Tasks already assigned stay as they are.
    */
   readonly managerChainDelegateGradeCheckEnabled?: boolean;
 

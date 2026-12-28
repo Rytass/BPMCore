@@ -28440,6 +28440,7 @@ describe('administrator task reassignment', (): void => {
     grades,
     instanceState,
     resolver = { memberIds: ['member-from'], type: 'DIRECT' },
+    rootOptions,
     submittedByMemberId,
     task = {},
   }: {
@@ -28457,6 +28458,7 @@ describe('administrator task reassignment', (): void => {
     readonly grades?: Readonly<Record<string, number | null>>;
     readonly instanceState?: ApprovalInstanceStateEnum;
     readonly resolver?: ApproverResolver;
+    readonly rootOptions?: BPMRootRuntimeOptions;
     readonly submittedByMemberId?: string | null;
     readonly task?: Partial<TaskEntity>;
   } = {}): { readonly fixture: ServiceFixture; readonly seed: TaskEntity } => {
@@ -28503,6 +28505,7 @@ describe('administrator task reassignment', (): void => {
             }),
           ]
         : [],
+      rootOptions,
       processWorkflowSnapshot: createLinearUserTaskWorkflow({
         allowTransfer,
         approverResolver: resolver,
@@ -29072,6 +29075,68 @@ describe('administrator task reassignment', (): void => {
       expect(fixture.savedTasks).toEqual([]);
       expect(fixture.savedTaskCandidates).toEqual([]);
       expect(writtenActivityLogs(fixture)).toEqual([]);
+    },
+  );
+
+  it('still refuses a lower grade when the delegate check is off', async (): Promise<void> => {
+    const { fixture } = createOpenTaskFixture({
+      assigneeMemberId: 'member-from',
+      grades: { 'member-from': 2, 'member-low': 1 },
+      resolver: { minPositionLevel: 2, type: 'ORG_MANAGER_CHAIN' },
+      rootOptions: { managerChainDelegateGradeCheckEnabled: false },
+    });
+
+    await expect(
+      reassign(fixture, {
+        dryRun: true,
+        fromMemberId: 'member-from',
+        toMemberId: 'member-low',
+      }),
+    ).resolves.toMatchObject({
+      errorCode: TaskReassignmentErrorCodeEnum.TARGET_GRADE_TOO_LOW,
+      outcome: TaskReassignmentOutcomeEnum.REJECTED,
+    });
+  });
+
+  it.each([
+    [undefined, null, TaskReassignmentOutcomeEnum.WOULD_REASSIGN],
+    [
+      false,
+      TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_NODE_ACTOR,
+      TaskReassignmentOutcomeEnum.REJECTED,
+    ],
+  ])(
+    'counts a target who delegates to a lower excluded signer only once the delegate check is off (%s)',
+    async (enabled, errorCode, outcome): Promise<void> => {
+      const { fixture } = createOpenTaskFixture({
+        assigneeMemberId: 'member-from',
+        delegationResolutionByMember: {
+          'member-to': {
+            delegationChain: [
+              {
+                from: 'member-to',
+                reason: 'ALL',
+                ruleId: 'rule-to-earlier',
+                to: 'member-earlier',
+              },
+            ],
+            finalAssigneeMemberId: 'member-earlier',
+          },
+        },
+        earlierApproval: { memberId: 'member-earlier' },
+        excludeNodeActors: { nodeIds: ['ACT3'], whenEmpty: 'FAIL' },
+        grades: { 'member-earlier': 1, 'member-from': 2, 'member-to': 2 },
+        resolver: { minPositionLevel: 2, type: 'ORG_MANAGER_CHAIN' },
+        rootOptions: { managerChainDelegateGradeCheckEnabled: enabled },
+      });
+
+      await expect(
+        reassign(fixture, {
+          dryRun: true,
+          fromMemberId: 'member-from',
+          toMemberId: 'member-to',
+        }),
+      ).resolves.toMatchObject({ errorCode, outcome });
     },
   );
 
