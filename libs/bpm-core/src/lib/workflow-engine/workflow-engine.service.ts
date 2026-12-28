@@ -999,6 +999,21 @@ interface RuntimeTaskCandidate {
   readonly sourceType: CandidateSourceType;
 }
 
+/** See {@link applyExcludedDelegateGate}. */
+interface DelegationExclusions {
+  /**
+   * Nobody's delegate: the people the node keeps out, plus the initiator and
+   * the submitter whether or not the node excludes them.
+   */
+  readonly delegateMemberIds: readonly string[];
+  /**
+   * Whose own delegation is left alone: the initiator and the people the node
+   * keeps out. Not the submitter as such: where the node does not exclude them
+   * they are an ordinary approver, whose delegate may not be the initiator.
+   */
+  readonly principalMemberIds: readonly string[];
+}
+
 interface GatedDelegation extends DelegationResolution {
   readonly skippedDelegation?: SkippedDelegation;
 }
@@ -5315,7 +5330,7 @@ export class WorkflowEngineService {
       node.id,
       resolvedCandidates,
       false,
-      this.readKeptOutDelegateIds(instance, exclusions.memberIds),
+      this.readDelegationExclusions(instance, exclusions.memberIds),
     );
     const candidates = selectNodeCandidates(
       delegatedCandidates,
@@ -9614,7 +9629,10 @@ export class WorkflowEngineService {
    * submitter, or the approvers of earlier stages) the stored values are kept
    * as well when the new delegation path would run through one of them:
    * creation already filtered such paths out, and a delegation added while the
-   * candidate waited must not bring them back.
+   * candidate waited must not bring them back. With
+   * `keepPrincipalWhenDelegateExcluded` such a path returns the candidate to
+   * the member it was meant for instead, unless somebody transferred or
+   * reassigned the waiting seat by hand: that choice stands.
    */
   private async resolveActivationDelegation({
     candidate,
@@ -9646,7 +9664,7 @@ export class WorkflowEngineService {
       candidate.originalMemberId,
       this.buildDelegationContext(instance, nodeId),
       gradeGated,
-      this.readKeptOutDelegateIds(instance, excludedMemberIds),
+      this.readDelegationExclusions(instance, excludedMemberIds),
     );
     const collides = candidates.some(
       (other) =>
@@ -9654,8 +9672,15 @@ export class WorkflowEngineService {
         other.memberId === resolution.finalAssigneeMemberId,
     );
 
+    const handedOver =
+      skippedDelegation?.reason === 'AGENT_EXCLUDED' &&
+      readDelegationSteps(candidate.delegationChain).some(
+        (step) => step.ruleId === null,
+      );
+
     if (
       collides ||
+      handedOver ||
       isExcludedMemberOnCandidatePath(
         {
           delegationChain: resolution.delegationChain,
@@ -11042,7 +11067,7 @@ export class WorkflowEngineService {
       node.id,
       resolvedCandidates,
       this.isDelegateGradeGatedNode(node),
-      this.readKeptOutDelegateIds(instance, exclusions.memberIds),
+      this.readDelegationExclusions(instance, exclusions.memberIds),
     );
     const hasExclusion = hasSeatExclusion(node);
     const hasSubmitter = readDistinctSubmitterMemberId(instance) !== null;
@@ -11550,7 +11575,7 @@ export class WorkflowEngineService {
 
     const context = this.buildDelegationContext(instance, node.id);
     const gradeGated = this.isDelegateGradeGatedNode(node);
-    const keptOutMemberIds = this.readKeptOutDelegateIds(
+    const delegationExclusions = this.readDelegationExclusions(
       instance,
       excludedMemberIds,
     );
@@ -11559,7 +11584,7 @@ export class WorkflowEngineService {
       targetMemberId,
       context,
       gradeGated,
-      keptOutMemberIds,
+      delegationExclusions,
     );
 
     if (
@@ -11582,7 +11607,7 @@ export class WorkflowEngineService {
           memberId,
           context,
           gradeGated,
-          keptOutMemberIds,
+          delegationExclusions,
         );
 
         return isExcludedMemberOnCandidatePath(
@@ -11880,7 +11905,7 @@ export class WorkflowEngineService {
       node.id,
       managerMemberIds.map((memberId) => ({ memberId, sourceType })),
       this.isDelegateGradeGatedNode(node),
-      this.readKeptOutDelegateIds(instance, excludedMemberIds),
+      this.readDelegationExclusions(instance, excludedMemberIds),
     );
 
     return {
@@ -11950,21 +11975,26 @@ export class WorkflowEngineService {
   }
 
   /**
-   * Whom {@link applyExcludedDelegateGate} refuses as a delegate: the people
-   * the node keeps out, plus the initiator and the submitter whether or not
-   * the node excludes them. Empty while the host has the option off, which
+   * What {@link applyExcludedDelegateGate} goes by on a node that keeps out
+   * `excludedMemberIds`. `null` while the host has the option off, which
    * leaves every delegation as it is.
    */
-  private readKeptOutDelegateIds(
+  private readDelegationExclusions(
     instance: ApprovalInstanceEntity,
     excludedMemberIds: readonly string[],
-  ): readonly string[] {
+  ): DelegationExclusions | null {
     return this.keepPrincipalWhenDelegateExcluded
-      ? uniqueTexts([
-          ...readInitiatorAndSubmitter(instance),
-          ...excludedMemberIds,
-        ])
-      : [];
+      ? {
+          delegateMemberIds: uniqueTexts([
+            ...readInitiatorAndSubmitter(instance),
+            ...excludedMemberIds,
+          ]),
+          principalMemberIds: uniqueTexts([
+            instance.initiatorMemberId,
+            ...excludedMemberIds,
+          ]),
+        }
+      : null;
   }
 
   // Not deduplicated: a node that excludes the initiator filters first, so a
@@ -11975,7 +12005,7 @@ export class WorkflowEngineService {
     nodeId: string,
     resolvedCandidates: readonly ResolvedApproverCandidate[],
     gradeGated: boolean,
-    keptOutMemberIds: readonly string[],
+    delegationExclusions: DelegationExclusions | null,
   ): Promise<readonly RuntimeTaskCandidate[]> {
     // One batch for the node, so the host directory is asked once for every
     // candidate's delegation agents rather than once per candidate.
@@ -12003,7 +12033,7 @@ export class WorkflowEngineService {
         applyExcludedDelegateGate(
           candidate.memberId,
           applyGradeGate(candidate.memberId, resolution, gradeGated, levels),
-          keptOutMemberIds,
+          delegationExclusions,
         );
 
       return {
@@ -12025,7 +12055,7 @@ export class WorkflowEngineService {
     principalMemberId: string,
     context: Parameters<DelegationService['resolveAssignee']>[1],
     gradeGated: boolean,
-    keptOutMemberIds: readonly string[],
+    delegationExclusions: DelegationExclusions | null,
   ): Promise<GatedDelegation> {
     const resolution = await this.delegationService.resolveAssignee(
       principalMemberId,
@@ -12046,7 +12076,7 @@ export class WorkflowEngineService {
     return applyExcludedDelegateGate(
       principalMemberId,
       applyGradeGate(principalMemberId, resolution, gradeGated, levels),
-      keptOutMemberIds,
+      delegationExclusions,
     );
   }
 
@@ -15409,20 +15439,22 @@ function applyGradeGate(
 }
 
 /**
- * A delegation that ends at, or passes through, one of `keptOutMemberIds` is
- * not applied: the member stays and the refusal is returned so it can be
- * recorded. As with {@link applyGradeGate}, nobody further down the chain is
- * tried instead. A member who is kept out themselves gets nothing back: their
- * delegation is left alone for the node's own exclusion rules to judge.
+ * A delegation that ends at, or passes through, someone who may not be a
+ * delegate is not applied: the member stays and the refusal is returned so it
+ * can be recorded. As with {@link applyGradeGate}, nobody further down the
+ * chain is tried instead. The initiator, or a member the node keeps out, gets
+ * nothing back: their delegation is left alone for the node's own exclusion
+ * rules to judge.
  */
 function applyExcludedDelegateGate(
   principalMemberId: string,
   resolution: GatedDelegation,
-  keptOutMemberIds: readonly string[],
+  exclusions: DelegationExclusions | null,
 ): GatedDelegation {
   if (
+    exclusions === null ||
     resolution.finalAssigneeMemberId === principalMemberId ||
-    keptOutMemberIds.includes(principalMemberId)
+    exclusions.principalMemberIds.includes(principalMemberId)
   ) {
     return resolution;
   }
@@ -15430,7 +15462,7 @@ function applyExcludedDelegateGate(
   const excludedMemberId = [
     ...resolution.delegationChain.map((step) => step.to),
     resolution.finalAssigneeMemberId,
-  ].find((memberId) => keptOutMemberIds.includes(memberId));
+  ].find((memberId) => exclusions.delegateMemberIds.includes(memberId));
 
   if (excludedMemberId === undefined) {
     return resolution;

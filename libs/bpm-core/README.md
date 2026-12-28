@@ -2092,7 +2092,7 @@ passes through, the applicant, whoever submitted the case for them, or anyone
 the stage keeps out. It applies to every kind of stage, for the applicant and
 the submitter also without `excludeInitiator`. The activity payload records it
 under `skippedDelegations` with the reason `AGENT_EXCLUDED`. An approver who is
-kept out themselves is treated as before.
+the applicant, or whom the stage keeps out, is treated as before.
 
 ## GraphQL Surface
 

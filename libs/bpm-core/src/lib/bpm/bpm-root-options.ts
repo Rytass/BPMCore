@@ -316,10 +316,11 @@ export interface BPMRootRuntimeOptions
    *    someone it keeps out: the manager does not get the task back. The
    *    managers left can then finish the stage without anyone at
    *    `minPositionLevel`, and `whenEmpty` applies only when nobody is left.
-   *    `keepPrincipalWhenDelegateExcluded` leaves the manager on the stage
-   *    instead, for this point and the one above.
    *    The same goes for a manager who delegates to a lower manager on the
    *    chain, who then holds one seat for both.
+   *    `keepPrincipalWhenDelegateExcluded` keeps the manager on the stage when
+   *    the delegate is the applicant or someone excluded, here and in point 2.
+   *    It does nothing about a delegate who is a lower manager.
    * 4. A stage that continues an earlier chain (`CHAIN_CONTINUATION`) goes by
    *    the level of whoever really signed, so after a lower delegate signed
    *    the earlier stage, it can ask for the same manager again.
@@ -351,11 +352,16 @@ export interface BPMRootRuntimeOptions
    *
    * 1. It settles delegation only. An approver who is the applicant, or who is
    *    kept out for another reason, is treated as before.
-   * 2. A stage that used to be skipped because the approver's delegate had
-   *    signed an earlier one (`excludeNodeActors` with `SKIP_NODE`) now waits
-   *    for the approver, who may be away.
+   * 2. A stage whose only seats were lost to excluded delegates no longer
+   *    reaches `whenEmpty`. One that was skipped (`SKIP_NODE`), for example
+   *    because the delegate had signed an earlier stage, or handed to a manager
+   *    now waits for the approver, who may be away.
    * 3. A transfer or reassignment to someone whose own delegate is kept out is
    *    allowed, since the seat would stay with them.
+   *
+   * When a waiting signer's turn comes, the seat goes back to the approver even
+   * if another delegate was stored for it. A seat that was transferred or
+   * reassigned by hand while it waited stays with whoever received it.
    *
    * Read when a task is created, when a waiting signer's turn comes, and when a
    * transfer or reassignment is checked. Tasks already assigned stay as they

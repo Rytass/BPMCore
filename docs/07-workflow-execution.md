@@ -536,7 +536,7 @@ async function resolveApprovers(
     設了之後，代理人是被排除的人（`excludeNodeActors`、`excludeFormMembers` 同理）時，主管那一席會整個移除、不會退回主管本人：
     沒有人剩下才走 `whenEmpty`，還有職等較低的主管時，由他們簽完這一關，可能沒有任何人達到 `minPositionLevel`。
     主管代理給同一條鏈上職等較低的主管時，兩席去重成一席，結果相同。
-    宿主開 `keepPrincipalWhenDelegateExcluded` 時，代理人是申請人或被排除的人就退回主管本人，不會有前兩種情況（§4.4）。
+    宿主開 `keepPrincipalWhenDelegateExcluded` 時，代理人是申請人或被排除的人就退回主管本人，不會整席移除，也不會由申請人簽到自己的案件（§4.4）；代理給職等較低的主管而去重成一席的情況不受影響。
     接續型主管鏈的 T 仍看實際按同意的人（見上方「怎麼算 T」），前一段由職等較低的代理人簽核時，本關可能再請同一位主管簽一次。
   - **為什麼沒套用要查得到**：不寫進 `delegation_chain`（時間軸與外送 payload 會把那裡的每一筆當成真的代理），
     也沒有新的 `ActivityLogEventTypeEnum` 值；改成在記錄該任務／候選人的 activity payload 加一個可選欄位
@@ -731,7 +731,7 @@ async function createTasksForNode(node, token) {
   （讓「通知這個 task 所有人」的消費端不會提前通知還沒輪到的人）；完整順序放在新增的
   `sequentialCandidateMemberIds`。
 - **`TASK_CANDIDATE_ACTIVATED` payload**（`actorMemberId` 為 `null`）：
-  `{ assigneeMemberId, candidateMemberIds: [同一位], originalAssigneeMemberId, assignmentType, candidateMemberId, originalMemberId, sequence, previousMemberId, skippedDelegations?, tokenId }`（`skippedDelegations` 只在主管鏈節點拒絕了代理時出現，見 §4.1.1）。
+  `{ assigneeMemberId, candidateMemberIds: [同一位], originalAssigneeMemberId, assignmentType, candidateMemberId, originalMemberId, sequence, previousMemberId, skippedDelegations?, tokenId }`（`skippedDelegations` 只在代理被拒絕時出現：主管鏈的職等檢查見 §4.1.1，代理人是被排除的人見 §4.4）。
   前四個欄位與 `TASK_CREATED` 的收件人欄位同名同義，其餘是這個事件專屬。
 - **給事件消費端（BREAKING）**：SEQUENTIAL task 的 `TASK_CREATED` 只點名第一位簽核人；
   **`TASK_CANDIDATE_ACTIVATED` 才是「現在輪到這位」的訊號**，必須和 `TASK_CREATED` 用同一套
@@ -806,14 +806,17 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   簽核人的代理路徑若終點是、或中途經過申請人、代送人或本節點排除的人（`excludeNodeActors`、`excludeFormMembers` 同樣適用），
   **不套用代理，席位留給簽核人本人**（`delegation_chain` 為空），也不沿代理鏈往下找別人。每一種簽核來源、臨時加簽／會簽都適用；
   申請人與代送人在沒有設 `excludeInitiator` 的節點也算。
-  - 只處理代理：簽核人本人就是申請人或被排除的人時，照原本的規則。
+  - 只處理代理：簽核人本人就是申請人或被本節點排除的人時，照原本的規則。代送人在沒有排除他的節點是一般簽核人，
+    他把代理設給申請人時同樣退回他本人。
   - 順序：解析 → 代理 → 職等檢查（主管鏈）→ 本規則 → 排除 → 去重 → `whenEmpty`。職等檢查先擋下的，只記職等的原因。
   - 任務的 activity payload 記一筆 `skippedDelegations`：
     `{ principalMemberId, agentMemberId, excludedMemberId, reason: 'AGENT_EXCLUDED' }`；`agentMemberId` 是代理鏈最後的人，
     `excludedMemberId` 是路徑上第一個被擋的人。
   - `SEQUENTIAL` 輪到下一位時重新解析，代理路徑碰到被排除的人就由本人簽，不沿用建立時存下的代理人。
+    兩個例外沿用存下的值（被拒絕的代理仍會記錄）：等待期間席位被人工轉簽或改派過，以及本人在同一個 task 已有另一列。
   - 轉簽與改派：目標自己的代理人是被排除的人時不再拒絕（席位會留在目標本人）；目標是被排除者的代理人時照樣拒絕。
-  - 開啟後，原本因為代理人簽過前面關卡而整關略過（`excludeNodeActors` 的 `SKIP_NODE`）的節點，會改等本人簽。
+  - 開啟後，席位只因代理人被排除而全部移除的節點不再走 `whenEmpty`：原本整關略過（`SKIP_NODE`，例如代理人簽過前面關卡）
+    或改派主管的，都改等本人簽；三種排除設定都一樣。
 - **COUNT 門檻**：排除申請人後剩下的人數低於 `QUORUM` 的 COUNT 門檻時，該 task 的
   `decisionPolicySnapshot` 會把門檻降到剩下的人數（「兩人要同意」變成「其餘的人都要同意」），
   否則任務永遠無法完成。PERCENTAGE 由實際候選人數計算，不需處理。`INITIATOR_MANAGER` 改派的名單同樣適用。
@@ -875,7 +878,8 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   重送後本節點照樣排除他；最近一次是被略過，重送後仍不排除任何人。
 - **建立待簽任務**：與 `excludeInitiator` 同一個步驟與順序：先解析、再套用 delegation，然後移除排除名單出現在
   其代理路徑上的候選人（代理前的 `originalMemberId`、`delegationChain` 任何一步的 `from`／`to`、或代理後的
-  `memberId`）——被排除者把席位代理給別人，那個代理人也不能簽；候選人的代理人是被排除者，同樣拿掉。
+  `memberId`）——被排除者把席位代理給別人，那個代理人也不能簽；候選人的代理人是被排除者，同樣拿掉
+  （宿主開 `keepPrincipalWhenDelegateExcluded` 時改為退回候選人本人，見 §4.4）。
   `ORG_MANAGER_CHAIN` 的走訪會越過被排除者往上，不會停在他身上。COUNT 門檻同樣降到剩下的人數。
 - **兩個排除設定同時開**：兩組名單取聯集（申請人與代送人＋前面關卡的簽核者）。排除後沒有人時，先套用
   `excludeInitiator`；**只靠它就已經沒人**時看 `excludeInitiator.whenEmpty`，**它之後還剩人、被
@@ -889,9 +893,9 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
     `skippedByInitiatorExclusion`），token 直接往下走。
   - 一開始就解析不出任何人仍是原本的錯誤，不套用 `whenEmpty`。
 - **後門一起關**：
-  - **手動轉簽**（`decideTask` 的 `TRANSFERRED`，含群組席位轉簽）：目標是被排除者，或目標與被排除者之間有代理關係（目標是被排除者的代理人，或目標把席位代理給被排除者，兩端任一在名單上）時回 `ConflictException`。
+  - **手動轉簽**（`decideTask` 的 `TRANSFERRED`，含群組席位轉簽）：目標是被排除者，或目標與被排除者之間有代理關係（目標是被排除者的代理人，或目標把席位代理給被排除者，兩端任一在名單上）時回 `ConflictException`；宿主開 `keepPrincipalWhenDelegateExcluded` 時，目標把席位代理給被排除者不再拒絕（§4.4）。
   - **臨時加簽／會簽**：指定對象只剩被排除者時回 `ConflictException`（時機同 §4.4）。
-  - **依序簽（`SEQUENTIAL`）輪到下一位**：重新解析代理時，若新的代理路徑會經過被排除者，沿用建立時存下的值。
+  - **依序簽（`SEQUENTIAL`）輪到下一位**：重新解析代理時，若新的代理路徑會經過被排除者，沿用建立時存下的值；宿主開 `keepPrincipalWhenDelegateExcluded` 時改由本人簽（例外見 §4.4）。
   - **管理員改派**（`reassignTask`／`reassignMemberTasks`）：接手人是被排除者時回報
     `TARGET_IS_EXCLUDED_NODE_ACTOR`，與 `TARGET_IS_INITIATOR` 並列；接手人與被排除者的代理關係同樣適用（判斷與手動轉簽相同）。
   - **SLA 升級轉派**：跳過被排除者往上找，見 §6.2。
