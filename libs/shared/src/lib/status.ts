@@ -131,3 +131,9 @@ export type TaskActionErrorCode =
  * compiling on upgrade.
  */
 export const TASK_ON_HOLD_ERROR_CODE = 'TASK_ON_HOLD';
+
+/** Longest reusable comment a member may keep, in characters (code points). */
+export const COMMENT_PHRASE_MAX_LENGTH = 200;
+
+/** How many reusable comments one member may keep. */
+export const COMMENT_PHRASE_MAX_COUNT = 30;
