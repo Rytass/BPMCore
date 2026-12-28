@@ -1867,7 +1867,7 @@ describe('NotificationService', () => {
       );
     });
 
-    it('asks the engine to approve as the seat that was replaced when the task has no assignee', async (): Promise<void> => {
+    it('approves again in the name of the seat that is open now when the task has no assignee', async (): Promise<void> => {
       const fixture = createReassignmentFixture({
         assigneeMemberId: null,
         candidates: [createTaskCandidate('seat-old', 'member-a')],
@@ -1894,19 +1894,66 @@ describe('NotificationService', () => {
         ],
       });
 
-      // The engine refuses that member (see "refuses the old holder of a
-      // reassigned group task" in the engine spec), and the refusal ends the
-      // scan with an error.
-      fixture.decideTask.mockRejectedValueOnce(
-        new ConflictException('Task was already decided by this member'),
-      );
-
-      await expect(fixture.service.runSlaScan(nextScanAt)).rejects.toBeInstanceOf(
-        ConflictException,
-      );
+      // Not as the seat that was replaced: the engine refuses that member (see
+      // "refuses the old holder of a reassigned group task" in the engine
+      // spec), and the refusal ended the scan with an error.
+      await expect(fixture.service.runSlaScan(nextScanAt)).resolves.toEqual({
+        overdueCount: 1,
+        warningCount: 0,
+      });
       expect(fixture.decideTask).toHaveBeenCalledTimes(2);
       expect(fixture.decideTask).toHaveBeenLastCalledWith(
-        expect.objectContaining({ decidedByMemberId: 'member-a' }),
+        expect.objectContaining({ decidedByMemberId: 'member-new' }),
+        { automatic: 'SLA_AUTO_APPROVE' },
+      );
+    });
+  });
+
+  describe('a task that some of its members already signed', (): void => {
+    // The engine leaves the first signer as the assignee of a PARALLEL_ALL or
+    // QUORUM task that stays open for the others.
+    const createPartlySignedFixture = (): ReturnType<
+      typeof createReassignmentFixture
+    > => {
+      const fixture = createReassignmentFixture({
+        assigneeMemberId: 'member-a',
+        candidates: [
+          createTaskCandidate(
+            'seat-a',
+            'member-a',
+            TaskCandidateStatusEnum.COMPLETED,
+          ),
+          createTaskCandidate('seat-b', 'member-b'),
+          createTaskCandidate('seat-c', 'member-c'),
+        ],
+      });
+
+      fixture.decideTask.mockReset().mockResolvedValue({});
+
+      return fixture;
+    };
+
+    it('warns the members who have not signed', async (): Promise<void> => {
+      const fixture = createPartlySignedFixture();
+
+      await expect(
+        fixture.service.runSlaScan(new Date('2026-05-10T08:45:00.000Z')),
+      ).resolves.toEqual({ overdueCount: 0, warningCount: 1 });
+      expect(fixture.readNotifiedMemberIds()).toEqual(['member-b', 'member-c']);
+    });
+
+    it('notifies them, and approves as one of them, once overdue', async (): Promise<void> => {
+      const fixture = createPartlySignedFixture();
+
+      await fixture.service.runSlaScan(new Date('2026-05-10T09:01:00.000Z'));
+
+      expect(fixture.readNotifiedMemberIds()).toEqual(['member-b', 'member-c']);
+      expect(fixture.decideTask).toHaveBeenCalledTimes(1);
+      expect(fixture.decideTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: TaskDecisionActionEnum.APPROVED,
+          decidedByMemberId: 'member-b',
+        }),
         { automatic: 'SLA_AUTO_APPROVE' },
       );
     });
@@ -2453,6 +2500,7 @@ function createReassignmentFixture({
   readonly candidates: readonly TaskCandidateEntity[];
 }): {
   readonly decideTask: jest.Mock;
+  readonly readNotifiedMemberIds: () => readonly string[];
   readonly reassign: (change: {
     readonly assigneeMemberId?: string | null;
     readonly candidates?: readonly TaskCandidateEntity[];
@@ -2513,8 +2561,6 @@ function createReassignmentFixture({
     {
       find: (): Promise<readonly TaskCandidateEntity[]> =>
         Promise.resolve(sortByCreatedAt(seats)),
-      findOne: (): Promise<TaskCandidateEntity | null> =>
-        Promise.resolve(sortByCreatedAt(seats)[0] ?? null),
     } as unknown as Repository<TaskCandidateEntity>,
     {
       findOne: (): Promise<ApprovalInstanceEntity> =>
@@ -2544,6 +2590,8 @@ function createReassignmentFixture({
 
   return {
     decideTask,
+    readNotifiedMemberIds: (): readonly string[] =>
+      notifications.map(({ recipientMemberId }) => recipientMemberId),
     reassign: (change): void => {
       task =
         change.assigneeMemberId === undefined

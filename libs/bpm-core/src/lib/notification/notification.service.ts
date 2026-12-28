@@ -988,15 +988,32 @@ export class NotificationService {
    * them one at a time, so by the time it reaches a task that task may have
    * been decided, or cancelled by a signer's recall; it must then get no
    * overdue or warning notice and no timeout action.
+   *
+   * A task that several members sign keeps its first signer as assignee while
+   * it waits for the others. It is answered without an assignee then, as it was
+   * before anybody signed, so the scan turns to the seats that are still open.
    */
   private async readOpenSlaTask(taskId: string): Promise<TaskEntity | null> {
     const task = await this.taskRepository.findOne({ where: { id: taskId } });
 
-    return task &&
-      (task.status === TaskStatusEnum.PENDING ||
-        task.status === TaskStatusEnum.IN_PROGRESS)
+    if (
+      !task ||
+      (task.status !== TaskStatusEnum.PENDING &&
+        task.status !== TaskStatusEnum.IN_PROGRESS)
+    ) {
+      return null;
+    }
+
+    if (!task.assigneeMemberId) {
+      return task;
+    }
+
+    const openMemberIds = await this.readOpenSeatMemberIds(task.id);
+
+    return openMemberIds.length === 0 ||
+      openMemberIds.includes(task.assigneeMemberId)
       ? task
-      : null;
+      : Object.assign(new TaskEntity(), task, { assigneeMemberId: null });
   }
 
   /**
@@ -1596,16 +1613,13 @@ export class NotificationService {
       return task.assigneeMemberId;
     }
 
-    const candidate = await this.taskCandidateRepository.findOne({
-      order: { createdAt: 'ASC' },
-      where: { taskId: task.id },
-    });
+    const [memberId] = await this.readOpenSeatMemberIds(task.id);
 
-    if (!candidate) {
+    if (!memberId) {
       throw new NotFoundException(`Task ${task.id} has no actor candidate`);
     }
 
-    return candidate.memberId;
+    return memberId;
   }
 
   private async resolveTaskRecipientMemberIds(
@@ -1615,9 +1629,16 @@ export class NotificationService {
       return [task.assigneeMemberId];
     }
 
+    return this.readOpenSeatMemberIds(task.id);
+  }
+
+  /** The members who can still act on a task, in seat order, each once. */
+  private async readOpenSeatMemberIds(
+    taskId: string,
+  ): Promise<readonly string[]> {
     const candidates = await this.taskCandidateRepository.find({
       order: { createdAt: 'ASC' },
-      where: { taskId: task.id },
+      where: { taskId },
     });
 
     return uniqueStrings(
