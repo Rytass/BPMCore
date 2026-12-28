@@ -897,6 +897,11 @@ describe('InstanceNewView copy of an earlier case', () => {
 
   it('states only that there is another draft', async (): Promise<void> => {
     readInstanceMock.mockResolvedValue(sourceCase());
+    // The launch context here names no version, so the draft's one is read.
+    jest.mocked(readLaunchFormVersion).mockResolvedValueOnce({
+      definition: createWorkflowDefinition([]),
+      schema,
+    });
     jest.mocked(readMyLaunchFormDraft).mockResolvedValueOnce({
       attachments: [],
       formData: {},
