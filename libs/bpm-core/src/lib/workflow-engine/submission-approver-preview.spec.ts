@@ -11,6 +11,7 @@ import {
   previewSubmissionApprovers,
   type SubmissionApproverPreview,
   type SubmissionApproverPreviewEngine,
+  type SubmissionApproverSigners,
 } from './submission-approver-preview';
 
 const position = { x: 0, y: 0 };
@@ -62,6 +63,16 @@ function workflow(
   };
 }
 
+const signers = (
+  memberId: string,
+  behind: Partial<SubmissionApproverSigners> = {},
+): SubmissionApproverSigners => ({
+  memberIds: [memberId],
+  pathMemberIds: [memberId],
+  principalMemberIds: [],
+  ...behind,
+});
+
 function run(
   definition: WorkflowDefinition,
   engine: Partial<SubmissionApproverPreviewEngine> = {},
@@ -70,7 +81,7 @@ function run(
     isEntryConditionMet: () => true,
     readOutgoingEdges: async (node) =>
       definition.edges.filter((item) => item.source === node.id),
-    resolveMemberIds: async (node) => [`${node.id}-member`],
+    resolveSigners: async (node) => signers(`${node.id}-member`),
     ...engine,
   });
 }
@@ -116,7 +127,8 @@ describe('previewSubmissionApprovers', () => {
       summary(
         await run(definition, {
           isEntryConditionMet: (node) => node.id !== 'a',
-          resolveMemberIds: async (node) => (node.id === 'b' ? null : ['m']),
+          resolveSigners: async (node) =>
+            node.id === 'b' ? null : signers('m'),
         }),
       ),
     ).toEqual([['c', 1, 'RESOLVED']]);
@@ -131,15 +143,15 @@ describe('previewSubmissionApprovers', () => {
       ],
       [edge('start', 'a'), edge('a', 'b'), edge('b', 'c'), edge('c', 'end')],
     );
-    const resolveMemberIds = jest.fn(async () => ['m']);
-    const preview = await run(definition, { resolveMemberIds });
+    const resolveSigners = jest.fn(async () => signers('m'));
+    const preview = await run(definition, { resolveSigners });
 
     expect(summary(preview)).toEqual([
       ['a', 1, 'RESOLVED'],
       ['b', 2, 'DECIDED_LATER'],
       ['c', 3, 'DECIDED_LATER'],
     ]);
-    expect(resolveMemberIds).toHaveBeenCalledTimes(1);
+    expect(resolveSigners).toHaveBeenCalledTimes(1);
   });
 
   it('stops at a route a service task still has to decide, and says the list is incomplete', async () => {
@@ -268,7 +280,7 @@ describe('previewSubmissionApprovers', () => {
         [edge('start', 'a'), edge('a', 'b'), edge('b', 'end')],
       );
       const same = await run(definition, {
-        resolveMemberIds: async () => ['m'],
+        resolveSigners: async () => signers('m'),
       });
       const other = await run(definition);
 
@@ -282,6 +294,42 @@ describe('previewSubmissionApprovers', () => {
       });
     },
   );
+
+  it.each([
+    [
+      'the earlier signer acts for the one found later',
+      signers('deputy', { principalMemberIds: ['boss'] }),
+      signers('boss'),
+    ],
+    [
+      'the one found later acts for the earlier signer',
+      signers('boss'),
+      signers('deputy', { pathMemberIds: ['deputy', 'boss'] }),
+    ],
+  ])('leaves the later stage open when %s', async (_, first, second) => {
+    const definition = workflow(
+      [
+        task('a'),
+        task('b', {
+          excludeNodeActors: {
+            nodeIds: ['a'],
+            whenEmpty: 'INITIATOR_MANAGER',
+          },
+        }),
+      ],
+      [edge('start', 'a'), edge('a', 'b'), edge('b', 'end')],
+    );
+    const preview = await run(definition, {
+      resolveSigners: async (node) => (node.id === 'a' ? first : second),
+    });
+
+    expect(summary(preview)).toEqual([
+      ['a', 1, 'RESOLVED'],
+      ['b', 2, 'DECIDED_LATER'],
+    ]);
+    expect(Object.keys(preview.stages[0])).not.toContain('principalMemberIds');
+    expect(Object.keys(preview.stages[0])).not.toContain('pathMemberIds');
+  });
 
   it.each([
     ['a line break', 'form.x > 0 &&\nlastDecision != null'],
@@ -319,12 +367,12 @@ describe('previewSubmissionApprovers', () => {
       [edge('start', 'a'), edge('a', 'b'), edge('b', 'end')],
     );
     const preview = await run(definition, {
-      resolveMemberIds: async (node) => {
+      resolveSigners: async (node) => {
         if (node.id === 'a') {
           throw new ConflictException('金額大於 100 萬的副總找不到');
         }
 
-        return ['m'];
+        return signers('m');
       },
     });
 
@@ -360,7 +408,7 @@ describe('previewSubmissionApprovers', () => {
 
     await expect(
       run(definition, {
-        resolveMemberIds: () => Promise.reject(new Error('connection lost')),
+        resolveSigners: () => Promise.reject(new Error('connection lost')),
       }),
     ).rejects.toThrow('connection lost');
   });

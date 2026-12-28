@@ -53,21 +53,41 @@ export interface SubmissionApproverPreview {
   readonly stages: readonly SubmissionApproverStage[];
 }
 
+/**
+ * Who a stage would be given, and who else stands behind them. The last two
+ * only serve the `excludeNodeActors` comparison and are never returned: they
+ * name the members who delegated.
+ */
+export interface SubmissionApproverSigners {
+  readonly memberIds: readonly string[];
+  /** Any of these being kept out of a stage keeps a signer of this one out. */
+  readonly pathMemberIds: readonly string[];
+  /** Kept out of later stages along with the signers: who they act for. */
+  readonly principalMemberIds: readonly string[];
+}
+
 /** The engine's own routing and approver lookup, as the walk needs them. */
 export interface SubmissionApproverPreviewEngine {
   readonly isEntryConditionMet: (node: WorkflowNode) => boolean;
   readonly readOutgoingEdges: (
     node: WorkflowNode,
   ) => Promise<readonly WorkflowEdge[]>;
-  /** The members a stage would be given, or `null` when it is skipped. */
-  readonly resolveMemberIds: (
+  /** The people a stage would be given, or `null` when it is skipped. */
+  readonly resolveSigners: (
     node: UserTaskNode,
-  ) => Promise<readonly string[] | null>;
+  ) => Promise<SubmissionApproverSigners | null>;
 }
 
-type StageOutcome = Pick<SubmissionApproverStage, 'memberIds' | 'status'>;
+type StageOutcome = SubmissionApproverSigners &
+  Pick<SubmissionApproverStage, 'status'>;
 
-const DECIDED_LATER: StageOutcome = { memberIds: [], status: 'DECIDED_LATER' };
+const NOBODY: SubmissionApproverSigners = {
+  memberIds: [],
+  pathMemberIds: [],
+  principalMemberIds: [],
+};
+
+const DECIDED_LATER: StageOutcome = { ...NOBODY, status: 'DECIDED_LATER' };
 
 /**
  * Who would sign a case if it were submitted now, for the applicant to read
@@ -164,7 +184,8 @@ export async function previewSubmissionApprovers(
     return node?.type === 'userTask'
       ? [
           {
-            ...outcome,
+            memberIds: outcome.memberIds,
+            status: outcome.status,
             decisionPolicyType: node.data.decisionPolicy.type,
             label: node.data.label,
             mayBeSkipped: skippableIds.has(nodeId),
@@ -206,12 +227,12 @@ async function readStageOutcome(
         return null;
       }
 
-      const memberIds = await engine.resolveMemberIds(node);
+      const signers = await engine.resolveSigners(node);
 
-      return memberIds && { memberIds, status: 'RESOLVED' };
+      return signers && { ...signers, status: 'RESOLVED' };
     },
-    { memberIds: [], status: 'UNRESOLVED' },
-    { memberIds: [], status: 'UNKNOWN' },
+    { ...NOBODY, status: 'UNRESOLVED' },
+    { ...NOBODY, status: 'UNKNOWN' },
   );
 }
 
@@ -283,7 +304,9 @@ function mayFindSomebodyElse(
     // A stage the walk skipped has no signer to leave out.
     return earlier
       ? earlier.status !== 'RESOLVED' ||
-          earlier.memberIds.some((id) => outcome.memberIds.includes(id))
+          [...earlier.memberIds, ...earlier.principalMemberIds].some((id) =>
+            outcome.pathMemberIds.includes(id),
+          )
       : !complete;
   });
 }

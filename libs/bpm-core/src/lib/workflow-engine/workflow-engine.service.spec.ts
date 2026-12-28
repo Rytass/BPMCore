@@ -23,6 +23,7 @@ import {
   FieldAccessEntry,
   ReturnBehavior,
   ServiceAction,
+  UserTaskNode,
   WorkflowDefinition,
   WorkflowEdgeConditionOperator,
 } from '@rytass/bpm-core-shared/workflow';
@@ -42390,6 +42391,89 @@ describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
     });
     expect(fixture.savedInstance).toBeNull();
     expect(fixture.savedTasks).toEqual([]);
+  });
+
+  it('leaves a later stage open when it finds who an earlier signer acts for', async (): Promise<void> => {
+    const linear = createLinearUserTaskWorkflow();
+    const first = createLinearUserTaskWorkflow().nodes.find(
+      (node) => node.id === 'task_finance',
+    ) as UserTaskNode;
+    const delegatedTo = (
+      from: string,
+      to: string,
+    ): { delegationChain: DelegationStep[]; finalAssigneeMemberId: string } => ({
+      delegationChain: [
+        { from, reason: 'ALL', ruleId: 'delegation-rule-1', to },
+      ],
+      finalAssigneeMemberId: to,
+    });
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      delegationResolutionByMember: {
+        'member-finance': delegatedTo('member-finance', 'member-deputy'),
+        'member-other': delegatedTo('member-other', 'member-finance'),
+      },
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions: { submissionApproverPreviewEnabled: true },
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: {
+        ...linear,
+        edges: [
+          linear.edges[0],
+          {
+            data: {},
+            id: 'edge_task_second',
+            source: 'task_finance',
+            target: 'task_second',
+            type: 'smoothstep',
+          },
+          { ...linear.edges[1], source: 'task_second' },
+        ],
+        nodes: [
+          ...linear.nodes,
+          {
+            ...first,
+            data: {
+              ...first.data,
+              approverResolver: {
+                memberIds: ['member-other'],
+                type: 'DIRECT',
+              },
+              excludeNodeActors: {
+                nodeIds: ['task_finance'],
+                whenEmpty: 'INITIATOR_MANAGER',
+              },
+              label: '覆核',
+            },
+            id: 'task_second',
+          },
+        ],
+      },
+    });
+
+    // The exclusion reads the case's log and tasks; a preview has none.
+    const { getRepository } = (
+      fixture.service as unknown as {
+        readonly approvalInstanceRepository: {
+          readonly manager: { readonly getRepository: jest.Mock };
+        };
+      }
+    ).approvalInstanceRepository.manager;
+    const readRepository = getRepository.getMockImplementation() as (
+      entity: unknown,
+    ) => object;
+
+    getRepository.mockImplementation((entity: unknown): object => ({
+      find: (): Promise<readonly never[]> => Promise.resolve([]),
+      ...readRepository(entity),
+    }));
+
+    const { stages } = await preview(fixture);
+
+    expect(stages.map((stage) => [stage.nodeId, stage.status])).toEqual([
+      ['task_finance', 'RESOLVED'],
+      ['task_second', 'DECIDED_LATER'],
+    ]);
   });
 
   it('answers 403 while the host has not turned it on', async (): Promise<void> => {

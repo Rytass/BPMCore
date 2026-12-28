@@ -6132,7 +6132,7 @@ export class WorkflowEngineService {
           this.isNodeEntryConditionMet(instance, node),
         readOutgoingEdges: (node) =>
           this.readAvailableOutgoingEdges(manager, instance, node),
-        resolveMemberIds: async (node) => {
+        resolveSigners: async (node) => {
           const resolved = await this.resolveRuntimeTaskCandidates(
             manager,
             instance,
@@ -6141,7 +6141,31 @@ export class WorkflowEngineService {
 
           return 'skippedBy' in resolved
             ? null
-            : resolved.candidates.map((candidate) => candidate.memberId);
+            : {
+                memberIds: resolved.candidates.map(
+                  (candidate) => candidate.memberId,
+                ),
+                pathMemberIds: uniqueTexts(
+                  resolved.candidates.flatMap((candidate) => [
+                    candidate.memberId,
+                    candidate.originalMemberId,
+                    ...candidate.delegationChain.flatMap((step) => [
+                      step.from,
+                      step.to,
+                    ]),
+                  ]),
+                ),
+                principalMemberIds: uniqueTexts(
+                  resolved.candidates.flatMap((candidate) =>
+                    readRuleDelegatorMemberIds({
+                      delegationChain: candidate.delegationChain.map(
+                        (step) => ({ ...step }),
+                      ),
+                      originalMemberId: candidate.originalMemberId,
+                    }),
+                  ),
+                ),
+              };
         },
       }),
     );
