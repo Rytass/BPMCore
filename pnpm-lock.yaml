@@ -83,7 +83,7 @@ importers:
     dependencies:
       '@ai-sdk/openai':
         specifier: ^4.0.143
-        version: 4.0.143(zod@4.6.7)
+        version: 4.0.144(zod@4.6.7)
       '@ai-sdk/react':
         specifier: ^4.0.214
         version: 4.0.214(react@19.3.1)(zod@4.6.7)
@@ -562,8 +562,20 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
+  '@ai-sdk/openai@4.0.144':
+    resolution: {integrity: sha512-h7jr9xOYoj9Q1BfWyby3m7cxq9Ir/NpwI0fcfIqiGvMhdGXlxvj0e1MqEmX94rSQDYGg7QFuONfUAHMiJW7Sfg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
   '@ai-sdk/provider-utils@5.0.98':
     resolution: {integrity: sha512-p2vDkPKt9n/8OuP7LNnZWuNHKADkmEvkCZC0mZStFFduf4wdiAzKjBEogJfzYRzHQeLnmJVM5sV8Gn7ln/O1dw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/provider-utils@5.0.99':
+    resolution: {integrity: sha512-ipq+05Rc8X9CrtCHGBi/t9HUs6BQpW7rlAKp9ddCuJufNufdcbO7adsywg/FUswF0mzap+sGDrdls1K0PoYMlg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -1488,6 +1500,9 @@ packages:
 
   '@codemirror/view@6.44.4':
     resolution: {integrity: sha512-maYm2JmzsFS2M48pVUJrWpUFb3DSt8NrmQXOhkov0poun+2ZWfVMm+46DhBmafTW1vK52pxXD7CMBZfhNMr8lA==}
+
+  '@codemirror/view@6.44.5':
+    resolution: {integrity: sha512-mFVeR1A4126S6l/N6kaCLENrbXu3JhLRC1ClR62l1vG8YtS8ACL5YM3WGvIM7SBezmFcrNvBVB+rnThHNM5iJQ==}
 
   '@colordx/core@5.8.0':
     resolution: {integrity: sha512-cG0QJAO6VkaRUlIb0zOzX9gfJgs1pjoOL9gZ/PK1kfvBs0GCkADu5oQh6gPxXgQnZ3gV575h+lQRC0NlMDTclA==}
@@ -9923,7 +9938,21 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.98(zod@4.6.7)
       zod: 4.6.7
 
+  '@ai-sdk/openai@4.0.144(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
+
   '@ai-sdk/provider-utils@5.0.98(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@standard-schema/spec': 1.1.0
+      '@workflow/serde': 4.1.0
+      eventsource-parser: 3.1.1
+      zod: 4.6.7
+
+  '@ai-sdk/provider-utils@5.0.99(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
       '@standard-schema/spec': 1.1.0
@@ -11042,7 +11071,7 @@ snapshots:
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       '@lezer/common': 1.5.7
 
   '@codemirror/commands@6.11.2':
@@ -11070,13 +11099,13 @@ snapshots:
   '@codemirror/lint@6.9.5':
     dependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       crelt: 1.0.7
 
   '@codemirror/search@6.7.0':
     dependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       crelt: 1.0.7
 
   '@codemirror/state@6.7.6':
@@ -11089,10 +11118,17 @@ snapshots:
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       '@lezer/highlight': 1.2.5
 
   '@codemirror/view@6.44.4':
+    dependencies:
+      '@codemirror/state': 6.7.6
+      crelt: 1.0.7
+      style-mod: 4.1.5
+      w3c-keyname: 2.2.8
+
+  '@codemirror/view@6.44.5':
     dependencies:
       '@codemirror/state': 6.7.6
       crelt: 1.0.7
@@ -13637,7 +13673,7 @@ snapshots:
 
   '@types/connect-history-api-fallback@1.5.4':
     dependencies:
-      '@types/express-serve-static-core': 5.1.5
+      '@types/express-serve-static-core': 4.19.9
       '@types/node': 20.19.43
     optional: true
 
@@ -14973,7 +15009,7 @@ snapshots:
       '@codemirror/lint': 6.9.5
       '@codemirror/search': 6.7.0
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
 
   collect-v8-coverage@1.0.4: {}
 
