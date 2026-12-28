@@ -1714,6 +1714,98 @@ describe('FormRenderer read-only text with line breaks', () => {
   });
 });
 
+describe('FormRenderer long-text table column', () => {
+  const schema: FormDefinitionSchema = {
+    fields: [
+      {
+        columns: [
+          { fieldKey: 'name', label: '品項', required: false, type: 'text' },
+          {
+            fieldKey: 'note',
+            label: '說明',
+            required: false,
+            type: 'textarea',
+          },
+        ],
+        fieldKey: 'items',
+        label: '明細',
+        required: false,
+        type: 'table',
+      },
+    ],
+    schemaVersion: 1,
+  };
+
+  it('gives the cell a multi-line box and a wider floor', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      schema,
+      value: { items: [{ name: 'Drill', note: '第一行\n第二行' }] },
+    });
+
+    try {
+      const textareas = harness.container.querySelectorAll<HTMLTextAreaElement>(
+        '[data-mock-textarea]',
+      );
+
+      expect(textareas).toHaveLength(1);
+      expect(textareas[0].readOnly).toBe(false);
+      expect(textareas[0].value).toBe('第一行\n第二行');
+      expect(
+        harness.container.querySelector<HTMLElement>('[data-mock-table]')
+          ?.dataset.mockTableColumnMinWidths,
+      ).toBe('160,240');
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it('keeps the value readable when the form is read-only', async (): Promise<void> => {
+    const harness = await mountRenderer({
+      readonly: true,
+      schema,
+      value: { items: [{ name: 'Drill', note: '第一行\n第二行' }] },
+    });
+
+    try {
+      const textarea = harness.container.querySelector<HTMLTextAreaElement>(
+        '[data-mock-textarea]',
+      );
+
+      expect(textarea?.readOnly).toBe(true);
+      expect(textarea?.value).toBe('第一行\n第二行');
+    } finally {
+      await unmountRenderer(harness);
+    }
+  });
+
+  it.each([
+    [true, 1, 3],
+    [true, 5, 5],
+    [true, 20, 8],
+    [false, 20, 3],
+  ])(
+    'with readonly %s shows %i lines in %i rows',
+    async (readonly, lineCount, rows): Promise<void> => {
+      const note = Array.from({ length: lineCount }, () => '行').join('\n');
+      const harness = await mountRenderer({
+        readonly,
+        schema,
+        value: { items: [{ name: 'Drill', note }] },
+      });
+
+      try {
+        expect(
+          harness.container.querySelector<HTMLTextAreaElement>(
+            '[data-mock-textarea]',
+          )?.rows,
+        ).toBe(rows);
+      } finally {
+        await unmountRenderer(harness);
+      }
+    },
+  );
+});
+
 describe('FormRenderer member field', () => {
   function createMemberSchema(): FormDefinitionSchema {
     return {

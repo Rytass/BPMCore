@@ -410,7 +410,7 @@ const FIELD_TYPE_OPTIONS: readonly FieldTypeOption[] = [
 ];
 
 /**
- * Column types a table accepts (ADR 16 §3.10). `textarea`, `radio`, `checkbox`,
+ * Column types a table accepts (ADR 16 §3.10). `radio`, `checkbox`,
  * `file_upload` and a nested `table` are excluded, so the picker is built from
  * the field library minus those rather than from a second hand-kept list.
  */
@@ -3569,7 +3569,7 @@ export function FormBuilderView({
 
     const nextColumn = convertTableColumnType(column, nextType);
     const discarded = [
-      ...readDiscardedColumnSettings(column),
+      ...readDiscardedColumnSettings(column, nextType),
       ...(field.noOverlap &&
       (field.noOverlap.startColumnKey === column.fieldKey ||
         field.noOverlap.endColumnKey === column.fieldKey ||
@@ -6096,11 +6096,17 @@ const DEFAULT_COLUMN_OPTIONS: readonly FormFieldOption[] = [
  * What retyping a column would throw away, named the way the settings panel
  * names it. Everything type-specific goes; identity, label, required,
  * description and placeholder survive (see {@link convertTableColumnType}).
- * An empty list means the confirmation has nothing to warn about.
+ * An empty list means the confirmation has nothing to warn about, as between
+ * the two text types, which share every setting.
  */
 function readDiscardedColumnSettings(
   column: TableColumnDefinition,
+  nextType: TableColumnDefinition['type'],
 ): readonly string[] {
+  if (isTextFieldType(column.type) && isTextFieldType(nextType)) {
+    return [];
+  }
+
   const discarded: string[] = [];
 
   if (typeof column.defaultValue !== 'undefined') {
@@ -6108,14 +6114,14 @@ function readDiscardedColumnSettings(
   }
 
   if (
-    column.type === 'text' &&
+    isTextFieldDefinition(column) &&
     (typeof column.minLength === 'number' ||
       typeof column.maxLength === 'number')
   ) {
     discarded.push('長度限制');
   }
 
-  if (column.type === 'text' && column.pattern) {
+  if (isTextFieldDefinition(column) && column.pattern) {
     discarded.push('格式');
   }
 
@@ -6488,6 +6494,10 @@ function convertTableColumnType(
   column: TableColumnDefinition,
   type: TableColumnDefinition['type'],
 ): TableColumnDefinition {
+  if (isTextFieldDefinition(column) && isTextFieldType(type)) {
+    return { ...column, type };
+  }
+
   const base = {
     fieldKey: column.fieldKey,
     label: column.label,
@@ -6540,10 +6550,16 @@ function readFieldAsConditionSelectOption(field: FormFieldDefinition): {
   };
 }
 
+function isTextFieldType(
+  type: FormFieldDefinition['type'],
+): type is TextFieldDefinition['type'] {
+  return type === 'text' || type === 'textarea';
+}
+
 function isTextFieldDefinition(
   field: FormFieldDefinition,
 ): field is TextFieldDefinition {
-  return field.type === 'text' || field.type === 'textarea';
+  return isTextFieldType(field.type);
 }
 
 function readStringDefaultValue(
