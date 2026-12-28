@@ -169,6 +169,26 @@ describe('LaunchFormDraftService', () => {
     });
   });
 
+  it('deletes only the draft last saved when the caller says so', async () => {
+    const { deleteRow, service } = createHarness();
+
+    await service.deleteDraft(
+      'member-001',
+      TEMPLATE_ID,
+      '2026-01-05T01:00:00.123Z',
+    );
+
+    expect(deleteRow).toHaveBeenCalledWith({
+      memberId: 'member-001',
+      templateId: TEMPLATE_ID,
+      updatedAt: new Date('2026-01-05T01:00:00.123Z'),
+    });
+    await expect(
+      service.deleteDraft('member-001', TEMPLATE_ID, 'yesterday'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(deleteRow).toHaveBeenCalledTimes(1);
+  });
+
   it('offers only files the member uploaded that are on no case', async () => {
     const { findAttachments, service } = createHarness();
     const draft = Object.assign(new LaunchFormDraftEntity(), {

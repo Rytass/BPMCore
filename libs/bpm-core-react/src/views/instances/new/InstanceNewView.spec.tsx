@@ -263,9 +263,13 @@ jest.mock('../../../lib/auth-provider', () => ({
   }),
 }));
 
+const pushMock = jest.fn();
+
 jest.mock('../../../lib/router-adapter', () => ({
   useRouterAdapter: (): Readonly<Record<string, unknown>> => ({
-    push: jest.fn(),
+    push: (path: string): void => {
+      pushMock(path);
+    },
   }),
 }));
 
@@ -1294,7 +1298,66 @@ describe('InstanceNewView drafts', () => {
     expect(submitMock.mock.calls[0]?.[0].formData).toMatchObject({
       reason: '搬遷',
     });
-    expect(deleteDraftMock).toHaveBeenCalledWith('template-1');
+    expect(deleteDraftMock).toHaveBeenCalledWith(
+      'template-1',
+      '2026-01-05T01:00:00.000Z',
+    );
+
+    await unmountLaunchView(harness);
+  });
+
+  it('drops only the draft it last saved, and waits for that before leaving', async (): Promise<void> => {
+    const pending: { resolve?: (deleted: boolean) => void } = {};
+
+    readDraftMock.mockResolvedValue(draft());
+    deleteDraftMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve): void => {
+          pending.resolve = resolve;
+        }),
+    );
+
+    const harness = await mountLaunchView();
+
+    await click(harness.container, '存草稿');
+    await clickSubmit(harness.container);
+
+    expect(deleteDraftMock).toHaveBeenCalledWith(
+      'template-1',
+      '2026-01-05T02:00:00.000Z',
+    );
+    expect(pushMock).not.toHaveBeenCalled();
+
+    await act(async (): Promise<void> => {
+      pending.resolve?.(true);
+    });
+
+    expect(pushMock).toHaveBeenCalledWith('/instances/instance-2');
+
+    await unmountLaunchView(harness);
+  });
+
+  it.each([
+    ['never answers', (): Promise<boolean> => new Promise((): void => undefined)],
+    ['fails', (): Promise<boolean> => Promise.reject(new Error('offline'))],
+  ])('leaves for the case when the delete %s', async (_, answer): Promise<void> => {
+    readDraftMock.mockResolvedValue(draft());
+    deleteDraftMock.mockImplementationOnce(answer);
+
+    const harness = await mountLaunchView();
+
+    jest.useFakeTimers();
+
+    try {
+      await clickSubmit(harness.container);
+      await act(async (): Promise<void> => {
+        await jest.advanceTimersByTimeAsync(3000);
+      });
+
+      expect(pushMock).toHaveBeenCalledWith('/instances/instance-2');
+    } finally {
+      jest.useRealTimers();
+    }
 
     await unmountLaunchView(harness);
   });

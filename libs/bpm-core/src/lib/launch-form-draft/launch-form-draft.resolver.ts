@@ -62,14 +62,21 @@ export class LaunchFormDraftResolver {
   }
 
   @Mutation(() => Boolean, {
-    description: 'Answers false when the member keeps no such draft.',
+    description:
+      'Answers false when the member keeps no such draft. With updatedAt, only the draft last saved then is deleted.',
   })
   deleteLaunchFormDraft(
     @Args('templateId', { type: () => String }, ParseUUIDPipe)
     templateId: string,
     @BPMCurrentMemberId() memberId: string,
+    @Args('updatedAt', { nullable: true, type: () => String })
+    updatedAt?: string | null,
   ): Promise<boolean> {
-    return this.draftService.deleteDraft(memberId, templateId);
+    return this.draftService.deleteDraft(
+      memberId,
+      templateId,
+      updatedAt ?? null,
+    );
   }
 
   @ResolveField(() => String)

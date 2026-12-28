@@ -124,11 +124,28 @@ export class LaunchFormDraftService {
         });
   }
 
-  /** `false` when the member keeps no draft of the template. */
-  async deleteDraft(memberId: string, templateId: string): Promise<boolean> {
+  /**
+   * `false` when the member keeps no draft of the template. With `updatedAt`
+   * only the draft last saved then is deleted: one saved since is another.
+   */
+  async deleteDraft(
+    memberId: string,
+    templateId: string,
+    updatedAt: string | null = null,
+  ): Promise<boolean> {
     this.assertEnabled();
 
-    const result = await this.draftRepository.delete({ memberId, templateId });
+    const savedAt = updatedAt === null ? null : new Date(updatedAt);
+
+    if (savedAt && Number.isNaN(savedAt.getTime())) {
+      throw new BadRequestException('updatedAt must be a date');
+    }
+
+    const result = await this.draftRepository.delete({
+      memberId,
+      templateId,
+      ...(savedAt ? { updatedAt: savedAt } : {}),
+    });
 
     return (result.affected ?? 0) > 0;
   }

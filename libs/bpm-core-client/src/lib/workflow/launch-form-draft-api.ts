@@ -108,17 +108,21 @@ export async function saveLaunchFormDraft(input: {
   return data.saveLaunchFormDraft.updatedAt;
 }
 
-/** `false` when the member keeps no draft of the template. */
+/**
+ * `false` when the member keeps no draft of the template. With `updatedAt`
+ * only the draft last saved then is deleted.
+ */
 export async function deleteLaunchFormDraft(
   templateId: string,
+  updatedAt?: string | null,
 ): Promise<boolean> {
   const data = await requestGraphQl<{
     readonly deleteLaunchFormDraft: boolean;
   }>(
-    `mutation DeleteLaunchFormDraft($templateId: String!) {
-      deleteLaunchFormDraft(templateId: $templateId)
+    `mutation DeleteLaunchFormDraft($templateId: String!, $updatedAt: String) {
+      deleteLaunchFormDraft(templateId: $templateId, updatedAt: $updatedAt)
     }`,
-    { templateId },
+    { templateId, updatedAt: updatedAt ?? null },
   );
 
   return data.deleteLaunchFormDraft;

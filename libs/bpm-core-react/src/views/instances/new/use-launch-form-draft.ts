@@ -19,6 +19,9 @@ import {
 } from './launch-form-draft-values';
 import type { CaseCopyNotice } from './use-case-copy-prefill';
 
+/** The launch page leaves once this is over, whatever the delete does. */
+const DRAFT_DELETE_TIMEOUT_MS = 3000;
+
 type DraftLookup =
   /** No drafts here: turned off, an older API, or a failed read. */
   | { readonly status: 'unavailable'; readonly templateId: string }
@@ -36,6 +39,8 @@ interface DraftState {
   readonly current: boolean;
   readonly key: string;
   readonly notice: CaseCopyNotice | null;
+  /** `updatedAt` of the draft as this page read or last kept it. */
+  readonly savedAt: string | null;
 }
 
 export interface LaunchFormDraftControl {
@@ -46,8 +51,11 @@ export interface LaunchFormDraftControl {
   readonly current: boolean;
   /** `false` when another form was opened meanwhile, which is left alone. */
   readonly discard: () => Promise<boolean>;
-  /** After a submission: the draft has become a case. */
-  readonly forget: () => void;
+  /**
+   * After a submission: the draft has become a case. A draft saved elsewhere
+   * since stays. Never rejects.
+   */
+  readonly forget: () => Promise<void>;
   /** Remounts the form when a draft is put in or taken out. */
   readonly key: string | undefined;
   readonly notice: CaseCopyNotice | null;
@@ -82,6 +90,22 @@ function readRestoredNotice(
         ? 'warning'
         : 'info',
   };
+}
+
+/** `fallback` when `task` has not settled in time; its answer is then ignored. */
+function settleWithin<T>(
+  task: Promise<T>,
+  milliseconds: number,
+  fallback: T,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  return Promise.race([
+    task,
+    new Promise<T>((resolve): void => {
+      timer = setTimeout((): void => resolve(fallback), milliseconds);
+    }),
+  ]).finally((): void => clearTimeout(timer));
 }
 
 async function lookUpDraft(context: LaunchContext): Promise<DraftLookup> {
@@ -168,6 +192,7 @@ export function useLaunchFormDraft({
       current: false,
       key: `${scope}/blank`,
       notice: null,
+      savedAt: null,
     };
 
     // Another template's form was here before: its values do not follow. A copy
@@ -219,6 +244,7 @@ export function useLaunchFormDraft({
       current: true,
       key: `${scope}/draft`,
       notice: readRestoredNotice(draft.updatedAt, restored),
+      savedAt: draft.updatedAt,
     });
   }, [context, copying, lookup, scope, state]);
 
@@ -246,15 +272,25 @@ export function useLaunchFormDraft({
         current: false,
         key: `${scope}/discarded-${discardCountRef.current}`,
         notice: null,
+        savedAt: null,
       });
 
       return true;
     },
-    forget: (): void => {
-      if (templateId && shown?.current) {
-        // The case exists either way; a draft left behind can be discarded.
-        void deleteLaunchFormDraft(templateId).catch((): void => undefined);
+    forget: async (): Promise<void> => {
+      if (!templateId || !shown?.current) {
+        return;
       }
+
+      // The case exists either way; a draft left behind can be discarded.
+      await settleWithin(
+        deleteLaunchFormDraft(templateId, shown.savedAt).then(
+          (): void => undefined,
+          (): void => undefined,
+        ),
+        DRAFT_DELETE_TIMEOUT_MS,
+        undefined,
+      );
     },
     key: shown?.key,
     notice: shown?.notice ?? null,
@@ -278,6 +314,7 @@ export function useLaunchFormDraft({
       setState({
         ...shown,
         current: true,
+        savedAt: updatedAt,
         notice: {
           content: `草稿已存（${formatDateTime(updatedAt)}），下次從這個範本發起會自動帶入。`,
           severity: 'info',

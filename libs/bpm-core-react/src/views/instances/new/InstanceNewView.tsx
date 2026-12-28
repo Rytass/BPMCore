@@ -424,7 +424,7 @@ function NewApprovalInstanceContent({
         }),
       });
 
-      draft.forget();
+      await draft.forget();
       router.push(routes.caseDetail(instanceId));
     } catch (requestError: unknown) {
       setError(readErrorMessage(requestError, language));
