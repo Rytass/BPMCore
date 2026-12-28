@@ -42,6 +42,12 @@ import {
   writeConditionValueList,
   type ConditionValueOption,
 } from '@rytass/bpm-core-shared/workflow-graph';
+import type { OrgUnitRecord } from '@rytass/bpm-core-client/organization';
+import {
+  PICKER_MENU_MAX_HEIGHT,
+  readOrgUnitOption,
+  type OrgUnitOption,
+} from '../../../../components/admin-picker-options';
 import type { ApproverSourceOption } from './approver-source-groups';
 import { InfoTip } from '../InfoTip';
 import {
@@ -602,6 +608,77 @@ function readTypedConditionValues(text: string): string {
   );
 }
 
+/**
+ * The org units a condition on a 組織選擇 field compares with. The stored value
+ * is the unit's id, so a rename changes nothing; a unit the directory no longer
+ * lists stays picked, marked, until the author takes it out.
+ */
+export function ConditionOrgUnitPicker({
+  multiple,
+  onChange,
+  orgUnits,
+  value,
+}: {
+  /** 「屬於任一個」: `value` is a list as `writeConditionValueList` stores it. */
+  readonly multiple: boolean;
+  readonly onChange: (value: string) => void;
+  /** Live units only; empty while the directory has not loaded. */
+  readonly orgUnits: readonly OrgUnitRecord[];
+  readonly value: string;
+}): ReactElement {
+  const values = multiple
+    ? readConditionValueList(value)
+    : value
+      ? [value]
+      : [];
+  const options = orgUnits.map(readOrgUnitOption);
+  // Never the bare id: it is a key, and tells the author nothing.
+  const unlistedName =
+    orgUnits.length > 0 ? '已停用或不存在的組織' : '尚未載入的組織';
+  const picked = values.map(
+    (id): OrgUnitOption =>
+      options.find((option) => option.id === id) ?? {
+        id,
+        name: unlistedName,
+      },
+  );
+
+  return (
+    <div style={{ ...TIGHT_STACK_STYLE, flex: 1, minWidth: 200 }}>
+      {multiple ? (
+        <Select
+          clearable={false}
+          flip
+          fullWidth
+          // Not one Select that changes mode: its input would turn uncontrolled.
+          key="multiple"
+          menuMaxHeight={PICKER_MENU_MAX_HEIGHT}
+          mode="multiple"
+          onChange={(next): void =>
+            onChange(writeConditionValueList(next.map((option) => option.id)))
+          }
+          options={options}
+          overflowStrategy="wrap"
+          placeholder="選擇組織（可複選）"
+          value={picked}
+        />
+      ) : (
+        <Select
+          clearable={false}
+          flip
+          fullWidth
+          key="single"
+          menuMaxHeight={PICKER_MENU_MAX_HEIGHT}
+          onChange={(option): void => onChange(option?.id ?? '')}
+          options={options}
+          placeholder="選擇組織"
+          value={picked[0] ?? null}
+        />
+      )}
+    </div>
+  );
+}
+
 type ConditionDraft = Readonly<{
   fieldKey: string;
   operator: WorkflowEdgeConditionOperator | null;
@@ -626,11 +703,13 @@ export function EntryConditionEditor({
   expression,
   formSchema,
   onChange,
+  orgUnits,
   renderExpressionField,
 }: {
   readonly expression: string;
   readonly formSchema: FormDefinitionSchema | null;
   readonly onChange: (expression: string) => void;
+  readonly orgUnits: readonly OrgUnitRecord[];
   readonly renderExpressionField: () => ReactElement;
 }): ReactElement {
   const fields = readSimpleConditionFields(formSchema);
@@ -755,7 +834,14 @@ export function EntryConditionEditor({
           />
         ) : null}
         {field && needsValue ? (
-          draft.operator === 'CONTAINS_ANY' ? (
+          field.type === 'org_unit' ? (
+            <ConditionOrgUnitPicker
+              multiple={draft.operator === 'CONTAINS_ANY'}
+              onChange={(value): void => commit({ ...draft, value })}
+              orgUnits={orgUnits}
+              value={draft.value}
+            />
+          ) : draft.operator === 'CONTAINS_ANY' ? (
             <ConditionAnyValuePicker
               key={field.fieldKey}
               onChange={(value): void => commit({ ...draft, value })}
@@ -788,10 +874,13 @@ export function EntryConditionEditor({
           )
         ) : null}
       </div>
-      {draft.operator === 'CONTAINS_ANY' &&
+      {(draft.operator === 'CONTAINS_ANY' ||
+        (field?.type === 'org_unit' && needsValue)) &&
       readConditionValueList(draft.value).length === 0 ? (
         <Typography color="text-warning" variant="caption">
-          至少要有一個值；填好之前，這個條件的修改不會存下來。
+          {field?.type === 'org_unit'
+            ? '請選擇組織'
+            : '至少要有一個值；填好之前，這個條件的修改不會存下來。'}
         </Typography>
       ) : null}
       <div>
