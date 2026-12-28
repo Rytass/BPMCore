@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { MemberMetadata } from '@rytass/bpm-core-shared';
 import {
   BPM_IDENTITY_OPTIONS,
@@ -83,18 +84,8 @@ export class IdentityService {
     }
 
     const metadata = await this.memberResolver.resolve(memberId);
-    const fetchedAt = now;
-    const expiresAt = new Date(
-      now.getTime() + this.identityOptions.memberMetadataCacheTtlMs,
-    );
 
-    const cacheEntity = cached ?? new MemberMetadataCacheEntity();
-    cacheEntity.fetchedAt = fetchedAt;
-    cacheEntity.expiresAt = expiresAt;
-    cacheEntity.memberId = memberId;
-    cacheEntity.metadata = metadata;
-
-    await this.cacheRepository.save(cacheEntity);
+    await this.writeCache(new Map([[memberId, metadata]]), now);
 
     return metadata;
   }
@@ -114,60 +105,39 @@ export class IdentityService {
     const cachedRows = await this.cacheRepository.find({
       where: { memberId: In([...uniqueMemberIds]) },
     });
-    const cacheEntityByMemberId = new Map(
-      cachedRows.map((row): readonly [string, MemberMetadataCacheEntity] => [
-        row.memberId,
-        row,
-      ]),
+    const cachedMetadataByMemberId = new Map(
+      cachedRows
+        .filter((row): boolean => row.expiresAt > now)
+        .map((row): readonly [string, MemberMetadata] => [
+          row.memberId,
+          row.metadata,
+        ]),
     );
-    const metadataByMemberId = new Map<string, MemberMetadata>();
-    const staleMemberIds: string[] = [];
+    const staleMemberIds = uniqueMemberIds.filter(
+      (memberId): boolean => !cachedMetadataByMemberId.has(memberId),
+    );
+    const resolvedMetadataByMemberId =
+      staleMemberIds.length > 0
+        ? await this.memberResolver.resolveMany(staleMemberIds)
+        : new Map<string, MemberMetadata>();
+    const metadataToCache = new Map(
+      staleMemberIds.flatMap(
+        (memberId): readonly (readonly [string, MemberMetadata])[] => {
+          const metadata = resolvedMetadataByMemberId.get(memberId);
 
-    for (const memberId of uniqueMemberIds) {
-      const cached = cacheEntityByMemberId.get(memberId);
+          return metadata ? [[memberId, metadata]] : [];
+        },
+      ),
+    );
 
-      if (cached && cached.expiresAt > now) {
-        metadataByMemberId.set(memberId, cached.metadata);
-      } else {
-        staleMemberIds.push(memberId);
-      }
-    }
-
-    if (staleMemberIds.length > 0) {
-      const resolvedMap =
-        await this.memberResolver.resolveMany(staleMemberIds);
-      const expiresAt = new Date(
-        now.getTime() + this.identityOptions.memberMetadataCacheTtlMs,
-      );
-      const entitiesToSave: MemberMetadataCacheEntity[] = [];
-
-      for (const memberId of staleMemberIds) {
-        const metadata = resolvedMap.get(memberId);
-
-        if (!metadata) {
-          continue;
-        }
-
-        const cacheEntity =
-          cacheEntityByMemberId.get(memberId) ??
-          new MemberMetadataCacheEntity();
-
-        cacheEntity.memberId = memberId;
-        cacheEntity.metadata = metadata;
-        cacheEntity.fetchedAt = now;
-        cacheEntity.expiresAt = expiresAt;
-
-        entitiesToSave.push(cacheEntity);
-        metadataByMemberId.set(memberId, metadata);
-      }
-
-      if (entitiesToSave.length > 0) {
-        await this.cacheRepository.save(entitiesToSave);
-      }
-    }
+    await this.writeCache(metadataToCache, now);
 
     return memberIds
-      .map((memberId) => metadataByMemberId.get(memberId))
+      .map(
+        (memberId): MemberMetadata | undefined =>
+          cachedMetadataByMemberId.get(memberId) ??
+          metadataToCache.get(memberId),
+      )
       .filter((metadata): metadata is MemberMetadata => Boolean(metadata));
   }
 
@@ -281,12 +251,13 @@ export class IdentityService {
       options.page !== undefined || options.pageSize !== undefined;
 
     if (wantsPagination && this.memberResolver.searchPaged) {
+      const now = new Date();
       const page = await this.memberResolver.searchPaged(searchText, {
         page: normalizePage(options.page),
         pageSize: normalizePageSize(options.pageSize),
       });
 
-      await this.cacheMemberMetadata(page.items);
+      await this.cacheMemberMetadata(page.items, now);
 
       return page.items;
     }
@@ -302,56 +273,78 @@ export class IdentityService {
 
   /**
    * Backfills the per-id `member_metadata_cache` rows for members
-   * returned by a paged search, reusing the same row entities and TTL as
-   * `resolveMany`. Unlike `resolveMany` (which only rewrites rows it had
-   * to re-fetch), every returned member is refreshed here since a paged
-   * search always carries authoritative host data. The page query itself
-   * is never row-cached; only the individual member metadata is.
+   * returned by a paged search, with the same TTL as `resolveMany`.
+   * Unlike `resolveMany` (which only rewrites rows it had to re-fetch),
+   * every returned member is refreshed here since a paged search always
+   * carries authoritative host data. The page query itself is never
+   * row-cached; only the individual member metadata is. A member listed
+   * twice is cached as first listed. `fetchedAt` is when the search began.
    */
   private async cacheMemberMetadata(
     members: readonly MemberMetadata[],
+    fetchedAt: Date,
   ): Promise<void> {
-    if (members.length === 0) {
+    await this.writeCache(
+      new Map(
+        // Reversed because a Map keeps the last entry of a repeated key.
+        [...members]
+          .reverse()
+          .map((metadata): readonly [string, MemberMetadata] => [
+            metadata.memberId,
+            metadata,
+          ]),
+      ),
+      fetchedAt,
+    );
+  }
+
+  /**
+   * Writes one row per member, keyed on the unique `member_id`: two requests
+   * that both found no row for a member must not fail on the second insert.
+   * No `id` is given, so a row that exists keeps its own. Rows go in member
+   * id order, so overlapping batches lock them in the same order.
+   *
+   * `fetchedAt` is when the request began, before it asked the host. A row
+   * from a request that began later is left as it is, so a slow lookup cannot
+   * put older metadata back.
+   */
+  private async writeCache(
+    metadataByMemberId: ReadonlyMap<string, MemberMetadata>,
+    fetchedAt: Date,
+  ): Promise<void> {
+    if (metadataByMemberId.size === 0) {
       return;
     }
 
-    const now = new Date();
     const expiresAt = new Date(
-      now.getTime() + this.identityOptions.memberMetadataCacheTtlMs,
+      fetchedAt.getTime() + this.identityOptions.memberMetadataCacheTtlMs,
     );
-    const memberIds = members.map((member) => member.memberId);
-    const existingRows = await this.cacheRepository.find({
-      where: { memberId: In([...memberIds]) },
-    });
-    const existingRowByMemberId = new Map(
-      existingRows.map((row): readonly [string, MemberMetadataCacheEntity] => [
-        row.memberId,
-        row,
-      ]),
-    );
-    const seenMemberIds = new Set<string>();
-    const entitiesToSave: MemberMetadataCacheEntity[] = [];
+    const rows = [...metadataByMemberId]
+      .sort(([left], [right]): number => (left < right ? -1 : 1))
+      .map(([memberId, metadata]) => ({
+        expiresAt,
+        fetchedAt,
+        memberId,
+        // The column is jsonb; TypeORM's deep partial type has no `unknown`.
+        metadata: metadata as QueryDeepPartialEntity<MemberMetadata>,
+      }));
 
-    for (const metadata of members) {
-      if (seenMemberIds.has(metadata.memberId)) {
-        continue;
-      }
-
-      seenMemberIds.add(metadata.memberId);
-
-      const cacheEntity =
-        existingRowByMemberId.get(metadata.memberId) ??
-        new MemberMetadataCacheEntity();
-
-      cacheEntity.memberId = metadata.memberId;
-      cacheEntity.metadata = metadata;
-      cacheEntity.fetchedAt = now;
-      cacheEntity.expiresAt = expiresAt;
-
-      entitiesToSave.push(cacheEntity);
-    }
-
-    await this.cacheRepository.save(entitiesToSave);
+    // Not `Repository.upsert`: it drops `overwriteCondition`.
+    // TypeORM before 0.3.25 ignores the condition: the last write wins there.
+    await this.cacheRepository
+      // Aliased by its table name, which the condition below refers to.
+      .createQueryBuilder('member_metadata_cache')
+      .insert()
+      .values(rows)
+      .orUpdate(['metadata', 'fetched_at', 'expires_at'], ['member_id'], {
+        overwriteCondition: {
+          where:
+            '"member_metadata_cache"."fetched_at" <= EXCLUDED."fetched_at"',
+        },
+      })
+      // A row left as it is returns nothing to read back.
+      .updateEntity(false)
+      .execute();
   }
 
   /**

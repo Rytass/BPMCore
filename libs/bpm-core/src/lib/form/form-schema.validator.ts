@@ -18,6 +18,7 @@ import {
   TEXT_FIELD_PATTERN_MAX_LENGTH,
 } from '@rytass/bpm-core-shared/form';
 import {
+  isCaseTitlePartField,
   isApprovalInstanceSortTimeField,
   isFilterableFieldType,
   isFormDataValueEmpty,
@@ -193,6 +194,7 @@ function lintFormSchemaValues(
     uiSchema,
     readFieldKeySet(schema),
     readTableFieldKeySet(schema),
+    readCaseTitlePartFieldKeySet(schema),
   );
   const errors = [...schemaErrors, ...uiSchemaErrors];
 
@@ -1572,6 +1574,7 @@ function lintUiSchema(
   uiSchema: unknown,
   fieldKeys: ReadonlySet<string>,
   tableFieldKeys: ReadonlySet<string>,
+  caseTitlePartFieldKeys: ReadonlySet<string>,
 ): readonly string[] {
   if (!isRecord(uiSchema)) {
     return ['uiSchema must be an object'];
@@ -1590,7 +1593,60 @@ function lintUiSchema(
     ...layout.flatMap((item, index) =>
       lintLayoutItem(item, index, fieldKeys, tableFieldKeys),
     ),
+    ...lintCaseTitleFieldKeys(
+      uiSchema.caseTitleFieldKeys,
+      fieldKeys,
+      caseTitlePartFieldKeys,
+    ),
   ];
+}
+
+function lintCaseTitleFieldKeys(
+  value: unknown,
+  fieldKeys: ReadonlySet<string>,
+  caseTitlePartFieldKeys: ReadonlySet<string>,
+): readonly string[] {
+  if (value === undefined) {
+    return [];
+  }
+
+  if (!Array.isArray(value)) {
+    return ['uiSchema.caseTitleFieldKeys must be an array of field keys'];
+  }
+
+  return value.flatMap((key: unknown, index): readonly string[] => {
+    const path = `uiSchema.caseTitleFieldKeys[${index}]`;
+
+    if (typeof key !== 'string' || !fieldKeys.has(key)) {
+      return [`${path} does not match a schema field`];
+    }
+
+    if (value.indexOf(key) !== index) {
+      return [`${path} is duplicated: ${key}`];
+    }
+
+    return caseTitlePartFieldKeys.has(key)
+      ? []
+      : [
+          `${path} names a field that cannot be part of a case title (hidden, table, member, org unit, attachment, date-time or boolean): ${key}`,
+        ];
+  });
+}
+
+/** Read off an unchecked schema: only `type` and `hidden` decide. */
+function readCaseTitlePartFieldKeySet(schema: unknown): ReadonlySet<string> {
+  const fields =
+    isRecord(schema) && Array.isArray(schema.fields) ? schema.fields : [];
+
+  return new Set(
+    fields.flatMap((field: unknown): readonly string[] =>
+      isRecord(field) &&
+      typeof field.fieldKey === 'string' &&
+      isCaseTitlePartField(field as unknown as FormFieldDefinition)
+        ? [field.fieldKey]
+        : [],
+    ),
+  );
 }
 
 function lintLayoutItem(

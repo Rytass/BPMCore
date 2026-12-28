@@ -823,6 +823,28 @@ describe('workflow definition validator', () => {
     },
   );
 
+  it.each(['FAIL', 'INITIATOR_MANAGER', 'SKIP_NODE'] as const)(
+    'rejects excludeInitiator %s on a node the initiator signs',
+    (whenEmpty): void => {
+      const approverResolver: ApproverResolver = { type: 'INITIATOR' };
+
+      expect(
+        lintWorkflowDefinition(
+          createUserTaskWorkflow({
+            approverResolver,
+            excludeInitiator: { whenEmpty },
+          }),
+        ).errors,
+      ).toEqual([
+        WORKFLOW_LINT_MESSAGES.initiatorApproverExcluded('task_manager'),
+      ]);
+      expect(
+        lintWorkflowDefinition(createUserTaskWorkflow({ approverResolver }))
+          .errors,
+      ).toEqual([]);
+    },
+  );
+
   describe('excludeNodeActors', (): void => {
     const DIRECT: ApproverResolver = {
       memberIds: ['member-002'],
@@ -1769,6 +1791,10 @@ describe('workflow definition validator: the form and earlier-signer approver so
       expect(
         lintRecipients({ type: 'FUTURE_TYPE' } as unknown as ApproverResolver),
       ).toEqual([`${PATH}.type is not supported`]);
+    });
+
+    it('accepts INITIATOR recipients', (): void => {
+      expect(lintRecipients({ type: 'INITIATOR' })).toEqual([]);
     });
 
     it('still accepts DYNAMIC_FORM recipients (反向控制)', (): void => {

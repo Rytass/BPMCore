@@ -1,4 +1,8 @@
 import {
+  isFieldFilledByEntryCondition,
+  readFilledEntryCondition,
+  readConditionValueList,
+  writeConditionValueList,
   NOTIFY_WEBHOOK_CONTEXT_PATHS,
   NOTIFY_WEBHOOK_ENDPOINT_VERSION_MAX,
   NOTIFY_WEBHOOK_TARGET_LIMIT,
@@ -6,6 +10,7 @@ import {
   canUserTaskBeSkippedByManagerChain,
   canUserTaskHaveMultipleApprovers,
   createWorkflowNode,
+  hasCompleteEdgeCondition,
   hasConfiguredConditionEdges,
   isDecisionPolicyUnsatisfiable,
   isOrgManagerChainDecisionPolicyInvalid,
@@ -14,7 +19,9 @@ import {
   isNotifyRecipientsEmpty,
   isNotifyWebhookValueCompatibleWithParameter,
   readConditionExpression,
+  readConditionLabel,
   readConditionOperatorIds,
+  readConditionOperatorOptionsForField,
   readDesignTimeApproverCount,
   EXCLUDE_FORM_MEMBERS_APPROVER_SOURCE_ISSUE,
   readExcludeFormMembersIssues,
@@ -47,6 +54,7 @@ import {
   NotifyWebhookTarget,
   ServiceAction,
   UserTaskNode,
+  UserTaskNodeData,
   WorkflowDefinition,
   WorkflowEdge,
   WorkflowEdgeData,
@@ -2282,10 +2290,13 @@ describe('readNotifyRecipientsIssue — 指定組織主管 needs an organization
 describe('org_unit field conditions', () => {
   const ORG_FIELD = field('org_unit');
 
-  it('offers only "filled / empty" for an org unit', () => {
-    expect(readConditionOperatorIds(ORG_FIELD)).toEqual([
-      'IS_FILLED',
-      'IS_EMPTY',
+  it('offers comparisons with one unit and with a list, named for one unit', () => {
+    expect(readConditionOperatorOptionsForField(ORG_FIELD)).toEqual([
+      { id: 'EQUALS', name: '等於' },
+      { id: 'NOT_EQUALS', name: '不等於' },
+      { id: 'CONTAINS_ANY', name: '屬於任一個' },
+      { id: 'IS_FILLED', name: '已填寫' },
+      { id: 'IS_EMPTY', name: '未填寫' },
     ]);
   });
 
@@ -2298,14 +2309,43 @@ describe('org_unit field conditions', () => {
     ]);
   });
 
-  it('compiles emptiness and refuses value operators', () => {
+  it('compiles a comparison with unit ids, and nothing without one', () => {
+    expect(readConditionExpression(ORG_FIELD, 'EQUALS', 'o1')).toBe(
+      'has(form.f) && (form.f != null && form.f == "o1")',
+    );
+    expect(readConditionExpression(ORG_FIELD, 'NOT_EQUALS', 'o1')).toBe(
+      '!(has(form.f) && (form.f != null && form.f == "o1"))',
+    );
+    expect(
+      readConditionExpression(ORG_FIELD, 'CONTAINS_ANY', '["o1","o2"]'),
+    ).toBe('has(form.f) && (form.f != null && form.f in ["o1","o2"])');
+    expect(readConditionExpression(ORG_FIELD, 'EQUALS', '')).toBeUndefined();
+    expect(
+      readConditionExpression(ORG_FIELD, 'CONTAINS_ANY', '[]'),
+    ).toBeUndefined();
+  });
+
+  it('labels units by the names given, and never shows an id', () => {
+    const names = [{ id: 'o1', name: '甲部' }];
+
+    expect(readConditionLabel(ORG_FIELD, 'EQUALS', 'o1', names)).toBe(
+      `${ORG_FIELD.label} 等於 甲部`,
+    );
+    expect(
+      readConditionLabel(ORG_FIELD, 'CONTAINS_ANY', '["o1","gone"]', names),
+    ).toBe(`${ORG_FIELD.label} 屬於任一個 甲部、找不到的組織`);
+  });
+
+  it('compiles emptiness as before and refuses an ordering', () => {
     expect(readConditionExpression(ORG_FIELD, 'IS_FILLED', undefined)).toBe(
       'has(form.f) && (form.f != null && form.f != "")',
     );
     expect(readConditionExpression(ORG_FIELD, 'IS_EMPTY', undefined)).toBe(
       '!(has(form.f) && (form.f != null && form.f != ""))',
     );
-    expect(readConditionExpression(ORG_FIELD, 'EQUALS', 'o1')).toBeUndefined();
+    expect(
+      readConditionExpression(ORG_FIELD, 'GREATER_THAN', 'o1'),
+    ).toBeUndefined();
   });
 
   it('still compiles EQUALS on a text field (control)', () => {
@@ -2810,6 +2850,12 @@ describe('canUserTaskHaveMultipleApprovers', () => {
     readonly policy: DecisionPolicy;
     readonly resolver: ApproverResolver;
   }>([
+    {
+      expected: false,
+      name: 'PARALLEL_ALL over the applicant',
+      policy: { type: 'PARALLEL_ALL' },
+      resolver: { type: 'INITIATOR' },
+    },
     {
       expected: false,
       name: 'SINGLE over three members',
@@ -4576,6 +4622,82 @@ describe('isPassThroughExclusiveGateway', () => {
   });
 });
 
+describe('hasCompleteEdgeCondition', () => {
+  it.each<readonly [string, WorkflowEdgeData, boolean]>([
+    ['a CEL expression', { condition: 'form.amount > 100' }, true],
+    [
+      'structured fields only',
+      {
+        conditionFieldKey: 'amount',
+        conditionOperator: 'GREATER_THAN',
+        conditionValue: '100',
+      },
+      true,
+    ],
+    [
+      'IS_FILLED, which needs no value',
+      { conditionFieldKey: 'amount', conditionOperator: 'IS_FILLED' },
+      true,
+    ],
+    [
+      'IS_EMPTY, which needs no value',
+      { conditionFieldKey: 'amount', conditionOperator: 'IS_EMPTY' },
+      true,
+    ],
+    ['nothing', {}, false],
+    ['a blank CEL expression', { condition: '  ' }, false],
+    [
+      'a field with no operator',
+      { conditionFieldKey: 'amount', conditionValue: '100' },
+      false,
+    ],
+    [
+      'an operator with no field',
+      { conditionOperator: 'EQUALS', conditionValue: '100' },
+      false,
+    ],
+    [
+      'a comparison with no value',
+      { conditionFieldKey: 'amount', conditionOperator: 'EQUALS' },
+      false,
+    ],
+    [
+      'a comparison with a cleared value',
+      {
+        conditionFieldKey: 'amount',
+        conditionOperator: 'EQUALS',
+        conditionValue: '',
+      },
+      false,
+    ],
+  ])('%s → %s', (_name, data, expected) => {
+    expect(hasCompleteEdgeCondition(data)).toBe(expected);
+  });
+
+  it('decides what readWorkflowDefinitionIssue asks of a split gateway', () => {
+    const issueOf = (data: WorkflowEdgeData): string | null =>
+      readWorkflowDefinitionIssue({
+        edges: passThroughEdges([data, { isDefault: true }]),
+        meta: { schemaVersion: 1 },
+        nodes: [passThroughNode('exclusiveGateway', 'split')],
+      });
+
+    expect(
+      issueOf({
+        conditionFieldKey: 'amount',
+        conditionOperator: 'GREATER_THAN',
+        conditionValue: '100',
+      }),
+    ).toBeNull();
+    expect(
+      issueOf({
+        conditionFieldKey: 'amount',
+        conditionOperator: 'GREATER_THAN',
+      }),
+    ).toContain('設定條件');
+  });
+});
+
 describe('hasConfiguredConditionEdges — join gateway', () => {
   it('S12 — counts the condition on the only outgoing edge of a join gateway', () => {
     const definition: WorkflowDefinition = {
@@ -4737,5 +4859,172 @@ describe('excludeFormMembers', () => {
     ).toContainEqual(
       expect.stringContaining('不能選擇改派給被排除簽核人的直屬主管'),
     );
+  });
+});
+
+describe('INITIATOR approver', () => {
+  const initiator = { type: 'INITIATOR' } as const;
+  const definition = (
+    data: Partial<UserTaskNodeData>,
+  ): WorkflowDefinition => ({
+    edges: [
+      { data: {}, id: 'e1', source: 'start', target: 'a' },
+      { data: {}, id: 'e2', source: 'a', target: 'end' },
+    ],
+    meta: { schemaVersion: 1 },
+    nodes: [
+      {
+        data: { label: '開始' },
+        id: 'start',
+        position: { x: 0, y: 0 },
+        type: 'startEvent',
+      },
+      {
+        data: {
+          allowAddSigner: true,
+          allowReject: true,
+          allowTransfer: true,
+          approverResolver: initiator,
+          decisionPolicy: { type: 'SINGLE' },
+          label: '確認',
+          returnBehavior: {
+            allowReturn: true,
+            allowedTargets: 'INITIATOR',
+            resubmitStrategy: 'RESTART',
+          },
+          ...data,
+        },
+        id: 'a',
+        position: { x: 0, y: 0 },
+        type: 'userTask',
+      },
+      {
+        data: { label: '結束', endState: 'APPROVED' },
+        id: 'end',
+        position: { x: 0, y: 0 },
+        type: 'endEvent',
+      },
+    ],
+  });
+
+  it('needs no further setting on an approval node or a notify node', () => {
+    expect(readApproverResolverIssue(initiator)).toBeNull();
+    expect(readNotifyRecipientsIssue(initiator)).toBeNull();
+    expect(readWorkflowDefinitionIssue(definition({}))).toBeNull();
+  });
+
+  it('counts as one approver, so a COUNT quorum above 1 can never be met', () => {
+    expect(readDesignTimeApproverCount(initiator)).toBe(1);
+    expect(
+      isDecisionPolicyUnsatisfiable(
+        { threshold: 2, thresholdType: 'COUNT', type: 'QUORUM' },
+        initiator,
+      ),
+    ).toBe(true);
+    expect(
+      isDecisionPolicyUnsatisfiable(
+        { threshold: 1, thresholdType: 'COUNT', type: 'QUORUM' },
+        initiator,
+      ),
+    ).toBe(false);
+  });
+
+  it.each(['FAIL', 'INITIATOR_MANAGER', 'SKIP_NODE'] as const)(
+    'cannot be combined with excludeInitiator %s',
+    (whenEmpty) => {
+      expect(
+        readWorkflowDefinitionIssue(
+          definition({ excludeInitiator: { whenEmpty } }),
+        ),
+      ).toBe(
+        '簽核節點「確認」由申請人本人簽核，不能同時設定申請人不可自簽，否則這一關沒有人可以簽。',
+      );
+      // Control: another source keeps the setting.
+      expect(
+        readWorkflowDefinitionIssue(
+          definition({
+            approverResolver: { memberIds: ['m'], type: 'DIRECT' },
+            excludeInitiator: { whenEmpty },
+          }),
+        ),
+      ).toBeNull();
+    },
+  );
+});
+
+describe('isFieldFilledByEntryCondition', () => {
+  const picked: FormFieldDefinition = {
+    fieldKey: 'picked',
+    label: '會簽人',
+    required: false,
+    type: 'member',
+  };
+  const filled =
+    'has(form.picked) && (form.picked != null && (form.picked != "" && form.picked != []))';
+
+  it('knows the condition the designer writes for 已填寫', () => {
+    expect(readConditionExpression(picked, 'IS_FILLED', undefined)).toBe(
+      filled,
+    );
+    expect(isFieldFilledByEntryCondition(picked, filled)).toBe(true);
+    expect(isFieldFilledByEntryCondition(picked, `  ${filled}\n`)).toBe(true);
+  });
+
+  // Without has(), an untouched field makes the condition throw, not skip.
+  it('has no safe condition for a key has() cannot guard', () => {
+    const field = { ...picked, fieldKey: 'co-signer' };
+    const condition = readConditionExpression(field, 'IS_FILLED', undefined);
+
+    expect(condition).toContain('form["co-signer"] != null');
+    expect(readFilledEntryCondition(field)).toBeNull();
+    expect(isFieldFilledByEntryCondition(field, condition)).toBe(false);
+    expect(readFilledEntryCondition(picked)).toBe(filled);
+  });
+
+  it.each([
+    ['no condition', undefined],
+    ['null', null],
+    ['a blank condition', '  '],
+    ['the opposite', `!(${filled})`],
+    ['another field', filled.split('picked').join('other')],
+    ['an alternative', `${filled} || form.amount > 10`],
+    ['a partial check', 'form.picked != null'],
+  ])('does not take %s as proof', (_name, condition) => {
+    expect(isFieldFilledByEntryCondition(picked, condition)).toBe(false);
+  });
+});
+
+describe('CONTAINS_ANY condition values', () => {
+  it('stores a list in the one string a condition has', () => {
+    const stored = writeConditionValueList(['a,b', '"q"', '', 'a,b']);
+
+    expect(stored).toBe('["a,b","\\"q\\""]');
+    expect(readConditionValueList(stored)).toEqual(['a,b', '"q"']);
+    expect(writeConditionValueList([])).toBe('[]');
+  });
+
+  it.each([
+    [undefined, []],
+    ['  ', []],
+    ['[]', []],
+    ['plain', ['plain']],
+    ['3', ['3']],
+    ['["a",1,"a"]', ['a']],
+  ])('reads %j as %j', (stored, expected) => {
+    expect(readConditionValueList(stored)).toEqual(expected);
+  });
+
+  it('is finished only with at least one value', () => {
+    const condition = {
+      conditionFieldKey: 'tags',
+      conditionOperator: 'CONTAINS_ANY',
+    } as const;
+
+    expect(
+      hasCompleteEdgeCondition({ ...condition, conditionValue: '["a"]' }),
+    ).toBe(true);
+    expect(
+      hasCompleteEdgeCondition({ ...condition, conditionValue: '[]' }),
+    ).toBe(false);
   });
 });

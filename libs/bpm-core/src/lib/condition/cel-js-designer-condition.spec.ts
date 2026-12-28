@@ -4,6 +4,7 @@ import { FormFieldDefinition } from '@rytass/bpm-core-shared/form';
 import {
   readConditionExpression,
   readConditionOperatorIds,
+  writeConditionValueList,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import type { WorkflowEdgeConditionOperator } from '@rytass/bpm-core-shared/workflow';
 
@@ -36,9 +37,12 @@ interface Kind {
   readonly scenarios: readonly Scenario[];
   /** The comparison value the designer stores for an operator that needs one. */
   readonly value: string;
+  /** What it stores for `CONTAINS_ANY`, which compares with a list instead. */
+  readonly valueList?: string;
 }
 
 const UNFILLED: Expected = {
+  CONTAINS_ANY: false,
   EQUALS: false,
   GREATER_THAN: false,
   GREATER_THAN_OR_EQUALS: false,
@@ -69,6 +73,7 @@ const base = { label: 'F', required: false } as const;
 const OPTIONS = [
   { label: 'A', value: 'a' },
   { label: 'B', value: 'b' },
+  { label: 'C', value: 'c' },
 ] as const;
 
 // What an ordering operator gives against `reference` for a value that is
@@ -161,10 +166,15 @@ const multipleKind = (name: string, field: FormFieldDefinition): Kind => ({
     unfilled('absent', ABSENT),
     unfilled('null', null),
     unfilled('empty list', []),
-    filled('contains', ['a', 'b'], MATCH),
-    filled('does not contain', ['b'], OTHER),
+    filled('contains', ['a', 'b'], { ...MATCH, CONTAINS_ANY: true }),
+    filled('contains only another listed one', ['c'], {
+      ...OTHER,
+      CONTAINS_ANY: true,
+    }),
+    filled('does not contain', ['b'], { ...OTHER, CONTAINS_ANY: false }),
   ],
   value: 'a',
+  valueList: writeConditionValueList(['a', 'c']),
 });
 
 const presenceKind = (
@@ -253,12 +263,20 @@ const KINDS: readonly Kind[] = [
     [['empty list', []]],
     ['user-1', 'user-2'],
   ),
-  presenceKind(
-    'org_unit',
-    { ...base, fieldKey: 'unit', type: 'org_unit' },
-    [['empty string', '']],
-    'unit-1',
-  ),
+  {
+    field: { ...base, fieldKey: 'unit', type: 'org_unit' },
+    name: 'org_unit',
+    scenarios: [
+      unfilled('absent', ABSENT),
+      unfilled('null', null),
+      unfilled('empty string', ''),
+      filled('the unit', 'unit-1', { ...MATCH, CONTAINS_ANY: true }),
+      filled('another listed unit', 'unit-2', { ...OTHER, CONTAINS_ANY: true }),
+      filled('an unlisted unit', 'unit-10', { ...OTHER, CONTAINS_ANY: false }),
+    ],
+    value: 'unit-1',
+    valueList: writeConditionValueList(['unit-1', 'unit-2']),
+  },
   presenceKind(
     'table',
     {
@@ -297,7 +315,7 @@ const buildCases = (): readonly Case[] =>
       const expression = readConditionExpression(
         kind.field,
         operator,
-        kind.value,
+        operator === 'CONTAINS_ANY' ? kind.valueList : kind.value,
       );
 
       return kind.scenarios.map((scenario): Case => {
@@ -362,7 +380,14 @@ describe('designer condition expressions under cel-js', () => {
 
   it('never reads a field through `||` after a has() guard', (): void => {
     // cel-js does not short-circuit `||`, so such a string would still throw.
-    expect(cases.filter((item) => item.expression.includes('||'))).toEqual([]);
+    // CONTAINS_ANY is the exception: its `||` only joins `in` tests behind the
+    // `&&` guards, which do short-circuit; the unfilled cases above prove it.
+    expect(
+      cases.filter(
+        (item) =>
+          item.expression.includes('||') && !item.id.includes(' CONTAINS_ANY '),
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -411,6 +436,8 @@ describe('designer condition expressions for a non-identifier key', () => {
       `${ref} == null || ${ref} == "" || ${ref} == []`,
     ],
     [orgUnit, 'IS_FILLED', undefined, `${ref} != null && ${ref} != ""`],
+    [orgUnit, 'EQUALS', 'u', `${ref} != null && ${ref} == "u"`],
+    [orgUnit, 'CONTAINS_ANY', '["u"]', `${ref} != null && ${ref} in ["u"]`],
     [table, 'IS_FILLED', undefined, `${ref} != null && size(${ref}) > 0`],
     [table, 'IS_EMPTY', undefined, `${ref} == null || size(${ref}) == 0`],
   ] as const)(

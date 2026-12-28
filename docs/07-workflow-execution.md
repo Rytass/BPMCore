@@ -90,6 +90,9 @@ COMPLETED  TRANSFERRED         CANCELLED
                                  開放中的 task 皆被結束)
 ```
 
+> `ON_HOLD`：能處理這筆 task 的人都在等自己發起的加簽（`holdRequester`）。加簽結束後回到 `PENDING`；
+> 案件取消、拒絕、退回或逾期時同樣轉 `CANCELLED`。等待中不列入待辦，也不做 SLA 掃描（見 `docs/13` §4.3）。
+
 > `TRANSFERRED` 的「本 task 結束、新建一筆」只適用 `SINGLE` 與 `SEQUENTIAL`。群組決策（`PARALLEL_ALL`／`PARALLEL_ANY`／`QUORUM`）
 > 的持有人轉派不結束 task，只在原 task 上替換席位（見 §5.4；未發佈，v0.16.2 之後）。
 
@@ -189,7 +192,7 @@ W6 runtime 會優先執行 `edge.data.condition` 的 CEL expression，並保留�
 - `edge.data.condition`
 - `edge.data.conditionFieldKey`
 - `edge.data.conditionOperator`
-- `edge.data.conditionValue`
+- `edge.data.conditionValue`（`CONTAINS_ANY` 時是選項值或組織 id 的 JSON 陣列）
 - `edge.data.isDefault`
 
 引擎會用 `env`、`form`／`formData`、`initiator`、`instance`（id、state、templateId、templateVersionId、title），加上 `lastDecision`（未發佈，v0.16.2 之後）
@@ -335,6 +338,10 @@ async function resolveApprovers(
   switch (resolver.type) {
     case 'DIRECT':
       return resolver.memberIds;
+
+    case 'INITIATOR':
+      // 申請人本人（instance.initiatorMemberId），不是代為送出的人；不能與 excludeInitiator 並用
+      return [context.instance.initiatorMemberId];
 
     case 'POSITION':
       // 該職位當前的所有持有者；limitToInitiatorOrgUnitScope 為 true 且案件有送件歸屬範圍時，
@@ -498,7 +505,7 @@ async function resolveApprovers(
 - **Publish 檢查**：`minPositionLevel` 必須是整數；`userTask` 的 `decisionPolicy` 必須是
   `SEQUENTIAL` 或 `PARALLEL_ALL`，否則第一位主管簽完就會讓節點結案。另外：`startPositionLevel`
   必須是整數且不可高於 `minPositionLevel`；`startFrom` 的類型要認得、`FORM_MEMBER` 要有 `formPath`、
-  `NODE_ACTOR` 要有 `nodeIds`；`FORM_MEMBER` 指到的欄位必須是**必填、永遠顯示、單選的人員欄位**
+  `NODE_ACTOR` 要有 `nodeIds`；`FORM_MEMBER` 指到的欄位必須是**必填、永遠顯示、單選的人員欄位**（未發佈：進入條件剛好是該欄位「已填寫」時可以非必填）
   （規則同 `FORM_MEMBER_MANAGER`）；`NODE_ACTOR` 指到的關卡必須存在、是簽核關卡、在這個節點的上游、
   不能被跳過、不在平行分支的不同路線上（規則同 `NODE_ACTOR`，用同一個 `readNodeActorSourceIssues`）；
   另外 `NODE_ACTOR` 起點指到的每個關卡都必須只會有一位實際簽核人：`decisionPolicy` 是 `PARALLEL_ALL`、
@@ -525,11 +532,21 @@ async function resolveApprovers(
     且代理人沒有職等或職等較低，**這一關不套用代理、保留原主管**（`delegation_chain` 為空），
     也不沿代理鏈往下找別人。順序仍是：解析 → 代理（含職等檢查）→ 排除申請人 → 去重 → `whenEmpty`；
     被拒絕的代理人若剛好是申請人，因為代理沒有套用，主管不會因此被排除。
+  - **宿主可以關掉代理的檢查**：`BPMRootModule` 設 `managerChainDelegateGradeCheckEnabled: false`（預設 `true`）時，
+    主管鏈節點的代理跟其他節點一樣，不看職等，沒有職等的代理人也會套用，`delegation_chain` 照記，也就不會有
+    `skippedDelegations`。人工轉簽與管理員改派的職等檢查**不受這個選項影響**。排除申請人與去重照常；但主管把代理設給申請人時，
+    不再有職等檢查擋著，節點要設 `excludeInitiator` 才擋得住申請人簽自己的案件。
+    設了之後，代理人是被排除的人（`excludeNodeActors`、`excludeFormMembers` 同理）時，主管那一席會整個移除、不會退回主管本人：
+    沒有人剩下才走 `whenEmpty`，還有職等較低的主管時，由他們簽完這一關，可能沒有任何人達到 `minPositionLevel`。
+    主管代理給同一條鏈上職等較低的主管時，兩席去重成一席，結果相同。
+    宿主開 `keepPrincipalWhenDelegateIsInitiator` 時，代理人是申請人或代送人就退回主管本人，不會整席移除，也不會由申請人簽到自己的案件（§4.4）；因其他設定被排除的代理人，以及代理給職等較低的主管而去重成一席的情況不受影響。
+    接續型主管鏈的 T 仍看實際按同意的人（見上方「怎麼算 T」），前一段由職等較低的代理人簽核時，本關可能再請同一位主管簽一次。
   - **為什麼沒套用要查得到**：不寫進 `delegation_chain`（時間軸與外送 payload 會把那裡的每一筆當成真的代理），
     也沒有新的 `ActivityLogEventTypeEnum` 值；改成在記錄該任務／候選人的 activity payload 加一個可選欄位
     `skippedDelegations`：`TASK_CREATED`（建立時，所有仍在任務上的成員被拒絕的代理——排除申請人之後、去重之前蒐集，所以只被去重擠掉的那一列仍有記錄，而申請人本人被移除的席位不會留下記錄；同一組主管與代理人只記一筆）與 `TASK_CANDIDATE_ACTIVATED`（輪到時重新解析被拒絕的那一筆；即使因代理人已在 task 上或代理路徑經過申請人而沿用原記下的值，被拒絕這件事仍會記錄），
     元素為 `{ principalMemberId, agentMemberId, reason: 'AGENT_POSITION_LEVEL_TOO_LOW', principalLevel, agentLevel }`
     （`agentLevel` 為 `null` 表示代理人沒有職等）。沒有被拒絕的代理時不會出現這個欄位。
+    代理人是申請人或代送人而退回本人時也記在這裡，`reason` 是 `AGENT_IS_INITIATOR`，見 §4.4。
   - **人工轉簽**（GraphQL `decideTask` 與宿主的 S2S 決策端點都走 `decideTask`）：被取代的成員是這位簽核人
     **原本的主管**——若他是代理人，就是 `delegation_chain` 的第一個 `from`，否則是本人。目標沒有職等或職等較低時，
     回 `ForbiddenException`：`簽核節點「{label}」需由職等 {N} 以上的成員簽核，不能轉簽給職等不足的成員`
@@ -717,7 +734,7 @@ async function createTasksForNode(node, token) {
   （讓「通知這個 task 所有人」的消費端不會提前通知還沒輪到的人）；完整順序放在新增的
   `sequentialCandidateMemberIds`。
 - **`TASK_CANDIDATE_ACTIVATED` payload**（`actorMemberId` 為 `null`）：
-  `{ assigneeMemberId, candidateMemberIds: [同一位], originalAssigneeMemberId, assignmentType, candidateMemberId, originalMemberId, sequence, previousMemberId, skippedDelegations?, tokenId }`（`skippedDelegations` 只在主管鏈節點拒絕了代理時出現，見 §4.1.1）。
+  `{ assigneeMemberId, candidateMemberIds: [同一位], originalAssigneeMemberId, assignmentType, candidateMemberId, originalMemberId, sequence, previousMemberId, skippedDelegations?, tokenId }`（`skippedDelegations` 只在代理被拒絕時出現：主管鏈的職等檢查見 §4.1.1，代理人是申請人或代送人見 §4.4）。
   前四個欄位與 `TASK_CREATED` 的收件人欄位同名同義，其餘是這個事件專屬。
 - **給事件消費端（BREAKING）**：SEQUENTIAL task 的 `TASK_CREATED` 只點名第一位簽核人；
   **`TASK_CANDIDATE_ACTIVATED` 才是「現在輪到這位」的訊號**，必須和 `TASK_CREATED` 用同一套
@@ -750,7 +767,8 @@ A -> C -> D
 User Task 節點設定 `excludeInitiator: { whenEmpty }` 後，送出單據的人
 （`instance.initiatorMemberId`）不能是該節點的簽核人。沒有設定時完全沿用 4.3 的行為；
 runtime 讀的是 `instance.workflowSnapshot`，所以模板之後才開啟此設定時，已經在跑的
-instance 不受影響。
+instance 不受影響。簽核人是「申請人本人」（`INITIATOR`）的節點不能開啟它：設計器儲存與發布都會擋
+（直接用 API 存草稿不檢查，發布才擋），沒有經過檢查的定義走到這關時照下面的 `whenEmpty` 處理。
 
 **代送人（`submittedByMemberId`）**：單據可能不是申請人自己送出的——助理、或主管替下屬建單。
 建單人若在申請人的主管鏈上，就會簽到自己建的單（權責分離規則：建單人不得核准自己建立的單）。
@@ -787,6 +805,26 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   `memberId`）——代理人替申請人簽，等於申請人自己簽。這一步在「沒有任何候選人」的檢查之前，
   而且在同一個 `memberId` 的去重之前：申請人把席位代理給名單中另一位簽核人時，
   那位簽核人自己的那一筆不會被申請人的那一筆蓋掉。
+- **代理人是申請人時，可以改成退回本人**：`BPMRootModule` 設 `keepPrincipalWhenDelegateIsInitiator: true`（預設 `false`）時，
+  簽核人的代理路徑若終點是、或中途經過申請人或代送人，**不套用代理，席位留給簽核人本人**（`delegation_chain` 為空），
+  也不沿代理鏈往下找別人。每一種簽核來源、臨時加簽／會簽都適用；沒有設 `excludeInitiator` 的節點也算。
+  - 只看申請人與代送人：代理人只是被 `excludeNodeActors`、`excludeFormMembers` 排除時照原本的規則，
+    例如代理人簽過前面關卡而整關略過（`SKIP_NODE`）的節點仍然略過。代理人同時是申請人或代送人時，以本規則為準。
+  - 只處理代理：簽核人本人就是申請人時，照原本的規則。代送人在沒有排除他的節點是一般簽核人，
+    他把代理設給申請人時同樣退回他本人。
+  - 簽核人本人被本節點排除時仍然移除，沒有人剩下時看排除他本人的那個設定：本人簽過前面關卡、又把代理設給申請人時，
+    走 `excludeNodeActors.whenEmpty`，不是 `excludeInitiator.whenEmpty`；
+    兩者設定不同時結果會跟著變，例如原本略過的節點可能改成報錯。
+  - 順序：解析 → 代理 → 職等檢查（主管鏈）→ 本規則 → 排除 → 去重 → `whenEmpty`。職等檢查先擋下的，只記職等的原因。
+  - 任務的 activity payload 記一筆 `skippedDelegations`：
+    `{ principalMemberId, agentMemberId, excludedMemberId, reason: 'AGENT_IS_INITIATOR' }`；`agentMemberId` 是代理鏈最後的人，
+    `excludedMemberId` 是路徑上第一個碰到的申請人或代送人。
+  - `SEQUENTIAL` 輪到下一位時重新解析，代理路徑碰到申請人或代送人就由本人簽，不沿用建立時存下的代理人。
+    三個例外沿用存下的值（被拒絕的代理仍會記錄）：等待期間席位被管理員改派過、本人在同一個 task 已有另一列（含已結束的列）、
+    本人此時已被本節點排除。職等檢查先擋下代理時不是本規則，改派過的席位會回到本人。
+    等待中的席位改派後，輪到時不會再檢查接手人是否已被本節點排除；這一點不論選項開關都一樣。
+  - 轉簽、改派與 SLA 升級檢查目標的代理關係時也照本規則：目標代理給申請人或代送人，視為由目標本人簽。
+  - 開啟後，席位只因代理給申請人或代送人而全部移除的節點不再走 `excludeInitiator.whenEmpty`：原本整關略過或改派主管的，都改等本人簽。
 - **COUNT 門檻**：排除申請人後剩下的人數低於 `QUORUM` 的 COUNT 門檻時，該 task 的
   `decisionPolicySnapshot` 會把門檻降到剩下的人數（「兩人要同意」變成「其餘的人都要同意」），
   否則任務永遠無法完成。PERCENTAGE 由實際候選人數計算，不需處理。`INITIATOR_MANAGER` 改派的名單同樣適用。
@@ -808,7 +846,7 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   建立時才產生，且以「那個節點」自己的設定為準（失敗會取消 directive，不阻塞主流程）。
   送出會簽要求時另依「目前正在決策的節點」做一次提前檢查，只是常見情況的早期拒絕，
   不保證任務最後掛上的節點也會通過。
-- **Dry run**：只有 dry run 能解析成真實 member id 的 resolver（`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`，
+- **Dry run**：只有 dry run 能解析成真實 member id 的 resolver（`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`／`INITIATOR`，
   以及讀申請人 snapshot 的 `ORG_MANAGER`）才會比對申請人；`SKIP_NODE` 回報該步驟 `SKIPPED`，`FAIL`（或找不到主管）回報 `STOPPED` 並帶說明，
   `INITIATOR_MANAGER` 取申請人 snapshot 中的主管。
 
@@ -954,7 +992,7 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
   不排除任何人。可由簽核人補填的欄位也不擋——本關建立任務時還沒補填，就不排除任何人，不要拿這種欄位當來源。
   另外，簽核來源是 `DYNAMIC_FORM`、它的欄位又列在 `formPaths`、而且 `whenEmpty` 是 `FAIL` 或 `SKIP_NODE` 時，
   每次都會沒人可簽，發布會擋下（存檔不擋）；`EXCLUDED_APPROVER_MANAGER` 不擋。
-- **Dry run**：`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`／`ORG_MANAGER` 照本規則算剩下誰（可見性依傳入的
+- **Dry run**：`DIRECT`／`DYNAMIC_FORM`／`EXPRESSION`／`INITIATOR`／`ORG_MANAGER` 照本規則算剩下誰（可見性依傳入的
   `formSchemaJson`，沒傳就當全部可見；不模擬代理）。要改派主管時只顯示說明，不列人名。
 
 新的錯誤訊息（`{欄位}` 形如 `欄位「離職人」`，多個以「、」連接）：
@@ -1256,6 +1294,7 @@ planner 依下表順序檢查，第一條不過就回它的碼；全部通過才
 | 15 | R8：整張單開著（`PENDING`／`IN_PROGRESS`）的任務只有一張：非臨時、`tokenId = T`、`nodeId = N` | `NEXT_STAGE_NOT_SINGLE` | 擋 N 正在臨時加簽：會簽在 N 建任務時就生出臨時任務，它的 `TASK_CREATED` 在白名單內，所以靠這條擋 |
 | 16 | R9：T 經過的節點（含 N，扣掉 M）沒有 serviceTask；在快照裡找不到的節點也當不准 | `PASSED_SERVICE_TASK` | WEBHOOK 已送出、撤不回，而且它的結果紀錄在 commit 之後才寫，不能靠紀錄判斷；`SET_FORM_FIELD` 改過表單，取回不還原。知會節點（`NOTIFY`）不會出現在 T 的路徑上：它不能接出線，只能是從某一關岔出去的側支，所以 M 後面接知會時 T 已因分流被 consume，由 R7 先擋。被跳過的服務任務其實沒有副作用，仍擋是保守的做法 |
 | 17 | R10：`T.parentTokenId === null`，或 T 經過的節點（含 N）都沒有兩條以上的入邊 | `PASSED_JOIN` | 子 token 走過匯流點時，兄弟已被 consume、不留紀錄；OR 匯流還會取消別條分支的任務，取回救不回來。同分支內的互斥匯合也會被擋 |
+| 18 | 宿主的 `BPMInstanceGuard.checkSignerRecall`（選用）沒有回傳 issue；不在 planner 裡，由寫入側在寫任何東西之前問 | 獨立常數 `SIGNER_RECALL_REFUSED_BY_HOST` | 核准在宿主那邊已產生副作用（例如憑證鎖定、額度占用）時，只有宿主知道。body 另帶 `formDataErrors`，畫面直接顯示宿主的 `message`。宿主沒實作這個方法時不問，見 docs/10 |
 
 **T 經過的節點**：`seq > s0`、`payload.tokenId === T` 的 `TOKEN_ADVANCED` 紀錄裡出現的 `nodeId`、`payload.fromNodeId`、`payload.toNodeId`，扣掉 M。
 
@@ -1289,7 +1328,7 @@ planner 依下表順序檢查，第一條不過就回它的碼；全部通過才
 白名單外的典型例子，全部會被擋：
 
 - `TASK_DECIDED`：任何決定，含轉簽、SLA 自動核准與升級。
-- `TASK_CANDIDATE_ACTIVATED`、`TASK_REASSIGNED`（管理員改派）。
+- `TASK_CANDIDATE_ACTIVATED`、`TASK_REASSIGNED`（管理員改派）、`TASK_HOLD_RELEASED`（加簽結束，回到原簽核人）。
 - `ADHOC_DIRECTIVE_CREATED`：任何人在 s0 之後下的臨時指令，包括 N 的持有人只下通知指令。
 - 其他人（含 N 的持有人）取消指令的 `ADHOC_DIRECTIVE_CANCELLED`；取回者取消非結案通知的指令。
 - `TASK_RECALLED`、`INSTANCE_*`。
@@ -1334,6 +1373,8 @@ host 經 `DecideTaskOptions.transferReason` 傳的**任何自訂 reason，包括
    開關開著而找不到任務，回 404（`NotFoundException`）。
 2. 先讀任務取得 `instanceId`，拿 `pg_advisory_xact_lock(hashtext(instanceId))`，鎖後 planner 會把任務與案件重讀一次再判，所以判的是鎖後的狀態。不過就丟 `ConflictException`，body 是
    `{ code, error: 'Conflict', message, statusCode: 409 }`；`message` 是英文，給 log 用，畫面文案請 client 依 `code` 自己對照。
+   planner 通過後，宿主的 guard 有實作 `checkSignerRecall` 就在這裡問（同一個交易、鎖內）；被擋時整個交易回滾，什麼都沒寫。
+   通過後把 D 的 `recalledAt` 設成本次的時間，查決定列就能直接分辨哪筆同意已被取回。
 3. 把整張單開著的 token 設成 `CONSUMED`，開著的任務（只會有 N 的那一張）設成 `CANCELLED`，候選人跟著 `CANCELLED`。
    planner 已保證整張單沒有別的開著狀態。
 4. 把這張單上尚未處理的待簽通知作廢：`resolution` 設成 `SUPERSEDED`、狀態設成 `READ`，不分管道，也不只限 N 的；
@@ -1350,13 +1391,13 @@ host 經 `DecideTaskOptions.transferReason` 傳的**任何自訂 reason，包括
    - 寫 `TASK_CREATED`（payload 多一個 `recalledTaskId`，`actorMemberId` 是取回者）。**必須寫**：主管鏈與其他「上一輪是建任務還是跳過」的判斷，都拿 `TASK_CREATED` 的 `seq` 比。
    - 寫案件事件 `NODE_ACTIVATED { nodeId: M, taskIds: [新任務] }`，並對取回者發 `TASK_ASSIGNED` 通知。
 8. **不做**：`processRunningInstance`（M 不重新進關）、`spawnCountersignTasksForNode`、`dispatchAdhocStageNotifications`、`cancelPendingAdhocDirectives`（只剩結案通知指令，保留）、
-   host 的決策前檢查（instance guard）、簽章。也不包 `ADVANCE_FAILED` 的記錄：取回不解析簽核人，沒有「往下走失敗」可記。
+   host 的決策前檢查（instance guard 的 `check`；取回只問 `checkSignerRecall`）、簽章。也不包 `ADVANCE_FAILED` 的記錄：取回不解析簽核人，沒有「往下走失敗」可記。
 
 M 的節點在案件快照裡找不到 userTask 時，寫入側會丟 409（訊息是 `Workflow node … was not found`），**這個 409 不帶 `SIGNER_RECALL_` 碼**。
 planner 不檢查 M 的型別；這條走不到靠的是資料不變式：非臨時任務只建在 userTask 上（建任務的函式只在 userTask 分支呼叫；其餘建任務的路徑都沿用既有任務的 `nodeId`：轉簽、取回，以及臨時前加簽被駁回後重開原任務）。
 保留它只是型別守衛與 fail closed。
 
-X 維持 `COMPLETED`，D 與它的簽章原樣保留。歷程呈現「核准、取回、新任務」；簽核歷史列表仍會把 X 顯示成已核准。
+X 維持 `COMPLETED`，D 除了 `recalledAt` 之外，與它的簽章都原樣保留。歷程呈現「核准、取回、新任務」；簽核歷史列表仍會把 X 顯示成已核准。
 
 #### 5.6.5 刻意重疊的縱深
 
@@ -1482,7 +1523,8 @@ async function handleOverdueTask(task) {
   const policy = node.sla.onTimeout ?? 'REMIND'; // 'REMIND' | 'AUTO_APPROVE' | 'ESCALATE' | 'TERMINATE_INSTANCE'
 
   // 1. 先寫 SLA_OVERDUE 通知（同一 task／收件人只寫一次，有唯一索引防重）。
-  //    已存在就直接結束：步驟 2、3 只在「首次建立通知」時執行，因此每個逾時 task 的動作至多執行一次
+  //    一則都沒新建就直接結束：步驟 2、3 只在「有收件人首次收到通知」時執行。
+  //    持有人或席位換人後會再執行一次，各動作自己的次數限制見下文
   const created = await notifications.createSlaNotificationOnce(task, 'SLA_OVERDUE');
   if (!created) return;
 
@@ -1491,6 +1533,7 @@ async function handleOverdueTask(task) {
 
   // 3. 宿主有啟用該策略才執行動作；未啟用時只有步驟 1、2（活動紀錄仍會寫入，但動作不會執行）
   //    預設：REMIND 啟用；AUTO_APPROVE／ESCALATE／TERMINATE_INSTANCE 預設關閉
+  //    設計器用 enabledSlaTimeoutActions query 讀 API 程序的設定，未啟用的策略只加註、仍可選（掃描可能在其他程序執行）
   if (!isEnabledByHost(policy)) return;
 
   switch (policy) {
@@ -1498,14 +1541,14 @@ async function handleOverdueTask(task) {
       break; // 僅步驟 1 的通知
 
     case 'AUTO_APPROVE':
-      // 以 task 的 assignee（無則第一位 candidate，依 createdAt）名義決策，見下方說明
+      // 以 task 的 assignee（無、或已簽過時取最早一位還沒簽的 candidate）名義決策，見下方說明
       await decideTask({ taskId, action: 'APPROVED', decidedByMemberId: actorId,
                          comment: 'SLA timeout auto-approved this task.' });
       break;
 
     case 'ESCALATE':
-      // 若 delegation chain 已有 SLA_ESCALATION 步驟就跳過（防止逐層一路升到頂）
-      if (hasSlaEscalationStep(task)) break;
+      // 若 task 或（多人關卡）任一席位的 delegation chain 已有 SLA_ESCALATION 步驟就跳過（防止逐層一路升到頂）
+      if ([task, ...groupSeats].some(hasSlaEscalationStep)) break;
       // 目標 = 以 actor 為起點往上 escalateLevelsUp 層（至少 1 層）的主管；找不到或等於 actor 就跳過
       const target = await resolveEscalationTarget(actorId, node.sla.escalateLevelsUp); // 示意，非實際 API
       if (!target || target === actorId) break;
@@ -1526,19 +1569,28 @@ async function handleOverdueTask(task) {
 ```
 
 **AUTO_APPROVE 的稽核面（決策已定案，維持現況）**：系統並未以獨立的「系統 actor」決策，而是以 task 的 assignee
-（無 assignee 時為 `task_candidates` 中 `createdAt` 最早的一位）名義呼叫 `decideTask`。因此：
+（無 assignee、或 assignee 已簽過時，為 `task_candidates` 中 `createdAt` 最早且還沒簽的一位）名義呼叫 `decideTask`。因此：
 
 - `task_decisions`、簽章（`signatures.signer_member_id`）與 `TASK_DECIDED` 活動紀錄都歸屬於該成員，看起來像他本人同意。
 - 辨識方式：決策的 `comment` 為固定字串 `SLA timeout auto-approved this task.`，且同一 task 之前有一筆 `SLA_TRIGGERED`（`actor_member_id` 為 null）。
 - 稽核時必須以這兩筆紀錄判斷是否為逾時自動同意，不能只看簽章人。
 
-**AUTO_APPROVE 失敗之後**：自動同意只會試一次，不會自動重試（逾期通知已建立，下一輪掃描不再執行動作）。失敗若屬 §5.5 的範圍，
-會留下 `ADVANCE_FAILED`（`automatic: 'SLA_AUTO_APPROVE'`）。該 task 有 assignee 時，管理員改派給新持有人後，新持有人還沒收過逾期通知，
-下一輪掃描會以新持有人名義再自動同意一次。
+**AUTO_APPROVE 失敗之後**：同一批收件人不會自動重試（逾期通知已建立，下一輪掃描不再執行動作）。失敗若屬 §5.5 的範圍，
+會留下 `ADVANCE_FAILED`（`automatic: 'SLA_AUTO_APPROVE'`）。管理員改派給新持有人後，新持有人還沒收過逾期通知，
+下一輪掃描會再試一次：單人關卡以新持有人名義，多人關卡以最早還沒簽的席位名義。
+
+**AUTO_APPROVE 的次數**：多人關卡（`PARALLEL_ALL`／`PARALLEL_ANY`／`QUORUM`）每筆 task 只成功代簽一次，依同一 task 是否已有
+`payload.automatic = 'SLA_AUTO_APPROVE'` 的 `TASK_DECIDED` 判斷；這筆紀錄與決策同一交易，失敗的嘗試不會留下，因此可重試。
+`SEQUENTIAL` 不受此限，輪到的每一位逾時都各自自動同意。`automatic` 自 v0.18.1 起才寫入，更早版本的代簽不計。
 
 **ESCALATE 的細節**：升級目標不是 delegation rule 查到的，而是組織主管解析（`NotificationService.resolveEscalationTargetMemberId`，逐層呼叫 `OrganizationService.resolveManagerMemberId`，從 actor 往上
 `escalateLevelsUp` 層，至少 1 層）。實際轉交走 `decideTask(TRANSFERRED)` 並帶 `transferReason: 'SLA_ESCALATION'`，
 不受 `allowTransfer` 與主管鏈職等檢查約束。
+
+**多人關卡**（`PARALLEL_ALL`／`PARALLEL_ANY`／`QUORUM`）：第一位簽完後 `tasks.assignee_member_id` 會停在他身上，
+所以掃描改看還開著的席位：通知發給所有還沒簽的人；AUTO_APPROVE 與 ESCALATE 每次只對其中最早的一位做，
+其餘的人仍要自己簽。ESCALATE 與成功的 AUTO_APPROVE 整筆 task 都只做一次，之後席位轉派或改派只補發通知。
+升級目標已簽過這筆、或本來就是待簽的人時不升級，同樣寫一筆 `payload.escalationSkipped: true`。
 
 找到的主管若被這一關的 `excludeInitiator`（§4.4）、`excludeNodeActors`（§4.5）或 `excludeFormMembers`（§4.6）排除
 （含代理關係，由 `WorkflowEngineService.isMemberExcludedFromTask` 判斷），就再往上一層找，直到找到可簽的人。

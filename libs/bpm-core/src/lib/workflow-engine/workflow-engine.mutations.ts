@@ -3,6 +3,7 @@ import { Args, ID, Mutation, Resolver } from '@nestjs/graphql';
 import {
   INITIATOR_RECALL_ERROR_CODES,
   SIGNER_RECALL_ERROR_CODES,
+  SIGNER_RECALL_REFUSED_BY_HOST,
 } from '@rytass/bpm-core-shared/status';
 import {
   BPMAdminOnly,
@@ -126,13 +127,17 @@ export class WorkflowEngineMutations {
       '(`extensions.originalError.statusCode` is 409) whose ' +
       '`extensions.originalError.code` is one of: ' +
       `${Object.values(SIGNER_RECALL_ERROR_CODES).join(', ')}. The ` +
-      '`message` is English, for logs.',
+      '`message` is English, for logs, except for ' +
+      `${SIGNER_RECALL_REFUSED_BY_HOST}, a further code: the host refused, and ` +
+      '`extensions.originalError.formDataErrors` carries its own messages.',
   })
   async recallTaskApproval(
     @Args('input') input: RecallTaskApprovalInput,
     @BPMCurrentMemberId() currentMemberId: string,
+    @BPMCurrentAuthContext() authContext: BPMAuthContext,
   ): Promise<TaskEntity> {
     return this.workflowEngineService.recallTaskApproval({
+      authContext,
       ...(typeof input.comment === 'string' ? { comment: input.comment } : {}),
       // Never read from the input: whoever is signed in is the one taking
       // their own approval back, so a client cannot recall for someone else.
@@ -301,7 +306,9 @@ export class WorkflowEngineMutations {
     description:
       'Ad-hoc pre-approval: spawns a blocking task for the target on the '
       + 'CURRENT stage; the flow stays until the pre-approver approves. '
-      + 'onReject chooses REJECT_INSTANCE or RETURN_TO_ORIGIN. Requires '
+      + 'onReject chooses REJECT_INSTANCE or RETURN_TO_ORIGIN. With '
+      + 'holdRequester the caller cannot act on the stage until the '
+      + 'pre-approval ends, and is assigned it again then. Requires '
       + 'allowAddSigner on the node. Instance-scoped.',
   })
   async requestAdhocPreApproval(
@@ -311,10 +318,13 @@ export class WorkflowEngineMutations {
     onReject: AdhocPreApprovalRejectBehaviorEnum,
     @Args('comment', { nullable: true, type: () => String })
     comment: string | null,
+    @Args('holdRequester', { nullable: true, type: () => Boolean })
+    holdRequester: boolean | null,
     @BPMCurrentMemberId() currentMemberId: string,
   ): Promise<TaskEntity> {
     return this.workflowEngineService.requestAdhocPreApproval({
       comment,
+      holdRequester: holdRequester ?? false,
       onReject,
       requestedByMemberId: currentMemberId,
       target,
@@ -363,7 +373,9 @@ export class WorkflowEngineMutations {
   @Mutation(() => AdhocDirectiveEntity, {
     description:
       'Withdraw a still-pending ad-hoc directive. Only the creator may '
-      + 'withdraw it.',
+      + 'withdraw it. A pre-approval requested with holdRequester can also '
+      + 'be withdrawn while its signers have not finished, by the member it '
+      + 'holds; the stage is theirs to sign again at once.',
   })
   async cancelAdhocDirective(
     @Args('directiveId', { type: () => ID }) directiveId: string,

@@ -161,6 +161,7 @@ describe('@rytass/bpm-core-client/organization', () => {
         childUnitCount: 0,
         openManagerResolutionCount: 1,
         openMembershipCount: 3,
+        templateViewerGrantCount: 2,
       };
       const harness = installFetchMock({ orgUnitRetirementImpact: impact });
       try {
@@ -168,6 +169,7 @@ describe('@rytass/bpm-core-client/organization', () => {
         const request = harness.capture();
 
         expect(request.query).toContain('orgUnitRetirementImpact');
+        expect(request.query).toContain('templateViewerGrantCount');
         expect(request.variables).toEqual({ id: 'unit-1' });
         expect(result).toEqual(impact);
       } finally {

@@ -160,7 +160,8 @@ Shared schema 保留完整欄位；目前 designer UI 實際可編輯的是：
 - `requireApprovalComment`（核准時意見必填；`setUserTaskRequireApprovalComment` command，
   AI 工具 `set_user_task_require_approval_comment`；簽核畫面在送出同意前就要求意見）。
 - `sla`（期限、單位、`calendar` 計算方式、`onTimeout`、`escalateLevelsUp`、
-  `warningAt`）。
+  `warningAt`）。「逾期後」一律列出四個動作；API 回報未開啟的（`enabledSlaTimeoutActions`
+  query）標示「此 API 未開啟」，仍可選，因為逾期掃描可能在其他程序執行。
 - 多 incoming edge 時的 `triggerMode`。
 
 Designer 目前固定新建節點的 `decisionPolicy` 為 `{ type: 'SINGLE' }`；既有
@@ -219,6 +220,10 @@ Task 相關欄位（`TaskRecord`／activity payload）：
   candidateMemberId, originalMemberId, sequence, previousMemberId, tokenId }`；
   前四個欄位與 `TASK_CREATED` 的收件人欄位同義，這個事件是 SEQUENTIAL task「現在輪到這位」
   的訊號（細節見 `07-workflow-execution.md` §4.3）。
+- 加簽時選「對方先簽，簽完再回到我」（`holdRequester`）的三個 activity（細節見 `13-adhoc-directives.md` §4.3）：
+  `ADHOC_DIRECTIVE_CREATED`（標題「加簽，等對方先簽」）與 `ADHOC_DIRECTIVE_CANCELLED`（「撤回加簽，回到原簽核人」）
+  只有 payload 帶 `heldMemberId` 時才上時間軸；`TASK_HOLD_RELEASED`（「加簽結束，回到原簽核人」）在
+  `outcome` 為 `CANCELLED` 時不顯示，避免同一次撤回出現兩筆。
 - activity `INSTANCE_RECALLED`（時間軸標題「申請人收回修改」，意見以「收回原因」顯示；申請人在沒人處理前收回案件，見 `07-workflow-execution.md` §5.7）：`actorMemberId` 是發起人，`nodeId`、`taskId` 為 `null`；payload `{ cancelledTaskIds, comment }`，`comment` 沒填時是 `null`。
 - activity `TASK_RECALLED`（時間軸標題「簽核者取回重辦」，意見以「取回原因」顯示；簽核者取回自己的核准，見 `07-workflow-execution.md` §5.6）：`actorMemberId` 是取回者、
   `nodeId` 是取回者那一關、`taskId` 是被取回的那張任務；payload
@@ -278,6 +283,8 @@ type ApproverResolver =
     }
   | { readonly formPath: string; readonly type: 'DYNAMIC_FORM' }
   | { readonly expression: string; readonly type: 'EXPRESSION' }
+  // 未發佈：申請人本人（代送的單仍是申請人）；不能與 excludeInitiator 並用。舊版引擎會指名拒絕
+  | { readonly type: 'INITIATOR' }
   // 未發佈：依表單上選的人，簽那個人往上 levelsUp 層的主管
   | {
       readonly fallback?: ApproverResolverFallback;
@@ -334,12 +341,20 @@ type ApproverResolverFallback =
 （例如由較新版本存下的定義），否則為 `null`；Designer 遇到時以唯讀顯示，引擎則在節點啟動時拒絕。
 
 Designer 目前提供「指定會員」、「依表單欄位指定」（`DYNAMIC_FORM`／`FORM_MEMBER_MANAGER`）、
-「依前面關卡的簽核者」（`NODE_ACTOR`／`NODE_ACTOR_MANAGER`）、發起人主管、主管鏈、
+申請人本人（`INITIATOR`）、「依前面關卡的簽核者」（`NODE_ACTOR`／`NODE_ACTOR_MANAGER`）、發起人主管、主管鏈、
 指定組織主管（固定組織＝`ORG_UNIT_MANAGER`、表單欄位＝`FORM_ORG_UNIT_MANAGER`）、組織任一人、
 組織特定職位、指定職位等模式；`EXPRESSION` 不開放給一般使用者，
 只由 API／AI 建立並照常顯示。「依表單欄位指定」只列出綁定表單中的 `member` 欄位
 （`formPath` = 欄位的 `fieldKey`）；表單沒有人員選擇欄位時會提示先到表單設計加入，儲存值
 已不再指向人員選擇欄位時保留顯示並警告，不會自動清掉。
+
+**非必填的人員欄位當簽核人**（未發佈）：簽核節點的 `DYNAMIC_FORM`、`FORM_MEMBER_MANAGER` 與主管鏈的 `FORM_MEMBER` 起點，
+欄位原則上須必填；只有這一關的 `entryCondition` 剛好是該欄位「已填寫」（設計器「進階」的進入條件選該欄位＋「已填寫」存下的運算式，
+由 `isFieldFilledByEntryCondition` 逐字比對）時可以非必填，欄位空白就略過這一關。手寫或加了其他條件的運算式不算；可能被隱藏的欄位也不行，
+因為隱藏後仍保留原本的值。關卡已走到卻仍找不到人時（例如繞過發布檢查的定義），照舊丟「找不到簽核人」（有設 `fallback` 的主管鏈則改派），
+不會默默通過。欄位代號不是一般識別字（例如含 `-`）時條件式無法先確認欄位存在，不適用這個例外。
+整條流程只有這一關簽核時，欄位空白就等於沒有人簽核而直接核准，和其他進入條件相同，請自行確認流程合理。
+會被略過的關卡不能當 `NODE_ACTOR` 這類「前面關卡的簽核者」的來源，這一點不變。
 後端 publish validation 會檢查 resolver 必要欄位是否存在，但不會查詢 member /
 position / org id 是否真實存在。
 
@@ -486,8 +501,13 @@ type OrgUnitFieldDefinition = BaseFormFieldDefinition<'org_unit'>;
 - **儲存值**：單一組織單位 id 字串；只存 id，名稱在顯示時才解析。沒選時是省略／`null`。
   沒有 `multiple`（只能選一個組織），也不能當表格欄。`isFormOrgUnitValue(value)` 判斷
   儲存值是否合格（非空白字串）。
-- **條件**：只提供「已填寫／未填寫」（`IS_FILLED`／`IS_EMPTY`），不提供等於／不等於——組織
-  id 不是人能手打的值；也可以餵給 webhook 的 `string` 參數（`json` 亦可）。
+- **條件**（未發佈）：「等於」（`EQUALS`）、「不等於」（`NOT_EQUALS`）、「屬於任一個」（`CONTAINS_ANY`）、
+  「已填寫」、「未填寫」，條件連線與節點的進入條件都能用。設計器用組織選單挑，存的是組織 id
+  （`CONTAINS_ANY` 是 id 的 JSON 陣列），改名不影響；只比對列出的組織，不含下層。沒填時「等於」「屬於任一個」
+  不成立、「不等於」成立。條件裡的組織停用後，設計器仍列出它，顯示為「已停用或不存在的組織」，條件本身不變。連線標籤存的是
+  設定當時的組織名稱，改名後重新設定條件才會更新。一次約可列 48 個組織（uuid，運算式上限 2,000 字元）。
+  試跑的占位值不等於任何組織，要試「等於」「屬於任一個」的路徑得在範例表單自己挑組織。
+  AI 工具 `set_edge_condition` 帶的或沿用的 id 不在組織目錄裡、或目錄是空的時回報錯誤、不寫入。欄位值也可以餵給 webhook 的 `string` 參數（`json` 亦可）。
 - **與簽核來源的關係**：`FORM_ORG_UNIT_MANAGER` 簽該欄位所選組織的主管；`formPath` 指向
   的欄位須是 `org_unit`、必填且不會被隱藏（publish 時檢查）。試跑不解析實際組織，節點顯示占位
   `formOrgUnitManager:<formPath>`，範例表單資料裡的 `org_unit` 欄位填 `formOrgUnit:<fieldKey>`（見上方試跑說明）。
@@ -496,6 +516,8 @@ type OrgUnitFieldDefinition = BaseFormFieldDefinition<'org_unit'>;
 - **送出驗證**：必填沿用既有檢查；有值時必須是非空白、且是 uuid 的字串（和引擎在 `FORM_ORG_UNIT_MANAGER`
   節點查組織前的檢查同一條），否則 `400`：`formData.<fieldKey> must be an organization unit id`。
   簽核者補填的 `org_unit` 欄位（欄位權限不限欄位類型）同一條。後端不會查組織是否存在。
+  存下來的值一律去掉前後空白並轉成小寫（送出、重送、簽核者補填、系統節點寫入都是），和組織目錄的寫法一致；
+  條件是比對文字，寫法不同會走錯路。
 - **Builder**：欄位庫的「組織選擇」，沒有專屬設定項（只有標題、必填等一般欄位共有的設定）；
   不提供預設值 UI，也不能當作表格欄。表單內的顯示／必填／唯讀規則不會把組織選擇欄位列為
   條件來源。
@@ -517,7 +539,8 @@ type OrgUnitFieldDefinition = BaseFormFieldDefinition<'org_unit'>;
 
 可省略的 `startFrom`（鏈從誰的主管開始）與 `startPositionLevel`（職等低於它的主管穿過不簽）
 也在 publish 時檢查：`startPositionLevel` 必須是整數且不可高於 `minPositionLevel`；
-`startFrom: { type: 'FORM_MEMBER', formPath }` 指到的欄位須是必填、永遠顯示的單選人員欄位，
+`startFrom: { type: 'FORM_MEMBER', formPath }` 指到的欄位須是必填、永遠顯示的單選人員欄位
+（非必填的例外見上方「非必填的人員欄位當簽核人」），
 `startFrom: { type: 'NODE_ACTOR', nodeIds }` 指到的關卡須符合 `NODE_ACTOR` 的圖規則，
 而且每個關卡都只能有一位實際簽核人（`canUserTaskHaveMultipleApprovers`：`PARALLEL_ALL`、
 `SEQUENTIAL`、`COUNT` 門檻大於 1 或任何百分比門檻的 `QUORUM` 都不行，除非它只列了一位 `DIRECT` 成員；但那一關若開了「申請人不可自簽」
@@ -597,8 +620,8 @@ interface NotifyWebhookTarget {
 - `CONTEXT` 路徑：`instance.id`、`instance.title`、`instance.templateId`、
   `instance.templateVersionId`、`initiator.memberId`、`node.id`、`node.label`，一律為字串。
 - 知會對象可為空（`DIRECT` 且 `memberIds: []`），前提是至少有一個 webhook。
-- 設計器的「知會對象來源」編輯七種來源，名稱與順序同「簽核來源」：指定會員、依表單欄位指定、依前面關卡的簽核者、
-  指定組織主管、組織任一人、組織特定職位、指定職位。與簽核面板相同，依畫面選擇編輯而不是 JSON 的 `type`：
+- 設計器的「知會對象來源」編輯九種來源，名稱與順序同「簽核來源」：指定會員、依表單欄位指定、申請人本人、依前面關卡的簽核者、
+  發起人主管、指定組織主管、組織任一人、組織特定職位、指定職位。與簽核面板相同，依畫面選擇編輯而不是 JSON 的 `type`：
   「依表單欄位指定」與「依前面關卡的簽核者」各有一個「知會對象」下拉（欄位裡的人／關卡的簽核者＝本人，
   或直屬／第二層／第三層主管，主管存成 `FORM_MEMBER_MANAGER`／`NODE_ACTOR_MANAGER`）；
   「指定組織主管」的「組織」可選固定組織或表單欄位（表單欄位存成 `FORM_ORG_UNIT_MANAGER`）。
@@ -607,7 +630,7 @@ interface NotifyWebhookTarget {
   在知會面板從表單欄位切回固定組織時，`preferClosestOrgUnit` 維持切到表單欄位時的值、不會被移除（原本沒有這個設定的固定組織，來回切一次後會留下 `true`；面板不顯示這個開關），需要時改 JSON。
   `readNodeActorGraphIssues` 也檢查知會節點，
   發布前清單顯示「知會節點「<名稱>」：…」。
-  `ORG_MANAGER`（發起人主管）、`ORG_MANAGER_CHAIN`（主管鏈）、`EXPRESSION`（運算式）雖然引擎接受，設計器只讀：
+  `ORG_MANAGER_CHAIN`（主管鏈）、`EXPRESSION`（運算式）雖然引擎接受，設計器只讀：
   顯示成目前值（並附上目前的設定摘要）、開面板或改 Webhook 都不會改到 `recipients`，要在來源下拉主動改選才會覆寫。
   本版本不認得的 `type` 顯示成「不支援的知會來源」，儲存前必須改選。換來源只改 `recipients`，
   `channels`、`template`、`webhooks` 都保留。
@@ -669,6 +692,16 @@ interface WorkflowEdgeData {
 以維持連線位置。`condition` 是 runtime 執行的 CEL expression；
 `conditionFieldKey`、`conditionOperator`、`conditionValue` 是 designer UI 的
 structured condition metadata，供表單式條件編輯與 fallback 顯示。
+
+多選欄位（核取方塊、多選下拉／搜尋）的值是清單，判斷方式為「包含」（`EQUALS`）、「不包含」（`NOT_EQUALS`）、
+「包含任一個」（`CONTAINS_ANY`，未發佈）、「已填寫」、「未填寫」。`CONTAINS_ANY` 的 `conditionValue` 是選項值的 JSON 陣列
+（`["A","B"]`，用 `readConditionValueList`／`writeConditionValueList` 讀寫），只要勾到其中一個就成立，沒填為不成立；
+至少要選一個值，條件才算完成。節點「進階」的進入條件也能選。選項來自資料來源的欄位沒有選項可列，改成一行輸入一個值。
+AI 工具 `set_edge_condition` 用 `values` 陣列帶入；欄位不是多選、或有值不在選項裡時回報錯誤、不寫入。
+一次列太多值會在發布檢查被擋：運算式上限 2,000 字元，`cel-v2` 另有 200 個節點的上限（約 37 個選項）。
+既有條件不會改寫，其他判斷方式存下的運算式一字不變。
+值超過兩個時，流程圖的連線只畫前兩個加總數（`標籤 包含任一個 急件、機密 等 5 個`，未發佈）；存下的 `label` 仍是完整清單。
+值的名稱本身含「、」、又無法從表單選項對回時，分不出有幾個值，連線維持顯示完整標籤。
 
 ---
 
@@ -813,6 +846,21 @@ apps/client/src/app/templates/[id]/designer
 也一樣。沒有換行的值、可編輯的欄位、以及 `displayAs: 'link'` 成功變成連結的值，都維持原本的
 顯示。欄位型別、`form_data` 的內容與驗證都不變。
 
+### 案件主旨由哪些欄位組成（`uiSchema.caseTitleFieldKeys`）
+
+設計器畫布上方的「案件主旨」，存在 `FormUiSchema.caseTitleFieldKeys`（欄位代號，依選取順序）。
+從發起頁送出（與申請人重送）的案件，標題是這些欄位的值用「 - 」接起來，例如
+「搬遷 - 台北 - 2026-01-05」；不帶欄位名稱。沒填的、當下因 `visibleWhen` 沒顯示的欄位連同分隔號略過，每個值最多 50 個字，換行改成空白。
+
+- 資料來源欄位寫入選項名稱；前端拿不到名稱時寫儲存值（清單仍用快照換成名稱，通知與 Email 會是儲存值）。
+- 沒設定、或選的欄位都沒填：照舊用第一個能當標題的欄位，格式「欄位名稱：值」。
+- 不能選：隱藏欄位、表格、人員、組織、附件、日期時間、是／否。發布檢查會擋。
+- 欄位改代號時跟著改；欄位刪除或變成不能選的型別時自動移除。
+- 送出後才由簽核人或服務節點填的欄位不會補進標題；申請人重送時依當時的值重組。
+- 重送與清單辨識系統組的標題時，只有簽核人或服務節點填的欄位、條件顯示欄位可以不在標題裡，其他有值的欄位要完全相符。
+- 宿主自建發起頁呼叫 `readFormDataCaseTitle` 前，要先拿掉 `visibleWhen` 沒顯示的欄位值。
+- 宿主自己帶標題送出的案件不受影響。已送出的案件用送出時的表單版本，也不受影響。
+
 ---
 
 ## 8. 節點層級欄位存取（`fieldAccess`）
@@ -880,7 +928,8 @@ lock 之後會重讀 task，輸給鎖的那一筆核准現在回 `Task <id> is n
 從活動紀錄算：取 `TASK_CREATED` 的紀錄，且其 `taskId` 對應的 task `isAdhoc === false`，取它的 `nodeId`。
 
 - **不要**用 payload 有沒有 `adhocDirectiveId` 判斷：臨時加簽被拒絕後重開原任務那筆 `TASK_CREATED`
-  （payload 帶 `reopenedFromTaskId`）也帶 `adhocDirectiveId`，但那是原節點的一般任務，要算進去。
+  （payload 帶 `reopenedFromTaskId`）也帶 `adhocDirectiveId`，但原任務若是節點的一般任務，重開的也是，要算進去；
+  原任務本身是加簽時，重開的仍是加簽，不算。
 - 補填節點被 `entryCondition` 排除，或被閘道略過 ⇒ 沒有建立任務，不揭露、核准時也不驗證
   ＝ 這張單不需要補填。流程後段若要讀該欄位，該補填節點就不能帶 `entryCondition`（見 §8.6，發布檢查會擋）。
 - 不用 `TOKEN_ADVANCED` 判斷：節點被抵達就會寫，被跳過的節點也會寫，會把「不適用」與「走過」混在一起。
@@ -1009,8 +1058,8 @@ BPM 自己的發起頁與重送編輯狀態**不渲染、不驗證、不送出**
 - 節點 `fill: 'REQUIRED'` 的補填欄位不得是 boolean（`false` 是有效答案，會被「為空」檢查擋下）。
 - 申請人欄位的 `requiredWhen`／`visibleWhen`／`readonlyWhen` 不得引用補填欄位
   （`applicantRuleReadsApproverFilled`）：送出時補填欄位還是空的，規則只會拿空值比較。
-- 簽核節點 DYNAMIC_FORM 的 `formPath` 指向補填欄位是 V1 不支援的組合：`formPath` 欄位必須是必填成員欄位，補填欄位
-  又禁止必填，所以兩邊的檢查互相衝突，怎麼設都擋（有時兩行同時出現）。
+- 簽核節點 DYNAMIC_FORM 的 `formPath` 指向補填欄位時，補填欄位禁止必填，所以這一關的進入條件必須是該欄位「已填寫」
+  （見上方「非必填的人員欄位當簽核人」），且要放在補填關卡之後；沒有這個條件一律擋。
   知會節點沒有必填限制，可以讀補填欄位，但要放在補填關卡之後（見下一節）；補填時留空就不會通知任何人。
 
 **條件式不能在補填之前讀補填欄位**（發布時以圖可達性判斷，不依賴 CEL 語意）

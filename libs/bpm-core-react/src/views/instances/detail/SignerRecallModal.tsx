@@ -2,10 +2,14 @@
 
 import { ChangeEvent, ReactElement, useEffect, useRef, useState } from 'react';
 import { Input, Modal, Typography } from '@mezzanine-ui/react';
-import { readRequestErrorCode } from '@rytass/bpm-core-client';
+import {
+  readFormDataIssues,
+  readRequestErrorCode,
+} from '@rytass/bpm-core-client';
 import { recallTaskApproval } from '@rytass/bpm-core-client/workflow';
 import {
   SIGNER_RECALL_ERROR_CODES,
+  SIGNER_RECALL_REFUSED_BY_HOST,
   type SignerRecallErrorCode,
 } from '@rytass/bpm-core-shared/status';
 import { BPMFormField } from '../../../components/bpm-form-field';
@@ -46,12 +50,37 @@ const REFUSAL_MESSAGES: Readonly<Record<SignerRecallErrorCode, string>> = {
     '你同意後，流程已經和其他平行分支會合，無法取回。',
 };
 
+/** The host refused, but its own sentences could not be read. */
+const HOST_REFUSAL_FALLBACK_MESSAGE = '這筆同意已經在其他系統生效，無法取回。';
+
+/** Every code that judges the approval itself starts with this. */
+const REFUSAL_CODE_PREFIX = 'SIGNER_RECALL_';
+
 type RecallOutcome =
   | { readonly recalled: true }
   | { readonly recalled: false; readonly requestError: unknown };
 
 function isKnownRefusalCode(code: string): code is SignerRecallErrorCode {
   return Object.prototype.hasOwnProperty.call(REFUSAL_MESSAGES, code);
+}
+
+function readRefusalMessage(
+  code: string | null,
+  requestError: unknown,
+): string {
+  // A host's refusal is shown in the host's own words.
+  if (code === SIGNER_RECALL_REFUSED_BY_HOST) {
+    const hostMessage = readFormDataIssues(requestError)
+      .map(({ message }): string => message.trim())
+      .filter((message): boolean => message.length > 0)
+      .join('；');
+
+    return hostMessage || HOST_REFUSAL_FALLBACK_MESSAGE;
+  }
+
+  return code !== null && isKnownRefusalCode(code)
+    ? REFUSAL_MESSAGES[code]
+    : GENERIC_FAILURE_MESSAGE;
 }
 
 /**
@@ -155,12 +184,9 @@ export function SignerRecallModal({
     const code = readRequestErrorCode(outcome.requestError);
 
     setRefused(true);
-    setRefusedByCode(code !== null);
-    setError(
-      code !== null && isKnownRefusalCode(code)
-        ? REFUSAL_MESSAGES[code]
-        : GENERIC_FAILURE_MESSAGE,
-    );
+    // Any other code (the host's check timed out, say) may pass next time.
+    setRefusedByCode(code?.startsWith(REFUSAL_CODE_PREFIX) ?? false);
+    setError(readRefusalMessage(code, outcome.requestError));
   }
 
   return (

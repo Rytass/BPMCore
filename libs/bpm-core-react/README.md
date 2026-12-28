@@ -119,6 +119,10 @@ environment variables. Set them in the host's `.env.local` or deployment config.
   and 同時寄 Email of a 知會 node then appear; otherwise they are hidden unless the
   template already stores the email channel. Off by default.
 
+The 逾期後 choices of an approval stage need no variable: the designer asks the
+API which SLA timeout actions it has on (`enabledSlaTimeoutActions`) and marks
+the others without holding them back.
+
 For direct control, `TemplateDesignerView` accepts `showAiAssistant`,
 `aiAssistantAvailable`, and `showDryRun` props.
 
@@ -288,6 +292,9 @@ wherever `InstanceDetailView` (or the `pages/instances/detail` shim) is
 mounted, provided the backend module is up to date. The standalone
 `InstanceTasksSection` component requires the `adhocDirectives` prop
 (fetch with `listAdhocDirectives` from `@rytass/bpm-core-client/workflow`).
+For pre-approvals requested with `holdRequester`, also set each directive's
+`heldMemberId` from `readAdhocHeldMemberIds` (treat a failure as nobody);
+without it the section cannot say whom a task waits for or offer the withdrawal.
 
 ### Signer recall on the instance detail page
 

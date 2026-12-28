@@ -75,6 +75,8 @@ import {
   ApproverSourcePicker,
   CapabilityCheckbox,
   DecisionPolicyRadios,
+  ConditionAnyValuePicker,
+  ConditionOrgUnitPicker,
   EntryConditionEditor,
   ExceptionSummaryList,
   GatewayRouteList,
@@ -130,6 +132,7 @@ import {
 import { readWorkspaceToolLabel } from './workspace/workspace-ai-toolset';
 import {
   applyAttributionPatch,
+  CASE_TITLE_KEY,
   describeAttributionKeys,
   diffAttributionSnapshots,
   FORM_ORDER_KEY,
@@ -154,6 +157,7 @@ import {
   executeFormTool,
   executeWorkflowTool,
   FORM_TOOL_BY_NAME,
+  syncCaseTitleFieldKeys,
   WORKFLOW_TOOL_BY_NAME,
 } from '@rytass/bpm-core-shared';
 import type { FieldAccessPreviewCell } from './field-access-matrix/FieldAccessMatrixDrawer';
@@ -295,11 +299,13 @@ import {
   isOrgManagerChainDecisionPolicyInvalid,
   readConditionOperator,
   readConditionOperatorOptionsForField,
+  shouldConditionOperatorUseValue,
   readDesignTimeApproverCount,
   readNotifyWebhookTargets,
   readSlaDurationParts,
   readApproverResolverIssue,
   isWorkflowNodeRemovable,
+  readInitiatorApproverExcludedIssue,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import {
   previewResolveFormFieldOptions,
@@ -333,6 +339,7 @@ import {
   isIncompleteConditionEdge,
   readDesignerWorkflowIssue,
   readEdgeCanvasLabel,
+  readEdgeLabel,
   readEdgeEndpointsLabel,
 } from './designer-workflow-issue';
 import { readMinPositionLevelOptions } from './position-level-options';
@@ -367,6 +374,7 @@ import {
   updateApprovalTemplate,
   readWorkflowLintMessage,
   resolveMemberOptions,
+  listEnabledSlaTimeoutActions,
   listWorkflowWebhookEndpoints,
   searchMemberOptions,
   searchPublishedFormVersionOptions,
@@ -443,6 +451,12 @@ import {
   withNotifyPosition,
   withNotifyRecipients,
 } from './notify-recipient-options';
+import {
+  type EnabledSlaTimeoutActions,
+  readEnabledSlaTimeoutActions,
+  readReportedOffSlaTimeoutActionNames,
+  readSlaTimeoutChoice,
+} from './sla-timeout-options';
 import {
   readStageNotificationChannels,
   readStageNotificationChoice,
@@ -865,15 +879,6 @@ const DEFAULT_EXCLUDE_NODE_ACTORS_CONFIG: ExcludeNodeActorsConfig = {
   nodeIds: [],
   whenEmpty: 'FAIL',
 };
-const CONDITION_OPERATORS_REQUIRING_VALUE: readonly WorkflowEdgeConditionOperator[] =
-  [
-    'EQUALS',
-    'GREATER_THAN',
-    'GREATER_THAN_OR_EQUALS',
-    'LESS_THAN',
-    'LESS_THAN_OR_EQUALS',
-    'NOT_EQUALS',
-  ];
 const SERVICE_ACTION_TYPE_OPTIONS: readonly {
   readonly id: 'NOTIFY' | 'SET_FORM_FIELD';
   readonly name: string;
@@ -1143,6 +1148,27 @@ export function TemplateDesignerView({
     }),
     [],
   );
+
+  // Which timeout actions the API reports as on. Stays `null` (nothing marked)
+  // when an older API cannot answer.
+  const [enabledSlaTimeoutActions, setEnabledSlaTimeoutActions] =
+    useState<EnabledSlaTimeoutActions>(null);
+
+  useEffect((): (() => void) => {
+    let active = true;
+
+    listEnabledSlaTimeoutActions()
+      .then((actions): void => {
+        if (active) {
+          setEnabledSlaTimeoutActions(readEnabledSlaTimeoutActions(actions));
+        }
+      })
+      .catch((): void => undefined);
+
+    return (): void => {
+      active = false;
+    };
+  }, []);
 
   // The pure command reducer (shared with the LLM toolset) owns the workflow
   // graph, selection, form binding, and initiator policy. Every logical
@@ -1597,18 +1623,6 @@ export function TemplateDesignerView({
       orgUnits,
     ],
   );
-  const flowEdges = useMemo(
-    (): FlowEdge[] =>
-      workflowDefinition.edges.map((edge) =>
-        readFlowEdge(
-          edge,
-          workflowDefinition,
-          selectedEdgeIds.includes(edge.id),
-        ),
-      ),
-    [selectedEdgeIds, workflowDefinition],
-  );
-
   const selectedFormVersionOption = useMemo(
     (): FormVersionSelectOption | null =>
       readSelectOption(formVersionOptions, formDefinitionVersionId) ??
@@ -1633,6 +1647,18 @@ export function TemplateDesignerView({
       record?.formVersionIndex,
       record?.formVersions,
     ],
+  );
+  const flowEdges = useMemo(
+    (): FlowEdge[] =>
+      workflowDefinition.edges.map((edge) =>
+        readFlowEdge(
+          edge,
+          workflowDefinition,
+          selectedEdgeIds.includes(edge.id),
+          selectedFormVersionOption?.schema ?? null,
+        ),
+      ),
+    [selectedEdgeIds, selectedFormVersionOption, workflowDefinition],
   );
   const visibleFormVersionOptions = useMemo(
     (): readonly FormVersionSelectOption[] =>
@@ -2838,6 +2864,7 @@ export function TemplateDesignerView({
     const form = appliedFormDraftRef.current ?? formDraftRef.current;
 
     return {
+      caseTitleFieldKeys: form?.uiSchema.caseTitleFieldKeys,
       edges: designer.definition.edges,
       formFields: form?.schema.fields ?? [],
       formLayout: form?.uiSchema.layout ?? [],
@@ -2925,7 +2952,14 @@ export function TemplateDesignerView({
       setLaunchMode(launchModeRef.current);
     }
 
-    if (patched.some((key) => key.startsWith('field:') || key === FORM_ORDER_KEY)) {
+    if (
+      patched.some(
+        (key) =>
+          key.startsWith('field:') ||
+          key === FORM_ORDER_KEY ||
+          key === CASE_TITLE_KEY,
+      )
+    ) {
       const base = appliedFormDraftRef.current ??
         formDraftRef.current ?? {
           schema: FORM_EDIT_EMPTY_SCHEMA,
@@ -2934,7 +2968,15 @@ export function TemplateDesignerView({
 
       applyAssistantFormDraft({
         schema: { ...base.schema, fields: next.formFields },
-        uiSchema: { ...base.uiSchema, layout: next.formLayout },
+        // A field the undo takes away again may be in a title the user set.
+        uiSchema: syncCaseTitleFieldKeys(
+          {
+            ...base.uiSchema,
+            caseTitleFieldKeys: next.caseTitleFieldKeys,
+            layout: next.formLayout,
+          },
+          next.formFields,
+        ),
       });
     }
 
@@ -4048,6 +4090,9 @@ export function TemplateDesignerView({
           readSupplementAttachmentsPolicy(state.definition),
           positions,
         ),
+        slaTimeoutActionsOffOnApi: readReportedOffSlaTimeoutActionNames(
+          enabledSlaTimeoutActions,
+        ),
       },
       status: draft ? 'DRAFT' : 'PUBLISHED',
       tab: workspaceTab,
@@ -4670,6 +4715,7 @@ export function TemplateDesignerView({
       operator,
       type: 'setEdgeCondition',
       value,
+      valueOptions: orgUnits.map(({ id, name }) => ({ id, name })),
     });
   }
 
@@ -5305,6 +5351,11 @@ export function TemplateDesignerView({
           positions,
         }}
         template={record?.template ?? null}
+        viewerGrants={{
+          orgUnits,
+          positions,
+          templateId: embedded ? null : (templateId ?? null),
+        }}
       />
     );
   }
@@ -5748,7 +5799,11 @@ export function TemplateDesignerView({
             orgUnits,
             positions,
           )}可以發起，${readLaunchModeOption(launchMode).name}。`
-        : readFlowNodeSentence(node, approverSummary);
+        : readFlowNodeSentence(
+            node,
+            approverSummary,
+            enabledSlaTimeoutActions,
+          );
     const fieldCounts =
       node.type === 'userTask' ? readFieldAccessNodeCounts(node) : null;
     const duplicable =
@@ -5930,6 +5985,7 @@ export function TemplateDesignerView({
                     setWorkflowNodeEntryCondition(definition, node.id, condition),
                   )
                 }
+                orgUnits={orgUnits}
                 renderExpressionField={(): ReactElement => (
                   <ExpressionField
                     dialect={expressionDialect}
@@ -5973,7 +6029,7 @@ export function TemplateDesignerView({
       (edge): GatewayRoute => ({
         condition: edge.data.isDefault
           ? '其他情況'
-          : (readEdgeCanvasLabel(edge, workflowDefinition) ?? '尚未設定條件'),
+          : (readEdgeLabel(edge, workflowDefinition) ?? '尚未設定條件'),
         edgeId: edge.id,
         isDefault: Boolean(edge.data.isDefault),
         targetName: labelOf(edge.target),
@@ -6167,10 +6223,15 @@ export function TemplateDesignerView({
     const dynamicFormChoice =
       editorState.mode === 'DYNAMIC_FORM'
         ? editorState.levelsUp === null
-          ? readDynamicFormFieldChoice(webhookFormSchema, editorState.formPath)
+          ? readDynamicFormFieldChoice(
+              webhookFormSchema,
+              editorState.formPath,
+              node.data,
+            )
           : readFormMemberManagerFieldChoice(
               webhookFormSchema,
               editorState.formPath,
+              node.data,
             )
         : null;
     const orgFieldChoice =
@@ -6232,6 +6293,7 @@ export function TemplateDesignerView({
         ? readFormMemberManagerFieldChoice(
             webhookFormSchema,
             readOrgManagerChainStartFormPath(chainResolver) ?? '',
+            node.data,
           )
         : null;
     const chainStageChoice =
@@ -6293,6 +6355,9 @@ export function TemplateDesignerView({
     const slaDurationParts = sla ? readSlaDurationParts(sla.duration) : null;
     const slaDurationUnit = slaDurationParts?.unit ?? 'DAY';
     const slaWarningAtOption = readSlaWarningAtOption(sla?.warningAt ?? null);
+    const slaTimeoutChoice = sla
+      ? readSlaTimeoutChoice(sla.onTimeout, enabledSlaTimeoutActions)
+      : null;
     const slaEscalateLevel = readManagerLevelOption(sla?.escalateLevelsUp ?? 1);
     // The schema types `decisionPolicy` as required, but templates authored
     // before the field existed carry no such key at runtime, so every read goes
@@ -6373,6 +6438,7 @@ export function TemplateDesignerView({
               )?.name ?? ''
             }`
           : '可以自簽',
+        warn: readInitiatorApproverExcludedIssue(node) !== null,
       },
       {
         onEdit: (): void => setExceptionModal('actors'),
@@ -7334,7 +7400,12 @@ export function TemplateDesignerView({
           </BPMFormField>
         ) : null}
         {sla ? (
-          <BPMFormField label="逾期後" name="slaOnTimeout" required>
+          <BPMFormField
+            hintText={slaTimeoutChoice?.hint}
+            label="逾期後"
+            name="slaOnTimeout"
+            required
+          >
             <Select
               clearable={false}
               onChange={(option): void =>
@@ -7345,11 +7416,8 @@ export function TemplateDesignerView({
                   ),
                 )
               }
-              options={[...SLA_TIMEOUT_ACTION_OPTIONS]}
-              value={readSelectOption(
-                SLA_TIMEOUT_ACTION_OPTIONS,
-                sla.onTimeout,
-              )}
+              options={[...(slaTimeoutChoice?.options ?? [])]}
+              value={slaTimeoutChoice?.selected ?? null}
             />
           </BPMFormField>
         ) : null}
@@ -7396,6 +7464,7 @@ export function TemplateDesignerView({
                       ),
                     )
                   }
+                  orgUnits={orgUnits}
                   renderExpressionField={(): ReactElement => (
                     <ExpressionField
                       dialect={expressionDialect}
@@ -8626,7 +8695,11 @@ export function TemplateDesignerView({
   }
 
   function renderConditionEdgeSettingsForm(edge: WorkflowEdge): ReactElement {
-    const pathLabelPreview = readEdgeCanvasLabel(edge, workflowDefinition);
+    const pathLabelPreview = readEdgeCanvasLabel(
+      edge,
+      workflowDefinition,
+      selectedFormVersionOption?.schema ?? null,
+    );
     const conditionFieldOptions = readConditionFieldOptions(
       selectedFormVersionOption?.schema ?? null,
     );
@@ -8786,7 +8859,31 @@ export function TemplateDesignerView({
             {selectedConditionOperator &&
             shouldConditionOperatorUseValue(selectedConditionOperator.id) ? (
               <BPMFormField label="條件值" name="edgeConditionValue" required>
-                {conditionValueOptions.length > 0 ? (
+                {selectedConditionField?.type === 'org_unit' ? (
+                  <ConditionOrgUnitPicker
+                    multiple={selectedConditionOperator.id === 'CONTAINS_ANY'}
+                    onChange={(value): void =>
+                      updateSelectedEdgeConditionState({
+                        edgeId: edge.id,
+                        value,
+                      })
+                    }
+                    orgUnits={orgUnits}
+                    value={edge.data.conditionValue ?? ''}
+                  />
+                ) : selectedConditionOperator.id === 'CONTAINS_ANY' ? (
+                  <ConditionAnyValuePicker
+                    key={`${edge.id}:${edge.data.conditionFieldKey ?? ''}`}
+                    onChange={(value): void =>
+                      updateSelectedEdgeConditionState({
+                        edgeId: edge.id,
+                        value,
+                      })
+                    }
+                    options={conditionValueOptions}
+                    value={edge.data.conditionValue ?? ''}
+                  />
+                ) : conditionValueOptions.length > 0 ? (
                   <Select
                     clearable={false}
                     onChange={(option): void =>
@@ -8975,8 +9072,9 @@ function readFlowEdge(
   edge: WorkflowEdge,
   definition: Pick<WorkflowDefinition, 'edges' | 'nodes'>,
   selected: boolean,
+  formSchema: FormDefinitionSchema | null,
 ): FlowEdge {
-  const label = readEdgeCanvasLabel(edge, definition);
+  const label = readEdgeCanvasLabel(edge, definition, formSchema);
   const isConditionEdge = isExclusiveGatewaySourceEdge(edge, definition.nodes);
   const incomplete = isIncompleteConditionEdge(edge, definition);
   const labelColor = incomplete
@@ -9732,12 +9830,6 @@ function readConditionValueOptions(
   }
 
   return [];
-}
-
-function shouldConditionOperatorUseValue(
-  operator: WorkflowEdgeConditionOperator,
-): boolean {
-  return CONDITION_OPERATORS_REQUIRING_VALUE.includes(operator);
 }
 
 function readServiceTaskMemberIds(action: ServiceAction): readonly string[] {

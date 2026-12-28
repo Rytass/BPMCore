@@ -1,17 +1,21 @@
+import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import type {
   WorkflowDefinition,
   WorkflowEdge,
 } from '@rytass/bpm-core-shared/workflow';
 import {
+  hasCompleteEdgeCondition,
   isExclusiveGatewaySourceEdge,
   isOrgManagerChainDecisionPolicyInvalid,
   isParallelGatewaySourceEdge,
   isPassThroughExclusiveGateway,
   readApproverResolverIssue,
   readExcludeInitiatorIssue,
+  readInitiatorApproverExcludedIssue,
   readExcludeNodeActorsShapeIssue,
   readNotifyServiceTaskIssue,
 } from '@rytass/bpm-core-shared/workflow-graph';
+import { readConditionLineLabel } from '../../condition-line-label';
 import { readDesignerExcludeFormMembersShapeIssue } from './exclude-form-members-options';
 
 /**
@@ -27,7 +31,7 @@ export function isIncompleteConditionEdge(
   return (
     isExclusiveGatewaySourceEdge(edge, definition.nodes) &&
     !edge.data.isDefault &&
-    !edge.data.condition &&
+    !hasCompleteEdgeCondition(edge.data) &&
     !isPassThroughSource(edge, definition)
   );
 }
@@ -45,11 +49,26 @@ function isPassThroughSource(
 }
 
 /**
- * The text drawn on an edge: its own label, else the path label of the
+ * The text drawn on an edge: `readEdgeLabel`, with a long list of condition
+ * values cut short.
+ */
+export function readEdgeCanvasLabel(
+  edge: WorkflowEdge,
+  definition: Pick<WorkflowDefinition, 'edges' | 'nodes'>,
+  formSchema: FormDefinitionSchema | null,
+): string | undefined {
+  return (
+    readConditionLineLabel(edge.data, formSchema) ||
+    readEdgeLabel(edge, definition)
+  );
+}
+
+/**
+ * What an edge says in full: its own label, else the path label of the
  * gateway it leaves. An exclusive gateway the engine moves straight through
  * (`isPassThroughExclusiveGateway`) has no path to name, so its edge gets none.
  */
-export function readEdgeCanvasLabel(
+export function readEdgeLabel(
   edge: WorkflowEdge,
   definition: Pick<WorkflowDefinition, 'edges' | 'nodes'>,
 ): string | undefined {
@@ -114,8 +133,14 @@ export function readDesignerWorkflowIssue(
   const excludeInitiatorNode = definition.nodes.find(
     (node) =>
       node.type === 'userTask' &&
-      Boolean(readExcludeInitiatorIssue(node.data.excludeInitiator)),
+      Boolean(
+        readExcludeInitiatorIssue(node.data.excludeInitiator),
+      ),
   );
+  const initiatorApproverExcludedIssue =
+    definition.nodes
+      .map((node) => readInitiatorApproverExcludedIssue(node))
+      .find((issue): issue is string => issue !== null) ?? null;
   const excludeNodeActorsShapeIssue =
     definition.nodes
       .map((node) =>
@@ -159,6 +184,10 @@ export function readDesignerWorkflowIssue(
     return readExcludeInitiatorIssue(
       excludeInitiatorNode.data.excludeInitiator,
     );
+  }
+
+  if (initiatorApproverExcludedIssue) {
+    return initiatorApproverExcludedIssue;
   }
 
   if (excludeNodeActorsShapeIssue) {

@@ -448,6 +448,11 @@ describe('readWorkflowLintMessage: field access', (): void => {
       'The approval node "財務補填" has fields to fill in, so its timeout action cannot be "Auto approve" (自動核准); auto approval would not fill them in.',
     ],
     [
+      'workflow.nodes.userTask_fill.excludeInitiator cannot be set when approverResolver is INITIATOR',
+      '簽核節點「財務補填」的簽核人是「申請人本人」，不能開啟「申請人不可自簽」，否則這一關沒有人可以簽。',
+      'The approval node "財務補填" is signed by the applicant (申請人本人), so "Initiator cannot self-approve" (申請人不可自簽) must be off; otherwise nobody could ever sign it.',
+    ],
+    [
       'workflow.nodes.userTask_fill.excludeInitiator.whenEmpty cannot be SKIP_NODE on a node with fillable fields',
       '簽核節點「財務補填」有補填欄位，「申請人不能自簽」的無人可簽處理不能選「跳過此關」，否則這張單沒有人補填就核准了。',
       'The approval node "財務補填" has fields to fill in, so what "Initiator cannot self-approve" (申請人不能自簽) does when nobody is left to sign cannot be "Skip this step" (跳過此關); otherwise the case would be approved with nobody filling them in.',

@@ -53,7 +53,7 @@ const OPTION_INPUT_SCHEMA: JsonSchema = {
 
 const COLUMN_INPUT_SCHEMA: JsonSchema = {
   description:
-    '表格的欄。type 只能是 text、number、money、date、datetime、boolean、select、autocomplete；select／autocomplete 欄可帶 options。key 省略時自動產生。',
+    '表格的欄。type 只能是 text、textarea、number、money、date、datetime、boolean、select、autocomplete；select／autocomplete 欄可帶 options。key 省略時自動產生。',
   items: objectSchema(
     {
       key: { type: 'string' },
@@ -63,6 +63,7 @@ const COLUMN_INPUT_SCHEMA: JsonSchema = {
       type: {
         enum: [
           'text',
+          'textarea',
           'number',
           'money',
           'date',
@@ -280,7 +281,7 @@ export const FORM_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '讀取目前表單的完整內容：每個欄位的 key、名稱、型別、是否必填、寬度（FULL／HALF／THIRD）、選項、驗證與顯示條件。修改前先呼叫以確認欄位 key 與順序。',
+      '讀取目前表單的完整內容：每個欄位的 key、名稱、型別、是否必填、寬度（FULL／HALF／THIRD）、選項、驗證與顯示條件；有設定「案件主旨」時，caseTitleFieldKeys 依序列出組成主旨的欄位 key（這個工具組不能改它）。修改前先呼叫以確認欄位 key 與順序。',
     inputSchema: objectSchema({}, []),
     kind: 'query',
     name: 'get_form',
@@ -441,6 +442,8 @@ export interface FormFieldSnapshot {
 }
 
 export interface FormSnapshot {
+  /** The fields that make up a case title, in order; absent when none are set. */
+  readonly caseTitleFieldKeys?: readonly string[];
   readonly fieldCount: number;
   readonly fields: readonly FormFieldSnapshot[];
 }
@@ -448,7 +451,10 @@ export interface FormSnapshot {
 export function readFormSnapshot(state: FormDesignerState): FormSnapshot {
   const fields = state.schema.fields;
 
+  const { caseTitleFieldKeys } = state.uiSchema;
+
   return {
+    ...(caseTitleFieldKeys?.length ? { caseTitleFieldKeys } : {}),
     fieldCount: fields.length,
     fields: fields.map((field, index): FormFieldSnapshot => {
       const record = field as unknown as Readonly<Record<string, unknown>>;

@@ -17,10 +17,12 @@ import { BPMAuthModuleOptions } from '../bpm-auth/bpm-auth.options';
 import { BPMBusinessCalendar } from '../calendar/business-calendar.token';
 import { CalendarModule } from '../calendar/calendar.module';
 import { BPMAiConversationModule } from '../ai-conversation/ai-conversation.module';
+import { CommentPhraseModule } from '../comment-phrase/comment-phrase.module';
 import { DelegationModule } from '../delegation/delegation.module';
 import { ExpressionFunctionModule } from '../expression-function/expression-function.module';
 import type { BPMExpressionFunction } from '../expression-function/expression-function.types';
 import { FormModule } from '../form/form.module';
+import { LaunchFormDraftModule } from '../launch-form-draft/launch-form-draft.module';
 import {
   BPMFormDataSourceRegistry,
   FormDataSourceModule,
@@ -150,7 +152,8 @@ interface BPMRootModuleWiringOptions extends Pick<ModuleMetadata, 'imports'> {
   /**
    * Host-provided read-all narrowing policy, as a Nest provider for
    * `BPM_WORKFLOW_READ_POLICY`. Names the templates whose cases a reader's
-   * read-all role or permission does not open.
+   * read-all role or permission does not open, and that take nothing from
+   * template viewer grants.
    *
    * Runtime twin: {@link BPMRootRuntimeOptions.workflowReadPolicy}. When both
    * are given this provider wins. When neither is given, read-all opens every
@@ -443,7 +446,9 @@ function createBPMFeatureModules(wiring: BPMRootWiring): BPMModuleImport[] {
     } satisfies FormDataSourceModuleOptions),
     TemplateModule,
     DelegationModule,
+    LaunchFormDraftModule,
     BPMAiConversationModule,
+    CommentPhraseModule,
     NotificationModule,
     SignatureModule.forRootAsync({ inject, useFactory }),
     workflowEngineModule,

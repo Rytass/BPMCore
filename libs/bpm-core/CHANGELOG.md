@@ -1,3 +1,88 @@
+## 0.34.0 (2026-12-26)
+
+### 🚀 Features
+
+- **workflow:** add a contains-any condition for multiple-selection fields ([0af44e23](https://github.com/Rytass/BPMCore/commit/0af44e23))
+- **workflow:** let an optional member field name an approver ([7db15c39](https://github.com/Rytass/BPMCore/commit/7db15c39))
+- **workflow:** let the applicant be an approver or notify recipient ([d09c142a](https://github.com/Rytass/BPMCore/commit/d09c142a))
+
+### 🩹 Fixes
+
+- **workflow:** refuse a contains-any list that would become another condition ([4d910f37](https://github.com/Rytass/BPMCore/commit/4d910f37))
+- **workflow:** refuse a filled-in condition that cannot guard its field ([3c0dfecf](https://github.com/Rytass/BPMCore/commit/3c0dfecf))
+- **designer:** name the stage when the applicant is approver and excluded ([dd5ccdb5](https://github.com/Rytass/BPMCore/commit/dd5ccdb5))
+
+### ❤️ Thank You
+
+- Kai-Chieh Yang
+
+## 0.33.0 (2026-12-25)
+
+### 🚀 Features
+
+- **workflow-engine:** export the template viewer grant reader ([9e081073](https://github.com/Rytass/BPMCore/commit/9e081073))
+- **react:** set who may view a template's cases in the designer ([38bc9885](https://github.com/Rytass/BPMCore/commit/38bc9885))
+- **client:** add the template viewer grant API ([18b7e237](https://github.com/Rytass/BPMCore/commit/18b7e237))
+- **organization:** refuse to delete targets named by viewer grants ([758e78b6](https://github.com/Rytass/BPMCore/commit/758e78b6))
+- **workflow-engine:** administer template viewer grants ([004ccbbd](https://github.com/Rytass/BPMCore/commit/004ccbbd))
+- **workflow-engine:** switch viewer grants on in the case queries ([6ff33e25](https://github.com/Rytass/BPMCore/commit/6ff33e25))
+- **attachment:** let template viewer grants open case attachments ([00e8b89a](https://github.com/Rytass/BPMCore/commit/00e8b89a))
+- **workflow-engine:** let template viewer grants open cases to read ([aa510898](https://github.com/Rytass/BPMCore/commit/aa510898))
+- **template:** add the table of template viewer grants ([fcb40464](https://github.com/Rytass/BPMCore/commit/fcb40464))
+
+### 🩹 Fixes
+
+- **attachment:** log why an attachment list could not be read ([cba30615](https://github.com/Rytass/BPMCore/commit/cba30615))
+- **attachment:** fail the list when a permission read fails ([3b9b4e22](https://github.com/Rytass/BPMCore/commit/3b9b4e22))
+- **designer:** accept a condition stored as structured fields only ([13c23dba](https://github.com/Rytass/BPMCore/commit/13c23dba))
+- ⚠️  **bpm-core:** require typeorm 0.3.25 or later ([4b5596b2](https://github.com/Rytass/BPMCore/commit/4b5596b2))
+- **identity:** keep a slow lookup from caching older member metadata ([df9abcb9](https://github.com/Rytass/BPMCore/commit/df9abcb9))
+- **identity:** cache the first entry of a member a search lists twice ([d7a6b538](https://github.com/Rytass/BPMCore/commit/d7a6b538))
+- keep hosts of 0.32 working with template viewer grants ([81367702](https://github.com/Rytass/BPMCore/commit/81367702))
+- **identity:** let overlapping requests cache the same member ([ab355d0f](https://github.com/Rytass/BPMCore/commit/ab355d0f))
+- **workflow-engine:** accept any well-formed uuid in viewer grants ([cccae3d7](https://github.com/Rytass/BPMCore/commit/cccae3d7))
+- **workflow-engine:** refuse to count a malformed viewer grant target ([c93b7305](https://github.com/Rytass/BPMCore/commit/c93b7305))
+- **attachment:** open nothing when the host engine knows no viewer grants ([3f62632c](https://github.com/Rytass/BPMCore/commit/3f62632c))
+
+### ⚠️  Breaking Changes
+
+- **bpm-core:** require typeorm 0.3.25 or later  ([4b5596b2](https://github.com/Rytass/BPMCore/commit/4b5596b2))
+  @rytass/bpm-core-nestjs-module requires typeorm >=0.3.25
+  (previously >=0.3.0). A host on an earlier 0.3 release must upgrade TypeORM
+  first.
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
+## 0.32.0 (2026-12-24)
+
+### 🚀 Features
+
+- **notification:** ask the API whether it sends email ([1e4f830d](https://github.com/Rytass/BPMCore/commit/1e4f830d))
+- **designer:** offer only the SLA timeout actions the host runs ([51efe278](https://github.com/Rytass/BPMCore/commit/51efe278))
+- **workflow:** let the host refuse a signer recall ([178821aa](https://github.com/Rytass/BPMCore/commit/178821aa))
+- **notification:** edit quiet hours and hide email settings when off ([98e8cb88](https://github.com/Rytass/BPMCore/commit/98e8cb88))
+- **bpm-core-react:** join tasks and history into one foldable section ([6a84d424](https://github.com/Rytass/BPMCore/commit/6a84d424))
+- **notification:** tell applicants when their case is rejected ([ad7fa76b](https://github.com/Rytass/BPMCore/commit/ad7fa76b))
+- **designer:** add extra end nodes on gateway branches ([f1bd1fb9](https://github.com/Rytass/BPMCore/commit/f1bd1fb9))
+- **designer:** expose flow settings that had no control ([562d2dba](https://github.com/Rytass/BPMCore/commit/562d2dba))
+- **form:** set table list display and file types in the form builder ([38a52427](https://github.com/Rytass/BPMCore/commit/38a52427))
+
+### 🩹 Fixes
+
+- **designer:** mark timeout actions the API has off instead of hiding them ([ed29587f](https://github.com/Rytass/BPMCore/commit/ed29587f))
+- **notification:** keep the settings page working on every host ([3028fcfe](https://github.com/Rytass/BPMCore/commit/3028fcfe))
+- **instances:** say a case was not found in words and draw the PDF toolbar icons ([#160](https://github.com/Rytass/BPMCore/issues/160), [#159](https://github.com/Rytass/BPMCore/issues/159))
+- **bpm-core-react:** name signers and let each instance read fail on its own ([49efaf09](https://github.com/Rytass/BPMCore/commit/49efaf09))
+- **bpm-core:** say in Chinese that a task was already dealt with and reload ([46cc39ad](https://github.com/Rytass/BPMCore/commit/46cc39ad))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+
 ## 0.31.0 (2026-12-23)
 
 ### 🚀 Features

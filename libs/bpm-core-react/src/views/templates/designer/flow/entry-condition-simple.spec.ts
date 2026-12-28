@@ -16,7 +16,19 @@ const SCHEMA = {
       required: true,
       type: 'select',
     },
+    {
+      fieldKey: 'tags',
+      label: '標籤',
+      options: [
+        { label: '甲', value: 'a" in b' },
+        { label: '乙', value: 'b' },
+      ],
+      required: false,
+      type: 'checkbox',
+    },
     { fieldKey: 'days', label: '天數', required: true, type: 'number' },
+    { fieldKey: 'unit', label: '部門', required: false, type: 'org_unit' },
+    { fieldKey: 'unit-2', label: '會辦部門', required: false, type: 'org_unit' },
   ],
   schemaVersion: 1,
 } as unknown as FormDefinitionSchema;
@@ -57,6 +69,60 @@ describe('simple entry condition', () => {
       fieldKey: 'days',
       operator: 'IS_FILLED',
     });
+  });
+
+  it('round-trips 包含任一個 in the order picked', () => {
+    const value = '["b","a\\" in b"]';
+    const cel = composeSimpleEntryCondition(SCHEMA, {
+      fieldKey: 'tags',
+      operator: 'CONTAINS_ANY',
+      value,
+    });
+
+    expect(cel).toContain('("b" in form.tags || "a\\" in b" in form.tags)');
+    expect(parseSimpleEntryCondition(SCHEMA, cel ?? '')).toEqual({
+      fieldKey: 'tags',
+      operator: 'CONTAINS_ANY',
+      value,
+    });
+    expect(
+      composeSimpleEntryCondition(SCHEMA, {
+        fieldKey: 'tags',
+        operator: 'CONTAINS_ANY',
+        value: '[]',
+      }),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ['unit', 'EQUALS', 'u1'],
+    ['unit', 'NOT_EQUALS', 'u1'],
+    ['unit', 'CONTAINS_ANY', '["u2","u1"]'],
+    ['unit', 'CONTAINS_ANY', '["u1"]'],
+    ['unit-2', 'EQUALS', 'u1'],
+    ['unit-2', 'CONTAINS_ANY', '["u1","u2"]'],
+  ] as const)('round-trips an org unit row: %s %s %s', (fieldKey, operator, value) => {
+    const cel = composeSimpleEntryCondition(SCHEMA, {
+      fieldKey,
+      operator,
+      value,
+    });
+
+    expect(cel).toBeDefined();
+    expect(parseSimpleEntryCondition(SCHEMA, cel ?? '')).toEqual({
+      fieldKey,
+      operator,
+      value,
+    });
+  });
+
+  it('leaves a hand-written org unit expression alone', () => {
+    expect(
+      parseSimpleEntryCondition(SCHEMA, 'form.unit in ["u1", "u2"]'),
+    ).toBeNull();
+    expect(
+      parseSimpleEntryCondition(SCHEMA, 'form.unit == "u1" || form.days > 3'),
+    ).toBeNull();
   });
 
   it('is incomplete without a value, and rejects a hand-written expression', () => {

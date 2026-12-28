@@ -454,6 +454,9 @@ describe('WorkflowEngineMutations task reassignment', () => {
 });
 
 describe('WorkflowEngineMutations recallTaskApproval', () => {
+  const AUTH_CONTEXT = {
+    memberId: 'member-current',
+  } as unknown as BPMAuthContext;
   const TASK_ID = '6f1c2a3e-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
 
   // G1: the one taking an approval back is whoever is signed in.
@@ -473,10 +476,12 @@ describe('WorkflowEngineMutations recallTaskApproval', () => {
         taskId: TASK_ID,
       } as RecallTaskApprovalInput,
       'member-current',
+      AUTH_CONTEXT,
     );
 
     expect(recallTaskApproval).toHaveBeenCalledTimes(1);
     expect(recallTaskApproval).toHaveBeenCalledWith({
+      authContext: AUTH_CONTEXT,
       comment: '寫錯金額',
       recalledByMemberId: 'member-current',
       taskId: TASK_ID,
@@ -494,9 +499,11 @@ describe('WorkflowEngineMutations recallTaskApproval', () => {
     await mutations.recallTaskApproval(
       { comment: null, taskId: TASK_ID },
       'member-current',
+      AUTH_CONTEXT,
     );
 
     expect(recallTaskApproval).toHaveBeenCalledWith({
+      authContext: AUTH_CONTEXT,
       recalledByMemberId: 'member-current',
       taskId: TASK_ID,
     });

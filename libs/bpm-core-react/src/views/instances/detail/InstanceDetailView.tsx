@@ -28,6 +28,7 @@ import {
   Accordion,
   AccordionTitle,
   Button,
+  Empty,
   Message,
   Modal,
   PageHeader,
@@ -52,6 +53,7 @@ import {
   FormDataIssue,
   FormDefinitionSchema,
   FormFieldDefinition,
+  FormFieldOption,
 } from '@rytass/bpm-core-shared/form';
 import {
   readNodeFillGrantFieldKeys,
@@ -79,6 +81,7 @@ import {
   cancelApprovalInstance,
   isFormDataCaseTitle,
   listAdhocDirectives,
+  readAdhocHeldMemberIds,
   listAttachments,
   readApprovalInstance,
   readAttachmentDownloadUrl,
@@ -107,11 +110,21 @@ import {
 } from '../../../lib/responsive';
 import { InstanceActionBar } from './InstanceActionBar';
 import { useAuth } from '../../../lib/auth-provider';
+import { useBPMLanguage } from '../../../lib/language-provider';
 import { useReadFormDateRuleClock } from '../../../lib/use-form-date-rule-clock';
 import { isBPMAdminMember } from '../../../lib/use-bpm-member';
 import { useOrgUnitNames } from '../../../lib/use-org-unit-names';
 import { readLatestTaskDecisionsByTaskId } from '../../../lib/task-decision';
 import { PDFPreview } from '../../../components/pdf-preview';
+import {
+  INSTANCE_NOT_FOUND_MESSAGES,
+  isInstanceNotFoundError,
+} from '../instance-error-message';
+import {
+  readCaseTitleOmittableFieldKeys,
+  readCaseTitleOptionNames,
+  readCaseTitleValues,
+} from '../case-title-values';
 import {
   readActingTask,
   readErrorMessage,
@@ -141,6 +154,7 @@ import {
   readNodeDisplayLabel,
   readFormMemberSkippedNodeIds,
 } from './sections/shared';
+import { readConditionLineLabel } from '../../condition-line-label';
 import { readInitiatorOrgUnitScopeLabel } from './initiator-org-unit-scope';
 import { readSubmittedOnBehalfLabel } from './submitted-by';
 import {
@@ -348,6 +362,7 @@ export function InstanceDetailView({
   showTasks = true,
   showWebhookDeliveries = true,
 }: InstanceDetailViewProps): ReactElement {
+  const language = useBPMLanguage();
   const { member } = useAuth();
   const readFormDateRuleClock = useReadFormDateRuleClock();
   const currentMemberId = member?.memberId ?? null;
@@ -357,6 +372,7 @@ export function InstanceDetailView({
     readonly ActivityLogRecord[]
   >([]);
   const [instance, setInstance] = useState<ApprovalInstanceRecord | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [taskDecisions, setTaskDecisions] = useState<
     readonly TaskDecisionRecord[]
   >([]);
@@ -431,7 +447,8 @@ export function InstanceDetailView({
         Pick<
           FormDataSourceFieldState,
           'hasValue' | 'selectionExpired' | 'status'
-        >
+        > &
+          { readonly selectedOptions?: readonly FormFieldOption[] }
       >
     >
   >({});
@@ -502,7 +519,7 @@ export function InstanceDetailView({
       state: Pick<
         FormDataSourceFieldState,
         'hasValue' | 'invalidValues' | 'selectionExpired' | 'status'
-      >,
+      > & { readonly selectedOptions?: readonly FormFieldOption[] },
     ): void => {
       setResubmitDataSourceStates((currentStates) => {
         const currentState = currentStates[fieldKey];
@@ -510,7 +527,9 @@ export function InstanceDetailView({
         if (
           currentState?.hasValue === state.hasValue &&
           currentState.selectionExpired === (state.selectionExpired === true) &&
-          currentState.status === state.status
+          currentState.status === state.status &&
+          JSON.stringify(currentState.selectedOptions) ===
+            JSON.stringify(state.selectedOptions)
         ) {
           return currentStates;
         }
@@ -519,6 +538,7 @@ export function InstanceDetailView({
           ...currentStates,
           [fieldKey]: {
             hasValue: state.hasValue,
+            selectedOptions: state.selectedOptions,
             selectionExpired: state.selectionExpired === true,
             status: state.status,
           },
@@ -801,7 +821,7 @@ export function InstanceDetailView({
         wholeForm: { schema: schemaSnapshot, values: fillValues },
       })
         .catch((validationError: unknown): null => {
-          Message.error(readErrorMessage(validationError));
+          Message.error(readErrorMessage(validationError, language));
 
           return null;
         })
@@ -905,9 +925,9 @@ export function InstanceDetailView({
   const flowEdges = useMemo(
     (): RuntimeFlowEdge[] =>
       layoutedWorkflowSnapshot
-        ? readRuntimeFlowEdges(layoutedWorkflowSnapshot)
+        ? readRuntimeFlowEdges(layoutedWorkflowSnapshot, schemaSnapshot)
         : [],
-    [layoutedWorkflowSnapshot],
+    [layoutedWorkflowSnapshot, schemaSnapshot],
   );
   const edgeSummaries = useMemo(
     (): readonly string[] =>
@@ -919,6 +939,7 @@ export function InstanceDetailView({
   // on, while the next one is read or when that read fails.
   function clearCaseExtras(): void {
     setInstance(null);
+    setNotFound(false);
     setTasks([]);
     setActivityLogs([]);
     setWorkflowTokens([]);
@@ -991,13 +1012,14 @@ export function InstanceDetailView({
 
       setActivityLogs(nextRecord.activityLogs);
       setInstance(nextRecord.instance);
+      setNotFound(false);
       setTasks(nextRecord.tasks);
       setWorkflowTokens(nextRecord.workflowTokens);
       // From here each read stands on its own: one that fails keeps its last
       // value and does not hold back the others.
       // Attachments come first: their uploaders are named in the page.
       const [directivesResult, attachmentsResult] = await Promise.allSettled([
-        listAdhocDirectives(nextRecord.instance.id),
+        readAdhocDirectivesWithHolds(nextRecord.instance.id),
         listAttachments(nextRecord.instance.id),
       ]);
       const [
@@ -1095,7 +1117,7 @@ export function InstanceDetailView({
       );
 
       if (failed) {
-        setError(readErrorMessage(failed.reason));
+        setError(readErrorMessage(failed.reason, language));
       }
     } catch (requestError: unknown) {
       if (isLeft()) {
@@ -1111,12 +1133,35 @@ export function InstanceDetailView({
       // Neither section was read now: what it has, if anything, is older.
       setAttachmentsState('failed');
       setSignaturesState('failed');
-      setError(readErrorMessage(requestError));
+      setNotFound(isInstanceNotFoundError(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       if (!isLeft()) {
         setLoading(false);
       }
     }
+  }
+
+  // The held member comes from a query of its own: a server that predates it
+  // must not lose the directives, and only a pre-approval can hold anyone.
+  async function readAdhocDirectivesWithHolds(
+    targetInstanceId: string,
+  ): Promise<readonly AdhocDirectiveRecord[]> {
+    const directives = await listAdhocDirectives(targetInstanceId);
+
+    if (!directives.some((directive) => directive.type === 'PRE_APPROVAL')) {
+      return directives;
+    }
+
+    const heldMemberIds = await readAdhocHeldMemberIds(targetInstanceId).catch(
+      (): ReadonlyMap<string, string> => new Map(),
+    );
+
+    return directives.map((directive): AdhocDirectiveRecord => {
+      const heldMemberId = heldMemberIds.get(directive.id);
+
+      return heldMemberId ? { ...directive, heldMemberId } : directive;
+    });
   }
 
   async function readWebhookDeliveries(
@@ -1205,7 +1250,7 @@ export function InstanceDetailView({
 
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (requestError: unknown) {
-      Message.error(readErrorMessage(requestError));
+      Message.error(readErrorMessage(requestError, language));
     }
   }
 
@@ -1255,10 +1300,10 @@ export function InstanceDetailView({
       await refreshInstance();
     } catch (requestError: unknown) {
       if (viewedInstanceIdRef.current === instanceId) {
-        setError(readErrorMessage(requestError));
+        setError(readErrorMessage(requestError, language));
       } else {
         Message.error(
-          `「${instance.title}」的取消沒有完成：${readErrorMessage(requestError)}`,
+          `「${instance.title}」的取消沒有完成：${readErrorMessage(requestError, language)}`,
         );
       }
     } finally {
@@ -1347,13 +1392,28 @@ export function InstanceDetailView({
         // it apart from a title the submitter wrote. A written one is kept.
         title: isFormDataCaseTitle({
           formData: instance.formData,
+          omittableFieldKeys: readCaseTitleOmittableFieldKeys(
+            instance.formData,
+            instance.formDefinitionSnapshot.schema ?? null,
+            instance.workflowSnapshot,
+          ),
           optionSnapshots: instance.formDataOptionSnapshot,
           schema: instance.formDefinitionSnapshot.schema ?? null,
           title: instance.title,
+          uiSchema: instance.formDefinitionSnapshot.uiSchema ?? null,
         })
           ? readFormDataCaseTitle({
               fallbackTitle: instance.title,
-              formData: resubmittedValues,
+              formData: readCaseTitleValues(
+                resubmittedValues,
+                applicantSchema,
+                instance.formDefinitionSnapshot.uiSchema ?? null,
+              ),
+              optionSnapshots: readCaseTitleOptionNames(
+                instance.formDefinitionSnapshot.uiSchema ?? null,
+                resubmitDataSourceStates,
+                instance.formDataOptionSnapshot,
+              ),
               schema: applicantSchema,
               uiSchema: instance.formDefinitionSnapshot.uiSchema ?? null,
             })
@@ -1363,10 +1423,10 @@ export function InstanceDetailView({
       await refreshInstance();
     } catch (requestError: unknown) {
       if (viewedInstanceIdRef.current === instanceId) {
-        setError(readErrorMessage(requestError));
+        setError(readErrorMessage(requestError, language));
       } else {
         Message.error(
-          `「${instance.title}」的重新送出沒有完成：${readErrorMessage(requestError)}`,
+          `「${instance.title}」的重新送出沒有完成：${readErrorMessage(requestError, language)}`,
         );
       }
     } finally {
@@ -1536,6 +1596,21 @@ export function InstanceDetailView({
         ]
       : []),
   ];
+
+  // Nothing was ever read of this case, so there are no sections to draw. One
+  // that was read before stays on screen with the error above it.
+  if (notFound && !instance) {
+    return (
+      <BPMPageContainer ref={pageRef}>
+        <PageHeader>
+          <ContentHeader title="簽核案件" />
+        </PageHeader>
+        <Section>
+          <Empty title={INSTANCE_NOT_FOUND_MESSAGES[language]} type="result" />
+        </Section>
+      </BPMPageContainer>
+    );
+  }
 
   return (
     <BPMPageContainer ref={pageRef}>
@@ -2120,9 +2195,14 @@ function layoutRuntimeWorkflowDefinition(
   };
 }
 
-function readRuntimeFlowEdges(workflow: WorkflowDefinition): RuntimeFlowEdge[] {
+function readRuntimeFlowEdges(
+  workflow: WorkflowDefinition,
+  formSchema: FormDefinitionSchema | null,
+): RuntimeFlowEdge[] {
   return workflow.edges.map((edge): RuntimeFlowEdge => {
-    const label = readEdgeLabel(edge);
+    // The whole label is in the list under the diagram.
+    const label =
+      readConditionLineLabel(edge.data, formSchema) || readEdgeLabel(edge);
 
     return {
       animated: false,

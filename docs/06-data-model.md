@@ -363,7 +363,7 @@ assignee_member_id          text (nullable)       -- 套用 delegation 後的實
 assignment_type             text DEFAULT 'DIRECT_MEMBER' -- 'DIRECT_MEMBER' | 'CANDIDATE_GROUP'
 decision_policy_snapshot    jsonb DEFAULT '{"type":"SINGLE"}'  -- 建立時的決策政策快照
 delegation_chain            jsonb                 -- 代理鏈紀錄 [{from, to, ruleId, reason}]
-status                      text                  -- 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'TRANSFERRED' | 'CANCELLED'
+status                      text                  -- 'PENDING' | 'IN_PROGRESS' | 'ON_HOLD'（等加簽，見 13 §4.3）| 'COMPLETED' | 'TRANSFERRED' | 'CANCELLED'
 sla_due_at                  timestamptz (nullable)
 sla_started_at              timestamptz (nullable) -- 目前 SLA 視窗的起點；SEQUENTIAL 輪到下一位時重設，NULL 表示從 created_at 起算
 is_adhoc                    boolean DEFAULT false
@@ -395,7 +395,7 @@ original_member_id          text
 source_type                 text                  -- 解出此候選人的 resolver 型別（見下），或 EXCLUDE_INITIATOR_MANAGER / EXCLUDE_FORM_MEMBER_MANAGER
 delegation_chain            jsonb
 sequence                    integer (nullable)    -- SEQUENTIAL task 內的簽核順序（0 起算）；其他 task 與舊資料為 NULL
-status                      text                  -- PENDING / CLAIMED / COMPLETED / CANCELLED / TRANSFERRED / SUPERSEDED / WAITING（SEQUENTIAL 尚未輪到）
+status                      text                  -- PENDING / CLAIMED / COMPLETED / CANCELLED / TRANSFERRED / SUPERSEDED / WAITING（SEQUENTIAL 尚未輪到）/ ON_HOLD（等自己發起的加簽，見 13 §4.3）
 claimed_at                  timestamptz (nullable)
 decided_at                  timestamptz (nullable)
 created_at                  timestamptz
@@ -408,7 +408,7 @@ INDEX (original_member_id, task_id)                  -- IDX_task_candidates_orig
 ```
 
 `source_type` 的值為 `ApproverResolver['type']`（`DIRECT`、`POSITION`、`ORG_UNIT_MEMBER`、`ORG_UNIT_POSITION`、
-`ORG_UNIT_MANAGER`、`ORG_MANAGER`、`ORG_MANAGER_CHAIN`、`DYNAMIC_FORM`、`EXPRESSION`），
+`ORG_UNIT_MANAGER`、`ORG_MANAGER`、`ORG_MANAGER_CHAIN`、`DYNAMIC_FORM`、`EXPRESSION`、`INITIATOR`），
 另有 `EXCLUDE_INITIATOR_MANAGER`（申請人被排除後改派其主管，見 `docs/07` §4.4）與
 `EXCLUDE_FORM_MEMBER_MANAGER`（表單上選到的人被排除後改派其上一級主管，見 `docs/07` §4.6）。
 ad-hoc 會簽時解析出的候選人同樣記錄其 resolver 型別。
@@ -427,6 +427,7 @@ return_to_node_id           text (nullable) -- action = RETURNED 時
 transfer_to_member_id       text (nullable) -- action = TRANSFERRED 時
 signature_id                uuid FK → signatures.id (nullable)
 decided_at                  timestamptz
+recalled_at                 timestamptz (nullable) -- 簽核者取回這筆同意的時間（docs/07 §5.6）；null = 仍有效
 
 INDEX (task_id)                                      -- idx_task_decisions_task
 INDEX (decided_by_member_id, decided_at)             -- idx_task_decisions_decider
@@ -447,7 +448,7 @@ ad-hoc 指令（`task_adhoc_directives`）的結構見 `docs/13` §8.1。
 ```
 id                          uuid PK
 instance_id                 uuid FK → approval_instances.id
-event_type                  text          -- 例：INSTANCE_STARTED / TOKEN_ADVANCED / TASK_CREATED / TASK_DECIDED / TASK_CANDIDATE_ACTIVATED / TASK_RECALLED / SLA_TRIGGERED / INSTANCE_EXPIRED（未發佈，v0.16.2 之後）/ ...
+event_type                  text          -- 例：INSTANCE_STARTED / TOKEN_ADVANCED / TASK_CREATED / TASK_DECIDED / TASK_CANDIDATE_ACTIVATED / TASK_HOLD_RELEASED / TASK_RECALLED / SLA_TRIGGERED / INSTANCE_EXPIRED（未發佈，v0.16.2 之後）/ ...
 actor_member_id             text (nullable)  -- null = 系統事件（如 SLA 逾時、逾期終止）
 node_id                     text (nullable)
 task_id                     uuid (nullable)
@@ -555,6 +556,30 @@ INDEX (recipient_member_id, created_at) WHERE archived_at IS NULL   -- IDX_notif
 UNIQUE (task_id, recipient_member_id, type, channel)
   WHERE task_id IS NOT NULL AND type IN ('SLA_WARNING', 'SLA_OVERDUE')  -- UQ_notifications_sla_once
 ```
+
+### `member_comment_phrases`
+
+每位成員自己的常用簽核意見（宿主開啟 `commentPhrasesEnabled` 才使用，預設關閉），只有本人讀得到、刪得掉。與已送出的決議沒有關聯，刪除不影響歷程。
+
+| 欄位         | 型別        | 說明                               |
+| ------------ | ----------- | ---------------------------------- |
+| `id`         | uuid        | PK                                 |
+| `member_id`  | text        | 擁有者；與 `phrase` 合起來唯一     |
+| `phrase`     | text        | 內容，服務端限 200 字、每人 30 句  |
+| `created_at` | timestamptz | 建立時間，清單由舊到新             |
+
+### `launch_form_drafts`
+
+發起頁「存草稿」的內容（宿主開啟 `launchFormDraftsEnabled` 才使用，預設關閉），每位成員每個範本一份，只有本人讀得到。不是案件：沒有單號、簽核人或歷程；送出或捨棄後刪除；範本的資料列真的刪除時一併刪除，停用或軟刪除時留著。
+
+| 欄位                        | 型別        | 說明                                 |
+| --------------------------- | ----------- | ------------------------------------ |
+| `id`                        | uuid        | PK                                   |
+| `member_id`                 | text        | 擁有者；與 `template_id` 合起來唯一  |
+| `template_id`               | uuid        | 範本                                 |
+| `template_version_id`       | uuid        | 填寫時的版本；目前版本可能更新       |
+| `form_data`                 | jsonb       | 填到一半的內容，未驗證               |
+| `created_at` / `updated_at` | timestamptz | 第一次存、最後一次存                 |
 
 ### `notification_preferences`
 

@@ -153,6 +153,9 @@ describe('workflow lint message wording', (): void => {
     expect(WORKFLOW_LINT_MESSAGES.fieldAccessUnknownField('n1', 'amount')).toBe(
       'workflow.nodes.n1.fieldAccess must name a field of the bound form: amount',
     );
+    expect(WORKFLOW_LINT_MESSAGES.initiatorApproverExcluded('n1')).toBe(
+      'workflow.nodes.n1.excludeInitiator cannot be set when approverResolver is INITIATOR',
+    );
     expect(WORKFLOW_LINT_MESSAGES.legacyFieldPermissions('n1')).toBe(
       'workflow.nodes.n1.fieldPermissions is no longer supported: remove it and use fieldAccess instead',
     );

@@ -40,7 +40,7 @@ updates:
           - '@types/react'
           - '@types/react-dom'
     ignore:
-      # Published peer ranges are deliberately wide (`typeorm >=0.3.0`,
+      # Published peer ranges are deliberately wide (`typeorm >=0.3.25`,
       # `next >=15.0.0`); a major here is a decision about what hosts must
       # run, not a routine bump.
       - dependency-name: typeorm

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isUUID } from 'class-validator';
 import {
   isFormDataValueEmpty,
@@ -14,6 +15,7 @@ import {
   type SignerRecallErrorCode,
   INITIATOR_RECALL_ERROR_CODES,
   TASK_ACTION_ERROR_CODES,
+  TASK_ON_HOLD_ERROR_CODE,
   type TaskActionErrorCode,
   type InitiatorRecallErrorCode,
   type FieldAccessFillUnit,
@@ -137,6 +139,7 @@ import {
 import type { FormDataIssue } from '@rytass/bpm-core-shared/form';
 import {
   isSubmittableOrgUnitValue,
+  canonicalizeOrgUnitValues,
   readSubmittedOrgUnitValueErrors,
 } from '../form/form-org-unit-value.validator';
 import { BPM_FORM_DATA_SOURCE_VALUE_RESOLVER } from '../form-data-source/form-data-source.types';
@@ -197,6 +200,12 @@ import { fillMissingFormFields } from './missing-form-fields';
 import { ActivityLogEntity } from './activity-log.entity';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
 import {
+  readAdhocHeldMemberId,
+  readAdhocWaitingMemberId,
+  withAdhocHeldMember,
+  withAdhocHoldReleased,
+} from './adhoc-hold';
+import {
   AdhocDirectiveStatusEnum,
   AdhocDirectiveTypeEnum,
   AdhocPreApprovalRejectBehaviorEnum,
@@ -223,6 +232,7 @@ import {
   InstanceAdvanceFailure,
   type InstanceAdvanceFailureContext,
 } from './instance-advance-failure';
+import { TemplateViewerGrantReader } from './template-viewer-grant.reader';
 import { readDistinctSubmitterMemberId } from './instance-submitter';
 import { TaskDecisionEntity } from './task-decision.entity';
 import {
@@ -262,6 +272,10 @@ import {
 } from './workflow-dry-run.object';
 import { runWithinTimeBudget, TimeBudgetExceededError } from './time-budget';
 import { runExpressionOperation } from '../condition/expression-budget';
+import {
+  previewSubmissionApprovers,
+  type SubmissionApproverPreview,
+} from './submission-approver-preview';
 import { ExpressionRuntimeError } from '../condition/expression-errors';
 import {
   isExpressionDialect,
@@ -288,6 +302,7 @@ import {
 import {
   BPM_INSTANCE_GUARD_DEFAULT_TIMEOUT_MS,
   runInstanceGuard,
+  runSignerRecallGuard,
 } from './instance-guard.runner';
 import {
   BPM_WORKFLOW_READ_POLICY,
@@ -527,13 +542,15 @@ const SIGNER_RECALL_MESSAGES: Readonly<Record<SignerRecallErrorCode, string>> =
       'The approval passed a join the case cannot be rewound across',
   };
 
+type TaskRefusalCode = TaskActionErrorCode | typeof TASK_ON_HOLD_ERROR_CODE;
+
 /**
  * The task is closed, or the member already decided it. Same body shape as
  * {@link createSignerRecallRefusal}; `message` stays the sentence hosts have
  * always seen.
  */
 const createTaskActionRefusal = (
-  code: TaskActionErrorCode,
+  code: TaskRefusalCode,
   message: string,
 ): ConflictException =>
   new ConflictException({ code, error: 'Conflict', message, statusCode: 409 });
@@ -544,7 +561,7 @@ const createTaskActionRefusal = (
  */
 const createTaskLookupRefusal = (
   message: string,
-  code?: TaskActionErrorCode,
+  code?: TaskRefusalCode,
 ): ForbiddenException =>
   new ForbiddenException({
     ...(code ? { code } : {}),
@@ -625,6 +642,7 @@ const OPEN_SEAT_STATUSES: readonly TaskCandidateStatusEnum[] = [
   TaskCandidateStatusEnum.PENDING,
   TaskCandidateStatusEnum.CLAIMED,
   TaskCandidateStatusEnum.WAITING,
+  TaskCandidateStatusEnum.ON_HOLD,
 ];
 
 /** Closed row states that a member can be moved back into (one row per member per task). */
@@ -634,10 +652,24 @@ const REUSABLE_SEAT_STATUSES: readonly TaskCandidateStatusEnum[] = [
   TaskCandidateStatusEnum.TRANSFERRED,
 ];
 
+/**
+ * Statuses in which a task still blocks its stage. An ON_HOLD task does,
+ * although nobody can act on it; use {@link ACTIONABLE_TASK_STATUSES} to ask
+ * whether somebody can.
+ */
 const OPEN_TASK_STATUSES: readonly TaskStatusEnum[] = [
   TaskStatusEnum.PENDING,
   TaskStatusEnum.IN_PROGRESS,
+  TaskStatusEnum.ON_HOLD,
 ];
+
+const ACTIONABLE_TASK_STATUSES: readonly TaskStatusEnum[] = [
+  TaskStatusEnum.PENDING,
+  TaskStatusEnum.IN_PROGRESS,
+];
+
+/** How a pre-approval that held its requester ended. */
+type HoldReleaseOutcome = 'APPROVED' | 'CANCELLED' | 'REJECTED';
 
 interface TaskReassignmentPlan {
   readonly instance: ApprovalInstanceEntity;
@@ -838,6 +870,11 @@ export interface AdminCancelApprovalInstanceCommand {
 
 /** Input of {@link WorkflowEngineService.recallTaskApproval}. */
 export interface RecallTaskApprovalCommand {
+  /**
+   * The signer's own auth context, handed to the host's
+   * `BPMInstanceGuard.checkSignerRecall`. Left out, the guard gets `null`.
+   */
+  readonly authContext?: BPMAuthContext;
   /** Why the signer takes it back; kept on the record, optional. */
   readonly comment?: string;
   /** The member taking their own approval back. */
@@ -961,18 +998,28 @@ interface ResolvedApproverCandidate {
 }
 
 /**
- * A delegation that was resolved for a manager-chain candidate but not applied
- * because the delegate's grade is below the grade of the member they would
- * replace. Recorded on the activity payload (not in `delegationChain`, which
- * consumers read as a real delegation).
+ * A delegation that was resolved for a candidate but not applied: on a manager
+ * chain because the delegate's grade is below the grade of the member they
+ * would replace, or because the delegation runs into the initiator or submitter
+ * ({@link applyInitiatorDelegateGate}). Recorded on the activity payload (not in
+ * `delegationChain`, which consumers read as a real delegation).
  */
-interface SkippedDelegation {
-  readonly agentLevel: number | null;
-  readonly agentMemberId: string;
-  readonly principalLevel: number;
-  readonly principalMemberId: string;
-  readonly reason: 'AGENT_POSITION_LEVEL_TOO_LOW';
-}
+type SkippedDelegation =
+  | {
+      readonly agentLevel: number | null;
+      readonly agentMemberId: string;
+      readonly principalLevel: number;
+      readonly principalMemberId: string;
+      readonly reason: 'AGENT_POSITION_LEVEL_TOO_LOW';
+    }
+  | {
+      readonly agentMemberId: string;
+      // The initiator or submitter on the delegation path: the delegate
+      // themselves, or someone the delegation passed through.
+      readonly excludedMemberId: string;
+      readonly principalMemberId: string;
+      readonly reason: 'AGENT_IS_INITIATOR';
+    };
 
 interface RuntimeTaskCandidate {
   readonly delegationChain: readonly DelegationStep[];
@@ -982,7 +1029,15 @@ interface RuntimeTaskCandidate {
   readonly sourceType: CandidateSourceType;
 }
 
-interface GradeGatedDelegation extends DelegationResolution {
+/** See {@link applyInitiatorDelegateGate}. */
+interface InitiatorDelegateRule {
+  /** Whose own delegation is left alone. */
+  readonly initiatorMemberId: string;
+  /** Nobody's delegate: the initiator and the submitter. */
+  readonly memberIds: readonly string[];
+}
+
+interface GatedDelegation extends DelegationResolution {
   readonly skippedDelegation?: SkippedDelegation;
 }
 
@@ -1107,9 +1162,11 @@ type AdhocTargetValue = {
 type AdhocStageOutcome = 'APPROVED' | 'REJECTED' | 'RETURNED';
 
 interface AdhocOperationContext {
+  readonly actorCandidate: TaskCandidateEntity | null;
   readonly instance: ApprovalInstanceEntity;
   readonly node: UserTaskNode;
   readonly task: TaskEntity;
+  readonly taskCandidates: readonly TaskCandidateEntity[];
 }
 
 export interface ListApprovalInstancesOptions {
@@ -1140,7 +1197,16 @@ interface WorkflowDashboardSummaryOptions {
   readonly to?: Date;
 }
 
-type WorkflowReadScope = BPMAuthContext;
+/**
+ * Who is reading. `includeTemplateViewerGrants` also opens the cases of the
+ * templates whose viewer grants name the reader (see
+ * `ApprovalTemplateViewerGrantEntity`), to read only. Off or absent, grants are
+ * ignored. The library's GraphQL queries set it; never take it from data the
+ * host put on its auth context, and never set it on a path that writes.
+ */
+export interface WorkflowReadScope extends BPMAuthContext {
+  readonly includeTemplateViewerGrants?: boolean;
+}
 type FormConditionOperator =
   | 'equals'
   | 'greaterThan'
@@ -1178,7 +1244,7 @@ async function answerValueNotResolved<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The cases a member reads without read-all on the approval-instance list:
+ * The cases a member takes part in, as the approval-instance list counts them:
  * the ones they filed or submitted, and the ones holding a task, candidate seat
  * or decision of theirs. Takes `:readableMemberId`.
  */
@@ -1228,6 +1294,22 @@ const WORKFLOW_READ_ALL_PERMISSIONS = new Set([
 type ReadAllExclusions =
   | Readonly<{ failed: false; templateIds: readonly string[] }>
   | Readonly<{ error: unknown; failed: true }>;
+
+/**
+ * What viewer grants open for one reader in one service call: the granted
+ * templates less the read policy's exclusions. When the policy cannot answer,
+ * the granted ones are kept so the single read can tell a case it might have
+ * opened from one it never could.
+ */
+type ViewerGrants =
+  | Readonly<{ failed: false; templateIds: readonly string[] }>
+  | Readonly<{
+      error: unknown;
+      failed: true;
+      grantedTemplateIds: readonly string[];
+    }>;
+
+const NO_VIEWER_GRANTS: ViewerGrants = { failed: false, templateIds: [] };
 
 @Injectable()
 export class WorkflowEngineService {
@@ -1295,6 +1377,8 @@ export class WorkflowEngineService {
     @Optional()
     @Inject(BPM_WORKFLOW_READ_POLICY)
     injectedWorkflowReadPolicy?: BPMWorkflowReadPolicy,
+    @Optional()
+    private readonly templateViewerGrantReader?: TemplateViewerGrantReader,
   ) {
     // A binding under the token wins: that is either the host's own provider
     // or `workflowServiceTaskDispatcherProvider`, both of them deliberate. The
@@ -1333,6 +1417,13 @@ export class WorkflowEngineService {
       rootOptions?.initiatorRecallEnabled === true;
     this.initiatorOrgUnitScopeEnabled =
       rootOptions?.initiatorOrgUnitScopeEnabled === true;
+    this.submissionApproverPreviewEnabled =
+      rootOptions?.submissionApproverPreviewEnabled === true;
+    // On unless the host turned it off, unlike the switches above.
+    this.managerChainDelegateGradeCheckEnabled =
+      rootOptions?.managerChainDelegateGradeCheckEnabled !== false;
+    this.keepPrincipalWhenDelegateIsInitiator =
+      rootOptions?.keepPrincipalWhenDelegateIsInitiator === true;
     // Same three-way order as the guard: a host binding under the token, then
     // the runtime instance, then no policy at all.
     this.workflowReadPolicy =
@@ -1382,8 +1473,9 @@ export class WorkflowEngineService {
 
   /**
    * Asks the bound policy without looking at the reader's read-all first, for
-   * a path that is not gated by read-all (the administrator cancel). Same
-   * runner as the read path, so the timeout, the 503 and the uuid filter are
+   * what read-all does not gate: the administrator cancel, viewer grants (on
+   * reads and in grant administration), and `readReadAllExcludedTemplateIds`,
+   * which has checked read-all itself. Same runner as the read path, so the timeout, the 503 and the uuid filter are
    * the same. Empty, and nothing is called, when no policy is bound.
    */
   private async askWorkflowReadPolicy(
@@ -1401,6 +1493,108 @@ export class WorkflowEngineService {
     );
   }
 
+  /**
+   * Whether the read policy keeps viewer grants of `templateId` from giving
+   * `authContext` anything, for the grant administration. Throws the policy's
+   * 503 when it cannot answer.
+   */
+  async isTemplateExcludedByReadPolicy(
+    templateId: string,
+    authContext: BPMAuthContext,
+  ): Promise<boolean> {
+    const excluded = await this.askWorkflowReadPolicy(authContext);
+
+    return excluded.includes(templateId.toLowerCase());
+  }
+
+  /**
+   * Nothing, and nothing read, unless `scope` asked for grants. The policy is
+   * asked directly whenever the reader is granted anything, read-all or not,
+   * since read-all's own exclusions answer `[]` without asking for a reader
+   * who has none.
+   */
+  private async readViewerGrants(
+    scope: WorkflowReadScope,
+  ): Promise<ViewerGrants> {
+    if (
+      scope.includeTemplateViewerGrants !== true ||
+      !this.templateViewerGrantReader
+    ) {
+      return NO_VIEWER_GRANTS;
+    }
+
+    const granted = await this.templateViewerGrantReader.readGrantedTemplateIds(
+      scope.memberId,
+      this.readOrganizationToday(),
+    );
+
+    if (!granted.length) {
+      return NO_VIEWER_GRANTS;
+    }
+
+    try {
+      const excluded = await this.askWorkflowReadPolicy(scope);
+
+      return {
+        failed: false,
+        templateIds: granted.filter((id) => !excluded.includes(id)),
+      };
+    } catch (error: unknown) {
+      return { error, failed: true, grantedTemplateIds: granted };
+    }
+  }
+
+  /**
+   * The granted templates the lists and the batch read add. None for a reader
+   * with read-all, whose lists already hold every template the policy leaves
+   * open; none, with a log line, when the policy cannot answer.
+   */
+  private async readListedViewerGrantTemplateIds(
+    scope: WorkflowReadScope,
+  ): Promise<readonly string[]> {
+    if (canReadAllWorkflows(scope)) {
+      return [];
+    }
+
+    const grants = await this.readViewerGrants(scope);
+
+    if (grants.failed) {
+      this.logger.warn(
+        'The workflow read policy failed; template viewer grants are left out of this read',
+      );
+
+      return [];
+    }
+
+    return grants.templateIds;
+  }
+
+  /**
+   * Whether a viewer grant opens `instance` to `scope`, and nothing else: the
+   * caller has already refused to let the member in by taking part. It is how a
+   * read outside this service (attachments) reuses the single-case decision.
+   * Unlike a case read it does look grants up for a reader with read-all,
+   * whose read-all does not open attachments. Fails with the policy's 503 when
+   * the policy cannot answer for a template the reader is granted.
+   */
+  async isApprovalInstanceOpenedByViewerGrant(
+    instance: Pick<ApprovalInstanceEntity, 'templateId'>,
+    scope: WorkflowReadScope,
+  ): Promise<boolean> {
+    const grants = await this.readViewerGrants(scope);
+    const templateId = instance.templateId.toLowerCase();
+
+    if (grants.failed) {
+      if (grants.grantedTemplateIds.includes(templateId)) {
+        throw grants.error;
+      }
+
+      return false;
+    }
+
+    return grants.templateIds.includes(templateId);
+  }
+
   /** ADR 27 §3; see `BPMRootRuntimeOptions.expressionMissingFormFieldsAsNull`. */
   private readonly expressionMissingFormFieldsAsNull: boolean;
 
@@ -1412,6 +1606,14 @@ export class WorkflowEngineService {
 
   /** See `BPMRootRuntimeOptions.initiatorOrgUnitScopeEnabled`; off unless the host set it. */
   private readonly initiatorOrgUnitScopeEnabled: boolean;
+
+  /** See `BPMRootRuntimeOptions.submissionApproverPreviewEnabled`; off unless the host set it. */
+  readonly submissionApproverPreviewEnabled: boolean;
+  /** See `BPMRootRuntimeOptions.managerChainDelegateGradeCheckEnabled`; on unless the host turned it off. */
+  private readonly managerChainDelegateGradeCheckEnabled: boolean;
+
+  /** See `BPMRootRuntimeOptions.keepPrincipalWhenDelegateIsInitiator`; off unless the host set it. */
+  private readonly keepPrincipalWhenDelegateIsInitiator: boolean;
 
   private readonly serviceTaskDispatcher: BPMWorkflowServiceTaskDispatcher;
 
@@ -1966,14 +2168,16 @@ export class WorkflowEngineService {
     const deferral = readApproverFilledDeferral(
       templateVersion.workflowDefinition,
     );
-    const formData =
+    const formData = canonicalizeOrgUnitValues(
+      formDefinitionVersion.schema.fields,
       input.endUserSubmission === true
         ? applyOpenColumnCells(
             omitFormDataKeys(submittedFormData, deferral.wholeKeys),
             null,
             deferral,
           )
-        : submittedFormData;
+        : submittedFormData,
+    );
     validateSubmittedFormData(
       projectOpenColumnsOptional(formDefinitionVersion.schema, deferral),
       formData,
@@ -2400,7 +2604,8 @@ export class WorkflowEngineService {
     const deferral = readApproverFilledDeferral(instance.workflowSnapshot);
     // Same overlay as inside the lock, so the options resolved here are for
     // the form data that is actually saved.
-    const formData =
+    const formData = canonicalizeOrgUnitValues(
+      schema.fields,
       input.endUserSubmission === true
         ? applyOpenColumnCells(
             overlayStoredFormDataKeys(
@@ -2411,7 +2616,8 @@ export class WorkflowEngineService {
             instance.formData,
             deferral,
           )
-        : submittedFormData;
+        : submittedFormData,
+    );
     validateSubmittedFormData(
       projectOpenColumnsOptional(schema, deferral),
       formData,
@@ -2590,15 +2796,7 @@ export class WorkflowEngineService {
           throw new NotFoundException(`Task ${input.taskId} was not found`);
         }
 
-        if (
-          task.status !== TaskStatusEnum.PENDING &&
-          task.status !== TaskStatusEnum.IN_PROGRESS
-        ) {
-          throw createTaskActionRefusal(
-            TASK_ACTION_ERROR_CODES.NOT_PENDING,
-            `Task ${task.id} is not pending`,
-          );
-        }
+        assertTaskActionable(task);
 
         const { actorCandidate, taskCandidates } =
           await this.readTaskActorContext(
@@ -2933,7 +3131,10 @@ export class WorkflowEngineService {
           filledFormData === null
             ? null
             : settleColumnFillPayload(
-                filledFormData,
+                canonicalizeOrgUnitValues(
+                  readSnapshotFormFields(instance.formDefinitionSnapshot),
+                  filledFormData,
+                ),
                 instance.formData,
                 nodeColumnFillMap,
               );
@@ -3358,7 +3559,11 @@ export class WorkflowEngineService {
             })
           : await taskRepository.save({
               ...claimedTask,
-              status: TaskStatusEnum.IN_PROGRESS,
+              // The last seat that could act has decided and the rest wait for
+              // a pre-approval: nobody can act until it ends.
+              status: isEveryOpenSeatOnHold(nextCandidateRows)
+                ? TaskStatusEnum.ON_HOLD
+                : TaskStatusEnum.IN_PROGRESS,
             });
 
         await activityRepository.save(
@@ -3435,6 +3640,15 @@ export class WorkflowEngineService {
           input.action === TaskDecisionActionEnum.APPROVED &&
           shouldCompleteTask
         ) {
+          // Before the gate below: a requester who gets the stage back is what
+          // keeps it closed.
+          await this.releaseHeldRequester(manager, {
+            adhocTask: completedTask,
+            instance,
+            outcome: 'APPROVED',
+            releasedAt: decidedAt,
+          });
+
           // Ad-hoc gate: the token may only advance once every task bound to
           // this token+node (the original task plus any ad-hoc countersign /
           // pre-approval tasks) has reached a terminal state. Nodes without
@@ -3959,7 +4173,8 @@ export class WorkflowEngineService {
         // loses a key the stored data never had: the renderer seeds `false`,
         // `[]` and empty rows for every field, none of which an approver wrote.
         // An open cell of a table is settled per row the same way.
-        const formData =
+        const formData = canonicalizeOrgUnitValues(
+          resubmitSchema.fields,
           input.endUserSubmission === true
             ? applyOpenColumnCells(
                 overlayStoredFormDataKeys(
@@ -3970,7 +4185,8 @@ export class WorkflowEngineService {
                 instance.formData,
                 deferral,
               )
-            : submittedFormData;
+            : submittedFormData,
+        );
         validateSubmittedFormData(
           projectOpenColumnsOptional(resubmitSchema, deferral),
           formData,
@@ -4196,26 +4412,39 @@ export class WorkflowEngineService {
     );
   }
 
+  /**
+   * Adds a signer to the current stage. By default the requester and the added
+   * signer are both open at once and may sign in either order. With
+   * `holdRequester` the added signer goes first: the requester's own seat is
+   * put on hold (off their inbox, no decision, no SLA once nobody else on the
+   * task can act) and is handed back, with a new assignment notification, when
+   * every added signer has approved, when one rejects with `RETURN_TO_ORIGIN`,
+   * or when the requester withdraws it ({@link cancelAdhocDirective}). The
+   * other seats of a group stage are not affected.
+   */
   async requestAdhocPreApproval({
     comment,
+    holdRequester = false,
     onReject,
     requestedByMemberId,
     target,
     taskId,
   }: {
     readonly comment?: string | null;
+    readonly holdRequester?: boolean;
     readonly onReject: AdhocPreApprovalRejectBehaviorEnum;
     readonly requestedByMemberId: string;
     readonly target: AdhocTargetInput;
     readonly taskId: string;
   }): Promise<TaskEntity> {
     return this.runEngineTransaction(async (manager): Promise<TaskEntity> => {
-      const { instance, node, task } = await this.loadAdhocOperationContext(
-        manager,
-        taskId,
-        requestedByMemberId,
-        { requireAllowAddSigner: true },
-      );
+      const { actorCandidate, instance, node, task, taskCandidates } =
+        await this.loadAdhocOperationContext(
+          manager,
+          taskId,
+          requestedByMemberId,
+          { requireAllowAddSigner: true },
+        );
       const targetValue = buildAdhocTargetValue(target);
 
       // Rejects WEBHOOK targets — pre-approvers must be members.
@@ -4224,6 +4453,25 @@ export class WorkflowEngineService {
       const now = new Date();
 
       await lockAdhocTargetPosition(manager, targetValue);
+
+      // Checked before anything is created: a host may push a notification as
+      // soon as the task has one, and a refusal cannot take that back.
+      if (
+        holdRequester &&
+        (
+          await this.resolveAdhocTaskCandidates(
+            manager,
+            instance,
+            node,
+            '臨時加簽',
+            targetValue,
+          )
+        ).every(({ memberId }) => memberId === requestedByMemberId)
+      ) {
+        throw new BadRequestException(
+          'A pre-approval that holds its requester needs another signer',
+        );
+      }
 
       const directiveRepository = manager.getRepository(AdhocDirectiveEntity);
       const directive = await directiveRepository.save(
@@ -4238,7 +4486,9 @@ export class WorkflowEngineService {
           originTaskId: task.id,
           status: AdhocDirectiveStatusEnum.CONSUMED,
           targetKind: targetValue.kind,
-          targetValue: { ...targetValue },
+          targetValue: holdRequester
+            ? withAdhocHeldMember({ ...targetValue }, requestedByMemberId)
+            : { ...targetValue },
           type: AdhocDirectiveTypeEnum.PRE_APPROVAL,
         }),
       );
@@ -4251,12 +4501,32 @@ export class WorkflowEngineService {
         now,
       );
 
+      if (holdRequester) {
+        await this.holdRequesterSeat(manager, {
+          actorCandidate,
+          heldAt: now,
+          memberId: requestedByMemberId,
+          task,
+          taskCandidates,
+        });
+      }
+
       await this.recordAdhocDirectiveActivity(
         manager,
         directive,
         ActivityLogEventTypeEnum.ADHOC_DIRECTIVE_CREATED,
         requestedByMemberId,
-        { adhocTaskId: adhocTask.id, nodeLabel: node.data.label, onReject },
+        {
+          adhocTaskId: adhocTask.id,
+          ...(holdRequester
+            ? {
+                candidateMemberIds: adhocTask.candidateMemberIds,
+                heldMemberId: requestedByMemberId,
+              }
+            : {}),
+          nodeLabel: node.data.label,
+          onReject,
+        },
       );
 
       return adhocTask;
@@ -4331,19 +4601,36 @@ export class WorkflowEngineService {
     return this.runEngineTransaction(
       async (manager): Promise<AdhocDirectiveEntity> => {
         const directiveRepository = manager.getRepository(AdhocDirectiveEntity);
-        const directive = await directiveRepository.findOne({
+        const directiveBeforeLock = await directiveRepository.findOne({
           where: { id: directiveId },
         });
 
-        if (!directive) {
+        if (!directiveBeforeLock) {
           throw new NotFoundException(
             `Ad-hoc directive ${directiveId} was not found`,
           );
         }
 
         await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
-          directive.instanceId,
+          directiveBeforeLock.instanceId,
         ]);
+
+        // Read again now that the lock is ours: it may have ended meanwhile.
+        const directive =
+          (await directiveRepository.findOne({ where: { id: directiveId } })) ??
+          directiveBeforeLock;
+        const heldMemberId = readAdhocHeldMemberId(directive.targetValue);
+
+        if (
+          heldMemberId !== null &&
+          directive.status !== AdhocDirectiveStatusEnum.PENDING
+        ) {
+          return this.cancelHoldingPreApproval(manager, {
+            cancelledByMemberId,
+            directive,
+            heldMemberId,
+          });
+        }
 
         if (directive.createdByMemberId !== cancelledByMemberId) {
           throw new ConflictException(
@@ -4378,6 +4665,456 @@ export class WorkflowEngineService {
         return cancelledDirective;
       },
     );
+  }
+
+  /**
+   * Withdraws a pre-approval that holds its requester while its signers have
+   * not finished: their task is cancelled, with every pre-approval they asked
+   * for in turn, and the stage goes back to the held member at once. What a
+   * signer of it already decided stays on record.
+   */
+  private async cancelHoldingPreApproval(
+    manager: EntityManager,
+    {
+      cancelledByMemberId,
+      directive,
+      heldMemberId,
+    }: {
+      readonly cancelledByMemberId: string;
+      readonly directive: AdhocDirectiveEntity;
+      readonly heldMemberId: string;
+    },
+  ): Promise<AdhocDirectiveEntity> {
+    // Not the creator: an administrator may have moved the held seat since.
+    if (heldMemberId !== cancelledByMemberId) {
+      throw new ConflictException(
+        `Ad-hoc directive ${directive.id} can only be cancelled by the member it holds`,
+      );
+    }
+
+    const taskRepository = manager.getRepository(TaskEntity);
+    const directiveRepository = manager.getRepository(AdhocDirectiveEntity);
+    const instance = await manager
+      .getRepository(ApprovalInstanceEntity)
+      .findOne({ where: { id: directive.instanceId } });
+    const instanceTasks = await taskRepository.find({
+      where: { instanceId: directive.instanceId },
+    });
+    // More than one when the added signer handed the task on.
+    const adhocTasks = instanceTasks.filter(
+      (task) => task.adhocDirectiveId === directive.id,
+    );
+    const adhocTask = adhocTasks.find((task) =>
+      OPEN_TASK_STATUSES.includes(task.status),
+    );
+
+    if (!instance || !adhocTask) {
+      throw createTaskActionRefusal(
+        TASK_ACTION_ERROR_CODES.NOT_PENDING,
+        `Ad-hoc directive ${directive.id} has already ended`,
+      );
+    }
+
+    const cancelledAt = new Date();
+    // Through finished tasks as well: whoever signed one of them, or handed it
+    // on, may have asked somebody who has not signed.
+    const cancelledTasks = adhocTasks
+      .flatMap((task) => readWithNestedPreApprovals(task, instanceTasks))
+      .filter((task) => OPEN_TASK_STATUSES.includes(task.status));
+    const cancelledTaskIds = cancelledTasks.map((task) => task.id);
+
+    await taskRepository.save(
+      cancelledTasks.map((task): TaskEntity =>
+        Object.assign(new TaskEntity(), task, {
+          completedAt: cancelledAt,
+          status: TaskStatusEnum.CANCELLED,
+        }),
+      ),
+    );
+    await this.closeTaskCandidates(
+      manager,
+      cancelledTaskIds,
+      TaskCandidateStatusEnum.CANCELLED,
+    );
+    await cancelledTaskIds.reduce<Promise<void>>(
+      async (previous, taskId): Promise<void> => {
+        await previous;
+        await this.notificationService.resolveTaskNotifications({
+          actingMemberId: cancelledByMemberId,
+          manager,
+          resolution: NotificationResolutionEnum.SUPERSEDED,
+          supersedeOthers: true,
+          taskId,
+        });
+      },
+      Promise.resolve(),
+    );
+
+    const nestedDirectiveIds = cancelledTasks.flatMap(
+      (task): readonly string[] =>
+        task.adhocDirectiveId && task.adhocDirectiveId !== directive.id
+          ? [task.adhocDirectiveId]
+          : [],
+    );
+
+    if (nestedDirectiveIds.length > 0) {
+      await directiveRepository.save(
+        (
+          await directiveRepository.find({
+            where: { id: In(nestedDirectiveIds) },
+          })
+        ).map((nested): AdhocDirectiveEntity =>
+          Object.assign(new AdhocDirectiveEntity(), nested, {
+            status: AdhocDirectiveStatusEnum.CANCELLED,
+          }),
+        ),
+      );
+    }
+
+    const cancelledDirective = await directiveRepository.save(
+      Object.assign(new AdhocDirectiveEntity(), directive, {
+        status: AdhocDirectiveStatusEnum.CANCELLED,
+      }),
+    );
+
+    await this.recordAdhocDirectiveActivity(
+      manager,
+      cancelledDirective,
+      ActivityLogEventTypeEnum.ADHOC_DIRECTIVE_CANCELLED,
+      cancelledByMemberId,
+      { cancelledTaskIds, heldMemberId },
+    );
+
+    // Without a seat to go back to (somebody else already settled the stage),
+    // cancelling would leave the case with no open task: refuse, which rolls
+    // back everything above.
+    if (
+      (await this.releaseHeldRequester(manager, {
+        adhocTask,
+        instance,
+        outcome: 'CANCELLED',
+        releasedAt: cancelledAt,
+      })) === null
+    ) {
+      throw createTaskActionRefusal(
+        TASK_ACTION_ERROR_CODES.NOT_PENDING,
+        `Ad-hoc directive ${directive.id} no longer holds an open task`,
+      );
+    }
+
+    // The release wrote to it as well.
+    return (
+      (await directiveRepository.findOne({ where: { id: directive.id } })) ??
+      cancelledDirective
+    );
+  }
+
+  /**
+   * Puts the requester's seat on hold, and the task with it once no other seat
+   * on it can act.
+   */
+  private async holdRequesterSeat(
+    manager: EntityManager,
+    {
+      actorCandidate,
+      heldAt,
+      memberId,
+      task,
+      taskCandidates,
+    }: {
+      readonly actorCandidate: TaskCandidateEntity | null;
+      readonly heldAt: Date;
+      readonly memberId: string;
+      readonly task: TaskEntity;
+      readonly taskCandidates: readonly TaskCandidateEntity[];
+    },
+  ): Promise<void> {
+    const taskCandidateRepository = manager.getRepository(TaskCandidateEntity);
+    // A direct task from before candidate rows existed gets the row it lacks,
+    // so the hold has one place to live.
+    const heldSeat = await taskCandidateRepository.save(
+      actorCandidate
+        ? Object.assign(new TaskCandidateEntity(), actorCandidate, {
+            status: TaskCandidateStatusEnum.ON_HOLD,
+          })
+        : taskCandidateRepository.create({
+            claimedAt: null,
+            createdAt: heldAt,
+            decidedAt: null,
+            delegationChain: task.delegationChain,
+            memberId,
+            originalMemberId: task.originalAssigneeMemberId ?? memberId,
+            sourceType: 'DIRECT',
+            status: TaskCandidateStatusEnum.ON_HOLD,
+            taskId: task.id,
+          }),
+    );
+
+    if (
+      isEveryOpenSeatOnHold([
+        ...taskCandidates.filter((candidate) => candidate.id !== heldSeat.id),
+        heldSeat,
+      ])
+    ) {
+      await manager.getRepository(TaskEntity).save(
+        Object.assign(new TaskEntity(), task, {
+          status: TaskStatusEnum.ON_HOLD,
+        }),
+      );
+    }
+
+    // Their 待簽 notification must stop offering a decision they cannot make.
+    await this.notificationService.resolveTaskNotifications({
+      actingMemberId: memberId,
+      manager,
+      resolution: NotificationResolutionEnum.SUPERSEDED,
+      supersedeOthers: false,
+      taskId: task.id,
+    });
+  }
+
+  /**
+   * Gives the stage back to the member `adhocTask` held, with a new assignment
+   * notification, and returns that member. Returns `null`, writing nothing,
+   * when there is nobody to give it back to: the task is no holding
+   * pre-approval, or its origin was settled without the held member (another
+   * signer of an any-one-signs stage, say).
+   *
+   * The member keeps the seat they had: delegation rules are not run again,
+   * since it was already theirs before the hold.
+   */
+  private async releaseHeldRequester(
+    manager: EntityManager,
+    {
+      adhocTask,
+      instance,
+      outcome,
+      releasedAt,
+    }: {
+      readonly adhocTask: TaskEntity;
+      readonly instance: ApprovalInstanceEntity;
+      readonly outcome: HoldReleaseOutcome;
+      readonly releasedAt: Date;
+    },
+  ): Promise<string | null> {
+    if (
+      adhocTask.adhocType !== AdhocDirectiveTypeEnum.PRE_APPROVAL ||
+      !adhocTask.adhocDirectiveId
+    ) {
+      return null;
+    }
+
+    const directive = await manager
+      .getRepository(AdhocDirectiveEntity)
+      .findOne({ where: { id: adhocTask.adhocDirectiveId } });
+    // Released once is released for good: the member may be on hold again by
+    // now, for another pre-approval.
+    const heldMemberId = directive
+      ? readAdhocWaitingMemberId(directive.targetValue)
+      : null;
+
+    if (!directive || heldMemberId === null) {
+      return null;
+    }
+
+    const taskRepository = manager.getRepository(TaskEntity);
+    const taskCandidateRepository = manager.getRepository(TaskCandidateEntity);
+    const originTask = adhocTask.adhocOriginTaskId
+      ? await taskRepository.findOne({
+          where: { id: adhocTask.adhocOriginTaskId },
+        })
+      : null;
+
+    if (!originTask || !OPEN_TASK_STATUSES.includes(originTask.status)) {
+      return null;
+    }
+
+    const heldSeat = (
+      await taskCandidateRepository.find({ where: { taskId: originTask.id } })
+    ).find(
+      (candidate) =>
+        candidate.memberId === heldMemberId &&
+        candidate.status === TaskCandidateStatusEnum.ON_HOLD,
+    );
+    const node = readWorkflowNodeOrThrow(
+      instance.workflowSnapshot,
+      originTask.nodeId,
+    );
+
+    if (!heldSeat || node.type !== 'userTask') {
+      return null;
+    }
+
+    const releasedSeat = await taskCandidateRepository.save(
+      Object.assign(new TaskCandidateEntity(), heldSeat, {
+        claimedAt: null,
+        status: TaskCandidateStatusEnum.PENDING,
+      }),
+    );
+    // While others could still act the task never stopped, and neither did its
+    // SLA. A task that was on hold as a whole gets the time it waited added.
+    const releasedTask =
+      originTask.status === TaskStatusEnum.ON_HOLD
+        ? await taskRepository.save(
+            Object.assign(new TaskEntity(), originTask, {
+              openedAt: null,
+              ...(await this.readSlaAfterHold(manager, originTask, releasedAt)),
+              status: TaskStatusEnum.PENDING,
+            }),
+          )
+        : originTask;
+    const activityRepository = manager.getRepository(ActivityLogEntity);
+
+    // Recorded, not inferred from the added task being closed: a rejection of
+    // a pre-approval asked for on that task can open it again.
+    await manager.getRepository(AdhocDirectiveEntity).save(
+      Object.assign(new AdhocDirectiveEntity(), directive, {
+        targetValue: withAdhocHoldReleased(directive.targetValue),
+      }),
+    );
+    await activityRepository.save(
+      activityRepository.create({
+        actorMemberId: null,
+        eventType: ActivityLogEventTypeEnum.TASK_HOLD_RELEASED,
+        instanceId: instance.id,
+        nodeId: originTask.nodeId,
+        // The recipient fields of TASK_CREATED, so a consumer can route this
+        // like an assignment.
+        payload: {
+          adhocTaskId: adhocTask.id,
+          assigneeMemberId: heldMemberId,
+          assignmentType: releasedTask.assignmentType,
+          candidateMemberIds: [heldMemberId],
+          directiveId: directive.id,
+          originalAssigneeMemberId: releasedSeat.originalMemberId,
+          outcome,
+          tokenId: releasedTask.tokenId,
+        },
+        taskId: originTask.id,
+      }),
+    );
+    await this.notificationService.createTaskAssignedNotification({
+      instance,
+      manager,
+      node,
+      task: Object.assign(new TaskEntity(), releasedTask, {
+        assigneeMemberId: heldMemberId,
+        delegationChain: releasedSeat.delegationChain,
+        originalAssigneeMemberId: releasedSeat.originalMemberId,
+      }),
+    });
+
+    return heldMemberId;
+  }
+
+  /**
+   * The SLA window of a task coming off hold, moved by the time it was on hold.
+   * The window is not started anew: asking for a pre-approval and withdrawing
+   * it would then buy a full window each time, and a member already warned in
+   * the old one gets no second notice for the same task (one per task,
+   * recipient and type).
+   *
+   * Nobody can sign, or ask for a pre-approval on, a task that is on hold, so
+   * the last time either happened is when its hold began. An administrator can
+   * move a seat meanwhile, which closes the old row without a signature.
+   */
+  private async readSlaAfterHold(
+    manager: EntityManager,
+    task: TaskEntity,
+    releasedAt: Date,
+  ): Promise<Partial<Pick<TaskEntity, 'slaDueAt' | 'slaStartedAt'>>> {
+    if (!task.slaDueAt) {
+      return {};
+    }
+
+    const [candidates, directives] = await Promise.all([
+      manager
+        .getRepository(TaskCandidateEntity)
+        .find({ where: { taskId: task.id } }),
+      manager
+        .getRepository(AdhocDirectiveEntity)
+        .find({ where: { originTaskId: task.id } }),
+    ]);
+    const heldSince = Math.max(
+      ...candidates
+        .filter(({ status }) => status === TaskCandidateStatusEnum.COMPLETED)
+        .map(({ decidedAt }) => decidedAt?.getTime() ?? 0),
+      ...directives
+        .filter(
+          ({ targetValue }) => readAdhocHeldMemberId(targetValue) !== null,
+        )
+        .map(({ consumedAt }) => consumedAt?.getTime() ?? 0),
+    );
+    const waited = Math.max(0, releasedAt.getTime() - heldSince);
+
+    return {
+      slaDueAt: new Date(task.slaDueAt.getTime() + waited),
+      slaStartedAt: new Date(
+        (task.slaStartedAt ?? task.createdAt).getTime() + waited,
+      ),
+    };
+  }
+
+  /** The unfinished pre-approvals that were requested on `task`. */
+  private async readOpenPreApprovalsOn(
+    manager: EntityManager,
+    task: TaskEntity,
+  ): Promise<readonly TaskEntity[]> {
+    // A pre-approval is always created on the origin task's instance and node,
+    // so those narrow the lookup to the idx_tasks_instance_node index
+    // (adhoc_origin_task_id has none).
+    return (
+      await manager.getRepository(TaskEntity).find({
+        where: {
+          adhocOriginTaskId: task.id,
+          adhocType: AdhocDirectiveTypeEnum.PRE_APPROVAL,
+          instanceId: task.instanceId,
+          nodeId: task.nodeId,
+        },
+      })
+    ).filter((adhocTask) => OPEN_TASK_STATUSES.includes(adhocTask.status));
+  }
+
+  /** The hold of a seat moves with the seat, or nobody could be given it back. */
+  private async moveHoldToMember(
+    manager: EntityManager,
+    {
+      fromMemberId,
+      task,
+      toMemberId,
+    }: {
+      readonly fromMemberId: string;
+      readonly task: TaskEntity;
+      readonly toMemberId: string;
+    },
+  ): Promise<void> {
+    const directiveIds = (
+      await this.readOpenPreApprovalsOn(manager, task)
+    ).flatMap((adhocTask): readonly string[] =>
+      adhocTask.adhocDirectiveId ? [adhocTask.adhocDirectiveId] : [],
+    );
+
+    if (directiveIds.length === 0) {
+      return;
+    }
+
+    const directiveRepository = manager.getRepository(AdhocDirectiveEntity);
+    const holding = (
+      await directiveRepository.find({ where: { id: In(directiveIds) } })
+    ).filter(
+      (directive) =>
+        readAdhocWaitingMemberId(directive.targetValue) === fromMemberId,
+    );
+
+    if (holding.length > 0) {
+      await directiveRepository.save(
+        holding.map((directive): AdhocDirectiveEntity =>
+          Object.assign(new AdhocDirectiveEntity(), directive, {
+            targetValue: withAdhocHeldMember(directive.targetValue, toMemberId),
+          }),
+        ),
+      );
+    }
   }
 
   async listAdhocDirectives(
@@ -4453,13 +5190,16 @@ export class WorkflowEngineService {
   /**
    * Takes back the approval `recalledByMemberId` gave on `taskId`: the next
    * stage's open task is cancelled and the member gets a fresh task of their
-   * own on the stage they approved. The decision, its signature and the form
-   * are left as they were; the record shows approval, recall, new task. Mails
+   * own on the stage they approved. The decision only gets its
+   * `recalledAt` set; its signature and the form are left as they were. The
+   * record shows approval, recall, new task. Mails
    * and webhooks already sent cannot be called back.
    *
    * Refused with a `ConflictException` whose body carries one of
    * `SIGNER_RECALL_ERROR_CODES` and `statusCode: 409`. Off, it refuses before
-   * it looks at the task or takes the lock.
+   * it looks at the task or takes the lock. The host's
+   * `BPMInstanceGuard.checkSignerRecall`, when there is one, is asked last,
+   * once every rule of the engine's own has passed.
    */
   async recallTaskApproval(
     command: RecallTaskApprovalCommand,
@@ -4700,11 +5440,37 @@ export class WorkflowEngineService {
       throw new ConflictException(`Workflow node ${task.nodeId} was not found`);
     }
 
+    // Nothing is written yet. The version is read only for a guard that asks
+    // about recalls, so any other host issues the queries it did before.
+    if (this.instanceGuard?.checkSignerRecall) {
+      await runSignerRecallGuard(
+        this.instanceGuard,
+        {
+          actorMemberId: command.recalledByMemberId,
+          authContext: command.authContext ?? null,
+          decision,
+          instance,
+          manager,
+          node,
+          task,
+          templateVersion: await this.readBoundTemplateVersionOrThrow(
+            manager,
+            instance,
+          ),
+        },
+        this.instanceGuardTimeoutMs,
+      );
+    }
+
     const activityRepository = manager.getRepository(ActivityLogEntity);
     const tokenRepository = manager.getRepository(WorkflowTokenEntity);
     const taskRepository = manager.getRepository(TaskEntity);
     const taskCandidateRepository = manager.getRepository(TaskCandidateEntity);
     const now = new Date();
+
+    await manager
+      .getRepository(TaskDecisionEntity)
+      .save({ ...decision, recalledAt: now });
 
     // The next stage's token and its open task, and nothing else: the planner
     // saw to it that nothing else is open on the instance.
@@ -4871,6 +5637,13 @@ export class WorkflowEngineService {
       );
     }
 
+    if (actorCandidate?.status === TaskCandidateStatusEnum.ON_HOLD) {
+      throw createTaskActionRefusal(
+        TASK_ON_HOLD_ERROR_CODE,
+        `Task ${task.id} is on hold for this member until the pre-approval they requested ends`,
+      );
+    }
+
     if (
       actorCandidate &&
       actorCandidate.status !== TaskCandidateStatusEnum.PENDING &&
@@ -4891,29 +5664,34 @@ export class WorkflowEngineService {
     actingMemberId: string,
     options: { readonly requireAllowAddSigner: boolean },
   ): Promise<AdhocOperationContext> {
-    const task = await manager
-      .getRepository(TaskEntity)
-      .findOne({ where: { id: taskId } });
+    const taskRepository = manager.getRepository(TaskEntity);
+    const taskBeforeLock = await taskRepository.findOne({
+      where: { id: taskId },
+    });
+
+    if (!taskBeforeLock) {
+      throw new NotFoundException(`Task ${taskId} was not found`);
+    }
+
+    await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      taskBeforeLock.instanceId,
+    ]);
+
+    // Read again now that the lock is ours, as a decision does: a hold saves
+    // this row back, and must not reopen a task decided in the meantime.
+    const task = await taskRepository.findOne({ where: { id: taskId } });
 
     if (!task) {
       throw new NotFoundException(`Task ${taskId} was not found`);
     }
 
-    await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
-      task.instanceId,
-    ]);
+    assertTaskActionable(task);
 
-    if (
-      task.status !== TaskStatusEnum.PENDING &&
-      task.status !== TaskStatusEnum.IN_PROGRESS
-    ) {
-      throw createTaskActionRefusal(
-        TASK_ACTION_ERROR_CODES.NOT_PENDING,
-        `Task ${task.id} is not pending`,
-      );
-    }
-
-    await this.readTaskActorContext(manager, task, actingMemberId);
+    const { actorCandidate, taskCandidates } = await this.readTaskActorContext(
+      manager,
+      task,
+      actingMemberId,
+    );
 
     const instance = await manager
       .getRepository(ApprovalInstanceEntity)
@@ -4948,7 +5726,7 @@ export class WorkflowEngineService {
       );
     }
 
-    return { instance, node, task };
+    return { actorCandidate, instance, node, task, taskCandidates };
   }
 
   private async recordAdhocDirectiveActivity(
@@ -5001,6 +5779,7 @@ export class WorkflowEngineService {
       readAdhocTargetValue(directive),
     );
     const primaryCandidate = candidates[0];
+    const skippedDelegations = collectSkippedDelegations(candidates, false, []);
     const task = await taskRepository.save(
       taskRepository.create({
         adhocDirectiveId: directive.id,
@@ -5076,6 +5855,7 @@ export class WorkflowEngineService {
             (candidate) => candidate.memberId,
           ),
           originTaskId: directive.originTaskId,
+          ...(skippedDelegations.length > 0 ? { skippedDelegations } : {}),
           tokenId,
         },
         taskId: task.id,
@@ -5126,6 +5906,7 @@ export class WorkflowEngineService {
       node.id,
       resolvedCandidates,
       false,
+      this.readInitiatorDelegateRule(instance),
     );
     const candidates = selectNodeCandidates(
       delegatedCandidates,
@@ -5237,8 +6018,7 @@ export class WorkflowEngineService {
       (task) =>
         task.tokenId === tokenId &&
         task.nodeId === nodeId &&
-        (task.status === TaskStatusEnum.PENDING ||
-          task.status === TaskStatusEnum.IN_PROGRESS),
+        OPEN_TASK_STATUSES.includes(task.status),
     );
   }
 
@@ -5284,8 +6064,7 @@ export class WorkflowEngineService {
       ? await this.readTransferSuccessorTask(manager, adhocOriginTask)
       : null;
     const originTaskIsOpen =
-      originTask?.status === TaskStatusEnum.PENDING ||
-      originTask?.status === TaskStatusEnum.IN_PROGRESS;
+      originTask !== null && OPEN_TASK_STATUSES.includes(originTask.status);
 
     // Safety: when there is nobody to hand the decision back to (origin task
     // missing, or already closed without a resolvable assignee), fall back to
@@ -5336,6 +6115,13 @@ export class WorkflowEngineService {
         : originTask.delegationChain;
       const reopenedTask = await taskRepository.save(
         taskRepository.create({
+          // The origin may itself be an ad-hoc task (its signer asked for this
+          // pre-approval in turn). It stays the same ad-hoc task when it is
+          // opened again; without these its signer became the approver of the
+          // stage, and rejecting it ignored the onReject of its own directive.
+          adhocDirectiveId: originTask.adhocDirectiveId,
+          adhocOriginTaskId: originTask.adhocOriginTaskId,
+          adhocType: originTask.adhocType,
           assigneeMemberId: reopenedAssigneeMemberId,
           assignmentType: TaskAssignmentTypeEnum.DIRECT_MEMBER,
           completedAt: null,
@@ -5343,6 +6129,7 @@ export class WorkflowEngineService {
           decisionPolicySnapshot: { type: 'SINGLE' },
           delegationChain: reopenedDelegationChain,
           instanceId: instance.id,
+          isAdhoc: originTask.isAdhoc,
           nodeId: originTask.nodeId,
           openedAt: null,
           originalAssigneeMemberId: reopenedOriginalMemberId,
@@ -5393,14 +6180,24 @@ export class WorkflowEngineService {
       }
     }
 
+    const releasedMemberId = await this.releaseHeldRequester(manager, {
+      adhocTask: task,
+      instance,
+      outcome: 'REJECTED',
+      releasedAt: decidedAt,
+    });
     // On a SEQUENTIAL task the requester has already signed and the task has
     // moved on to the next signer, so they are told as well. On any other task
     // the requester is the origin holder (or handed the stage away by a
-    // transfer) and only whoever holds the task now is told.
-    const recipientMemberIds = uniqueTexts([
-      ...(isSequentialOrigin ? [directive.createdByMemberId] : []),
-      ...(await this.readOpenTaskRecipientMemberIds(manager, originTask)),
-    ]);
+    // transfer) and only whoever holds the task now is told. A requester who
+    // was on hold is the one it comes back to, whoever else is on the task.
+    const recipientMemberIds =
+      releasedMemberId !== null
+        ? [releasedMemberId]
+        : uniqueTexts([
+            ...(isSequentialOrigin ? [directive.createdByMemberId] : []),
+            ...(await this.readOpenTaskRecipientMemberIds(manager, originTask)),
+          ]);
 
     if (recipientMemberIds.length > 0) {
       await this.notificationService.createAdhocWorkflowNotifications({
@@ -5811,6 +6608,196 @@ export class WorkflowEngineService {
     );
   }
 
+  /**
+   * Who would sign if this member submitted this form now. It passes the same
+   * checks as `submitApprovalInstance` for an end user, except that it does
+   * not ask the data sources to confirm their values again nor call
+   * `BPM_INSTANCE_GUARD`, and it writes nothing: the case it routes exists
+   * only in memory, under an id no row has.
+   */
+  async previewSubmissionApprovers(
+    input: {
+      readonly formDataJson: string;
+      readonly initiatorOrgUnitScopeIds?: readonly string[] | null;
+      readonly memberId: string;
+      readonly templateId: string;
+      /** What the submission would be titled; conditions may read it. */
+      readonly title?: string | null;
+    },
+    authContext: BPMAuthContext,
+  ): Promise<SubmissionApproverPreview> {
+    if (!this.submissionApproverPreviewEnabled) {
+      throw new ForbiddenException('這個系統未開放送出前查看簽核人');
+    }
+
+    const { memberId } = input;
+    const manager = this.approvalInstanceRepository.manager;
+    const submittedFormData = parseJsonObject(
+      input.formDataJson,
+      'formDataJson',
+    );
+    const scopeIds = normalizeInitiatorOrgUnitScopeIds(
+      input.initiatorOrgUnitScopeIds,
+    );
+
+    if (scopeIds !== null && !this.initiatorOrgUnitScopeEnabled) {
+      throw new BadRequestException(
+        '這個系統未開放送件指定歸屬範圍（initiatorOrgUnitScopeEnabled），請不要帶 initiatorOrgUnitScopeIds',
+      );
+    }
+
+    const template = await this.getTemplateOrThrow(input.templateId);
+
+    if (!template.isActive || !template.currentVersionId) {
+      throw new ConflictException(
+        'Approval template is deactivated or has no published version',
+      );
+    }
+
+    const templateVersion = await this.getPublishedTemplateVersionOrThrow(
+      template.currentVersionId,
+    );
+
+    assertEndUserMayLaunch(templateVersion);
+
+    if (scopeIds !== null) {
+      await this.assertInitiatorOrgUnitScope(manager, memberId, scopeIds);
+    }
+
+    const formVersion = await this.getPublishedFormVersionOrThrow(
+      templateVersion.formDefinitionVersionId,
+    );
+    const deferral = readApproverFilledDeferral(
+      templateVersion.workflowDefinition,
+    );
+    const formData = canonicalizeOrgUnitValues(
+      formVersion.schema.fields,
+      applyOpenColumnCells(
+        omitFormDataKeys(submittedFormData, deferral.wholeKeys),
+        null,
+        deferral,
+      ),
+    );
+
+    validateSubmittedFormData(
+      projectOpenColumnsOptional(formVersion.schema, deferral),
+      formData,
+      {
+        clock: this.readFormDateRuleClock(),
+        deferredFieldKeys: deferral.wholeKeys,
+      },
+    );
+    await this.assertMemberValuesInSelectableScope(manager, {
+      fields: readSubmittedScopedMemberFields(formVersion.schema, formData),
+      fillerMemberId: memberId,
+      formData,
+    });
+
+    const initiatorMetadataSnapshot = await this.buildInitiatorMetadataSnapshot(
+      {
+        authContext,
+        memberId,
+        preview: true,
+        submission: {
+          formData,
+          templateId: template.id,
+          templateVersionId: templateVersion.id,
+        },
+      },
+    );
+
+    if (
+      !this.conditionService.evaluateBoolean(
+        templateVersion.initiatorPolicyCel,
+        buildInitiatorPolicyContext(initiatorMetadataSnapshot),
+        'initiatorPolicyCel',
+        readExpressionDialectOptions(
+          templateVersion.initiatorPolicyCel,
+          templateVersion.workflowDefinition,
+        ),
+      )
+    ) {
+      throw new ConflictException(
+        'Current member is not allowed to start this approval template',
+      );
+    }
+
+    const instance = Object.assign(new ApprovalInstanceEntity(), {
+      businessKey: null,
+      completedAt: null,
+      formData,
+      formDataOptionSnapshot: {},
+      formDefinitionSnapshot: {
+        formDefinitionVersionId: formVersion.id,
+        schema: formVersion.schema,
+        uiSchema: formVersion.uiSchema,
+        version: formVersion.version,
+      },
+      id: randomUUID(),
+      initiatorMemberId: memberId,
+      initiatorMetadataSnapshot,
+      initiatorOrgUnitScopeIds:
+        scopeIds ??
+        (await this.resolveInitiatorPolicyOrgUnitScopeIds(
+          manager,
+          memberId,
+          templateVersion,
+        )),
+      startedAt: new Date(),
+      state: ApprovalInstanceStateEnum.RUNNING,
+      submittedByMemberId: memberId,
+      templateId: template.id,
+      templateVersionId: templateVersion.id,
+      title: input.title?.trim() || template.name,
+      workflowSnapshot: templateVersion.workflowDefinition,
+    });
+
+    // One preview is one operation: its evaluations share one budget.
+    return runExpressionOperation(() =>
+      previewSubmissionApprovers(templateVersion.workflowDefinition, {
+        isEntryConditionMet: (node) =>
+          this.isNodeEntryConditionMet(instance, node),
+        readOutgoingEdges: (node) =>
+          this.readAvailableOutgoingEdges(manager, instance, node),
+        resolveSigners: async (node) => {
+          const resolved = await this.resolveRuntimeTaskCandidates(
+            manager,
+            instance,
+            node,
+          );
+
+          return 'skippedBy' in resolved
+            ? null
+            : {
+                memberIds: resolved.candidates.map(
+                  (candidate) => candidate.memberId,
+                ),
+                pathMemberIds: uniqueTexts(
+                  resolved.candidates.flatMap((candidate) => [
+                    candidate.memberId,
+                    candidate.originalMemberId,
+                    ...candidate.delegationChain.flatMap((step) => [
+                      step.from,
+                      step.to,
+                    ]),
+                  ]),
+                ),
+                principalMemberIds: uniqueTexts(
+                  resolved.candidates.flatMap((candidate) =>
+                    readRuleDelegatorMemberIds({
+                      delegationChain: candidate.delegationChain.map(
+                        (step) => ({ ...step }),
+                      ),
+                      originalMemberId: candidate.originalMemberId,
+                    }),
+                  ),
+                ),
+              };
+        },
+      }),
+    );
+  }
+
   dryRunApprovalWorkflow(
     input: DryRunApprovalWorkflowInput,
   ): WorkflowDryRunResultObject {
@@ -5831,8 +6818,13 @@ export class WorkflowEngineService {
     const workflowDefinition = parseWorkflowDefinition(
       input.workflowDefinitionJson,
     );
-    const formData = parseJsonObject(input.formDataJson, 'formDataJson');
+    const sampleFormData = parseJsonObject(input.formDataJson, 'formDataJson');
     const formSchema = readDryRunFormSchema(input.formSchemaJson);
+    // As a submission stores it, so a path tried here is the one a case takes.
+    const formData = canonicalizeOrgUnitValues(
+      formSchema?.fields ?? [],
+      sampleFormData,
+    );
     // The snapshot here is the caller's own sample (the designer always sends
     // one) or a bare `{ customFields: {}, memberId }`. It is not the one a real
     // submission builds, and a dry run has no template version to hand the
@@ -6120,8 +7112,8 @@ export class WorkflowEngineService {
 
   /**
    * The dry-run assignee of a user task. Only resolvers whose dry run yields
-   * real member ids (DIRECT, DYNAMIC_FORM, EXPRESSION and ORG_MANAGER, which
-   * reads the initiator snapshot) can be checked against the initiator and the
+   * real member ids (DIRECT, DYNAMIC_FORM, EXPRESSION, INITIATOR and
+   * ORG_MANAGER, which reads the initiator snapshot) can be checked against the initiator and the
    * people picked in the form; the others resolve to placeholders and are left
    * as they are. Delegation and earlier signers are not simulated.
    */
@@ -6296,6 +7288,10 @@ export class WorkflowEngineService {
       );
     }
 
+    if (resolver.type === 'INITIATOR') {
+      return findMemberIdsInValue(input.initiatorMemberId);
+    }
+
     if (resolver.type === 'ORG_MANAGER') {
       const managerMemberIds = findMemberIdsInValue(
         readManagerMemberIdFromInitiatorSnapshot(
@@ -6360,16 +7356,24 @@ export class WorkflowEngineService {
 
     // Asked once for the whole list, failure included.
     const exclusions = await this.readReadAllExclusions(scope);
+    const grantedTemplateIds =
+      await this.readListedViewerGrantTemplateIds(scope);
     const listedIds = await this.readListedInstanceIds(
       instances.map((instance) => instance.id),
       scope,
       exclusions,
+      grantedTemplateIds,
     );
     const readable = await Promise.all(
       instances.map(
         async (instance): Promise<boolean> =>
           listedIds.has(instance.id) ||
-          this.canReadApprovalInstance(instance, scope, exclusions),
+          this.canReadApprovalInstance(
+            instance,
+            scope,
+            exclusions,
+            grantedTemplateIds,
+          ),
       ),
     );
 
@@ -6381,6 +7385,7 @@ export class WorkflowEngineService {
     ids: readonly string[],
     scope: WorkflowReadScope,
     exclusions: ReadAllExclusions,
+    grantedTemplateIds: readonly string[],
   ): Promise<ReadonlySet<string>> {
     if (exclusions.failed) {
       // The policy could not answer: `canReadApprovalInstance` decides each
@@ -6400,6 +7405,7 @@ export class WorkflowEngineService {
       scope,
       {},
       exclusions.templateIds,
+      grantedTemplateIds,
     );
 
     const rows = await queryBuilder.getRawMany<{ readonly id: string }>();
@@ -6414,11 +7420,16 @@ export class WorkflowEngineService {
    * read-all and cannot take participation away; anyone else gets the 503, so
    * a failure never opens a case. A successful read asks exactly what it did
    * before.
+   *
+   * A reader without read-all who takes no part may still be named by a viewer
+   * grant, judged last; a reader with read-all never needs one, and a template
+   * the policy excludes is not granted either.
    */
   private async canReadApprovalInstance(
     instance: ApprovalInstanceEntity,
     scope: WorkflowReadScope,
     knownExclusions?: ReadAllExclusions,
+    knownGrantedTemplateIds?: readonly string[],
   ): Promise<boolean> {
     if (canReadAllWorkflows(scope)) {
       const exclusions =
@@ -6442,9 +7453,19 @@ export class WorkflowEngineService {
       ) {
         return true;
       }
+
+      return this.isApprovalInstanceReadableByMember(instance, scope.memberId);
     }
 
-    return this.isApprovalInstanceReadableByMember(instance, scope.memberId);
+    if (
+      await this.isApprovalInstanceReadableByMember(instance, scope.memberId)
+    ) {
+      return true;
+    }
+
+    return knownGrantedTemplateIds
+      ? knownGrantedTemplateIds.includes(instance.templateId.toLowerCase())
+      : this.isApprovalInstanceOpenedByViewerGrant(instance, scope);
   }
 
   /**
@@ -6545,13 +7566,10 @@ export class WorkflowEngineService {
       throw new NotFoundException(`Task ${taskId} was not found`);
     }
 
-    if (
-      task.status !== TaskStatusEnum.PENDING &&
-      task.status !== TaskStatusEnum.IN_PROGRESS
-    ) {
+    if (!ACTIONABLE_TASK_STATUSES.includes(task.status)) {
       throw createTaskLookupRefusal(
-        `Task ${task.id} is not pending`,
-        TASK_ACTION_ERROR_CODES.NOT_PENDING,
+        readTaskNotActionableMessage(task),
+        readTaskNotActionableCode(task),
       );
     }
 
@@ -6566,7 +7584,7 @@ export class WorkflowEngineService {
         if (error instanceof ConflictException) {
           // `code` is absent on the refusals that name none.
           const { code } = error.getResponse() as Readonly<{
-            code?: TaskActionErrorCode;
+            code?: TaskRefusalCode;
           }>;
 
           throw createTaskLookupRefusal(error.message, code);
@@ -7110,6 +8128,7 @@ export class WorkflowEngineService {
     scope: WorkflowReadScope | undefined,
     options: Omit<ListApprovalInstancesOptions, 'page' | 'pageSize'>,
     knownExcludedTemplateIds?: readonly string[],
+    knownGrantedTemplateIds?: readonly string[],
   ): Promise<boolean> {
     if (!scope) {
       return true;
@@ -7175,9 +8194,28 @@ export class WorkflowEngineService {
       return true;
     }
 
-    queryBuilder.andWhere(READABLE_INSTANCE_PARTICIPANT_SQL, {
-      readableMemberId: scope.memberId,
-    });
+    const grantedTemplateIds =
+      knownGrantedTemplateIds ??
+      (await this.readListedViewerGrantTemplateIds(scope));
+
+    if (!grantedTemplateIds.length) {
+      queryBuilder.andWhere(READABLE_INSTANCE_PARTICIPANT_SQL, {
+        readableMemberId: scope.memberId,
+      });
+
+      return true;
+    }
+
+    queryBuilder.andWhere(
+      `(
+          ${READABLE_INSTANCE_PARTICIPANT_SQL}
+          OR "approvalInstance"."template_id" IN (:...viewerGrantedTemplateIds)
+        )`,
+      {
+        readableMemberId: scope.memberId,
+        viewerGrantedTemplateIds: [...grantedTemplateIds],
+      },
+    );
 
     return true;
   }
@@ -7193,10 +8231,14 @@ export class WorkflowEngineService {
     readonly rejectedInstanceCount: number;
     readonly totalInstanceCount: number;
   }> {
+    // The counters describe the member's own work, so viewer grants stay out.
     const instances = (
-      await this.listApprovalInstances(scope, {
-        view: ApprovalInstanceListViewEnum.ALL,
-      })
+      await this.listApprovalInstances(
+        scope?.includeTemplateViewerGrants
+          ? { ...scope, includeTemplateViewerGrants: false }
+          : scope,
+        { view: ApprovalInstanceListViewEnum.ALL },
+      )
     ).filter((instance) => isInstanceWithinRange(instance, options));
     const instanceIds = instances.map((instance) => instance.id);
     // The task counters answer "what is waiting on me", not "what is open on
@@ -7654,7 +8696,11 @@ export class WorkflowEngineService {
    * two can never disagree. A task is theirs when it is assigned to them, or
    * when they hold a PENDING or CLAIMED candidate row on it. A sequential
    * chain's later candidates sit in WAITING until it is their turn, so a task
-   * that has not reached them is not theirs yet.
+   * that has not reached them is not theirs yet. Neither is one they put on
+   * hold for a pre-approval, until it comes back.
+   *
+   * `candidateStatuses` widens the seats that count, for the administrator's
+   * listing. Asking for ON_HOLD seats also brings in the ON_HOLD tasks.
    */
   private async readOpenInboxTasks(
     assigneeMemberId: string,
@@ -7663,12 +8709,18 @@ export class WorkflowEngineService {
       TaskCandidateStatusEnum.CLAIMED,
     ],
   ): Promise<readonly TaskEntity[]> {
+    const includesHeld = candidateStatuses.includes(
+      TaskCandidateStatusEnum.ON_HOLD,
+    );
+    const taskStatuses = includesHeld
+      ? OPEN_TASK_STATUSES
+      : ACTIONABLE_TASK_STATUSES;
     const directTasks = await this.taskRepository.find({
       order: { createdAt: 'DESC' },
       where: [
         {
           assigneeMemberId,
-          status: In([TaskStatusEnum.PENDING, TaskStatusEnum.IN_PROGRESS]),
+          status: In([...taskStatuses]),
         },
       ],
     });
@@ -7683,7 +8735,7 @@ export class WorkflowEngineService {
           order: { createdAt: 'DESC' },
           where: {
             id: In(candidateRows.map((candidate) => candidate.taskId)),
-            status: In([TaskStatusEnum.PENDING, TaskStatusEnum.IN_PROGRESS]),
+            status: In([...taskStatuses]),
           },
         })
       : [];
@@ -7698,12 +8750,18 @@ export class WorkflowEngineService {
     // Scoped to the tasks already in hand: unscoped it would load every row
     // this member has ever settled, on every inbox load. TRANSFERRED is not
     // among the statuses because transferring sets the task itself to
-    // TRANSFERRED, which both queries above already exclude.
+    // TRANSFERRED, which both queries above already exclude. A seat on hold
+    // counts the same way when the task stays open for the others.
     const settledCandidateRows = openTasks.length
       ? await this.taskCandidateRepository.find({
           where: {
             memberId: assigneeMemberId,
-            status: TaskCandidateStatusEnum.COMPLETED,
+            status: includesHeld
+              ? TaskCandidateStatusEnum.COMPLETED
+              : In([
+                  TaskCandidateStatusEnum.COMPLETED,
+                  TaskCandidateStatusEnum.ON_HOLD,
+                ]),
             taskId: In(openTasks.map((task) => task.id)),
           },
         })
@@ -8132,6 +9190,7 @@ export class WorkflowEngineService {
     authContext,
     formOptions = null,
     memberId,
+    preview = false,
     submission,
   }: {
     readonly authContext: BPMAuthContext;
@@ -8141,6 +9200,8 @@ export class WorkflowEngineService {
       readonly templateVersionId: string;
     } | null;
     readonly memberId: string;
+    /** Set when the submission is only being previewed. */
+    readonly preview?: boolean;
     readonly submission: {
       readonly formData: Readonly<Record<string, unknown>>;
       readonly templateId: string;
@@ -8162,6 +9223,7 @@ export class WorkflowEngineService {
       defaultSnapshot: cloneJsonObject(defaultSnapshot),
       formData: submission ? cloneJsonObject(submission.formData) : null,
       memberId,
+      ...(preview ? { preview: true as const } : {}),
       purpose: readInitiatorCustomFieldsPurpose({ formOptions, submission }),
       templateId: template?.templateId ?? null,
       templateVersionId: template?.templateVersionId ?? null,
@@ -9298,7 +10360,9 @@ export class WorkflowEngineService {
         excludedMemberIds: (
           await this.readNodeExclusions(manager, instance, node)
         ).memberIds,
-        gradeGated: isGradeGatedCandidate(node, nextCandidate.sourceType),
+        gradeGated:
+          this.managerChainDelegateGradeCheckEnabled &&
+          isGradeGatedCandidate(node, nextCandidate.sourceType),
         instance,
         manager,
         nodeId: task.nodeId,
@@ -9369,7 +10433,10 @@ export class WorkflowEngineService {
    * submitter, or the approvers of earlier stages) the stored values are kept
    * as well when the new delegation path would run through one of them:
    * creation already filtered such paths out, and a delegation added while the
-   * candidate waited must not bring them back.
+   * candidate waited must not bring them back. With
+   * `keepPrincipalWhenDelegateIsInitiator` a path through the initiator or
+   * submitter returns the candidate to the member it was meant for instead,
+   * unless an administrator reassigned the waiting seat: that choice stands.
    */
   private async resolveActivationDelegation({
     candidate,
@@ -9401,6 +10468,7 @@ export class WorkflowEngineService {
       candidate.originalMemberId,
       this.buildDelegationContext(instance, nodeId),
       gradeGated,
+      this.readInitiatorDelegateRule(instance),
     );
     const collides = candidates.some(
       (other) =>
@@ -9408,8 +10476,15 @@ export class WorkflowEngineService {
         other.memberId === resolution.finalAssigneeMemberId,
     );
 
+    const handedOver =
+      skippedDelegation?.reason === 'AGENT_IS_INITIATOR' &&
+      readDelegationSteps(candidate.delegationChain).some(
+        (step) => step.ruleId === null,
+      );
+
     if (
       collides ||
+      handedOver ||
       isExcludedMemberOnCandidatePath(
         {
           delegationChain: resolution.delegationChain,
@@ -9485,9 +10560,7 @@ export class WorkflowEngineService {
 
       if (
         shouldCancelOpenCandidates &&
-        (currentCandidate.status === TaskCandidateStatusEnum.PENDING ||
-          currentCandidate.status === TaskCandidateStatusEnum.CLAIMED ||
-          currentCandidate.status === TaskCandidateStatusEnum.WAITING)
+        OPEN_SEAT_STATUSES.includes(currentCandidate.status)
       ) {
         return Object.assign(new TaskCandidateEntity(), currentCandidate, {
           decidedAt,
@@ -9598,22 +10671,10 @@ export class WorkflowEngineService {
     // a task for the member who had just transferred the stage away. Only open
     // pre-approvals move; closed ones keep pointing at the task they ran
     // against, and countersign tasks keep agreeing with directive.originTaskId
-    // because nothing reads their pointer. A pre-approval is always created on
-    // the origin task's instance and node, so those narrow the lookup to the
-    // idx_tasks_instance_node index (adhoc_origin_task_id has none).
-    const openPreApprovalsOnTransferredTask = (
-      await taskRepository.find({
-        where: {
-          adhocOriginTaskId: task.id,
-          adhocType: AdhocDirectiveTypeEnum.PRE_APPROVAL,
-          instanceId: task.instanceId,
-          nodeId: task.nodeId,
-        },
-      })
-    ).filter(
-      (adhocTask) =>
-        adhocTask.status === TaskStatusEnum.PENDING ||
-        adhocTask.status === TaskStatusEnum.IN_PROGRESS,
+    // because nothing reads their pointer.
+    const openPreApprovalsOnTransferredTask = await this.readOpenPreApprovalsOn(
+      manager,
+      task,
     );
 
     if (openPreApprovalsOnTransferredTask.length > 0) {
@@ -9830,8 +10891,8 @@ export class WorkflowEngineService {
 
   /**
    * The open tasks a member holds, for the administrator's reassignment screen.
-   * Same definition as the inbox, plus WAITING sequential seats, restricted to
-   * RUNNING instances.
+   * Same definition as the inbox, plus WAITING sequential seats and seats on
+   * hold for a pre-approval, restricted to RUNNING instances.
    */
   async listMemberOpenTasks(
     memberId: string,
@@ -9914,7 +10975,7 @@ export class WorkflowEngineService {
    *
    * Who has to press again is read now, not copied from the failure: a task
    * the administrator has reassigned since shows its new holder.
-   * - `DECISION`: the candidates whose seat is PENDING or CLAIMED. A WAITING
+   * - `DECISION`: the candidates whose seat is PENDING, CLAIMED or ON_HOLD. A WAITING
    *   seat of a sequential task is not that member's turn yet. A task without
    *   a single candidate row is a direct task, held by its assignee.
    * - `RESUBMIT`: the initiator.
@@ -10140,7 +11201,7 @@ export class WorkflowEngineService {
                   AND instance.state = $2
               ) AS holder`,
       [
-        [TaskStatusEnum.PENDING, TaskStatusEnum.IN_PROGRESS],
+        [...OPEN_TASK_STATUSES],
         ApprovalInstanceStateEnum.RUNNING,
         [...OPEN_SEAT_STATUSES],
       ],
@@ -10472,6 +11533,15 @@ export class WorkflowEngineService {
       task: plan.task,
       toMemberId: options.toMemberId,
     });
+
+    if (plan.sourceRow?.status === TaskCandidateStatusEnum.ON_HOLD) {
+      await this.moveHoldToMember(manager, {
+        fromMemberId: options.fromMemberId,
+        task: plan.task,
+        toMemberId: options.toMemberId,
+      });
+    }
+
     const activityRepository = manager.getRepository(ActivityLogEntity);
 
     await activityRepository.save(
@@ -10606,7 +11676,7 @@ export class WorkflowEngineService {
    *
    * With a source candidate row: that row is marked TRANSFERRED, and the target
    * takes a row with the same sequence, source type and original member. A
-   * WAITING seat stays WAITING; anything else becomes PENDING. A closed row the
+   * WAITING or ON_HOLD seat stays so; anything else becomes PENDING. A closed row the
    * target already has (CANCELLED, SUPERSEDED, TRANSFERRED) is reused, because
    * the database allows one row per (task, member).
    *
@@ -10648,8 +11718,9 @@ export class WorkflowEngineService {
     }
 
     const seatStatus = sourceRow
-      ? sourceRow.status === TaskCandidateStatusEnum.WAITING
-        ? TaskCandidateStatusEnum.WAITING
+      ? sourceRow.status === TaskCandidateStatusEnum.WAITING ||
+        sourceRow.status === TaskCandidateStatusEnum.ON_HOLD
+        ? sourceRow.status
         : TaskCandidateStatusEnum.PENDING
       : null;
 
@@ -10699,7 +11770,8 @@ export class WorkflowEngineService {
    * Notifications for a replaced seat: the member who gave it up is resolved as
    * TRANSFERRED (their notifications on this task only), and the member who
    * takes it is notified now if the seat is active. A WAITING seat notifies
-   * when its turn comes, through the normal sequential activation.
+   * when its turn comes, through the normal sequential activation, and one on
+   * hold when the pre-approval it waits for ends.
    */
   private async notifySeatReplaced(
     manager: EntityManager,
@@ -10795,7 +11867,8 @@ export class WorkflowEngineService {
       instance,
       node.id,
       resolvedCandidates,
-      isOrgManagerChainNode(node),
+      this.isDelegateGradeGatedNode(node),
+      this.readInitiatorDelegateRule(instance),
     );
     const hasExclusion = hasSeatExclusion(node);
     const hasSubmitter = readDistinctSubmitterMemberId(instance) !== null;
@@ -11302,12 +12375,13 @@ export class WorkflowEngineService {
     }
 
     const context = this.buildDelegationContext(instance, node.id);
-    const gradeGated = isOrgManagerChainNode(node);
+    const gradeGated = this.isDelegateGradeGatedNode(node);
     const ownDelegation = await this.resolveDelegation(
       manager,
       targetMemberId,
       context,
       gradeGated,
+      this.readInitiatorDelegateRule(instance),
     );
 
     if (
@@ -11330,6 +12404,9 @@ export class WorkflowEngineService {
           memberId,
           context,
           gradeGated,
+          // Whoever stands in for an excluded member counts as them, however the
+          // delegation runs.
+          null,
         );
 
         return isExcludedMemberOnCandidatePath(
@@ -11626,7 +12703,8 @@ export class WorkflowEngineService {
       instance,
       node.id,
       managerMemberIds.map((memberId) => ({ memberId, sourceType })),
-      isOrgManagerChainNode(node),
+      this.isDelegateGradeGatedNode(node),
+      this.readInitiatorDelegateRule(instance),
     );
 
     return {
@@ -11685,6 +12763,31 @@ export class WorkflowEngineService {
     };
   }
 
+  /**
+   * Whether delegations on `node` go through {@link applyGradeGate}. Manual
+   * transfers have their own check and never ask this.
+   */
+  private isDelegateGradeGatedNode(node: UserTaskNode): boolean {
+    return (
+      this.managerChainDelegateGradeCheckEnabled && isOrgManagerChainNode(node)
+    );
+  }
+
+  /**
+   * What {@link applyInitiatorDelegateGate} goes by for `instance`. `null`
+   * while the host has the option off, which leaves every delegation as it is.
+   */
+  private readInitiatorDelegateRule(
+    instance: ApprovalInstanceEntity,
+  ): InitiatorDelegateRule | null {
+    return this.keepPrincipalWhenDelegateIsInitiator
+      ? {
+          initiatorMemberId: instance.initiatorMemberId,
+          memberIds: readInitiatorAndSubmitter(instance),
+        }
+      : null;
+  }
+
   // Not deduplicated: a node that excludes the initiator filters first, so a
   // first-seen entry that must be dropped cannot shadow a legitimate one.
   private async delegateResolvedCandidates(
@@ -11693,6 +12796,7 @@ export class WorkflowEngineService {
     nodeId: string,
     resolvedCandidates: readonly ResolvedApproverCandidate[],
     gradeGated: boolean,
+    initiatorRule: InitiatorDelegateRule | null,
   ): Promise<readonly RuntimeTaskCandidate[]> {
     // One batch for the node, so the host directory is asked once for every
     // candidate's delegation agents rather than once per candidate.
@@ -11716,12 +12820,12 @@ export class WorkflowEngineService {
       : new Map<string, number | null>();
 
     return resolved.map(({ candidate, resolution }): RuntimeTaskCandidate => {
-      const { skippedDelegation, ...delegationResolution } = applyGradeGate(
-        candidate.memberId,
-        resolution,
-        gradeGated,
-        levels,
-      );
+      const { skippedDelegation, ...delegationResolution } =
+        applyInitiatorDelegateGate(
+          candidate.memberId,
+          applyGradeGate(candidate.memberId, resolution, gradeGated, levels),
+          initiatorRule,
+        );
 
       return {
         delegationChain: delegationResolution.delegationChain,
@@ -11733,13 +12837,17 @@ export class WorkflowEngineService {
     });
   }
 
-  /** One member's delegation, grade-gated as {@link applyGradeGate} says. */
+  /**
+   * One member's delegation, gated as {@link applyGradeGate} and
+   * {@link applyInitiatorDelegateGate} say.
+   */
   private async resolveDelegation(
     manager: EntityManager,
     principalMemberId: string,
     context: Parameters<DelegationService['resolveAssignee']>[1],
     gradeGated: boolean,
-  ): Promise<GradeGatedDelegation> {
+    initiatorRule: InitiatorDelegateRule | null,
+  ): Promise<GatedDelegation> {
     const resolution = await this.delegationService.resolveAssignee(
       principalMemberId,
       { ...context, manager },
@@ -11756,7 +12864,11 @@ export class WorkflowEngineService {
           )
         : new Map<string, number | null>();
 
-    return applyGradeGate(principalMemberId, resolution, gradeGated, levels);
+    return applyInitiatorDelegateGate(
+      principalMemberId,
+      applyGradeGate(principalMemberId, resolution, gradeGated, levels),
+      initiatorRule,
+    );
   }
 
   /**
@@ -11894,6 +13006,11 @@ export class WorkflowEngineService {
         subject,
         '依運算式',
       );
+    }
+
+    // The applicant, never the member who submitted on their behalf.
+    if (resolver.type === 'INITIATOR') {
+      return readMemberIdsFromValue(instance.initiatorMemberId, label, subject);
     }
 
     if (resolver.type === 'POSITION') {
@@ -13739,10 +14856,9 @@ export class WorkflowEngineService {
         node.data.label,
       );
 
-      const updatedFormData = writeValueAtPath(
-        instance.formData,
-        action.fieldPath,
-        value,
+      const updatedFormData = canonicalizeOrgUnitValues(
+        readSnapshotFormFields(instance.formDefinitionSnapshot),
+        writeValueAtPath(instance.formData, action.fieldPath, value),
       );
 
       await this.assertCurrentFilterableFormDataValues(
@@ -14180,10 +15296,8 @@ export class WorkflowEngineService {
     const tasks = await taskRepository.find({
       where: { instanceId: instance.id },
     });
-    const openTasks = tasks.filter(
-      (task) =>
-        task.status === TaskStatusEnum.PENDING ||
-        task.status === TaskStatusEnum.IN_PROGRESS,
+    const openTasks = tasks.filter((task) =>
+      OPEN_TASK_STATUSES.includes(task.status),
     );
 
     if (openTokens.length > 0) {
@@ -14270,8 +15384,7 @@ export class WorkflowEngineService {
     ).filter(
       (task) =>
         alternativeTokenIds.includes(task.tokenId) &&
-        (task.status === TaskStatusEnum.PENDING ||
-          task.status === TaskStatusEnum.IN_PROGRESS),
+        OPEN_TASK_STATUSES.includes(task.status),
     );
 
     await tokenRepository.save(
@@ -14311,12 +15424,7 @@ export class WorkflowEngineService {
     const candidateRepository = manager.getRepository(TaskCandidateEntity);
     const candidates = (
       await candidateRepository.find({ where: { taskId: In([...taskIds]) } })
-    ).filter(
-      (candidate) =>
-        candidate.status === TaskCandidateStatusEnum.PENDING ||
-        candidate.status === TaskCandidateStatusEnum.CLAIMED ||
-        candidate.status === TaskCandidateStatusEnum.WAITING,
-    );
+    ).filter((candidate) => OPEN_SEAT_STATUSES.includes(candidate.status));
 
     if (candidates.length === 0) {
       return;
@@ -15074,14 +16182,15 @@ function readGradeGateMemberIds(
  * the refused delegation is returned so it can be recorded. Resolution does
  * not walk further down the delegation chain once it has been refused. A
  * member without a grade (or a delegate that stays the member) is never
- * constrained. `levels` holds the grades of `readGradeGateMemberIds`.
+ * constrained. `levels` holds the grades of `readGradeGateMemberIds`. A host
+ * that turned `managerChainDelegateGradeCheckEnabled` off is never gated.
  */
 function applyGradeGate(
   principalMemberId: string,
   resolution: DelegationResolution,
   gradeGated: boolean,
   levels: ReadonlyMap<string, number | null>,
-): GradeGatedDelegation {
+): GatedDelegation {
   if (!gradeGated || resolution.finalAssigneeMemberId === principalMemberId) {
     return resolution;
   }
@@ -15107,6 +16216,49 @@ function applyGradeGate(
       principalLevel,
       principalMemberId,
       reason: 'AGENT_POSITION_LEVEL_TOO_LOW',
+    },
+  };
+}
+
+/**
+ * A delegation that ends at, or passes through, the initiator or the submitter
+ * is not applied: the member stays and the refusal is returned so it can be
+ * recorded. As with {@link applyGradeGate}, nobody further down the chain is
+ * tried instead. The initiator's own delegation is left alone for the node's
+ * exclusion rules to judge. Another member the node keeps out stays kept out,
+ * and is then judged for themselves: one who signed an earlier stage empties
+ * the node as an earlier signer, not as the initiator.
+ */
+function applyInitiatorDelegateGate(
+  principalMemberId: string,
+  resolution: GatedDelegation,
+  rule: InitiatorDelegateRule | null,
+): GatedDelegation {
+  if (
+    rule === null ||
+    resolution.finalAssigneeMemberId === principalMemberId ||
+    principalMemberId === rule.initiatorMemberId
+  ) {
+    return resolution;
+  }
+
+  const excludedMemberId = [
+    ...resolution.delegationChain.map((step) => step.to),
+    resolution.finalAssigneeMemberId,
+  ].find((memberId) => rule.memberIds.includes(memberId));
+
+  if (excludedMemberId === undefined) {
+    return resolution;
+  }
+
+  return {
+    delegationChain: [],
+    finalAssigneeMemberId: principalMemberId,
+    skippedDelegation: {
+      agentMemberId: resolution.finalAssigneeMemberId,
+      excludedMemberId,
+      principalMemberId,
+      reason: 'AGENT_IS_INITIATOR',
     },
   };
 }
@@ -15473,8 +16625,9 @@ function toStuckApprovalInstanceRecord(
 }
 
 /**
- * The members who can press a task's button now: a PENDING or CLAIMED seat,
- * each member once. A WAITING seat of a sequential task is not that member's
+ * The members who hold a task's button: a PENDING or CLAIMED seat, or one ON
+ * HOLD, which gets the button back when its pre-approval ends; each member
+ * once. A WAITING seat of a sequential task is not that member's
  * turn yet. A task with no candidate row at all is a direct task, held by its
  * assignee, as the reassignment check reads it.
  */
@@ -15492,7 +16645,8 @@ function readTaskHolderMemberIds(
         .filter(
           (candidate): boolean =>
             candidate.status === TaskCandidateStatusEnum.PENDING ||
-            candidate.status === TaskCandidateStatusEnum.CLAIMED,
+            candidate.status === TaskCandidateStatusEnum.CLAIMED ||
+            candidate.status === TaskCandidateStatusEnum.ON_HOLD,
         )
         .map((candidate): string => candidate.memberId),
     ),
@@ -16264,6 +17418,65 @@ function isGroupDecisionPolicy(policy: DecisionPolicy): boolean {
     policy.type === 'PARALLEL_ANY' ||
     policy.type === 'QUORUM'
   );
+}
+
+/** Refuses an action on a task nobody can act on now, saying why. */
+function assertTaskActionable(task: TaskEntity): void {
+  if (!ACTIONABLE_TASK_STATUSES.includes(task.status)) {
+    throw createTaskActionRefusal(
+      readTaskNotActionableCode(task),
+      readTaskNotActionableMessage(task),
+    );
+  }
+}
+
+function readTaskNotActionableCode(task: TaskEntity): TaskRefusalCode {
+  return task.status === TaskStatusEnum.ON_HOLD
+    ? TASK_ON_HOLD_ERROR_CODE
+    : TASK_ACTION_ERROR_CODES.NOT_PENDING;
+}
+
+function readTaskNotActionableMessage(task: TaskEntity): string {
+  return task.status === TaskStatusEnum.ON_HOLD
+    ? `Task ${task.id} is on hold until a pre-approval ends`
+    : `Task ${task.id} is not pending`;
+}
+
+/** Whether the seats still to decide are all on hold, with at least one that is. */
+function isEveryOpenSeatOnHold(
+  candidates: readonly TaskCandidateEntity[],
+): boolean {
+  const openSeats = candidates.filter((candidate) =>
+    [
+      TaskCandidateStatusEnum.CLAIMED,
+      TaskCandidateStatusEnum.ON_HOLD,
+      TaskCandidateStatusEnum.PENDING,
+    ].includes(candidate.status),
+  );
+
+  return (
+    openSeats.length > 0 &&
+    openSeats.every(
+      (candidate) => candidate.status === TaskCandidateStatusEnum.ON_HOLD,
+    )
+  );
+}
+
+/** `task` and the pre-approvals requested on it, on those, and so on. */
+function readWithNestedPreApprovals(
+  task: TaskEntity,
+  tasks: readonly TaskEntity[],
+): readonly TaskEntity[] {
+  return [
+    task,
+    ...tasks
+      .filter(
+        (candidate) =>
+          candidate.adhocOriginTaskId === task.id &&
+          candidate.adhocType === AdhocDirectiveTypeEnum.PRE_APPROVAL,
+      )
+      .flatMap((nested) => readWithNestedPreApprovals(nested, tasks)),
+  ];
 }
 
 /** Candidate states in which the seat is no longer part of the task. */
@@ -17570,6 +18783,15 @@ function readFormDefinitionSnapshotSchema(
   }
 
   throw new BadRequestException('Approval instance form schema is invalid');
+}
+
+/** The snapshot's fields, none when it is unreadable. */
+function readSnapshotFormFields(
+  snapshot: Readonly<Record<string, unknown>>,
+): readonly FormFieldDefinition[] {
+  const schema = snapshot?.schema;
+
+  return isFormDefinitionSchema(schema) ? schema.fields : [];
 }
 
 function isFormDefinitionSchema(value: unknown): value is FormDefinitionSchema {

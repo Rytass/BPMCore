@@ -43,6 +43,9 @@ import {
   AdhocDirectiveStatusEnum,
   AdhocTargetKindEnum,
 } from '../workflow-engine/adhoc.enums';
+import { ApprovalTemplateEntity } from '../template/approval-template.entity';
+import { ApprovalTemplateViewerGrantEntity } from '../workflow-engine/approval-template-viewer-grant.entity';
+import { TemplateViewerGrantTargetTypeEnum } from '../workflow-engine/template-viewer-grant.enums';
 import { ManagerResolutionEntity } from './manager-resolution.entity';
 import { MembershipEntity } from './membership.entity';
 import { OrgUnitEntity } from './org-unit.entity';
@@ -114,6 +117,7 @@ const UUID_PATTERN =
 
 const paginationLogger = new Logger('OrganizationPagination');
 const positionDeletionLogger = new Logger('OrganizationPositionDeletion');
+const viewerGrantLogger = new Logger('OrganizationViewerGrants');
 
 /** What a membership holds once an update is applied. */
 type PlannedMembership = Pick<
@@ -418,33 +422,48 @@ export class OrganizationService {
   ): Promise<OrgUnitRetirementImpactObject> {
     await this.getOrgUnitOrThrow(id);
     const today = this.toDateOnly(new Date());
-    const [childUnitCount, openMembershipCount, openManagerResolutionCount] =
-      await Promise.all([
-        this.orgUnitRepository.count({
-          where: { deletedAt: IsNull(), parentId: id },
-        }),
-        this.membershipRepository.count({
-          where: createOpenRowWhere<MembershipEntity>({ orgUnitId: id }, today),
-        }),
-        this.managerResolutionRepository.count({
-          where: createOpenRowWhere<ManagerResolutionEntity>(
-            {
-              scopeId: id,
-              scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
-            },
-            today,
-          ),
-        }),
-      ]);
+    const [
+      childUnitCount,
+      openMembershipCount,
+      openManagerResolutionCount,
+      viewerGrants,
+    ] = await Promise.all([
+      this.orgUnitRepository.count({
+        where: { deletedAt: IsNull(), parentId: id },
+      }),
+      this.membershipRepository.count({
+        where: createOpenRowWhere<MembershipEntity>({ orgUnitId: id }, today),
+      }),
+      this.managerResolutionRepository.count({
+        where: createOpenRowWhere<ManagerResolutionEntity>(
+          {
+            scopeId: id,
+            scopeType: ManagerResolutionScopeTypeEnum.ORG_UNIT,
+          },
+          today,
+        ),
+      }),
+      this.readLiveViewerGrants(
+        this.dataSource.manager,
+        TemplateViewerGrantTargetTypeEnum.ORG_UNIT,
+        id,
+      ),
+    ]);
 
-    return { childUnitCount, openManagerResolutionCount, openMembershipCount };
+    return {
+      childUnitCount,
+      openManagerResolutionCount,
+      openMembershipCount,
+      templateViewerGrantCount: viewerGrants.length,
+    };
   }
 
   /**
    * Retires an org unit (soft delete; ended memberships keep pointing at it as
    * history).
    *
-   * A unit with live child units is always refused. A unit that still has open
+   * A unit with live child units is always refused, and so is one that a live
+   * template viewer grant names, successor or not. A unit that still has open
    * memberships or open `ORG_UNIT` manager rules is refused unless
    * `transferToOrgUnitId` names a live successor; then, in one transaction:
    *
@@ -485,6 +504,12 @@ export class OrganizationService {
           'Org unit with child units cannot be deleted',
         );
       }
+
+      await this.assertUnnamedByViewerGrants(
+        manager,
+        TemplateViewerGrantTargetTypeEnum.ORG_UNIT,
+        id,
+      );
 
       const successorId = transferToOrgUnitId?.trim() || null;
 
@@ -979,8 +1004,80 @@ export class OrganizationService {
       );
     }
 
+    await this.assertUnnamedByViewerGrants(
+      manager,
+      TemplateViewerGrantTargetTypeEnum.POSITION,
+      id,
+    );
     await this.assertPositionUnreferencedByTemplates(manager, id);
     await this.assertPositionUnreferencedByAdhocDirectives(manager, id);
+  }
+
+  /** None, with a warning, when the grant table is not part of the schema. */
+  private async readLiveViewerGrants(
+    manager: EntityManager,
+    targetType: TemplateViewerGrantTargetTypeEnum,
+    targetId: string,
+  ): Promise<readonly ApprovalTemplateViewerGrantEntity[]> {
+    // As in `assertPositionUnreferencedByTemplates`: this module can be
+    // mounted on its own.
+    if (!this.dataSource.hasMetadata(ApprovalTemplateViewerGrantEntity)) {
+      viewerGrantLogger.warn(
+        'Template viewer grant metadata is not registered, so org units and positions cannot be checked against viewer grants.',
+      );
+
+      return [];
+    }
+
+    return manager
+      .getRepository(ApprovalTemplateViewerGrantEntity)
+      .find({ where: { revokedAt: IsNull(), targetId, targetType } });
+  }
+
+  /**
+   * Refuses to delete an org unit or position that a live template viewer
+   * grant names, naming the templates so the grants can be revoked.
+   */
+  private async assertUnnamedByViewerGrants(
+    manager: EntityManager,
+    targetType: TemplateViewerGrantTargetTypeEnum,
+    targetId: string,
+  ): Promise<void> {
+    const grants = await this.readLiveViewerGrants(
+      manager,
+      targetType,
+      targetId,
+    );
+
+    if (!grants.length) {
+      return;
+    }
+
+    const templateIds = [...new Set(grants.map((grant) => grant.templateId))];
+    const templates = this.dataSource.hasMetadata(ApprovalTemplateEntity)
+      ? await manager.getRepository(ApprovalTemplateEntity).find({
+          select: { id: true, name: true },
+          where: { id: In(templateIds.slice(0, 3)) },
+          withDeleted: true,
+        })
+      : [];
+    const names = templateIds
+      .slice(0, 3)
+      .map(
+        (templateId): string =>
+          templates.find((template) => template.id === templateId)?.name ??
+          templateId,
+      )
+      .join(', ');
+    const suffix = templateIds.length > 3 ? ', …' : '';
+    const subject =
+      targetType === TemplateViewerGrantTargetTypeEnum.ORG_UNIT
+        ? 'Org unit'
+        : 'Position';
+
+    throw new BadRequestException(
+      `${subject} is still named by the viewer grants of ${templateIds.length} approval template(s) (${names}${suffix}) and cannot be deleted. Revoke those grants first.`,
+    );
   }
 
   /**

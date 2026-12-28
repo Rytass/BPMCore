@@ -7,6 +7,7 @@ import {
   BPMAuthenticated,
   BPMCurrentAuthContext,
 } from '../bpm-auth';
+import { withTemplateViewerGrants } from '../workflow-engine/template-viewer-grant.scope';
 import { BPM_WORKFLOW_ENGINE_SERVICE } from '../workflow-engine/workflow-engine.tokens';
 import type { WorkflowEngineService } from '../workflow-engine/workflow-engine.service';
 import { SignatureEntity } from './signature.entity';
@@ -53,7 +54,7 @@ export class SignatureQueries {
    * A signature's `signedPayloadJson` carries each approver's comment, so the
    * signatures of a case are as readable as the case: the same rule as
    * `approvalInstance` (a member who takes part, or read-all, narrowed by any
-   * bound `workflowReadPolicy`). A missing case and one the reader may not read
+   * bound `workflowReadPolicy`, or a template viewer grant). A missing case and one the reader may not read
    * both answer 404.
    *
    * The engine is resolved through `ModuleRef` rather than injected, for the
@@ -77,6 +78,9 @@ export class SignatureQueries {
       { strict: false },
     );
 
-    await workflowEngine.getApprovalInstance(instanceId, authContext);
+    await workflowEngine.getApprovalInstance(
+      instanceId,
+      withTemplateViewerGrants(authContext),
+    );
   }
 }

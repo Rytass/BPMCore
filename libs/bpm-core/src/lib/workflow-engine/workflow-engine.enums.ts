@@ -40,6 +40,11 @@ export enum TaskStatusEnum {
   CANCELLED = 'CANCELLED',
   COMPLETED = 'COMPLETED',
   IN_PROGRESS = 'IN_PROGRESS',
+  /**
+   * Nobody can act on the task until a pre-approval requested with
+   * `holdRequester` ends: every seat that is still to decide is on hold.
+   */
+  ON_HOLD = 'ON_HOLD',
   PENDING = 'PENDING',
   TRANSFERRED = 'TRANSFERRED',
 }
@@ -53,6 +58,8 @@ export enum TaskCandidateStatusEnum {
   CANCELLED = 'CANCELLED',
   CLAIMED = 'CLAIMED',
   COMPLETED = 'COMPLETED',
+  /** Asked someone to sign first; this member's turn comes back afterwards. */
+  ON_HOLD = 'ON_HOLD',
   PENDING = 'PENDING',
   SUPERSEDED = 'SUPERSEDED',
   TRANSFERRED = 'TRANSFERRED',
@@ -132,6 +139,8 @@ export enum ActivityLogEventTypeEnum {
   TASK_CANDIDATE_ACTIVATED = 'TASK_CANDIDATE_ACTIVATED',
   TASK_CREATED = 'TASK_CREATED',
   TASK_DECIDED = 'TASK_DECIDED',
+  /** A pre-approval that held its requester ended; the stage is theirs to sign again. */
+  TASK_HOLD_RELEASED = 'TASK_HOLD_RELEASED',
   /** An administrator moved an open task's seat to another member in place (task id unchanged). */
   TASK_REASSIGNED = 'TASK_REASSIGNED',
   /** A signer took back their own approval; the next stage's open task was cancelled. */

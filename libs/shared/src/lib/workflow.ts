@@ -289,6 +289,12 @@ export type ApproverResolver =
     }
   | { readonly formPath: string; readonly type: 'DYNAMIC_FORM' }
   | { readonly expression: string; readonly type: 'EXPRESSION' }
+  /**
+   * The person who filed the case (`initiatorMemberId`), not whoever
+   * submitted it on their behalf. A stage using it cannot also set
+   * `excludeInitiator`. Older engines refuse it by name at run time.
+   */
+  | { readonly type: 'INITIATOR' }
   | {
       readonly fallback?: ApproverResolverFallback;
       readonly formPath: string;
@@ -376,6 +382,7 @@ const KNOWN_APPROVER_RESOLVER_TYPES: Readonly<
   EXPRESSION: true,
   FORM_MEMBER_MANAGER: true,
   FORM_ORG_UNIT_MANAGER: true,
+  INITIATOR: true,
   NODE_ACTOR: true,
   NODE_ACTOR_MANAGER: true,
   ORG_MANAGER: true,
@@ -403,6 +410,7 @@ const NOTIFY_RECIPIENT_RESOLVER_TYPES: Readonly<
   EXPRESSION: true,
   FORM_MEMBER_MANAGER: true,
   FORM_ORG_UNIT_MANAGER: true,
+  INITIATOR: true,
   NODE_ACTOR: true,
   NODE_ACTOR_MANAGER: true,
   ORG_MANAGER: true,
@@ -987,12 +995,22 @@ export interface WorkflowEdgeData {
   readonly condition?: string;
   readonly conditionFieldKey?: string;
   readonly conditionOperator?: WorkflowEdgeConditionOperator;
+  /**
+   * The value compared with; an org unit's id for an `org_unit` field. For
+   * `CONTAINS_ANY` a JSON array of option values (`["A","B"]`): read and write it with `readConditionValueList` and
+   * `writeConditionValueList`.
+   */
   readonly conditionValue?: string;
   readonly isDefault?: boolean;
   readonly label?: string;
 }
 
 export type WorkflowEdgeConditionOperator =
+  /**
+   * Multiple-selection and `org_unit` fields only: at least one of the listed
+   * options, or one of the listed org units, is picked.
+   */
+  | 'CONTAINS_ANY'
   | 'EQUALS'
   | 'GREATER_THAN'
   | 'GREATER_THAN_OR_EQUALS'

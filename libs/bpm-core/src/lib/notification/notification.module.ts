@@ -12,6 +12,7 @@ import { NotificationMutations } from './notification.mutations';
 import { NotificationQueries } from './notification.queries';
 import { NotificationSlaSchedulerService } from './notification-sla-scheduler.service';
 import { NotificationService } from './notification.service';
+import { SlaTimeoutActionQueries } from './sla-timeout-action.queries';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { NotificationService } from './notification.service';
     NotificationDeliveryService,
     NotificationService,
     NotificationSlaSchedulerService,
+    SlaTimeoutActionQueries,
   ],
   exports: [NotificationDeliveryService, NotificationService],
 })

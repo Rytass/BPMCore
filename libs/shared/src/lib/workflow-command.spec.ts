@@ -1,4 +1,5 @@
 import {
+  hasCompleteEdgeCondition,
   readFallbackWorkflowDefinition,
   readWorkflowDefinitionIssue,
 } from './workflow-graph';
@@ -9,6 +10,7 @@ import {
   ServiceAction,
   WorkflowDefinition,
   WorkflowEdge,
+  WorkflowEdgeConditionOperator,
   WorkflowEdgeData,
 } from './workflow';
 import {
@@ -366,6 +368,198 @@ describe('applyWorkflowCommand', () => {
     );
     expect(updatedEdge?.data.conditionOperator).toBe('EQUALS');
     expect(updatedEdge?.data.label).toBe('標籤 包含 急件');
+  });
+
+  describe('CONTAINS_ANY (包含任一個)', () => {
+    const base = applyWorkflowCommand(
+      {
+        ...initialState(),
+        formSchema: {
+          fields: [
+            {
+              fieldKey: 'tags',
+              label: '標籤',
+              options: [
+                { label: '急件', value: 'urgent' },
+                { label: '一般', value: 'normal' },
+                { label: '機密', value: 'secret' },
+              ],
+              required: false,
+              type: 'checkbox',
+            },
+            { fieldKey: 'note', label: '備註', required: false, type: 'text' },
+            {
+              fieldKey: 'dept',
+              label: '部門',
+              options: [
+                { label: '己', value: 'X' },
+                { label: '甲', value: 'A' },
+                { label: '乙', value: 'B' },
+              ],
+              required: false,
+              type: 'select',
+            },
+            {
+              fieldKey: 'unit',
+              label: '承辦部門',
+              required: false,
+              type: 'org_unit',
+            },
+          ],
+          schemaVersion: 1,
+        },
+      },
+      { nodeType: 'exclusiveGateway', type: 'addNode' },
+      deterministicEdgeIds(),
+    ).state;
+    const edgeId =
+      base.definition.edges.find((edge) =>
+        base.definition.nodes.some(
+          (node) => node.id === edge.source && node.type === 'exclusiveGateway',
+        ),
+      )?.id ?? '';
+    const set = (
+      state: WorkflowDesignerState,
+      change: Readonly<{
+        fieldKey?: string;
+        operator?: WorkflowEdgeConditionOperator;
+        value?: string | null;
+      }>,
+    ): WorkflowDesignerState =>
+      applyWorkflowCommand(state, {
+        edgeId,
+        type: 'setEdgeCondition',
+        ...change,
+      }).state;
+    const dataOf = (
+      state: WorkflowDesignerState,
+    ): WorkflowEdgeData | undefined =>
+      state.definition.edges.find((edge) => edge.id === edgeId)?.data;
+
+    it('compiles to one test per option and names them all', () => {
+      expect(
+        dataOf(
+          set(base, {
+            fieldKey: 'tags',
+            operator: 'CONTAINS_ANY',
+            value: '["urgent","gone","secret"]',
+          }),
+        ),
+      ).toMatchObject({
+        condition:
+          'has(form.tags) && (form.tags != null && (form.tags != "" && ("urgent" in form.tags || "secret" in form.tags)))',
+        conditionOperator: 'CONTAINS_ANY',
+        conditionValue: '["urgent","secret"]',
+        label: '標籤 包含任一個 急件、機密',
+      });
+    });
+
+    it('stays unfinished until an option is picked', () => {
+      const data = dataOf(
+        set(base, { fieldKey: 'tags', operator: 'CONTAINS_ANY', value: null }),
+      );
+
+      expect(data?.condition).toBeUndefined();
+      expect(data?.conditionValue).toBeUndefined();
+      expect(hasCompleteEdgeCondition(data ?? {})).toBe(false);
+    });
+
+    it('keeps the option when switching to and from 包含, whose stored text is unchanged', () => {
+      const single = set(base, {
+        fieldKey: 'tags',
+        operator: 'EQUALS',
+        value: 'normal',
+      });
+      const any = set(single, { operator: 'CONTAINS_ANY', value: null });
+      const back = set(any, { operator: 'EQUALS', value: null });
+
+      expect(dataOf(any)?.conditionValue).toBe('["normal"]');
+      expect(dataOf(single)).toMatchObject({
+        condition:
+          'has(form.tags) && (form.tags != null && "normal" in form.tags)',
+        conditionValue: 'normal',
+        label: '標籤 包含 一般',
+      });
+      expect(dataOf(back)).toEqual(dataOf(single));
+    });
+
+    it('compares an org unit field with unit ids, named for the label only', () => {
+      const state = applyWorkflowCommand(base, {
+        edgeId,
+        fieldKey: 'unit',
+        operator: 'CONTAINS_ANY',
+        type: 'setEdgeCondition',
+        valueOptions: [{ id: 'u1', name: '甲部' }],
+        values: ['u1', 'u2'],
+      }).state;
+
+      expect(dataOf(state)).toMatchObject({
+        condition:
+          'has(form.unit) && (form.unit != null && form.unit in ["u1","u2"])',
+        conditionOperator: 'CONTAINS_ANY',
+        conditionValue: '["u1","u2"]',
+        label: '承辦部門 屬於任一個 甲部、找不到的組織',
+      });
+      expect(dataOf(set(state, { operator: 'EQUALS' }))).toMatchObject({
+        condition: 'has(form.unit) && (form.unit != null && form.unit == "u1")',
+        conditionValue: 'u1',
+      });
+    });
+
+    it('does not carry a value into or out of an org unit field', () => {
+      const typed = set(base, {
+        fieldKey: 'note',
+        operator: 'EQUALS',
+        value: 'x',
+      });
+      const picked = set(base, {
+        fieldKey: 'unit',
+        operator: 'EQUALS',
+        value: 'u1',
+      });
+
+      expect(dataOf(typed)?.conditionValue).toBe('x');
+      [
+        set(typed, { fieldKey: 'unit' }),
+        set(picked, { fieldKey: 'note' }),
+        // The org unit field was deleted from the form in between.
+        set(
+          {
+            ...picked,
+            formSchema: {
+              fields: (picked.formSchema?.fields ?? []).filter(
+                ({ fieldKey }) => fieldKey !== 'unit',
+              ),
+              schemaVersion: 1,
+            },
+          },
+          { fieldKey: 'note' },
+        ),
+      ].forEach((state) => {
+        expect(dataOf(state)?.conditionValue).toBeUndefined();
+        expect(hasCompleteEdgeCondition(dataOf(state) ?? {})).toBe(false);
+      });
+    });
+
+    it.each([
+      ['an org unit field and another operator', { fieldKey: 'unit', operator: 'EQUALS', values: ['u1', 'u2'] }],
+      ['a text field', { fieldKey: 'note', operator: 'CONTAINS_ANY', values: ['a', 'b'] }],
+      ['a text field given one value', { fieldKey: 'note', operator: 'CONTAINS_ANY', value: 'a' }],
+      ['a single select', { fieldKey: 'dept', operator: 'CONTAINS_ANY', values: ['A', 'B'] }],
+      ['another operator', { fieldKey: 'tags', operator: 'EQUALS', values: ['secret'] }],
+      ['no operator', { fieldKey: 'tags', values: ['normal', 'secret'] }],
+      ['an unknown option', { fieldKey: 'tags', operator: 'CONTAINS_ANY', values: ['urgent', 'gone'] }],
+    ] as const)('refuses a list with %s instead of storing another condition', (_name, change) => {
+      const result = applyWorkflowCommand(base, {
+        edgeId,
+        type: 'setEdgeCondition',
+        ...change,
+      });
+
+      expect(result.changed).toBe(false);
+      expect(result.error).toBeTruthy();
+      expect(result.state.definition).toBe(base.definition);
+    });
   });
 });
 

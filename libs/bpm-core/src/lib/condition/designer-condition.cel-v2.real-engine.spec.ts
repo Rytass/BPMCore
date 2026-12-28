@@ -43,6 +43,7 @@ const FIELDS: readonly FormFieldDefinition[] = [
     required: false,
     type: 'checkbox',
   },
+  { fieldKey: 'unit', label: '部門', required: false, type: 'org_unit' },
 ] as readonly FormFieldDefinition[];
 
 const SCHEMA = {
@@ -57,11 +58,13 @@ const SAMPLE_VALUE: Readonly<Record<string, string>> = {
   plant: 'TW01',
   price: '5',
   tags: 'A',
+  unit: '00000000-0000-4000-8000-000000000001',
   urgent: 'true',
 };
 
 const UNFILLED_ANSWER: Readonly<Record<WorkflowEdgeConditionOperator, boolean>> =
   {
+    CONTAINS_ANY: false,
     EQUALS: false,
     GREATER_THAN: false,
     GREATER_THAN_OR_EQUALS: false,
@@ -116,6 +119,100 @@ describe('designer-compiled conditions under cel-v2', (): void => {
     },
   );
 
+  it.each([
+    ['cel-legacy', 'tags'],
+    ['cel-v2', 'tags'],
+    ['cel-legacy', 'tag-list'],
+    ['cel-v2', 'tag-list'],
+  ] as const)(
+    'matches any listed option under %s (key %s)',
+    (dialect, fieldKey): void => {
+      const tags = FIELDS.find((field) => field.fieldKey === 'tags');
+
+      if (!tags) {
+        throw new Error('tags field missing');
+      }
+
+      const matches = (value: unknown): boolean =>
+        service.evaluateBoolean(
+          readConditionExpression(
+            { ...tags, fieldKey },
+            'CONTAINS_ANY',
+            '["A","B"]',
+          ) ?? '',
+          { form: { [fieldKey]: value } },
+          'edge',
+          { dialect },
+        );
+
+      expect(matches(['A'])).toBe(true);
+      expect(matches(['C', 'B'])).toBe(true);
+      expect(matches(['A', 'B'])).toBe(true);
+      expect(matches(['C'])).toBe(false);
+      expect(matches([])).toBe(false);
+      expect(matches(null)).toBe(false);
+    },
+  );
+
+  it.each([
+    ['cel-legacy', 'unit'],
+    ['cel-v2', 'unit'],
+    ['cel-legacy', 'unit-id'],
+    ['cel-v2', 'unit-id'],
+  ] as const)(
+    'compares an org unit with one unit and with forty under %s (key %s)',
+    (dialect, fieldKey): void => {
+      const field: FormFieldDefinition = {
+        fieldKey,
+        label: '部門',
+        required: false,
+        type: 'org_unit',
+      };
+      const units = Array.from(
+        { length: 41 },
+        (_unused, index) =>
+          `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      );
+      const listed = units.slice(0, 40);
+      const outside = units[40];
+      const matches = (
+        operator: WorkflowEdgeConditionOperator,
+        wanted: string,
+        value: unknown,
+      ): boolean => {
+        const expression =
+          readConditionExpression(field, operator, wanted) ?? '';
+
+        expect(
+          service.lintExpression(expression, 'edge', {
+            dialect,
+            formSchema: { fields: [field], schemaVersion: 1 },
+            usagePoint: 'FLOW_CONDITION',
+          }),
+        ).toEqual([]);
+
+        return service.evaluateBoolean(
+          expression,
+          { form: { [fieldKey]: value } },
+          'edge',
+          { dialect },
+        );
+      };
+      const list = JSON.stringify(listed);
+
+      expect(matches('CONTAINS_ANY', list, listed[0])).toBe(true);
+      expect(matches('CONTAINS_ANY', list, listed[39])).toBe(true);
+      expect(matches('CONTAINS_ANY', list, outside)).toBe(false);
+      expect(matches('CONTAINS_ANY', list, '')).toBe(false);
+      expect(matches('CONTAINS_ANY', list, null)).toBe(false);
+      expect(matches('EQUALS', listed[0], listed[0])).toBe(true);
+      expect(matches('EQUALS', listed[0], outside)).toBe(false);
+      expect(matches('NOT_EQUALS', listed[0], listed[0])).toBe(false);
+      expect(matches('NOT_EQUALS', listed[0], outside)).toBe(true);
+      expect(matches('NOT_EQUALS', listed[0], null)).toBe(true);
+    },
+  );
+
   it.each(['cel-legacy', 'cel-v2'] as const)(
     'reads a multiple-selection "" as unfilled under %s',
     (dialect): void => {
@@ -141,6 +238,39 @@ describe('designer-compiled conditions under cel-v2', (): void => {
       expect(read('IS_FILLED', [])).toBe(false);
       expect(read('IS_FILLED', ['A'])).toBe(true);
       expect(read('IS_EMPTY', ['A'])).toBe(false);
+    },
+  );
+
+  // An optional member field may name an approver only because this condition
+  // keeps a blank one out of the stage, so both dialects must agree on "blank".
+  it.each([
+    ['cel-legacy', false],
+    ['cel-legacy', true],
+    ['cel-v2', false],
+    ['cel-v2', true],
+  ] as const)(
+    'keeps every blank member field out under %s (multiple: %s)',
+    (dialect, multiple): void => {
+      const field: FormFieldDefinition = {
+        fieldKey: 'cosigner',
+        label: '會簽人',
+        multiple,
+        required: false,
+        type: 'member',
+      };
+      const isFilled = (form: Readonly<Record<string, unknown>>): boolean =>
+        service.evaluateBoolean(
+          readConditionExpression(field, 'IS_FILLED', undefined) ?? '',
+          { form },
+          'node',
+          { dialect },
+        );
+
+      expect(isFilled({})).toBe(false);
+      expect(isFilled({ cosigner: null })).toBe(false);
+      expect(isFilled({ cosigner: '' })).toBe(false);
+      expect(isFilled({ cosigner: [] })).toBe(false);
+      expect(isFilled({ cosigner: multiple ? ['m1'] : 'm1' })).toBe(true);
     },
   );
 });

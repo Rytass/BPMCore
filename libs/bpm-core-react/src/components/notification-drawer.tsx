@@ -35,6 +35,7 @@ import { useNotificationUnread } from '../lib/notification-unread-provider';
 import { useRouterAdapter } from '../lib/router-adapter';
 import { useBPMRoutes } from '../lib/routes-config';
 import { BPMFormField } from './bpm-form-field';
+import { CommentPhrasePicker } from './comment-phrase-picker';
 import {
   buildNotificationOptions,
   type NotificationAction,
@@ -584,6 +585,11 @@ export function NotificationDrawer(): ReactElement | null {
             rows={4}
             value={approveComment}
           />
+          <CommentPhrasePicker
+            disabled={deciding}
+            onChange={setApproveComment}
+            value={approveComment}
+          />
         </BPMFormField>
       </Modal>
       <Modal
@@ -614,6 +620,11 @@ export function NotificationDrawer(): ReactElement | null {
           }}
           placeholder="請輸入拒絕原因"
           rows={4}
+          value={rejectReason}
+        />
+        <CommentPhrasePicker
+          disabled={deciding}
+          onChange={setRejectReason}
           value={rejectReason}
         />
       </Modal>

@@ -1,13 +1,18 @@
 import type {
+  ApproverResolver,
+  UserTaskNode,
   WorkflowDefinition,
   WorkflowEdge,
   WorkflowEdgeData,
   WorkflowNode,
 } from '@rytass/bpm-core-shared/workflow';
+import { createWorkflowNode } from '@rytass/bpm-core-shared/workflow-graph';
+import { readIssueNodeId } from './workspace/workspace-issues';
 import {
   isIncompleteConditionEdge,
   readDesignerWorkflowIssue,
   readEdgeCanvasLabel,
+  readEdgeLabel,
   readEdgeEndpointsLabel,
 } from './designer-workflow-issue';
 
@@ -255,8 +260,32 @@ describe('readEdgeCanvasLabel', () => {
   ])('%s — %s', (_id, _name, type, direction, outgoing, edgeId, expected) => {
     const definition = gatewayDefinition(type, direction, outgoing);
 
-    expect(readEdgeCanvasLabel(readEdge(definition, edgeId), definition)).toBe(
+    expect(
+      readEdgeCanvasLabel(readEdge(definition, edgeId), definition, null),
+    ).toBe(expected);
+    expect(readEdgeLabel(readEdge(definition, edgeId), definition)).toBe(
       expected,
+    );
+  });
+});
+
+describe('a condition edge that lists many values', () => {
+  const definition = gatewayDefinition('exclusiveGateway', 'split', [
+    {
+      conditionFieldKey: 'tags',
+      conditionOperator: 'CONTAINS_ANY',
+      conditionValue: '["A","B","C"]',
+      label: '標籤 包含任一個 急件、機密、一般',
+    },
+  ]);
+  const edge = readEdge(definition, 'e1');
+
+  it('is cut short on the canvas and whole elsewhere', () => {
+    expect(readEdgeCanvasLabel(edge, definition, null)).toBe(
+      '標籤 包含任一個 急件、機密 等 3 個',
+    );
+    expect(readEdgeLabel(edge, definition)).toBe(
+      '標籤 包含任一個 急件、機密、一般',
     );
   });
 });
@@ -281,6 +310,74 @@ describe('isIncompleteConditionEdge', () => {
       [{ condition: 'form.amount > 100' }],
       'e1',
       false,
+    ],
+    [
+      'R5c2',
+      'split, structured fields only',
+      'split',
+      [
+        {
+          conditionFieldKey: 'amount',
+          conditionOperator: 'GREATER_THAN',
+          conditionValue: '100',
+        },
+      ],
+      'e1',
+      false,
+    ],
+    [
+      'R5c3',
+      'split, structured fields only, IS_FILLED needs no value',
+      'split',
+      [{ conditionFieldKey: 'amount', conditionOperator: 'IS_FILLED' }],
+      'e1',
+      false,
+    ],
+    [
+      'R5c4',
+      'split, structured fields only, IS_EMPTY needs no value',
+      'split',
+      [{ conditionFieldKey: 'amount', conditionOperator: 'IS_EMPTY' }],
+      'e1',
+      false,
+    ],
+    [
+      'R5c5',
+      'split, a field with no operator',
+      'split',
+      [{ conditionFieldKey: 'amount', conditionValue: '100' }],
+      'e1',
+      true,
+    ],
+    [
+      'R5c6',
+      'split, an operator with no field',
+      'split',
+      [{ conditionOperator: 'EQUALS', conditionValue: '100' }],
+      'e1',
+      true,
+    ],
+    [
+      'R5c7',
+      'split, a comparison with no value',
+      'split',
+      [{ conditionFieldKey: 'amount', conditionOperator: 'EQUALS' }],
+      'e1',
+      true,
+    ],
+    [
+      'R5c8',
+      'split, a comparison with a cleared value',
+      'split',
+      [
+        {
+          conditionFieldKey: 'amount',
+          conditionOperator: 'EQUALS',
+          conditionValue: '',
+        },
+      ],
+      'e1',
+      true,
     ],
     ['R5d', 'join, two edges with no condition', 'join', [{}, {}], 'e1', true],
     [
@@ -401,6 +498,39 @@ describe('a split and join diamond', () => {
     expect(readDesignerWorkflowIssue(diamond)).toBeNull();
   });
 
+  /** The diamond with the condition of its split → taskA edge replaced. */
+  function diamondWithCondition(data: WorkflowEdgeData): WorkflowDefinition {
+    return {
+      ...diamond,
+      edges: diamond.edges.map((edge) =>
+        edge.id === 'split-taskA' ? { ...edge, data } : edge,
+      ),
+    };
+  }
+
+  it('has no workflow issue when the condition is structured fields only', () => {
+    expect(
+      readDesignerWorkflowIssue(
+        diamondWithCondition({
+          conditionFieldKey: 'amount',
+          conditionOperator: 'GREATER_THAN',
+          conditionValue: '100000',
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('still asks for a condition when the structured fields are unfinished', () => {
+    expect(
+      readDesignerWorkflowIssue(
+        diamondWithCondition({
+          conditionFieldKey: 'amount',
+          conditionOperator: 'GREATER_THAN',
+        }),
+      ),
+    ).toBe(MISSING_CONDITION_ISSUE);
+  });
+
   it('does not flag the join outgoing edge as an incomplete condition', () => {
     expect(
       isIncompleteConditionEdge(readEdge(diamond, 'join-end'), diamond),
@@ -415,5 +545,60 @@ describe('readEdgeEndpointsLabel', () => {
     expect(
       readEdgeEndpointsLabel(edge, [gatewayNode('exclusiveGateway', 'split')]),
     ).toBe('閘道 → 未命名節點');
+  });
+});
+
+describe('a stage the applicant signs that also keeps the applicant out', () => {
+  function definitionWithApprover(
+    approverResolver: ApproverResolver,
+  ): WorkflowDefinition {
+    const gateway = gatewayDefinition('exclusiveGateway', 'merge', [{}]);
+    const stage = (id: string, label: string): UserTaskNode => {
+      const node = createWorkflowNode('userTask', 0) as UserTaskNode;
+
+      return { ...node, data: { ...node.data, label }, id };
+    };
+    const confirm = stage('confirm', '本人確認');
+
+    return {
+      ...gateway,
+      nodes: [
+        ...gateway.nodes,
+        // Named after the setting: it must not be blamed for the other stage.
+        {
+          ...stage('other', '申請人本人'),
+          data: {
+            ...stage('other', '申請人本人').data,
+            approverResolver: { memberIds: ['m1'], type: 'DIRECT' },
+          },
+        },
+        {
+          ...confirm,
+          data: {
+            ...confirm.data,
+            approverResolver,
+            excludeInitiator: { whenEmpty: 'FAIL' },
+          },
+        },
+      ],
+    };
+  }
+
+  it('is refused with a message that leads to that stage', () => {
+    const definition = definitionWithApprover({ type: 'INITIATOR' });
+    const issue = readDesignerWorkflowIssue(definition);
+
+    expect(issue).toBe(
+      '簽核節點「本人確認」由申請人本人簽核，不能同時設定申請人不可自簽，否則這一關沒有人可以簽。',
+    );
+    expect(readIssueNodeId(issue ?? '', definition.nodes)).toBe('confirm');
+  });
+
+  it('is fine for any other source', () => {
+    expect(
+      readDesignerWorkflowIssue(
+        definitionWithApprover({ memberIds: ['m1'], type: 'DIRECT' }),
+      ),
+    ).toBeNull();
   });
 });

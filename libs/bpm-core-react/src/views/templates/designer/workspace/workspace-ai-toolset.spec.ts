@@ -186,3 +186,11 @@ describe('workspace assistant toolset', (): void => {
     });
   });
 });
+
+describe('the case title setting', (): void => {
+  it('is listed as one the assistant cannot change', (): void => {
+    expect(WORKSPACE_CHAT_SYSTEM_PROMPT).toContain(
+      '「案件主旨」（選哪些欄位組成案件清單上顯示的名稱）你沒有工具可以改',
+    );
+  });
+});

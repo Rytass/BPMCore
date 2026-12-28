@@ -225,7 +225,7 @@
 - [x] SLA Scheduler（cron 每分鐘）
   - [x] 預警 / 逾時通知
   - [x] 自動同意 / 升級 / 終止動作（透過 workflow engine domain method 執行）
-    - AUTO_APPROVE：以 task assignee（無則第一位 candidate）名義呼叫 `decideTask`，comment 為 `SLA timeout auto-approved this task.`；稽核上記為該成員同意，靠 comment 與 `SLA_TRIGGERED` 活動紀錄辨識系統動作
+    - AUTO_APPROVE：以 task assignee（無、或已簽過時為最早一位還沒簽的 candidate）名義呼叫 `decideTask`，comment 為 `SLA timeout auto-approved this task.`；稽核上記為該成員同意，靠 comment 與 `SLA_TRIGGERED` 活動紀錄辨識系統動作
     - TERMINATE_INSTANCE（未發佈，v0.16.2 之後）：案件結束狀態為 `EXPIRED`（「逾期終止」），activity 為 `INSTANCE_EXPIRED`、actor 為 null；改為 `EXPIRED` 之前已被 SLA 終止的既有案件維持 `CANCELLED`，不回溯改寫
 - [x] Boundary Timer Event 處理（SLA scan 以 task boundary timer due event 觸發 timeout policy）
 

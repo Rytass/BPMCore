@@ -6,6 +6,7 @@
 import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
 import {
   ActivityLogRecord,
+  AdhocDirectiveRecord,
   AdhocTargetCandidateListRecord,
   AdhocTargetCandidateRecord,
   ApprovalInstanceRecord,
@@ -218,6 +219,10 @@ export function isPendingTask(task: TaskRecord): boolean {
   return task.status === 'PENDING' || task.status === 'IN_PROGRESS';
 }
 
+function isOpenTask(task: TaskRecord): boolean {
+  return isPendingTask(task) || task.status === 'ON_HOLD';
+}
+
 // ---------------------------------------------------------------------------
 // Label helpers
 // ---------------------------------------------------------------------------
@@ -260,6 +265,7 @@ export function readInstanceStateLabel(state: string): string {
 export function readTaskStatusLabel(status: TaskRecord['status']): string {
   if (status === 'PENDING') return '待處理';
   if (status === 'IN_PROGRESS') return '處理中';
+  if (status === 'ON_HOLD') return '等待加簽';
   if (status === 'COMPLETED') return '已完成';
   if (status === 'CANCELLED') return '已取消';
   if (status === 'TRANSFERRED') return '已轉派';
@@ -366,6 +372,90 @@ export function readTaskAssigneeLabel(
   );
 
   return `${assigneeLabel}（原：${originalAssigneeLabel}）`;
+}
+
+/** The open ad-hoc tasks of a pre-approval that still holds its requester. */
+function readHoldingTasks(
+  directive: AdhocDirectiveRecord,
+  tasks: readonly TaskRecord[],
+): readonly TaskRecord[] {
+  const originOpen = tasks.some(
+    (task) => task.id === directive.originTaskId && isOpenTask(task),
+  );
+
+  return directive.heldMemberId && directive.status === 'CONSUMED' && originOpen
+    ? tasks.filter(
+        (task) => task.adhocDirectiveId === directive.id && isOpenTask(task),
+      )
+    : [];
+}
+
+/**
+ * Whether a pre-approval keeps its requester waiting right now. The directive
+ * itself stays CONSUMED for good, so its tasks tell whether it has ended.
+ */
+export function isHoldingPreApproval(
+  directive: AdhocDirectiveRecord,
+  tasks: readonly TaskRecord[],
+): boolean {
+  return readHoldingTasks(directive, tasks).length > 0;
+}
+
+function readAwaitedMemberIds(task: TaskRecord): readonly string[] {
+  if (task.openCandidateMemberIds?.length) {
+    return task.openCandidateMemberIds;
+  }
+
+  return task.assigneeMemberId
+    ? [task.assigneeMemberId]
+    : task.candidateMemberIds;
+}
+
+/**
+ * The status of a task in the case's task table, naming the added signers it
+ * waits for. On a stage with several signers only the requester waits, so the
+ * task's own status stays in front.
+ */
+export function readTaskStatusText(
+  task: TaskRecord,
+  tasks: readonly TaskRecord[],
+  adhocDirectives: readonly AdhocDirectiveRecord[],
+  memberProfilesById: ReadonlyMap<string, MemberProfileRecord>,
+): string {
+  // Names only: the status column is too narrow for the email as well.
+  const readName = (memberId: string): string => {
+    const profile = memberProfilesById.get(memberId);
+
+    return profile ? readMemberName(profile, memberId) : memberId;
+  };
+  const holds = adhocDirectives
+    .filter((directive) => directive.originTaskId === task.id)
+    .flatMap((directive): readonly { holder: string; text: string }[] => {
+      const awaited = [
+        ...new Set(
+          readHoldingTasks(directive, tasks).flatMap(readAwaitedMemberIds),
+        ),
+      ];
+
+      return directive.heldMemberId && awaited.length > 0
+        ? [
+            {
+              holder: readName(directive.heldMemberId),
+              text: `等 ${awaited.map(readName).join('、')} 加簽中`,
+            },
+          ]
+        : [];
+    });
+
+  if (holds.length === 0) {
+    return readTaskStatusLabel(task.status);
+  }
+
+  return task.status === 'ON_HOLD' && holds.length === 1
+    ? holds[0].text
+    : `${readTaskStatusLabel(task.status)}（${holds
+        .map(({ holder, text }) => `${holder} ${text}`)
+        .join('；')}）`;
 }
 
 export function canMemberActOnTask(
@@ -1023,10 +1113,32 @@ export function isUserMeaningfulActivity(activityLog: ActivityLogRecord): boolea
     activityLog.eventType === 'TASK_REASSIGNED' ||
     activityLog.eventType === 'ADVANCE_FAILED' ||
     isNotableTaskCreation(activityLog) ||
+    isHoldActivity(activityLog.eventType, readActivityPayload(activityLog)) ||
     isNotifyWebhookActivity(
       activityLog.eventType,
       readActivityPayload(activityLog),
     )
+  );
+}
+
+/**
+ * A pre-approval that holds its requester: when it starts, when it is
+ * withdrawn, and when the stage goes back to the requester. A withdrawal gives
+ * the stage back as well, and is one entry, not two. Every other ad-hoc
+ * directive stays off the timeline as before.
+ */
+function isHoldActivity(
+  eventType: string,
+  payload: Readonly<Record<string, unknown>>,
+): boolean {
+  if (eventType === 'TASK_HOLD_RELEASED') {
+    return readStringField(payload, 'outcome') !== 'CANCELLED';
+  }
+
+  return (
+    (eventType === 'ADHOC_DIRECTIVE_CREATED' ||
+      eventType === 'ADHOC_DIRECTIVE_CANCELLED') &&
+    readStringField(payload, 'heldMemberId') !== null
   );
 }
 
@@ -1063,14 +1175,22 @@ export function readSequentialActivityPayloadMemberIds(
     ].filter(isPresentText);
   }
 
+  const payload = readActivityPayload(activityLog);
+
+  if (isHoldActivity(activityLog.eventType, payload)) {
+    return [
+      ...readStringArrayField(payload, 'candidateMemberIds'),
+      readStringField(payload, 'heldMemberId'),
+      readStringField(payload, 'assigneeMemberId'),
+    ].filter(isPresentText);
+  }
+
   if (
     activityLog.eventType !== 'TASK_CANDIDATE_ACTIVATED' &&
     activityLog.eventType !== 'TASK_CREATED'
   ) {
     return [];
   }
-
-  const payload = readActivityPayload(activityLog);
 
   return [
     ...readStringArrayField(payload, 'sequentialCandidateMemberIds'),
@@ -1159,6 +1279,13 @@ export function readActivityEventLabel(
       : '時限提醒已觸發';
   }
   if (eventType === 'TASK_REASSIGNED') return '管理者改派待辦';
+  if (isHoldActivity(eventType, payload)) {
+    if (eventType === 'ADHOC_DIRECTIVE_CREATED') return '加簽，等對方先簽';
+
+    return eventType === 'ADHOC_DIRECTIVE_CANCELLED'
+      ? '撤回加簽，回到原簽核人'
+      : '加簽結束，回到原簽核人';
+  }
   if (isNotifyWebhookActivity(eventType, payload)) {
     const endpointLabel = readNotifyWebhookEndpointLabel(payload);
 
@@ -1288,6 +1415,41 @@ function readTaskCreatedDetail(
     : `待簽人：${assigneeLabel}`;
 }
 
+function readHoldActivityDetail(
+  eventType: string,
+  payload: Readonly<Record<string, unknown>>,
+  memberProfilesById: ReadonlyMap<string, MemberProfileRecord>,
+): string | null {
+  const heldMemberId = readStringField(
+    payload,
+    eventType === 'TASK_HOLD_RELEASED' ? 'assigneeMemberId' : 'heldMemberId',
+  );
+  const signerMemberIds =
+    eventType === 'ADHOC_DIRECTIVE_CREATED'
+      ? readStringArrayField(payload, 'candidateMemberIds')
+      : [];
+
+  return (
+    [
+      signerMemberIds.length > 0
+        ? `先簽：${signerMemberIds
+            .map((memberId) =>
+              readMemberDisplayText(memberId, memberProfilesById),
+            )
+            .join('、')}`
+        : null,
+      heldMemberId
+        ? `${signerMemberIds.length > 0 ? '簽完回到' : '輪到'}：${readMemberDisplayText(
+            heldMemberId,
+            memberProfilesById,
+          )}`
+        : null,
+    ]
+      .filter(isPresentText)
+      .join(' → ') || null
+  );
+}
+
 function readActivityDetail(
   activityLog: ActivityLogRecord,
   payload: Readonly<Record<string, unknown>>,
@@ -1312,6 +1474,14 @@ function readActivityDetail(
     // administrator, so a reassigned case no longer said who it had been
     // waiting on (usually someone who has left).
     return readTaskReassignedLabel(payload, memberProfilesById);
+  }
+
+  if (isHoldActivity(activityLog.eventType, payload)) {
+    return readHoldActivityDetail(
+      activityLog.eventType,
+      payload,
+      memberProfilesById,
+    );
   }
 
   if (activityLog.eventType === 'TASK_CANDIDATE_ACTIVATED') {
@@ -1358,7 +1528,7 @@ function readActivityDetail(
   }
 
   if (payload['escalationSkipped'] === true) {
-    return '原因：上層主管皆不可簽核此關';
+    return '原因：上層主管皆不可簽核此關，或已在此關的簽核名單中';
   }
 
   if (activityLog.eventType === 'TASK_DECIDED') {
@@ -1919,7 +2089,7 @@ export function readActivityStepRecords(
         title: readActivityEventLabel(activityLog.eventType, payload),
       };
     });
-  const pendingTaskSteps = tasks.filter(isPendingTask).map(
+  const pendingTaskSteps = tasks.filter(isOpenTask).map(
     (task): ActivityStepRecord => ({
       descriptionParts: [
         readTextDescriptionPart(
@@ -1938,7 +2108,12 @@ export function readActivityStepRecords(
       ].filter(isActivityDescriptionPart),
       error: false,
       id: `pending-task-${task.id}`,
-      title: task.status === 'IN_PROGRESS' ? '簽核處理中' : '等待簽核處理',
+      title:
+        task.status === 'ON_HOLD'
+          ? '等待加簽'
+          : task.status === 'IN_PROGRESS'
+            ? '簽核處理中'
+            : '等待簽核處理',
     }),
   );
   const representedNodeIds = new Set(

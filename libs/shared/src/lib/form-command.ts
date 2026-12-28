@@ -23,11 +23,13 @@ import {
   isFormOptionFieldDefinition,
   isMemberSelectableSourceType,
   isTableColumnFieldType,
+  TABLE_COLUMN_FIELD_TYPES,
   isTableFieldDefinition,
   splitFormConditionClauses,
   syncTableDateRuleColumns,
   syncTableMasterDetailColumns,
 } from './form';
+import { syncCaseTitleFieldKeys } from './case-title';
 import { isFormDataValueEmpty } from './field-access';
 
 /**
@@ -400,7 +402,7 @@ function withFields(
   return {
     schema: { ...state.schema, fields },
     uiSchema: {
-      ...state.uiSchema,
+      ...syncCaseTitleFieldKeys(state.uiSchema, fields),
       layout: syncLayout(fields, state.uiSchema.layout),
     },
   };
@@ -518,7 +520,7 @@ function buildColumns(
 
       if (!isTableColumnFieldType(input.type)) {
         return fail(
-          `表格欄不支援型別「${String(input.type)}」，可用：text、number、money、date、datetime、boolean、select、autocomplete。`,
+          `表格欄不支援型別「${String(input.type)}」，可用：${TABLE_COLUMN_FIELD_TYPES.join('、')}。`,
         );
       }
 

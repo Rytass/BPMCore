@@ -23,9 +23,11 @@ import {
   FieldAccessEntry,
   ReturnBehavior,
   ServiceAction,
+  UserTaskNode,
   WorkflowDefinition,
   WorkflowEdgeConditionOperator,
 } from '@rytass/bpm-core-shared/workflow';
+import { setWorkflowNodeEntryCondition } from '@rytass/bpm-core-shared/workflow-graph';
 import {
   BadRequestException,
   ConflictException,
@@ -68,7 +70,13 @@ import {
 import { BPMAuthContext } from '../bpm-auth';
 import { BPMRootRuntimeOptions } from '../bpm/bpm-root-options';
 import type { BPMWorkflowReadPolicy } from './workflow-read-policy';
+import { AttachmentEntity } from '../attachment/attachment.entity';
+import type { AttachmentStorage } from '../attachment/attachment-storage.token';
+import { ApprovalTemplateViewerGrantEntity } from './approval-template-viewer-grant.entity';
+import { TemplateViewerGrantTargetTypeEnum } from './template-viewer-grant.enums';
+import { TemplateViewerGrantReader } from './template-viewer-grant.reader';
 import { AttachmentService } from '../attachment/attachment.service';
+import { AttachmentQueries } from '../attachment/attachment.queries';
 import { BPMSlaScheduleService } from '../calendar/sla-schedule.service';
 import { BPMWeekdayBusinessCalendar } from '../calendar/weekday-business-calendar';
 import { celLegacyAdapter } from '../condition/adapters/cel-legacy.adapter';
@@ -155,6 +163,7 @@ import {
   StuckApprovalInstanceRecord,
   TaskReassignmentResult,
   WorkflowEngineService,
+  type WorkflowReadScope,
   readImpersonatorActivityPayload,
 } from './workflow-engine.service';
 import { readUnresolvedInstanceFailures } from './stuck-approval-instance.query';
@@ -168,6 +177,7 @@ import type {
   BPMInstanceGuard,
   BPMInstanceGuardInput,
   BPMInstanceGuardIssue,
+  BPMSignerRecallGuardInput,
 } from './instance-guard.token';
 import {
   BPM_INSTANCE_GUARD_FAILED_CODE,
@@ -5255,6 +5265,20 @@ describe('WorkflowEngineService', () => {
           expect(fixture.savedInstance?.formData.ownerUnit).toBe(UNIT_ID);
         });
 
+        it('stores an id in upper case as the directory spells it', async (): Promise<void> => {
+          const fixture = createDecideFixture({
+            formData: baseFormData,
+            formSchema: orgUnitFormSchema(),
+            workflow: orgUnitWorkflow('OPTIONAL'),
+          });
+
+          await decide(fixture, {
+            formDataJson: JSON.stringify({ ownerUnit: UNIT_ID.toUpperCase() }),
+          });
+
+          expect(fixture.savedInstance?.formData.ownerUnit).toBe(UNIT_ID);
+        });
+
         it('leaves a missing value to the required check', async (): Promise<void> => {
           const fixture = createDecideFixture({
             formData: baseFormData,
@@ -6297,6 +6321,103 @@ describe('WorkflowEngineService', () => {
     await expect(
       submit({ unit: unitId, backupUnit: unitId }),
     ).resolves.toMatchObject({ id: 'instance-1' });
+  });
+
+  describe('an org_unit value in another spelling of the same id', () => {
+    const UNIT_ID = '3f2b8c1e-5d4a-4b7e-9c0a-1d2e3f4a5b6c';
+    const SENT = ` ${UNIT_ID.toUpperCase()} `;
+    const formSchema: FormDefinitionSchema = {
+      fields: [
+        { fieldKey: 'unit', label: '部門', required: true, type: 'org_unit' },
+      ],
+      schemaVersion: 1,
+    };
+    const versions = {
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    };
+
+    it('is stored as the directory spells it on submit', async (): Promise<void> => {
+      const fixture = createServiceFixture({ ...versions, formSchema });
+
+      await fixture.service.submitApprovalInstance({
+        formDataJson: JSON.stringify({ unit: SENT }),
+        initiatorMemberId: 'member-001',
+        initiatorMetadataSnapshotJson: null,
+        templateId: 'template-1',
+        title: 'Request',
+      });
+
+      expect(fixture.savedInstance?.formData).toEqual({ unit: UNIT_ID });
+    });
+
+    it('is stored the same way on resubmit', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...versions,
+        instanceState: ApprovalInstanceStateEnum.RETURNED,
+        processFormData: { unit: UNIT_ID },
+        processFormDefinitionSnapshot: { schema: formSchema },
+      });
+
+      await fixture.service.resubmitApprovalInstance({
+        formDataJson: JSON.stringify({ unit: SENT }),
+        initiatorMemberId: 'member-001',
+        instanceId: 'instance-1',
+        title: 'Request',
+      });
+
+      expect(fixture.savedInstance?.formData).toEqual({ unit: UNIT_ID });
+    });
+
+    it('is stored the same way by a service task', async (): Promise<void> => {
+      const fixture = createServiceFixture({
+        ...versions,
+        processFormData: {},
+        processFormDefinitionSnapshot: { schema: formSchema },
+        processWorkflowSnapshot: createSetFormFieldServiceTaskWorkflow({
+          fieldPath: 'form.unit',
+          value: JSON.stringify(SENT),
+        }),
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(fixture.savedInstance?.formData).toEqual({ unit: UNIT_ID });
+    });
+
+    it('takes the route its condition names in a dry run', (): void => {
+      const fixture = createServiceFixture(versions);
+      const workflow = createEntryConditionNotifyWorkflow();
+      const dryRun = (unit: string): readonly unknown[] =>
+        fixture.service
+          .dryRunApprovalWorkflow({
+            formDataJson: JSON.stringify({ unit }),
+            formSchemaJson: JSON.stringify(formSchema),
+            initiatorMemberId: 'member-001',
+            initiatorMetadataSnapshotJson: null,
+            workflowDefinitionJson: JSON.stringify({
+              ...workflow,
+              nodes: workflow.nodes.map((node) =>
+                node.type === 'serviceTask'
+                  ? {
+                      ...node,
+                      data: {
+                        ...node.data,
+                        entryCondition: `form.unit == "${UNIT_ID}"`,
+                      },
+                    }
+                  : node,
+              ),
+            }),
+          })
+          .steps.map((step) => step.status);
+
+      expect(dryRun(SENT)).toEqual(dryRun(UNIT_ID));
+      expect(dryRun(SENT)).not.toEqual(
+        dryRun('00000000-0000-4000-8000-000000000000'),
+      );
+    });
   });
 
   it('reports a malformed member before a malformed org unit, and that before a malformed table', async (): Promise<void> => {
@@ -11814,6 +11935,7 @@ describe('WorkflowEngineService', () => {
           formData,
           org,
           resolver,
+          rootOptions,
           snapshot,
           tasks = aSignedAct3.tasks,
         }: {
@@ -11831,6 +11953,7 @@ describe('WorkflowEngineService', () => {
           readonly formData?: Readonly<Record<string, unknown>>;
           readonly org?: OrgData;
           readonly resolver: ApproverResolver;
+          readonly rootOptions?: BPMRootRuntimeOptions;
           readonly snapshot?: (
             linear: WorkflowDefinition,
           ) => WorkflowDefinition;
@@ -11846,6 +11969,7 @@ describe('WorkflowEngineService', () => {
             processFormData: formData,
             processTaskCandidates: candidates,
             processTaskDecisions: decisions,
+            rootOptions,
             processWorkflowSnapshot: (snapshot ?? ((linear) => linear))(
               createLinearUserTaskWorkflow({
                 approverResolver: resolver,
@@ -12036,6 +12160,63 @@ describe('WorkflowEngineService', () => {
                 resolver: directOf('member-d', 'member-b'),
               }),
             ).resolves.toEqual(['member-b']);
+          });
+
+          it('still skips the node when the delegate signed the earlier one and the host keeps the principal', async (): Promise<void> => {
+            const fixture = exclusionFixture({
+              delegationResolutionByMember: {
+                'member-d': delegateTo('member-d', 'member-a'),
+              },
+              excludeInitiator: { whenEmpty: 'FAIL' },
+              excludeNodeActors: nodeActors(['ACT3'], 'SKIP_NODE'),
+              resolver: directOf('member-d'),
+              rootOptions: { keepPrincipalWhenDelegateIsInitiator: true },
+            });
+
+            await fixture.service.processInstance('instance-1');
+
+            expect(fixture.savedTasks).toEqual([]);
+            expect(
+              fixture.savedSingleActivityLogs.some(
+                (log) => log.payload['skippedByNodeActorExclusion'] === true,
+              ),
+            ).toBe(true);
+          });
+
+          it('skips a node whose approver signed the earlier one, also when they delegated to the initiator', async (): Promise<void> => {
+            const fixture = exclusionFixture({
+              delegationResolutionByMember: {
+                'member-a': delegateTo('member-a', 'member-001'),
+              },
+              // On the initiator's rule the case would stop here.
+              excludeInitiator: { whenEmpty: 'FAIL' },
+              excludeNodeActors: nodeActors(['ACT3'], 'SKIP_NODE'),
+              resolver: directOf('member-a'),
+              rootOptions: { keepPrincipalWhenDelegateIsInitiator: true },
+            });
+
+            await fixture.service.processInstance('instance-1');
+
+            expect(fixture.savedTasks).toEqual([]);
+            expect(
+              fixture.savedSingleActivityLogs.some(
+                (log) => log.payload['skippedByNodeActorExclusion'] === true,
+              ),
+            ).toBe(true);
+          });
+
+          it('returns the seat on such a node when the delegate is the initiator', async (): Promise<void> => {
+            await expect(
+              candidatesAfterProcessing({
+                delegationResolutionByMember: {
+                  'member-d': delegateTo('member-d', 'member-001'),
+                },
+                excludeInitiator: { whenEmpty: 'FAIL' },
+                excludeNodeActors: nodeActors(['ACT3'], 'SKIP_NODE'),
+                resolver: directOf('member-d'),
+                rootOptions: { keepPrincipalWhenDelegateIsInitiator: true },
+              }),
+            ).resolves.toEqual(['member-d']);
           });
 
           it('drops the earlier approver even when they delegated their seat to someone else', async (): Promise<void> => {
@@ -12588,6 +12769,7 @@ describe('WorkflowEngineService', () => {
               Record<string, DelegationResolution>
             >,
             activityLogs: readonly ActivityLogEntity[] = [],
+            rootOptions?: BPMRootRuntimeOptions,
           ): ReturnType<typeof createServiceFixture> =>
             createServiceFixture({
               additionalProcessTasks: aSignedAct3.tasks,
@@ -12609,6 +12791,7 @@ describe('WorkflowEngineService', () => {
               processWorkflowSnapshot: createLinearUserTaskWorkflow({
                 excludeNodeActors,
               }),
+              rootOptions,
               templateVersionStatus:
                 ApprovalTemplateVersionStatusEnum.PUBLISHED,
             });
@@ -12659,6 +12842,20 @@ describe('WorkflowEngineService', () => {
               transferFixture(nodeActors(['ACT3']), {
                 'member-b': delegateTo('member-b', 'member-a'),
               }),
+              'member-b',
+            );
+
+            await expect(attempt).rejects.toThrow(ConflictException);
+          });
+
+          it('still refuses someone who delegated to the signer of the earlier node when the host keeps the principal', async (): Promise<void> => {
+            const attempt = transferTo(
+              transferFixture(
+                nodeActors(['ACT3']),
+                { 'member-b': delegateTo('member-b', 'member-a') },
+                undefined,
+                { keepPrincipalWhenDelegateIsInitiator: true },
+              ),
               'member-b',
             );
 
@@ -13247,6 +13444,18 @@ describe('WorkflowEngineService', () => {
         });
       });
 
+      it('INITIATOR notifies the applicant, not whoever submitted for them', async (): Promise<void> => {
+        const fixture = notifyFixture(
+          { type: 'INITIATOR' },
+          {},
+          { submittedByMemberId: 'member-assistant' },
+        );
+
+        await fixture.service.processInstance('instance-1');
+
+        expectNotified(fixture, ['member-001']);
+      });
+
       describe('a DYNAMIC_FORM field left blank', (): void => {
         const pickedSchema = {
           schema: {
@@ -13361,6 +13570,49 @@ describe('WorkflowEngineService', () => {
       assigneeMemberId: 'member-001',
       originalAssigneeMemberId: 'member-001',
     });
+  });
+
+  it('assigns an INITIATOR user task to the applicant, not whoever submitted for them', async (): Promise<void> => {
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      submittedByMemberId: 'member-assistant',
+      processWorkflowSnapshot: createLinearUserTaskWorkflow({
+        approverResolver: { type: 'INITIATOR' },
+      }),
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+
+    await fixture.service.processInstance('instance-1');
+
+    expect(fixture.savedTasks[0]).toMatchObject({
+      assigneeMemberId: 'member-001',
+    });
+    expect(
+      fixture.savedTaskCandidates.map(({ memberId, sourceType }) => ({
+        memberId,
+        sourceType,
+      })),
+    ).toEqual([{ memberId: 'member-001', sourceType: 'INITIATOR' }]);
+  });
+
+  // Publishing refuses this pair; a definition that never went through the
+  // lint must stop here instead of passing the stage with nobody.
+  it('stops an INITIATOR user task that also excludes the initiator', async (): Promise<void> => {
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processWorkflowSnapshot: createLinearUserTaskWorkflow({
+        approverResolver: { type: 'INITIATOR' },
+        excludeInitiator: { whenEmpty: 'FAIL' },
+      }),
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+
+    await expect(
+      fixture.service.processInstance('instance-1'),
+    ).rejects.toThrow('此節點不允許申請人自簽');
+    expect(fixture.savedTasks).toEqual([]);
   });
 
   it('drops the initiator from a multi-person user task when excludeInitiator is set', async (): Promise<void> => {
@@ -18294,6 +18546,184 @@ describe('WorkflowEngineService', () => {
         });
       });
 
+      describe('delegation with the check turned off by the host', () => {
+        const rootOptions: BPMRootRuntimeOptions = {
+          managerChainDelegateGradeCheckEnabled: false,
+        };
+        const createUncheckedFixture = (
+          node: Parameters<typeof createLinearUserTaskWorkflow>[0] = {},
+        ): ServiceFixture =>
+          createServiceFixture({
+            currentVersionId: 'template-version-1',
+            formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+            ...createManagerChainOrg({ grades: GRADES, links: CHAIN_LINKS }),
+            processWorkflowSnapshot: createLinearUserTaskWorkflow({
+              approverResolver: {
+                minPositionLevel: 2,
+                type: 'ORG_MANAGER_CHAIN',
+              },
+              decisionPolicy: { type: 'SEQUENTIAL' },
+              ...node,
+            }),
+            rootOptions,
+            templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+          });
+
+        it.each([
+          ['a lower grade', 'agent-low'],
+          ['no position', 'agent-none'],
+        ])(
+          'applies a delegation to a delegate of %s and keeps its chain',
+          async (_grade, agent): Promise<void> => {
+            const fixture = createUncheckedFixture();
+
+            delegateMember(fixture, 'member-m2', agent);
+            await fixture.service.processInstance('instance-1');
+
+            expect(fixture.savedTaskCandidates).toEqual([
+              expect.objectContaining({
+                delegationChain: [],
+                memberId: 'member-m1',
+              }),
+              expect.objectContaining({
+                delegationChain: [
+                  {
+                    from: 'member-m2',
+                    reason: 'ALL',
+                    ruleId: 'delegation-rule-grade',
+                    to: agent,
+                  },
+                ],
+                memberId: agent,
+                originalMemberId: 'member-m2',
+              }),
+            ]);
+            expect(readTaskCreatedPayload(fixture)).not.toHaveProperty(
+              'skippedDelegations',
+            );
+          },
+        );
+
+        it('gives a delegate who already signs on the chain one seat', async (): Promise<void> => {
+          const fixture = createUncheckedFixture();
+
+          delegateMember(fixture, 'member-m2', 'member-m1');
+          await fixture.service.processInstance('instance-1');
+
+          expect(readCandidateMemberIds(fixture)).toEqual(['member-m1']);
+        });
+
+        it('still drops a delegation to the initiator on a node that excludes him', async (): Promise<void> => {
+          const fixture = createUncheckedFixture({
+            excludeInitiator: { whenEmpty: 'FAIL' },
+          });
+
+          delegateMember(fixture, 'member-m2', 'member-001');
+          await fixture.service.processInstance('instance-1');
+
+          expect(readCandidateMemberIds(fixture)).toEqual(['member-m1']);
+        });
+
+        it('never leaves the initiator alone on a node that excludes him', async (): Promise<void> => {
+          const fixture = createUncheckedFixture({
+            approverResolver: {
+              minPositionLevel: 2,
+              startPositionLevel: 2,
+              type: 'ORG_MANAGER_CHAIN',
+            },
+            excludeInitiator: { whenEmpty: 'FAIL' },
+          });
+
+          delegateMember(fixture, 'member-m2', 'member-001');
+          await expect(
+            fixture.service.processInstance('instance-1'),
+          ).rejects.toThrow('只剩申請人本人');
+        });
+
+        it('applies the delegation of the manager who replaces an excluded initiator', async (): Promise<void> => {
+          // The first lookup of member-m1 delegates to the initiator, which
+          // empties the stage; the replacement is member-m1 again, now
+          // delegating to a member without a position.
+          const fixture = createServiceFixture({
+            currentVersionId: 'template-version-1',
+            formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+            ...createManagerChainOrg({
+              grades: { ...GRADES, 'member-m1': 2 },
+              links: CHAIN_LINKS,
+            }),
+            processWorkflowSnapshot: createLinearUserTaskWorkflow({
+              approverResolver: {
+                minPositionLevel: 2,
+                type: 'ORG_MANAGER_CHAIN',
+              },
+              excludeInitiator: { whenEmpty: 'INITIATOR_MANAGER' },
+            }),
+            rootOptions,
+            templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+          });
+          const toResolution = (agent: string): DelegationResolution => ({
+            delegationChain: [
+              {
+                from: 'member-m1',
+                reason: 'ALL',
+                ruleId: 'delegation-rule-grade',
+                to: agent,
+              },
+            ],
+            finalAssigneeMemberId: agent,
+          });
+
+          fixture.delegationService.resolveAssignee
+            .mockResolvedValueOnce(toResolution('member-001'))
+            .mockResolvedValue(toResolution('agent-none'));
+          await fixture.service.processInstance('instance-1');
+
+          expect(readCandidateMemberIds(fixture)).toEqual(['agent-none']);
+        });
+
+        it('applies a late delegation to a lower grade when a waiting candidate is activated', async (): Promise<void> => {
+          const fixture = createSequentialDecisionFixture({
+            approverResolver: {
+              minPositionLevel: 3,
+              type: 'ORG_MANAGER_CHAIN',
+            },
+            ...createManagerChainOrg({
+              grades: {
+                'agent-low': 1,
+                'member-a': 2,
+                'member-b': 2,
+                'member-c': 3,
+              },
+              links: [],
+            }),
+            rootOptions,
+          });
+
+          delegateMember(fixture, 'member-b', 'agent-low');
+          await fixture.service.decideTask({
+            action: TaskDecisionActionEnum.APPROVED,
+            comment: '同意',
+            decidedByMemberId: 'member-a',
+            taskId: 'task-seq',
+          });
+
+          expect(readLatestTask(fixture, 'task-seq')).toMatchObject({
+            assigneeMemberId: 'agent-low',
+            delegationChain: [
+              expect.objectContaining({ from: 'member-b', to: 'agent-low' }),
+            ],
+            originalAssigneeMemberId: 'member-b',
+          });
+          expect(
+            fixture.savedSingleActivityLogs.find(
+              (log) =>
+                log.eventType ===
+                ActivityLogEventTypeEnum.TASK_CANDIDATE_ACTIVATED,
+            )?.payload,
+          ).not.toHaveProperty('skippedDelegations');
+        });
+      });
+
       describe('manual transfer', () => {
         const createTransferFixture = ({
           assigneeMemberId = 'member-m2',
@@ -18302,6 +18732,7 @@ describe('WorkflowEngineService', () => {
           delegationChain = [],
           grades = GRADES,
           resolver = { minPositionLevel: 2, type: 'ORG_MANAGER_CHAIN' },
+          rootOptions,
           task = {},
         }: {
           readonly assigneeMemberId?: string | null;
@@ -18310,6 +18741,7 @@ describe('WorkflowEngineService', () => {
           readonly delegationChain?: readonly DelegationStep[];
           readonly grades?: Readonly<Record<string, number | null>>;
           readonly resolver?: ApproverResolver;
+          readonly rootOptions?: BPMRootRuntimeOptions;
           readonly task?: Partial<TaskEntity>;
         } = {}): ServiceFixture =>
           createServiceFixture({
@@ -18334,6 +18766,7 @@ describe('WorkflowEngineService', () => {
               approverResolver: resolver,
               decisionPolicy,
             }),
+            rootOptions,
             templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
           });
         const transferTo = (
@@ -18364,6 +18797,32 @@ describe('WorkflowEngineService', () => {
           await expect(transferTo(fixture, 'agent-low')).rejects.toThrow(
             GRADE_MESSAGE,
           );
+        });
+
+        it('still rejects a transfer to a lower grade when the delegate check is off', async (): Promise<void> => {
+          // agent-low already holds the seat for member-m2: the transfer is
+          // measured against member-m2, so agent-none is refused.
+          const rootOptions = { managerChainDelegateGradeCheckEnabled: false };
+          const byManager = createTransferFixture({ rootOptions });
+          const byDelegate = createTransferFixture({
+            assigneeMemberId: 'agent-low',
+            delegationChain: [
+              {
+                from: 'member-m2',
+                reason: 'ALL',
+                ruleId: 'delegation-rule-grade',
+                to: 'agent-low',
+              },
+            ],
+            rootOptions,
+          });
+
+          await expect(transferTo(byManager, 'agent-low')).rejects.toThrow(
+            GRADE_MESSAGE,
+          );
+          await expect(
+            transferTo(byDelegate, 'agent-none', 'agent-low'),
+          ).rejects.toThrow(GRADE_MESSAGE);
         });
 
         it('still rejects a transfer to a lower grade when the chain has a start', async (): Promise<void> => {
@@ -18578,6 +19037,466 @@ describe('WorkflowEngineService', () => {
           ).resolves.toBeDefined();
         });
       });
+    });
+  });
+
+  describe('keepPrincipalWhenDelegateIsInitiator', () => {
+    const INITIATOR = 'member-001';
+    const SUBMITTER = 'member-assistant';
+    const rootOptions: BPMRootRuntimeOptions = {
+      keepPrincipalWhenDelegateIsInitiator: true,
+    };
+    const delegateAlong = (
+      ...path: readonly string[]
+    ): DelegationResolution => ({
+      delegationChain: path.slice(1).map((to, index) => ({
+        from: path[index],
+        reason: 'ALL',
+        ruleId: `delegation-rule-${index + 1}`,
+        to,
+      })),
+      finalAssigneeMemberId: path[path.length - 1],
+    });
+    const createFixture = ({
+      delegations,
+      node = {},
+      options = rootOptions,
+      ...overrides
+    }: {
+      readonly delegations: Readonly<Record<string, DelegationResolution>>;
+      readonly node?: Parameters<typeof createLinearUserTaskWorkflow>[0];
+      readonly options?: BPMRootRuntimeOptions;
+    } & Partial<Parameters<typeof createServiceFixture>[0]>): ServiceFixture =>
+      createServiceFixture({
+        currentVersionId: 'template-version-1',
+        delegationResolutionByMember: delegations,
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        processWorkflowSnapshot: createLinearUserTaskWorkflow(node),
+        rootOptions: options,
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        ...overrides,
+      });
+    const readSeats = (
+      fixture: ServiceFixture,
+    ): readonly (readonly [string, number])[] =>
+      fixture.savedTaskCandidates.map(
+        (candidate): readonly [string, number] => [
+          candidate.memberId,
+          candidate.delegationChain.length,
+        ],
+      );
+    const readSkipped = (fixture: ServiceFixture): unknown =>
+      fixture.savedSingleActivityLogs.find(
+        (log) => log.eventType === ActivityLogEventTypeEnum.TASK_CREATED,
+      )?.payload['skippedDelegations'];
+
+    describe.each([
+      ['excludes the initiator', { excludeInitiator: { whenEmpty: 'FAIL' } }],
+      ['does not exclude the initiator', {}],
+    ] as const)('on a node that %s', (_name, node) => {
+      it('leaves the seat with an approver whose delegate is the initiator and records why', async (): Promise<void> => {
+        const fixture = createFixture({
+          delegations: {
+            'member-finance': delegateAlong('member-finance', INITIATOR),
+          },
+          node,
+        });
+
+        await fixture.service.processInstance('instance-1');
+
+        expect(readSeats(fixture)).toEqual([['member-finance', 0]]);
+        expect(readSkipped(fixture)).toEqual([
+          {
+            agentMemberId: INITIATOR,
+            excludedMemberId: INITIATOR,
+            principalMemberId: 'member-finance',
+            reason: 'AGENT_IS_INITIATOR',
+          },
+        ]);
+      });
+
+      it('leaves the seat with an approver whose delegate is the submitter', async (): Promise<void> => {
+        const fixture = createFixture({
+          delegations: {
+            'member-finance': delegateAlong('member-finance', SUBMITTER),
+          },
+          node,
+          submittedByMemberId: SUBMITTER,
+        });
+
+        await fixture.service.processInstance('instance-1');
+
+        expect(readSeats(fixture)).toEqual([['member-finance', 0]]);
+      });
+
+      it.each([
+        ['ends at', ['member-finance', 'member-b', INITIATOR]],
+        ['passes through', ['member-finance', INITIATOR, 'member-b']],
+      ] as const)(
+        'returns to the approver, not to someone on the way, when the chain %s the initiator',
+        async (_position, path): Promise<void> => {
+          const fixture = createFixture({
+            delegations: { 'member-finance': delegateAlong(...path) },
+            node,
+          });
+
+          await fixture.service.processInstance('instance-1');
+
+          expect(readSeats(fixture)).toEqual([['member-finance', 0]]);
+          expect(readSkipped(fixture)).toEqual([
+            {
+              agentMemberId: path[2],
+              excludedMemberId: INITIATOR,
+              principalMemberId: 'member-finance',
+              reason: 'AGENT_IS_INITIATOR',
+            },
+          ]);
+        },
+      );
+
+      it('still applies a delegation that avoids everyone kept out', async (): Promise<void> => {
+        const fixture = createFixture({
+          delegations: {
+            'member-finance': delegateAlong('member-finance', 'member-b'),
+          },
+          node,
+        });
+
+        await fixture.service.processInstance('instance-1');
+
+        expect(readSeats(fixture)).toEqual([['member-b', 1]]);
+        expect(readSkipped(fixture)).toBeUndefined();
+      });
+    });
+
+    it('applies the delegation of an approver who is the initiator where the node allows it', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: { [INITIATOR]: delegateAlong(INITIATOR, 'member-b') },
+        node: { approverResolver: { memberIds: [INITIATOR], type: 'DIRECT' } },
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(readSeats(fixture)).toEqual([['member-b', 1]]);
+    });
+
+    it('leaves the delegation of an approver who is the initiator alone, whoever it goes to', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: { [INITIATOR]: delegateAlong(INITIATOR, SUBMITTER) },
+        node: { approverResolver: { memberIds: [INITIATOR], type: 'DIRECT' } },
+        submittedByMemberId: SUBMITTER,
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(readSeats(fixture)).toEqual([[SUBMITTER, 1]]);
+      expect(readSkipped(fixture)).toBeUndefined();
+    });
+
+    it('still keeps an approver who is the initiator out of a node that excludes them', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: { [INITIATOR]: delegateAlong(INITIATOR, 'member-b') },
+        node: {
+          approverResolver: { memberIds: [INITIATOR], type: 'DIRECT' },
+          excludeInitiator: { whenEmpty: 'FAIL' },
+        },
+      });
+
+      await expect(
+        fixture.service.processInstance('instance-1'),
+      ).rejects.toThrow('此節點不允許申請人自簽');
+    });
+
+    it('lets the initiator sign as a delegate while the option is off', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: {
+          'member-finance': delegateAlong('member-finance', INITIATOR),
+        },
+        options: {},
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(readSeats(fixture)).toEqual([[INITIATOR, 1]]);
+      expect(readSkipped(fixture)).toBeUndefined();
+    });
+
+    describe('on a manager chain', () => {
+      const createChainFixture = (
+        delegations: Readonly<Record<string, DelegationResolution>>,
+        options: BPMRootRuntimeOptions,
+        excludeInitiator: ExcludeInitiatorConfig = { whenEmpty: 'FAIL' },
+      ): ServiceFixture =>
+        createFixture({
+          delegations,
+          node: {
+            approverResolver: {
+              minPositionLevel: 2,
+              type: 'ORG_MANAGER_CHAIN',
+            },
+            decisionPolicy: { type: 'SEQUENTIAL' },
+            excludeInitiator,
+          },
+          options,
+          ...createManagerChainOrg({
+            grades: { [INITIATOR]: 1, 'member-m1': 1, 'member-m2': 2 },
+            links: [
+              [INITIATOR, 'member-m1'],
+              ['member-m1', 'member-m2'],
+            ],
+          }),
+        });
+
+      it('keeps the manager who reaches the level when the grade check is off', async (): Promise<void> => {
+        const fixture = createChainFixture(
+          { 'member-m2': delegateAlong('member-m2', INITIATOR) },
+          { ...rootOptions, managerChainDelegateGradeCheckEnabled: false },
+        );
+
+        await fixture.service.processInstance('instance-1');
+
+        expect(readSeats(fixture)).toEqual([
+          ['member-m1', 0],
+          ['member-m2', 0],
+        ]);
+        expect(readSkipped(fixture)).toMatchObject([
+          { principalMemberId: 'member-m2', reason: 'AGENT_IS_INITIATOR' },
+        ]);
+      });
+
+      it('records the grade when the grade check refused the delegate first', async (): Promise<void> => {
+        const fixture = createChainFixture(
+          { 'member-m2': delegateAlong('member-m2', INITIATOR) },
+          rootOptions,
+        );
+
+        await fixture.service.processInstance('instance-1');
+
+        expect(readSkipped(fixture)).toMatchObject([
+          {
+            principalMemberId: 'member-m2',
+            reason: 'AGENT_POSITION_LEVEL_TOO_LOW',
+          },
+        ]);
+      });
+    });
+
+    it('leaves the seat with the manager who replaces an excluded initiator', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: { 'member-m1': delegateAlong('member-m1', INITIATOR) },
+        node: {
+          approverResolver: { memberIds: [INITIATOR], type: 'DIRECT' },
+          excludeInitiator: { whenEmpty: 'INITIATOR_MANAGER' },
+        },
+        ...createManagerChainOrg({
+          grades: { 'member-m1': 1 },
+          links: [[INITIATOR, 'member-m1']],
+        }),
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(readSeats(fixture)).toEqual([['member-m1', 0]]);
+    });
+
+    it('returns to the approver, not to the stored delegate, when the turn of a waiting candidate comes', async (): Promise<void> => {
+      const fixture = createSequentialDecisionFixture({
+        candidateOverrides: {
+          'member-b': {
+            delegationChain: delegateAlong('member-b', 'member-x')
+              .delegationChain,
+            memberId: 'member-x',
+            originalMemberId: 'member-b',
+          },
+        },
+        rootOptions,
+      });
+
+      fixture.delegationService.resolveAssignee.mockImplementation(
+        (memberId: string): Promise<DelegationResolution> =>
+          Promise.resolve(
+            memberId === 'member-b'
+              ? delegateAlong('member-b', INITIATOR)
+              : delegateAlong(memberId),
+          ),
+      );
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        comment: '同意',
+        decidedByMemberId: 'member-a',
+        taskId: 'task-seq',
+      });
+
+      expect(readLatestTask(fixture, 'task-seq')).toMatchObject({
+        assigneeMemberId: 'member-b',
+        delegationChain: [],
+      });
+      expect(
+        fixture.savedSingleActivityLogs.find(
+          (log) =>
+            log.eventType === ActivityLogEventTypeEnum.TASK_CANDIDATE_ACTIVATED,
+        )?.payload['skippedDelegations'],
+      ).toMatchObject([
+        { principalMemberId: 'member-b', reason: 'AGENT_IS_INITIATOR' },
+      ]);
+    });
+
+    it('leaves the seat with an approver who is the submitter and delegated to the initiator', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: { [SUBMITTER]: delegateAlong(SUBMITTER, INITIATOR) },
+        node: { approverResolver: { memberIds: [SUBMITTER], type: 'DIRECT' } },
+        submittedByMemberId: SUBMITTER,
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(readSeats(fixture)).toEqual([[SUBMITTER, 0]]);
+      expect(readSkipped(fixture)).toMatchObject([
+        { excludedMemberId: INITIATOR, principalMemberId: SUBMITTER },
+      ]);
+    });
+
+    it('still keeps an approver who is the submitter out of a node that excludes them', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: { [SUBMITTER]: delegateAlong(SUBMITTER, INITIATOR) },
+        node: {
+          approverResolver: { memberIds: [SUBMITTER], type: 'DIRECT' },
+          excludeInitiator: { whenEmpty: 'FAIL' },
+        },
+        submittedByMemberId: SUBMITTER,
+      });
+
+      await expect(
+        fixture.service.processInstance('instance-1'),
+      ).rejects.toThrow('且此節點不允許申請人或代送人簽核');
+    });
+
+    it('waits for the approver instead of skipping the node', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: {
+          'member-finance': delegateAlong('member-finance', INITIATOR),
+        },
+        node: { excludeInitiator: { whenEmpty: 'SKIP_NODE' } },
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(readSeats(fixture)).toEqual([['member-finance', 0]]);
+    });
+
+    it('keeps the COUNT threshold when a seat stays with its approver', async (): Promise<void> => {
+      const decisionPolicy: DecisionPolicy = {
+        threshold: 2,
+        thresholdType: 'COUNT',
+        type: 'QUORUM',
+      };
+      const fixture = createFixture({
+        delegations: {
+          'member-finance': delegateAlong('member-finance', INITIATOR),
+        },
+        node: {
+          approverResolver: {
+            memberIds: ['member-finance', 'member-b'],
+            type: 'DIRECT',
+          },
+          decisionPolicy,
+          excludeInitiator: { whenEmpty: 'FAIL' },
+        },
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(fixture.savedTasks[0]?.decisionPolicySnapshot).toEqual(
+        decisionPolicy,
+      );
+    });
+
+    it.each([
+      [
+        'was reassigned by hand while it waited',
+        {
+          'member-b': {
+            delegationChain: [
+              {
+                from: 'member-b',
+                reason: 'ADMIN_REASSIGN',
+                ruleId: null,
+                to: 'member-x',
+              },
+            ],
+            memberId: 'member-x',
+            originalMemberId: 'member-b',
+          },
+        },
+      ],
+      [
+        'would go to an approver who already has another one',
+        {
+          'member-b': {
+            delegationChain: delegateAlong('member-b', 'member-x')
+              .delegationChain,
+            memberId: 'member-x',
+            originalMemberId: 'member-b',
+          },
+          'member-c': { memberId: 'member-b' },
+        },
+      ],
+    ])(
+      'keeps the stored member of a waiting seat that %s',
+      async (_name, candidateOverrides): Promise<void> => {
+        const fixture = createSequentialDecisionFixture({
+          candidateOverrides,
+          rootOptions,
+        });
+
+        fixture.delegationService.resolveAssignee.mockImplementation(
+          (memberId: string): Promise<DelegationResolution> =>
+            Promise.resolve(
+              memberId === 'member-b'
+                ? delegateAlong('member-b', INITIATOR)
+                : delegateAlong(memberId),
+            ),
+        );
+        await fixture.service.decideTask({
+          action: TaskDecisionActionEnum.APPROVED,
+          comment: '同意',
+          decidedByMemberId: 'member-a',
+          taskId: 'task-seq',
+        });
+
+        expect(readLatestTask(fixture, 'task-seq')).toMatchObject({
+          assigneeMemberId: 'member-x',
+        });
+      },
+    );
+
+    it('leaves an added signer their seat when their delegate is the initiator, and records it', async (): Promise<void> => {
+      const fixture = createFixture({
+        decisionTask: createTask({
+          nodeId: 'task_finance',
+          status: TaskStatusEnum.PENDING,
+          tokenId: 'token-1',
+        }),
+        decisionToken: createWorkflowToken({
+          currentNodeId: 'task_finance',
+          status: WorkflowTokenStatusEnum.WAITING,
+        }),
+        delegations: { 'member-d': delegateAlong('member-d', INITIATOR) },
+        node: { allowAddSigner: true },
+      });
+
+      await expect(
+        fixture.service.requestAdhocPreApproval({
+          comment: null,
+          onReject: AdhocPreApprovalRejectBehaviorEnum.REJECT_INSTANCE,
+          requestedByMemberId: 'member-finance',
+          target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-d'] },
+          taskId: 'task-1',
+        }),
+      ).resolves.toMatchObject({ assigneeMemberId: 'member-d' });
+      expect(readSkipped(fixture)).toMatchObject([
+        { principalMemberId: 'member-d', reason: 'AGENT_IS_INITIATOR' },
+      ]);
     });
   });
 
@@ -21854,6 +22773,19 @@ describe('WorkflowEngineService', () => {
       });
     });
 
+    it('assigns an INITIATOR node to the member the dry run is for', (): void => {
+      const result = runDryRun(
+        createLinearUserTaskWorkflow({
+          approverResolver: { type: 'INITIATOR' },
+        }),
+      );
+
+      expect(result.valid).toBe(true);
+      expect(
+        result.steps.find((step) => step.nodeId === 'task_finance'),
+      ).toMatchObject({ assigneeMemberId: 'member-001', status: 'WAITING' });
+    });
+
     it('stops a DYNAMIC_FORM node whose form field is empty', (): void => {
       const result = runDryRun(
         createLinearUserTaskWorkflow({
@@ -22200,6 +23132,47 @@ describe('WorkflowEngineService', () => {
       await expect(attempt).rejects.toThrow(
         '簽核節點「財務簽核」 找不到簽核人：組織「空組織」的職位「財務長」目前沒有任何有效成員',
       );
+    });
+
+    // `form.approver != null` stands in for the designer's 已填寫, which this
+    // suite's CEL shim cannot run; what matters is the order: the condition is
+    // read before anyone is looked up.
+    it('skips an optional DYNAMIC_FORM stage whose entry condition says the field is blank', async (): Promise<void> => {
+      const createFixture = (
+        formData: Readonly<Record<string, unknown>>,
+      ): ReturnType<typeof createServiceFixture> =>
+        createServiceFixture({
+          currentVersionId: 'template-version-1',
+          formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+          processFormData: formData,
+          processWorkflowSnapshot: setWorkflowNodeEntryCondition(
+            createLinearUserTaskWorkflow({
+              approverResolver: { formPath: 'approver', type: 'DYNAMIC_FORM' },
+            }),
+            'task_finance',
+            'form.approver != null',
+          ),
+          templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        });
+      const blank = createFixture({ approver: null });
+      const picked = createFixture({ approver: ['member-x'] });
+      const nobody = createFixture({ approver: ['  '] });
+
+      await blank.service.processInstance('instance-1');
+      await picked.service.processInstance('instance-1');
+
+      expect(blank.savedTasks).toEqual([]);
+      expect(blank.savedInstance?.state).toBe(
+        ApprovalInstanceStateEnum.APPROVED,
+      );
+      expect(picked.savedTasks).toHaveLength(1);
+      // Entered with nobody to find: stopped as before, never passed.
+      await expect(
+        nobody.service.processInstance('instance-1'),
+      ).rejects.toThrow(
+        '簽核節點「財務簽核」 依表單欄位「approver」找不到簽核人',
+      );
+      expect(nobody.savedTasks).toEqual([]);
     });
 
     it('reports an empty DYNAMIC_FORM field as no approver found', async (): Promise<void> => {
@@ -24238,6 +25211,153 @@ describe('WorkflowEngineService', () => {
         fill: 'REQUIRED',
       }),
     ]);
+  });
+
+  describe('reopening a task that was itself a pre-approval', (): void => {
+    /**
+     * The approver asks member-d first, member-d asks member-e in turn, and
+     * everybody but member-e approves. Then member-e rejects, which reopens
+     * the task of member-d.
+     */
+    const reopenForAddedSigner = async (
+      onReject: AdhocPreApprovalRejectBehaviorEnum,
+    ): Promise<{
+      readonly fixture: ServiceFixture;
+      readonly first: TaskEntity;
+      readonly reopened: TaskEntity;
+    }> => {
+      const fixture = createServiceFixture({
+        currentVersionId: 'template-version-1',
+        decisionTask: createTask({}),
+        decisionToken: createWorkflowToken({
+          currentNodeId: 'task_finance',
+          status: WorkflowTokenStatusEnum.WAITING,
+        }),
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        processWorkflowSnapshot: createLinearUserTaskWorkflow({
+          allowAddSigner: true,
+        }),
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      });
+      const first = await fixture.service.requestAdhocPreApproval({
+        onReject,
+        requestedByMemberId: 'member-finance',
+        target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-d'] },
+        taskId: 'task-1',
+      });
+      const second = await fixture.service.requestAdhocPreApproval({
+        onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+        requestedByMemberId: 'member-d',
+        target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-e'] },
+        taskId: first.id,
+      });
+
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        decidedByMemberId: 'member-finance',
+        taskId: 'task-1',
+      });
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        decidedByMemberId: 'member-d',
+        taskId: first.id,
+      });
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.REJECTED,
+        comment: '需要更多資訊',
+        decidedByMemberId: 'member-e',
+        taskId: second.id,
+      });
+
+      const reopened = fixture.savedTasks.find(
+        (task) =>
+          task.assigneeMemberId === 'member-d' &&
+          task.status === TaskStatusEnum.PENDING &&
+          task.id !== first.id,
+      );
+
+      if (!reopened) {
+        throw new Error('The pre-approval was not reopened');
+      }
+
+      return { first, fixture, reopened };
+    };
+
+    it('keeps it a pre-approval, so its signer is not taken for the approver of the stage', async (): Promise<void> => {
+      const { first, reopened } = await reopenForAddedSigner(
+        AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      );
+
+      expect(reopened).toMatchObject({
+        adhocDirectiveId: first.adhocDirectiveId,
+        adhocOriginTaskId: 'task-1',
+        adhocType: AdhocDirectiveTypeEnum.PRE_APPROVAL,
+        isAdhoc: true,
+      });
+    });
+
+    it('still completes the stage when it is approved', async (): Promise<void> => {
+      const { fixture, reopened } = await reopenForAddedSigner(
+        AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      );
+
+      expect(fixture.savedInstance).toBeNull();
+
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        decidedByMemberId: 'member-d',
+        taskId: reopened.id,
+      });
+
+      expect(fixture.savedInstance?.state).toBe(
+        ApprovalInstanceStateEnum.APPROVED,
+      );
+    });
+
+    it('hands a second rejection back to the approver instead of rejecting the case', async (): Promise<void> => {
+      const { fixture, reopened } = await reopenForAddedSigner(
+        AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      );
+      const savedBefore = fixture.savedTasks.length;
+
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.REJECTED,
+        comment: '仍不同意',
+        decidedByMemberId: 'member-d',
+        taskId: reopened.id,
+      });
+
+      expect(fixture.savedInstance).toBeNull();
+
+      const returned = fixture.savedTasks
+        .slice(savedBefore)
+        .find(
+          (task) =>
+            task.assigneeMemberId === 'member-finance' &&
+            task.status === TaskStatusEnum.PENDING,
+        );
+
+      // The approver's own task is a normal one, reopened as such.
+      expect(returned).toBeDefined();
+      expect(returned?.isAdhoc ?? false).toBe(false);
+    });
+
+    it('rejects the case when that is what the approver asked for', async (): Promise<void> => {
+      const { fixture, reopened } = await reopenForAddedSigner(
+        AdhocPreApprovalRejectBehaviorEnum.REJECT_INSTANCE,
+      );
+
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.REJECTED,
+        comment: '不同意',
+        decidedByMemberId: 'member-d',
+        taskId: reopened.id,
+      });
+
+      expect(fixture.savedInstance?.state).toBe(
+        ApprovalInstanceStateEnum.REJECTED,
+      );
+    });
   });
 
   it('returns a rejected pre-approval to whoever holds the origin task after a transfer', async (): Promise<void> => {
@@ -28039,6 +29159,915 @@ describe('WorkflowEngineService', () => {
   });
 });
 
+describe('pre-approval that holds its requester (holdRequester)', (): void => {
+  const REQUESTER = 'member-finance';
+  const createHoldFixture = ({
+    assigneeMemberId = REQUESTER,
+    decisionPolicy = { type: 'SINGLE' },
+    seats = [createTaskCandidate({ id: 'seat-requester' })],
+    slaDuration = null,
+    task = {},
+  }: {
+    readonly assigneeMemberId?: string | null;
+    readonly decisionPolicy?: DecisionPolicy;
+    readonly seats?: readonly TaskCandidateEntity[];
+    readonly slaDuration?: string | null;
+    readonly task?: Partial<TaskEntity>;
+  } = {}): ServiceFixture =>
+    createServiceFixture({
+      currentVersionId: 'template-version-1',
+      decisionTask: createTask({
+        assigneeMemberId,
+        decisionPolicySnapshot: decisionPolicy,
+        ...task,
+      }),
+      decisionToken: createWorkflowToken({
+        currentNodeId: 'task_finance',
+        status: WorkflowTokenStatusEnum.WAITING,
+      }),
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processTaskCandidates: seats,
+      processWorkflowSnapshot: createLinearUserTaskWorkflow({
+        allowAddSigner: true,
+        decisionPolicy,
+        returnBehavior: { allowReturn: true, allowedTargets: 'INITIATOR' },
+        slaDuration,
+      }),
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+    });
+
+  const createGroupFixture = (
+    type: 'PARALLEL_ALL' | 'PARALLEL_ANY',
+  ): ServiceFixture =>
+    createHoldFixture({
+      assigneeMemberId: null,
+      decisionPolicy: { type },
+      seats: [
+        createTaskCandidate({ id: 'seat-requester' }),
+        createTaskCandidate({ id: 'seat-other', memberId: 'member-other' }),
+      ],
+      task: { assignmentType: TaskAssignmentTypeEnum.CANDIDATE_GROUP },
+    });
+
+  const hold = (
+    fixture: ServiceFixture,
+    options: {
+      readonly memberIds?: readonly string[];
+      readonly onReject?: AdhocPreApprovalRejectBehaviorEnum;
+      readonly requestedByMemberId?: string;
+      readonly taskId?: string;
+    } = {},
+  ): Promise<TaskEntity> =>
+    fixture.service.requestAdhocPreApproval({
+      holdRequester: true,
+      onReject:
+        options.onReject ?? AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      requestedByMemberId: options.requestedByMemberId ?? REQUESTER,
+      target: {
+        kind: AdhocTargetKindEnum.MEMBER,
+        memberIds: options.memberIds ?? ['member-d'],
+      },
+      taskId: options.taskId ?? 'task-1',
+    });
+
+  const decide = (
+    fixture: ServiceFixture,
+    taskId: string,
+    decidedByMemberId: string,
+    action: TaskDecisionActionEnum = TaskDecisionActionEnum.APPROVED,
+    rest: Partial<Parameters<WorkflowEngineService['decideTask']>[0]> = {},
+  ): Promise<TaskDecisionEntity> =>
+    fixture.service.decideTask({
+      action,
+      comment: '意見',
+      decidedByMemberId,
+      taskId,
+      ...rest,
+    });
+
+  const readSeatStatus = (
+    fixture: ServiceFixture,
+    memberId: string,
+    taskId = 'task-1',
+  ): TaskCandidateStatusEnum | undefined =>
+    readLatestCandidateStatuses(fixture, taskId)[memberId];
+
+  const readReleases = (
+    fixture: ServiceFixture,
+  ): readonly ActivityLogEntity[] =>
+    fixture.savedSingleActivityLogs.filter(
+      (log) => log.eventType === ActivityLogEventTypeEnum.TASK_HOLD_RELEASED,
+    );
+
+  const readAssignedMemberIds = (
+    fixture: ServiceFixture,
+  ): readonly (string | null)[] =>
+    (
+      fixture.notificationService.createTaskAssignedNotification as jest.Mock<
+        Promise<unknown>,
+        [{ readonly task: TaskEntity }]
+      >
+    ).mock.calls.map(([{ task }]) => task.assigneeMemberId);
+
+  it('keeps the requester open when holdRequester is not asked for', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+
+    await fixture.service.requestAdhocPreApproval({
+      onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      requestedByMemberId: REQUESTER,
+      target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-d'] },
+      taskId: 'task-1',
+    });
+
+    // Neither the origin task nor its seat was written.
+    expect(readLatestTask(fixture, 'task-1')).toBeUndefined();
+    expect(readSeatStatus(fixture, REQUESTER)).toBeUndefined();
+    expect(fixture.savedAdhocDirectives[0]?.heldMemberId).toBeNull();
+    expect(
+      fixture.notificationService.resolveTaskNotifications,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('takes the task off the requester until the added signer approves, then assigns it again', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const adhocTask = await hold(fixture);
+
+    expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+      TaskStatusEnum.ON_HOLD,
+    );
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.ON_HOLD,
+    );
+    expect(
+      fixture.notificationService.resolveTaskNotifications,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actingMemberId: REQUESTER,
+        supersedeOthers: false,
+        taskId: 'task-1',
+      }),
+    );
+
+    const [directive] = fixture.savedAdhocDirectives;
+
+    expect(directive?.heldMemberId).toBe(REQUESTER);
+    // The hold is bookkeeping, not part of the target clients read.
+    expect(directive?.targetValueJson).toBe(
+      JSON.stringify({
+        kind: AdhocTargetKindEnum.MEMBER,
+        memberIds: ['member-d'],
+      }),
+    );
+
+    answerTaskQueriesFromSavedTasks(fixture);
+
+    await expect(fixture.service.listInboxTasks(REQUESTER)).resolves.toEqual(
+      [],
+    );
+    await expect(
+      fixture.service.listInboxTasks('member-d'),
+    ).resolves.toHaveLength(1);
+
+    await decide(fixture, adhocTask.id, 'member-d');
+
+    expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+      TaskStatusEnum.PENDING,
+    );
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+    expect(readAssignedMemberIds(fixture)).toEqual(['member-d', REQUESTER]);
+    // Nobody waits any more, whatever becomes of the added task later.
+    expect(fixture.savedAdhocDirectives.at(-1)?.heldMemberId).toBeNull();
+    expect(readReleases(fixture)).toEqual([
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          adhocTaskId: adhocTask.id,
+          candidateMemberIds: [REQUESTER],
+          outcome: 'APPROVED',
+        }) as unknown,
+        taskId: 'task-1',
+      }),
+    ]);
+    // The stage has not moved: it is the requester's to sign.
+    expect(fixture.savedProcessToken).toBeNull();
+    await expect(
+      fixture.service.listInboxTasks(REQUESTER),
+    ).resolves.toHaveLength(1);
+
+    await decide(fixture, 'task-1', REQUESTER);
+
+    expect(fixture.savedInstance?.state).toBe(
+      ApprovalInstanceStateEnum.APPROVED,
+    );
+  });
+
+  it('gives a direct task without a candidate row one to hold', async (): Promise<void> => {
+    const fixture = createHoldFixture({ seats: [] });
+    const adhocTask = await hold(fixture);
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.ON_HOLD,
+    );
+
+    await decide(fixture, adhocTask.id, 'member-d');
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+  });
+
+  it.each([
+    ['approve', TaskDecisionActionEnum.APPROVED, {}],
+    ['reject', TaskDecisionActionEnum.REJECTED, {}],
+    ['return', TaskDecisionActionEnum.RETURNED, { returnToNodeId: 'start' }],
+    [
+      'transfer',
+      TaskDecisionActionEnum.TRANSFERRED,
+      { transferToMemberId: 'member-to' },
+    ],
+  ])(
+    'refuses to %s a task that is on hold',
+    async (_name, action, rest): Promise<void> => {
+      const fixture = createHoldFixture();
+
+      await hold(fixture);
+
+      await expect(
+        decide(fixture, 'task-1', REQUESTER, action, rest),
+      ).rejects.toMatchObject({
+        response: { code: 'TASK_ON_HOLD', statusCode: 409 },
+      });
+      expect(fixture.savedDecision).toBeNull();
+    },
+  );
+
+  it('refuses a second pre-approval and a target lookup while on hold', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+
+    await hold(fixture);
+
+    await expect(hold(fixture)).rejects.toMatchObject({
+      response: { code: 'TASK_ON_HOLD' },
+    });
+    await expect(
+      fixture.service.assertAdhocTargetLookupAllowed({
+        actingMemberId: REQUESTER,
+        isAdmin: false,
+        taskId: 'task-1',
+      }),
+    ).rejects.toMatchObject({
+      response: { code: 'TASK_ON_HOLD', statusCode: 403 },
+    });
+  });
+
+  it('refuses to hold the requester for nobody but themselves', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+
+    await expect(hold(fixture, { memberIds: [REQUESTER] })).rejects.toThrow(
+      'needs another signer',
+    );
+    // A host may push it at once, before the transaction rolls back.
+    expect(
+      fixture.notificationService.createTaskAssignedNotification,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('comes back only after every added signer approved', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const adhocTask = await hold(fixture, {
+      memberIds: ['member-d', 'member-e'],
+    });
+
+    await decide(fixture, adhocTask.id, 'member-d');
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.ON_HOLD,
+    );
+    expect(readReleases(fixture)).toEqual([]);
+
+    await decide(fixture, adhocTask.id, 'member-e');
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+    expect(readReleases(fixture)).toHaveLength(1);
+  });
+
+  it('hands a rejected pre-approval back on the same task, with RETURN_TO_ORIGIN', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const adhocTask = await hold(fixture);
+
+    await decide(
+      fixture,
+      adhocTask.id,
+      'member-d',
+      TaskDecisionActionEnum.REJECTED,
+    );
+
+    expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+      TaskStatusEnum.PENDING,
+    );
+    // Not a fresh task next to the held one.
+    expect(
+      new Set(fixture.savedTasks.map((task) => task.id)),
+    ).toEqual(new Set(['task-1', adhocTask.id]));
+    expect(readReleases(fixture)[0]?.payload).toMatchObject({
+      outcome: 'REJECTED',
+    });
+    expect(
+      fixture.notificationService.createAdhocWorkflowNotifications,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({ recipientMemberIds: [REQUESTER] }),
+    );
+    expect(fixture.savedInstance).toBeNull();
+  });
+
+  it.each([
+    [
+      'rejected with REJECT_INSTANCE',
+      TaskDecisionActionEnum.REJECTED,
+      {},
+      ApprovalInstanceStateEnum.REJECTED,
+    ],
+    [
+      'returned by the added signer',
+      TaskDecisionActionEnum.RETURNED,
+      { returnToNodeId: 'start' },
+      ApprovalInstanceStateEnum.RETURNED,
+    ],
+  ])(
+    'closes the held task when the case is %s',
+    async (_name, action, rest, state): Promise<void> => {
+      const fixture = createHoldFixture();
+      const adhocTask = await hold(fixture, {
+        onReject: AdhocPreApprovalRejectBehaviorEnum.REJECT_INSTANCE,
+      });
+
+      await decide(fixture, adhocTask.id, 'member-d', action, rest);
+
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.CANCELLED,
+      );
+      expect(readSeatStatus(fixture, REQUESTER)).toBe(
+        TaskCandidateStatusEnum.CANCELLED,
+      );
+      expect(readReleases(fixture)).toEqual([]);
+      expect(fixture.savedInstance?.state).toBe(state);
+    },
+  );
+
+  it('closes the held task when the applicant cancels the case', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+
+    await hold(fixture);
+    await fixture.service.cancelApprovalInstance({
+      cancelledByMemberId: 'member-001',
+      comment: null,
+      instanceId: 'instance-1',
+    });
+
+    expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+      TaskStatusEnum.CANCELLED,
+    );
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.CANCELLED,
+    );
+  });
+
+  it('comes back after the added signer transferred their task', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const adhocTask = await hold(fixture);
+
+    await decide(
+      fixture,
+      adhocTask.id,
+      'member-d',
+      TaskDecisionActionEnum.TRANSFERRED,
+      { transferToMemberId: 'member-e' },
+    );
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.ON_HOLD,
+    );
+
+    await decide(
+      fixture,
+      readTaskAssignedTo(fixture, 'member-e').id,
+      'member-e',
+    );
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+  });
+
+  it('comes back one level at a time when the added signer asks somebody too', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const first = await hold(fixture);
+    const second = await hold(fixture, {
+      memberIds: ['member-e'],
+      requestedByMemberId: 'member-d',
+      taskId: first.id,
+    });
+
+    await decide(fixture, second.id, 'member-e');
+
+    expect(readSeatStatus(fixture, 'member-d', first.id)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.ON_HOLD,
+    );
+
+    await decide(fixture, first.id, 'member-d');
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+    expect(fixture.savedProcessToken).toBeNull();
+  });
+
+  it('comes back when the added signer signs, even if someone they asked has not', async (): Promise<void> => {
+    const fixture = createHoldFixture();
+    const first = await hold(fixture);
+
+    await fixture.service.requestAdhocPreApproval({
+      onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+      requestedByMemberId: 'member-d',
+      target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-e'] },
+      taskId: first.id,
+    });
+    await decide(fixture, first.id, 'member-d');
+
+    expect(readSeatStatus(fixture, REQUESTER)).toBe(
+      TaskCandidateStatusEnum.PENDING,
+    );
+
+    // The stage itself still waits for that signer.
+    await decide(fixture, 'task-1', REQUESTER);
+    expect(fixture.savedProcessToken).toBeNull();
+  });
+
+  describe('SLA', (): void => {
+    const HOUR = 60 * 60 * 1000;
+    const STARTED = new Date('2026-05-04T08:00:00.000Z');
+    const DUE = new Date('2026-05-04T10:00:00.000Z');
+
+    beforeEach((): void => {
+      jest.useFakeTimers({
+        doNotFake: ['nextTick', 'setImmediate'],
+        now: new Date('2026-05-04T09:00:00.000Z'),
+      });
+    });
+
+    afterEach((): void => {
+      jest.useRealTimers();
+    });
+
+    const createWindowFixture = (): ServiceFixture =>
+      createHoldFixture({
+        slaDuration: 'PT2H',
+        task: { slaDueAt: DUE, slaStartedAt: STARTED },
+      });
+
+    it('does not count the time on hold', async (): Promise<void> => {
+      const fixture = createWindowFixture();
+      const adhocTask = await hold(fixture);
+
+      jest.setSystemTime(Date.now() + 5 * HOUR);
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readLatestTask(fixture, 'task-1')).toMatchObject({
+        slaDueAt: new Date(DUE.getTime() + 5 * HOUR),
+        slaStartedAt: new Date(STARTED.getTime() + 5 * HOUR),
+      });
+    });
+
+    it('does not count it either when an administrator moved the seat meanwhile', async (): Promise<void> => {
+      const fixture = createWindowFixture();
+      const adhocTask = await hold(fixture);
+
+      jest.setSystemTime(Date.now() + 4 * HOUR);
+      await fixture.service.reassignTask('task-1', {
+        actorMemberId: 'admin-001',
+        fromMemberId: REQUESTER,
+        reason: '原簽核人離職',
+        toMemberId: 'member-to',
+      });
+      jest.setSystemTime(Date.now() + HOUR);
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readLatestTask(fixture, 'task-1')?.slaDueAt).toEqual(
+        new Date(DUE.getTime() + 5 * HOUR),
+      );
+    });
+
+    it('gains nothing from asking and withdrawing at once', async (): Promise<void> => {
+      const fixture = createWindowFixture();
+      const adhocTask = await hold(fixture);
+
+      await fixture.service.cancelAdhocDirective({
+        cancelledByMemberId: REQUESTER,
+        directiveId: adhocTask.adhocDirectiveId ?? '',
+      });
+
+      expect(readLatestTask(fixture, 'task-1')?.slaDueAt).toEqual(DUE);
+    });
+
+    it('counts the time while another signer could still act', async (): Promise<void> => {
+      const fixture = createHoldFixture({
+        assigneeMemberId: null,
+        decisionPolicy: { type: 'PARALLEL_ALL' },
+        seats: [
+          createTaskCandidate({ id: 'seat-requester' }),
+          createTaskCandidate({ id: 'seat-other', memberId: 'member-other' }),
+        ],
+        slaDuration: 'PT2H',
+        task: {
+          assignmentType: TaskAssignmentTypeEnum.CANDIDATE_GROUP,
+          slaDueAt: DUE,
+          slaStartedAt: STARTED,
+        },
+      });
+      const adhocTask = await hold(fixture);
+
+      jest.setSystemTime(Date.now() + 3 * HOUR);
+      await decide(fixture, 'task-1', 'member-other');
+      jest.setSystemTime(Date.now() + HOUR);
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readLatestTask(fixture, 'task-1')?.slaDueAt).toEqual(
+        new Date(DUE.getTime() + HOUR),
+      );
+    });
+
+    it('gives no due date to a task that had none', async (): Promise<void> => {
+      const fixture = createHoldFixture({ slaDuration: 'PT2H' });
+      const adhocTask = await hold(fixture);
+
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readLatestTask(fixture, 'task-1')?.slaDueAt).toBeNull();
+    });
+
+    it('does not expire the case over a task that went on hold during the scan', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+
+      await hold(fixture);
+
+      const instance = await fixture.service.expireApprovalInstance({
+        comment: null,
+        instanceId: 'instance-1',
+        nodeId: 'task_finance',
+        taskId: 'task-1',
+      });
+
+      expect(instance.state).toBe(ApprovalInstanceStateEnum.RUNNING);
+    });
+  });
+
+  describe('stages with several signers', (): void => {
+    it('holds only the requester, and the task once the others have signed', async (): Promise<void> => {
+      const fixture = createGroupFixture('PARALLEL_ALL');
+      const adhocTask = await hold(fixture);
+
+      // Still open for the other signer: the task itself is untouched.
+      expect(readLatestTask(fixture, 'task-1')).toBeUndefined();
+      await expect(decide(fixture, 'task-1', REQUESTER)).rejects.toMatchObject({
+        response: { code: 'TASK_ON_HOLD' },
+      });
+
+      await decide(fixture, 'task-1', 'member-other');
+
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.ON_HOLD,
+      );
+
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.PENDING,
+      );
+      expect(readAssignedMemberIds(fixture)).toEqual(['member-d', REQUESTER]);
+
+      await decide(fixture, 'task-1', REQUESTER);
+
+      expect(fixture.savedInstance?.state).toBe(
+        ApprovalInstanceStateEnum.APPROVED,
+      );
+    });
+
+    it('gives each of two waiting signers their own seat back', async (): Promise<void> => {
+      const fixture = createGroupFixture('PARALLEL_ALL');
+      const first = await hold(fixture);
+      const second = await hold(fixture, {
+        memberIds: ['member-e'],
+        requestedByMemberId: 'member-other',
+      });
+
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.ON_HOLD,
+      );
+
+      await decide(fixture, second.id, 'member-e');
+
+      expect(readSeatStatus(fixture, 'member-other')).toBe(
+        TaskCandidateStatusEnum.PENDING,
+      );
+      expect(readSeatStatus(fixture, REQUESTER)).toBe(
+        TaskCandidateStatusEnum.ON_HOLD,
+      );
+
+      await decide(fixture, first.id, 'member-d');
+
+      expect(readSeatStatus(fixture, REQUESTER)).toBe(
+        TaskCandidateStatusEnum.PENDING,
+      );
+    });
+
+    it('leaves a held assignee out of the inbox while others can still sign', async (): Promise<void> => {
+      const fixture = createGroupFixture('PARALLEL_ALL');
+
+      await hold(fixture);
+      // A task-level assignee matches the inbox query by itself.
+      fixture.rootTaskFind.mockResolvedValue([
+        createTask({ assigneeMemberId: REQUESTER }),
+      ]);
+
+      await expect(fixture.service.listInboxTasks(REQUESTER)).resolves.toEqual(
+        [],
+      );
+    });
+
+    it('goes on without the requester when any one signer settles the stage', async (): Promise<void> => {
+      const fixture = createGroupFixture('PARALLEL_ANY');
+      const adhocTask = await hold(fixture);
+
+      await decide(fixture, 'task-1', 'member-other');
+
+      expect(readSeatStatus(fixture, REQUESTER)).toBe(
+        TaskCandidateStatusEnum.CANCELLED,
+      );
+      // The added signer was asked and still has to answer.
+      expect(fixture.savedProcessToken).toBeNull();
+      await expect(
+        fixture.service.cancelAdhocDirective({
+          cancelledByMemberId: REQUESTER,
+          directiveId: adhocTask.adhocDirectiveId ?? '',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'TASK_NOT_PENDING' } });
+    });
+
+    it('moves on once the added signer approves a stage settled without the requester', async (): Promise<void> => {
+      const fixture = createGroupFixture('PARALLEL_ANY');
+      const adhocTask = await hold(fixture);
+
+      await decide(fixture, 'task-1', 'member-other');
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readReleases(fixture)).toEqual([]);
+      expect(fixture.savedInstance?.state).toBe(
+        ApprovalInstanceStateEnum.APPROVED,
+      );
+    });
+
+    it('does not pass a sequential task on while its current signer is on hold', async (): Promise<void> => {
+      const fixture = createHoldFixture({
+        decisionPolicy: { type: 'SEQUENTIAL' },
+        seats: [
+          createTaskCandidate({ id: 'seat-requester', sequence: 0 }),
+          createTaskCandidate({
+            id: 'seat-next',
+            memberId: 'member-next',
+            sequence: 1,
+            status: TaskCandidateStatusEnum.WAITING,
+          }),
+        ],
+        task: { assignmentType: TaskAssignmentTypeEnum.CANDIDATE_GROUP },
+      });
+      const adhocTask = await hold(fixture);
+
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.ON_HOLD,
+      );
+
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readLatestTask(fixture, 'task-1')).toMatchObject({
+        assigneeMemberId: REQUESTER,
+        status: TaskStatusEnum.PENDING,
+      });
+
+      await decide(fixture, 'task-1', REQUESTER);
+
+      expect(readLatestTask(fixture, 'task-1')?.assigneeMemberId).toBe(
+        'member-next',
+      );
+    });
+  });
+
+  describe('withdrawing it', (): void => {
+    const withdraw = (
+      fixture: ServiceFixture,
+      adhocTask: TaskEntity,
+      cancelledByMemberId = REQUESTER,
+    ): Promise<AdhocDirectiveEntity> =>
+      fixture.service.cancelAdhocDirective({
+        cancelledByMemberId,
+        directiveId: adhocTask.adhocDirectiveId ?? '',
+      });
+
+    it('cancels the added task, and what was asked for on it, and gives the stage back', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+      const first = await hold(fixture);
+      const second = await hold(fixture, {
+        memberIds: ['member-e'],
+        requestedByMemberId: 'member-d',
+        taskId: first.id,
+      });
+      const cancelled = await withdraw(fixture, first);
+
+      expect(cancelled.status).toBe(AdhocDirectiveStatusEnum.CANCELLED);
+      expect(cancelled.heldMemberId).toBeNull();
+      expect(readLatestTask(fixture, first.id)?.status).toBe(
+        TaskStatusEnum.CANCELLED,
+      );
+      expect(readLatestTask(fixture, second.id)?.status).toBe(
+        TaskStatusEnum.CANCELLED,
+      );
+      expect(readSeatStatus(fixture, 'member-d', first.id)).toBe(
+        TaskCandidateStatusEnum.CANCELLED,
+      );
+      expect(
+        fixture.savedAdhocDirectives.map((directive) => directive.status),
+      ).toEqual([
+        AdhocDirectiveStatusEnum.CANCELLED,
+        AdhocDirectiveStatusEnum.CANCELLED,
+      ]);
+      expect(
+        fixture.notificationService.resolveTaskNotifications,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ supersedeOthers: true, taskId: second.id }),
+      );
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.PENDING,
+      );
+      expect(readReleases(fixture).map((log) => log.payload['outcome'])).toEqual(
+        ['CANCELLED'],
+      );
+    });
+
+    it.each([
+      ['signed', false],
+      ['signed, for a signer who then handed the task on', true],
+    ])(
+      'reaches a signer who was asked by one that %s',
+      async (_name, handedOn): Promise<void> => {
+        const fixture = createHoldFixture();
+        const first = await hold(fixture);
+        const second = await hold(fixture, {
+          memberIds: ['member-e'],
+          requestedByMemberId: 'member-d',
+          taskId: first.id,
+        });
+        const third = await fixture.service.requestAdhocPreApproval({
+          onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+          requestedByMemberId: 'member-e',
+          target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-f'] },
+          taskId: second.id,
+        });
+
+        await decide(fixture, second.id, 'member-e');
+
+        if (handedOn) {
+          await decide(
+            fixture,
+            first.id,
+            'member-d',
+            TaskDecisionActionEnum.TRANSFERRED,
+            { transferToMemberId: 'member-g' },
+          );
+        }
+
+        await withdraw(fixture, first);
+
+        expect(
+          [first, second, third].map(
+            ({ id }) => readLatestTask(fixture, id)?.status,
+          ),
+        ).toEqual([
+          handedOn ? TaskStatusEnum.TRANSFERRED : TaskStatusEnum.CANCELLED,
+          // What was signed stays on record.
+          TaskStatusEnum.COMPLETED,
+          TaskStatusEnum.CANCELLED,
+        ]);
+      },
+    );
+
+    it('is refused to anyone else, and after the added signer approved', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+      const adhocTask = await hold(fixture);
+
+      await expect(withdraw(fixture, adhocTask, 'member-d')).rejects.toThrow(
+        'can only be cancelled by the member it holds',
+      );
+
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      await expect(withdraw(fixture, adhocTask)).rejects.toMatchObject({
+        response: { code: 'TASK_NOT_PENDING' },
+      });
+      // Anyone else is not told that it ended.
+      await expect(
+        withdraw(fixture, adhocTask, 'member-d'),
+      ).rejects.toMatchObject({
+        message: expect.stringContaining(
+          'can only be cancelled by the member it holds',
+        ),
+        response: expect.not.objectContaining({ code: expect.anything() }),
+      });
+    });
+
+    it('says TASK_NOT_PENDING when it was withdrawn already', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+      const adhocTask = await hold(fixture);
+
+      await withdraw(fixture, adhocTask);
+
+      await expect(withdraw(fixture, adhocTask)).rejects.toMatchObject({
+        response: { code: 'TASK_NOT_PENDING' },
+      });
+      expect(readReleases(fixture)).toHaveLength(1);
+    });
+
+    it('stays impossible for an ordinary pre-approval', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+      const adhocTask = await fixture.service.requestAdhocPreApproval({
+        onReject: AdhocPreApprovalRejectBehaviorEnum.RETURN_TO_ORIGIN,
+        requestedByMemberId: REQUESTER,
+        target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-d'] },
+        taskId: 'task-1',
+      });
+
+      await expect(withdraw(fixture, adhocTask)).rejects.toThrow(
+        'is not pending',
+      );
+    });
+  });
+
+  describe('a requester who left', (): void => {
+    it('lets an administrator move the held seat, which comes back to the new member', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+      const adhocTask = await hold(fixture);
+
+      await fixture.service.reassignTask('task-1', {
+        actorMemberId: 'admin-001',
+        fromMemberId: REQUESTER,
+        reason: '原簽核人離職',
+        toMemberId: 'member-to',
+      });
+
+      expect(readSeatStatus(fixture, 'member-to')).toBe(
+        TaskCandidateStatusEnum.ON_HOLD,
+      );
+      expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+        TaskStatusEnum.ON_HOLD,
+      );
+      // Nothing to do yet, so nobody but the added signer was told.
+      expect(readAssignedMemberIds(fixture)).toEqual(['member-d']);
+      expect(fixture.savedAdhocDirectives[0]).toMatchObject({
+        createdByMemberId: REQUESTER,
+        heldMemberId: 'member-to',
+      });
+
+      await decide(fixture, adhocTask.id, 'member-d');
+
+      expect(readSeatStatus(fixture, 'member-to')).toBe(
+        TaskCandidateStatusEnum.PENDING,
+      );
+      expect(readAssignedMemberIds(fixture)).toEqual(['member-d', 'member-to']);
+    });
+
+    it('lists the held task for the administrator', async (): Promise<void> => {
+      const fixture = createHoldFixture();
+
+      await hold(fixture);
+      answerTaskQueriesFromSavedTasks(fixture);
+      fixture.rootInstanceFind.mockResolvedValue([createApprovalInstance({})]);
+
+      await expect(
+        fixture.service.listMemberOpenTasks(REQUESTER),
+      ).resolves.toEqual([
+        expect.objectContaining({
+          candidateStatus: TaskCandidateStatusEnum.ON_HOLD,
+          taskId: 'task-1',
+        }),
+      ]);
+    });
+  });
+});
+
 describe('administrator task reassignment', (): void => {
   const ADMIN_MEMBER_ID = 'admin-001';
   const REASON = '原簽核人離職';
@@ -28115,6 +30144,7 @@ describe('administrator task reassignment', (): void => {
     grades,
     instanceState,
     resolver = { memberIds: ['member-from'], type: 'DIRECT' },
+    rootOptions,
     submittedByMemberId,
     task = {},
   }: {
@@ -28132,6 +30162,7 @@ describe('administrator task reassignment', (): void => {
     readonly grades?: Readonly<Record<string, number | null>>;
     readonly instanceState?: ApprovalInstanceStateEnum;
     readonly resolver?: ApproverResolver;
+    readonly rootOptions?: BPMRootRuntimeOptions;
     readonly submittedByMemberId?: string | null;
     readonly task?: Partial<TaskEntity>;
   } = {}): { readonly fixture: ServiceFixture; readonly seed: TaskEntity } => {
@@ -28178,6 +30209,7 @@ describe('administrator task reassignment', (): void => {
             }),
           ]
         : [],
+      rootOptions,
       processWorkflowSnapshot: createLinearUserTaskWorkflow({
         allowTransfer,
         approverResolver: resolver,
@@ -28749,6 +30781,186 @@ describe('administrator task reassignment', (): void => {
       expect(writtenActivityLogs(fixture)).toEqual([]);
     },
   );
+
+  it('still refuses a lower grade when the delegate check is off', async (): Promise<void> => {
+    const { fixture } = createOpenTaskFixture({
+      assigneeMemberId: 'member-from',
+      grades: { 'member-from': 2, 'member-low': 1 },
+      resolver: { minPositionLevel: 2, type: 'ORG_MANAGER_CHAIN' },
+      rootOptions: { managerChainDelegateGradeCheckEnabled: false },
+    });
+
+    await expect(
+      reassign(fixture, {
+        dryRun: true,
+        fromMemberId: 'member-from',
+        toMemberId: 'member-low',
+      }),
+    ).resolves.toMatchObject({
+      errorCode: TaskReassignmentErrorCodeEnum.TARGET_GRADE_TOO_LOW,
+      outcome: TaskReassignmentOutcomeEnum.REJECTED,
+    });
+  });
+
+  it.each([
+    [undefined, null, TaskReassignmentOutcomeEnum.WOULD_REASSIGN],
+    [
+      false,
+      TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_NODE_ACTOR,
+      TaskReassignmentOutcomeEnum.REJECTED,
+    ],
+  ])(
+    'counts a target who delegates to a lower excluded signer only once the delegate check is off (%s)',
+    async (enabled, errorCode, outcome): Promise<void> => {
+      const { fixture } = createOpenTaskFixture({
+        assigneeMemberId: 'member-from',
+        delegationResolutionByMember: {
+          'member-to': {
+            delegationChain: [
+              {
+                from: 'member-to',
+                reason: 'ALL',
+                ruleId: 'rule-to-earlier',
+                to: 'member-earlier',
+              },
+            ],
+            finalAssigneeMemberId: 'member-earlier',
+          },
+        },
+        earlierApproval: { memberId: 'member-earlier' },
+        excludeNodeActors: { nodeIds: ['ACT3'], whenEmpty: 'FAIL' },
+        grades: { 'member-earlier': 1, 'member-from': 2, 'member-to': 2 },
+        resolver: { minPositionLevel: 2, type: 'ORG_MANAGER_CHAIN' },
+        rootOptions: { managerChainDelegateGradeCheckEnabled: enabled },
+      });
+
+      await expect(
+        reassign(fixture, {
+          dryRun: true,
+          fromMemberId: 'member-from',
+          toMemberId: 'member-to',
+        }),
+      ).resolves.toMatchObject({ errorCode, outcome });
+    },
+  );
+
+  it('still rejects a target who delegated to an earlier signer when the host keeps the principal', async (): Promise<void> => {
+    const { fixture } = createOpenTaskFixture({
+      assigneeMemberId: 'member-from',
+      delegationResolutionByMember: {
+        'member-to': {
+          delegationChain: [
+            {
+              from: 'member-to',
+              reason: 'ALL',
+              ruleId: 'rule-excluded',
+              to: 'member-earlier',
+            },
+          ],
+          finalAssigneeMemberId: 'member-earlier',
+        },
+      },
+      earlierApproval: { memberId: 'member-earlier' },
+      excludeNodeActors: { nodeIds: ['ACT3'], whenEmpty: 'FAIL' },
+      rootOptions: { keepPrincipalWhenDelegateIsInitiator: true },
+    });
+
+    await expect(
+      reassign(fixture, {
+        dryRun: true,
+        fromMemberId: 'member-from',
+        toMemberId: 'member-to',
+      }),
+    ).resolves.toMatchObject({
+      errorCode: TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_NODE_ACTOR,
+      outcome: TaskReassignmentOutcomeEnum.REJECTED,
+    });
+  });
+
+  it.each([
+    [true, null, TaskReassignmentOutcomeEnum.WOULD_REASSIGN],
+    [
+      false,
+      TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_NODE_ACTOR,
+      TaskReassignmentOutcomeEnum.REJECTED,
+    ],
+  ])(
+    'checks a target whose delegation runs through the initiator to an earlier signer (keeps the principal: %s)',
+    async (keepsPrincipal, errorCode, outcome): Promise<void> => {
+      const { fixture } = createOpenTaskFixture({
+        assigneeMemberId: 'member-from',
+        delegationResolutionByMember: {
+          'member-to': {
+            delegationChain: [
+              {
+                from: 'member-to',
+                reason: 'ALL',
+                ruleId: 'rule-1',
+                to: 'member-001',
+              },
+              {
+                from: 'member-001',
+                reason: 'ALL',
+                ruleId: 'rule-2',
+                to: 'member-earlier',
+              },
+            ],
+            finalAssigneeMemberId: 'member-earlier',
+          },
+        },
+        earlierApproval: { memberId: 'member-earlier' },
+        excludeNodeActors: { nodeIds: ['ACT3'], whenEmpty: 'FAIL' },
+        rootOptions: { keepPrincipalWhenDelegateIsInitiator: keepsPrincipal },
+      });
+
+      await expect(
+        reassign(fixture, {
+          dryRun: true,
+          fromMemberId: 'member-from',
+          toMemberId: 'member-to',
+        }),
+      ).resolves.toMatchObject({ errorCode, outcome });
+    },
+  );
+
+  it('still rejects whoever stands in for an earlier signer through the initiator when the host keeps the principal', async (): Promise<void> => {
+    const { fixture } = createOpenTaskFixture({
+      assigneeMemberId: 'member-from',
+      delegationResolutionByMember: {
+        'member-earlier': {
+          delegationChain: [
+            {
+              from: 'member-earlier',
+              reason: 'ALL',
+              ruleId: 'rule-1',
+              to: 'member-001',
+            },
+            {
+              from: 'member-001',
+              reason: 'ALL',
+              ruleId: 'rule-2',
+              to: 'member-to',
+            },
+          ],
+          finalAssigneeMemberId: 'member-to',
+        },
+      },
+      earlierApproval: { memberId: 'member-earlier' },
+      excludeNodeActors: { nodeIds: ['ACT3'], whenEmpty: 'FAIL' },
+      rootOptions: { keepPrincipalWhenDelegateIsInitiator: true },
+    });
+
+    await expect(
+      reassign(fixture, {
+        dryRun: true,
+        fromMemberId: 'member-from',
+        toMemberId: 'member-to',
+      }),
+    ).resolves.toMatchObject({
+      errorCode: TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_NODE_ACTOR,
+      outcome: TaskReassignmentOutcomeEnum.REJECTED,
+    });
+  });
 
   it('reassigns to a member who approved an earlier node when the node omits excludeNodeActors (control)', async (): Promise<void> => {
     const { fixture } = createOpenTaskFixture({
@@ -29436,12 +31648,17 @@ describe('administrator task reassignment', (): void => {
       expect(sql).toContain('SELECT task.assignee_member_id AS member_id');
       expect(sql).toContain('SELECT candidate.member_id FROM');
       expect(holderCalls[0]?.[1]).toEqual([
-        [TaskStatusEnum.PENDING, TaskStatusEnum.IN_PROGRESS],
+        [
+          TaskStatusEnum.PENDING,
+          TaskStatusEnum.IN_PROGRESS,
+          TaskStatusEnum.ON_HOLD,
+        ],
         ApprovalInstanceStateEnum.RUNNING,
         [
           TaskCandidateStatusEnum.PENDING,
           TaskCandidateStatusEnum.CLAIMED,
           TaskCandidateStatusEnum.WAITING,
+          TaskCandidateStatusEnum.ON_HOLD,
         ],
       ]);
     });
@@ -32282,9 +34499,12 @@ describe('signer recall', (): void => {
       expect(tasks.find(({ id }): boolean => id === 'task-1')?.status).toBe(
         TaskStatusEnum.COMPLETED,
       );
-      expect(await readDecisionsOfTask(fixture, 'task-1')).toEqual(
-        decisionsBefore,
-      );
+      // Marked as taken back, and otherwise as it was given.
+      expect(decisionsBefore).toHaveLength(1);
+      expect(decisionsBefore[0]?.recalledAt ?? null).toBeNull();
+      expect(await readDecisionsOfTask(fixture, 'task-1')).toEqual([
+        { ...decisionsBefore[0], recalledAt: recalled.createdAt },
+      ]);
       expect(tasks.filter(isOpenTask).map(({ id }): string => id)).toEqual([
         recalled.id,
       ]);
@@ -32434,6 +34654,120 @@ describe('signer recall', (): void => {
           )
         )?.state,
       ).toBe(ApprovalInstanceStateEnum.RUNNING);
+    });
+
+    describe('when the host has an instance guard', (): void => {
+      const HOST_ISSUE: BPMInstanceGuardIssue = {
+        code: 'VOUCHER_LOCKED',
+        message: '憑證附件已鎖定，不能取回',
+        path: '',
+        reason: 'HOST_RULE',
+      };
+
+      it('refuses with the host message and writes nothing', async (): Promise<void> => {
+        const checkSignerRecall = jest.fn(
+          (
+            _input: BPMSignerRecallGuardInput,
+          ): Promise<readonly BPMInstanceGuardIssue[]> =>
+            Promise.resolve([HOST_ISSUE]),
+        );
+        const fixture = await buildApprovedState({
+          rootOptions: {
+            instanceGuard: { check: async () => [], checkSignerRecall },
+            signerRecallEnabled: true,
+          },
+        });
+        const before = await snapshotWrites(fixture);
+        const [decision] = await readDecisionsOfTask(fixture, 'task-1');
+        const authContext = {
+          memberId: SIGNER,
+        } as unknown as BPMAuthContext;
+        const outcomes = recordTransactionOutcomes(fixture);
+
+        const refusal = await captureRefusal(
+          fixture.service.recallTaskApproval({
+            authContext,
+            recalledByMemberId: SIGNER,
+            taskId: 'task-1',
+          }),
+        );
+
+        expect(refusal).toBeInstanceOf(ConflictException);
+        expect(refusal).toMatchObject({
+          response: {
+            code: 'SIGNER_RECALL_REFUSED_BY_HOST',
+            formDataErrors: [HOST_ISSUE],
+            message: HOST_ISSUE.message,
+            statusCode: 409,
+          },
+        });
+        expect(outcomes).toEqual(['rollback']);
+        expect(await snapshotWrites(fixture)).toEqual(before);
+        expect(checkSignerRecall).toHaveBeenCalledTimes(1);
+        expect(checkSignerRecall.mock.calls[0]?.[0]).toMatchObject({
+          actorMemberId: SIGNER,
+          authContext,
+          decision: { id: decision?.id },
+          instance: { id: 'instance-1' },
+          node: { id: 'task_finance', type: 'userTask' },
+          task: { id: 'task-1' },
+          templateVersion: { id: 'template-version-1' },
+        });
+      });
+
+      it('recalls when the host has nothing against it', async (): Promise<void> => {
+        const fixture = await buildApprovedState({
+          rootOptions: {
+            instanceGuard: {
+              check: async () => [],
+              checkSignerRecall: async () => [],
+            },
+            signerRecallEnabled: true,
+          },
+        });
+
+        await expect(recall(fixture)).resolves.toMatchObject({
+          assigneeMemberId: SIGNER,
+          status: TaskStatusEnum.PENDING,
+        });
+      });
+
+      // Compatibility: a guard written before `checkSignerRecall` existed.
+      it('does not ask a guard that only implements check', async (): Promise<void> => {
+        const check = jest.fn(
+          (
+            input: BPMInstanceGuardInput,
+          ): Promise<readonly BPMInstanceGuardIssue[]> =>
+            Promise.resolve(input.kind === 'DECIDE' ? [] : [HOST_ISSUE]),
+        );
+        const fixture = await buildApprovedState({
+          rootOptions: { instanceGuard: { check }, signerRecallEnabled: true },
+        });
+
+        check.mockClear();
+
+        await expect(recall(fixture)).resolves.toMatchObject({
+          status: TaskStatusEnum.PENDING,
+        });
+        expect(check).not.toHaveBeenCalled();
+      });
+
+      it('is not asked about a recall the engine itself refuses', async (): Promise<void> => {
+        const checkSignerRecall = jest.fn();
+        const fixture = await buildApprovedState({
+          rootOptions: {
+            instanceGuard: { check: async () => [], checkSignerRecall },
+            signerRecallEnabled: true,
+          },
+        });
+
+        expect(
+          await captureRefusal(recall(fixture, { memberId: NEXT_APPROVER })),
+        ).toMatchObject({
+          response: { code: SIGNER_RECALL_ERROR_CODES.NOT_THE_SIGNER },
+        });
+        expect(checkSignerRecall).not.toHaveBeenCalled();
+      });
     });
 
     it('the new token keeps the parent of the one it replaces', async (): Promise<void> => {
@@ -33036,12 +35370,18 @@ describe('signer recall', (): void => {
           'task_finance',
         ]);
         expect(openTasks[0]?.id).not.toBe(earlierTaskId);
-        // The first approval of the stage and its task are untouched by all of this.
+        // The first approval of the stage and its task are untouched by all of
+        // this, apart from the approval being marked as taken back.
         expect(readLatestTask(fixture, stageTaskId)?.status).toBe(
           TaskStatusEnum.COMPLETED,
         );
         expect(await readDecisionsOfTask(fixture, stageTaskId)).toEqual(
-          decisionsBefore,
+          decisionsBefore.map(
+            (decision): Partial<TaskDecisionEntity> => ({
+              ...decision,
+              recalledAt: expect.any(Date) as Date,
+            }),
+          ),
         );
       });
 
@@ -33776,6 +36116,522 @@ interface OrgUnitQueryBuilderMock {
   readonly where: jest.Mock<OrgUnitQueryBuilderMock, []>;
 }
 
+describe('WorkflowEngineService template viewer grants', () => {
+  const GRANTED_ID = '2f6a1c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+  const OTHER_ID = 'c0a80101-0000-4000-8000-000000000001';
+  const VIEWER = 'member-viewer';
+
+  /** The real reader, over one position grant per template the viewer holds. */
+  function grantReader(
+    ...templateIds: readonly string[]
+  ): TemplateViewerGrantReader {
+    return new TemplateViewerGrantReader(
+      {
+        find: (): Promise<readonly ApprovalTemplateViewerGrantEntity[]> =>
+          Promise.resolve(
+            templateIds.map((templateId) =>
+              Object.assign(new ApprovalTemplateViewerGrantEntity(), {
+                revokedAt: null,
+                targetId: 'position-auditor',
+                targetType: TemplateViewerGrantTargetTypeEnum.POSITION,
+                templateId,
+              }),
+            ),
+          ),
+        manager: { connection: { hasMetadata: (): boolean => true } },
+      } as unknown as Repository<ApprovalTemplateViewerGrantEntity>,
+      {
+        find: (options: {
+          readonly where: { readonly memberId: string };
+        }): Promise<readonly MembershipEntity[]> =>
+          Promise.resolve(
+            [VIEWER, 'member-admin', 'member-001'].includes(
+              options.where.memberId,
+            )
+              ? [
+                  Object.assign(new MembershipEntity(), {
+                    effectiveFrom: '2000-01-01',
+                    effectiveTo: null,
+                    memberId: options.where.memberId,
+                    orgUnitId: 'unit-1',
+                    positionId: 'position-auditor',
+                  }),
+                ]
+              : [],
+          ),
+      } as unknown as Repository<MembershipEntity>,
+      {
+        find: (): Promise<readonly OrgUnitEntity[]> => Promise.resolve([]),
+      } as unknown as Repository<OrgUnitEntity>,
+    );
+  }
+
+  function createGrantFixture({
+    excluded,
+    granted = [GRANTED_ID],
+    policyFails = false,
+    decisionTask,
+  }: {
+    readonly decisionTask?: TaskEntity;
+    readonly excluded?: readonly string[];
+    readonly granted?: readonly string[];
+    readonly policyFails?: boolean;
+  } = {}): ReturnType<typeof createServiceFixture> {
+    const policy: BPMWorkflowReadPolicy | undefined =
+      excluded || policyFails
+        ? {
+            readAllExcludedTemplateIds: (): Promise<readonly string[]> =>
+              policyFails
+                ? Promise.reject(new Error('policy down'))
+                : Promise.resolve(excluded ?? []),
+          }
+        : undefined;
+
+    return createServiceFixture({
+      currentVersionId: 'template-version-1',
+      decisionTask,
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processTemplateId: GRANTED_ID,
+      rootOptions: policy ? { workflowReadPolicy: policy } : undefined,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateViewerGrantReader: grantReader(...granted),
+    });
+  }
+
+  function reader(
+    memberId: string,
+    includeTemplateViewerGrants: boolean,
+    roles: readonly string[] = [],
+  ): WorkflowReadScope {
+    return {
+      includeTemplateViewerGrants,
+      memberId,
+      metadata: {},
+      permissions: [],
+      roles,
+    };
+  }
+
+  const viewer = reader(VIEWER, true);
+  const NOT_FOUND = 'Approval instance instance-1 was not found';
+
+  function readableFilters(
+    fixture: ReturnType<typeof createServiceFixture>,
+  ): readonly (readonly unknown[])[] {
+    return fixture.rootInstanceQueryBuilder.andWhere.mock.calls.filter(
+      ([sql]) => String(sql).includes(':readableMemberId'),
+    );
+  }
+
+  it('tells the grant administration which templates the policy excludes', async (): Promise<void> => {
+    const { service } = createGrantFixture({ excluded: [GRANTED_ID] });
+
+    await expect(
+      service.isTemplateExcludedByReadPolicy(GRANTED_ID.toUpperCase(), viewer),
+    ).resolves.toBe(true);
+    await expect(
+      service.isTemplateExcludedByReadPolicy(OTHER_ID, viewer),
+    ).resolves.toBe(false);
+  });
+
+  it('opens a case of a granted template to a member who takes no part', async (): Promise<void> => {
+    const { service } = createGrantFixture();
+
+    await expect(
+      service.getApprovalInstance('instance-1', viewer),
+    ).resolves.toBeDefined();
+    await expect(
+      service.listTasks('instance-1', viewer),
+    ).resolves.toBeDefined();
+  });
+
+  it('ignores grants without the flag', async (): Promise<void> => {
+    const fixture = createGrantFixture();
+
+    for (const scope of [reader(VIEWER, false), createAuthContext(VIEWER)]) {
+      await expect(
+        fixture.service.getApprovalInstance('instance-1', scope),
+      ).rejects.toThrow(NOT_FOUND);
+    }
+
+    await fixture.service.listApprovalInstances(createAuthContext(VIEWER), {
+      view: ApprovalInstanceListViewEnum.ALL,
+    });
+
+    expect(readableFilters(fixture)[0]?.[1]).toEqual({
+      readableMemberId: VIEWER,
+    });
+  });
+
+  it('changes nothing when there is no grant', async (): Promise<void> => {
+    const fixture = createGrantFixture({ granted: [] });
+
+    await expect(
+      fixture.service.getApprovalInstance('instance-1', viewer),
+    ).rejects.toThrow(NOT_FOUND);
+    await fixture.service.listApprovalInstances(viewer, {
+      view: ApprovalInstanceListViewEnum.ALL,
+    });
+
+    expect(readableFilters(fixture)[0]?.[1]).toEqual({
+      readableMemberId: VIEWER,
+    });
+  });
+
+  it('adds the same granted templates to the list, the count and the page', async (): Promise<void> => {
+    const fixture = createGrantFixture();
+    const options = { view: ApprovalInstanceListViewEnum.ALL };
+
+    await fixture.service.listApprovalInstances(viewer, options);
+    await fixture.service.countApprovalInstances(viewer, options);
+    await fixture.service.readApprovalInstancePageInfo(viewer, options);
+
+    const filters = readableFilters(fixture);
+
+    expect(filters).toHaveLength(3);
+    filters.forEach(([sql, params]): void => {
+      expect(String(sql)).toContain(
+        'OR "approvalInstance"."template_id" IN (:...viewerGrantedTemplateIds)',
+      );
+      expect(params).toEqual({
+        readableMemberId: VIEWER,
+        viewerGrantedTemplateIds: [GRANTED_ID],
+      });
+    });
+  });
+
+  it.each([ApprovalInstanceListViewEnum.SENT, ApprovalInstanceListViewEnum.CC])(
+    'leaves the %s view alone',
+    async (view): Promise<void> => {
+      const fixture = createGrantFixture();
+
+      await fixture.service.listApprovalInstances(viewer, { view });
+
+      expect(
+        fixture.rootInstanceQueryBuilder.andWhere.mock.calls.some(([sql]) =>
+          String(sql).includes('viewerGrantedTemplateIds'),
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it('keeps grants out of the dashboard summary', async (): Promise<void> => {
+    const fixture = createGrantFixture();
+
+    await fixture.service.readWorkflowDashboardSummary(viewer);
+
+    expect(readableFilters(fixture)[0]?.[1]).toEqual({
+      readableMemberId: VIEWER,
+    });
+  });
+
+  it('keeps the case in a batch read, on both of its paths', async (): Promise<void> => {
+    const fixture = createGrantFixture();
+    const id = 'a0000000-0000-4000-8000-000000000001';
+
+    fixture.rootInstanceFind.mockResolvedValue([
+      createApprovalInstance({ id, templateId: GRANTED_ID }),
+    ]);
+    // The prefilter answers nothing, so the case is judged on its own.
+    fixture.rootInstanceQueryBuilder.getRawMany.mockResolvedValue([]);
+
+    const instances = await fixture.service.listApprovalInstancesByIds(
+      [id],
+      viewer,
+    );
+
+    expect(instances.map((instance) => instance.id)).toEqual([id]);
+    expect(readableFilters(fixture)[0]?.[1]).toMatchObject({
+      viewerGrantedTemplateIds: [GRANTED_ID],
+    });
+  });
+
+  it('gives nothing for a template the policy excludes', async (): Promise<void> => {
+    const fixture = createGrantFixture({ excluded: [GRANTED_ID] });
+    const id = 'a0000000-0000-4000-8000-000000000001';
+
+    await expect(
+      fixture.service.getApprovalInstance('instance-1', viewer),
+    ).rejects.toThrow(NOT_FOUND);
+    await fixture.service.listApprovalInstances(viewer, {
+      view: ApprovalInstanceListViewEnum.ALL,
+    });
+    expect(readableFilters(fixture)[0]?.[1]).toEqual({
+      readableMemberId: VIEWER,
+    });
+
+    fixture.rootInstanceFind.mockResolvedValue([
+      createApprovalInstance({ id, templateId: GRANTED_ID }),
+    ]);
+    fixture.rootInstanceQueryBuilder.getRawMany.mockResolvedValue([]);
+
+    await expect(
+      fixture.service.listApprovalInstancesByIds([id], viewer),
+    ).resolves.toEqual([]);
+  });
+
+  describe('when the policy cannot answer', () => {
+    it('answers 503 on a granted case the reader takes no part in', async (): Promise<void> => {
+      const { service } = createGrantFixture({ policyFails: true });
+
+      await expect(
+        service.getApprovalInstance('instance-1', viewer),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    });
+
+    it('answers 404 on an unrelated case', async (): Promise<void> => {
+      const { service } = createGrantFixture({
+        granted: [OTHER_ID],
+        policyFails: true,
+      });
+
+      await expect(
+        service.getApprovalInstance('instance-1', viewer),
+      ).rejects.toThrow(NOT_FOUND);
+    });
+
+    it('still opens a case to someone who takes part', async (): Promise<void> => {
+      const { service } = createGrantFixture({ policyFails: true });
+
+      await expect(
+        service.getApprovalInstance('instance-1', reader('member-001', true)),
+      ).resolves.toBeDefined();
+    });
+
+    it('leaves grants out of the list, the count and the batch read', async (): Promise<void> => {
+      const fixture = createGrantFixture({ policyFails: true });
+      const id = 'a0000000-0000-4000-8000-000000000001';
+      const options = { view: ApprovalInstanceListViewEnum.ALL };
+
+      await fixture.service.listApprovalInstances(viewer, options);
+      await fixture.service.countApprovalInstances(viewer, options);
+
+      const filters = readableFilters(fixture);
+
+      expect(filters).toHaveLength(2);
+      filters.forEach(([, params]): void => {
+        expect(params).toEqual({ readableMemberId: VIEWER });
+      });
+
+      fixture.rootInstanceFind.mockResolvedValue([
+        createApprovalInstance({ id, templateId: GRANTED_ID }),
+      ]);
+      fixture.rootInstanceQueryBuilder.getRawMany.mockResolvedValue([]);
+
+      await expect(
+        fixture.service.listApprovalInstancesByIds([id], viewer),
+      ).resolves.toEqual([]);
+    });
+  });
+
+  it('gives a granted reader no write: not decide or cancel', async (): Promise<void> => {
+    const { service } = createGrantFixture({
+      decisionTask: createTask({ status: TaskStatusEnum.PENDING }),
+    });
+
+    await expect(
+      service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        decidedByMemberId: VIEWER,
+        taskId: 'task-1',
+      }),
+    ).rejects.toThrow('is assigned to another member');
+    await expect(
+      service.cancelApprovalInstance({
+        cancelledByMemberId: VIEWER,
+        comment: null,
+        instanceId: 'instance-1',
+      }),
+    ).rejects.toThrow('can only be cancelled by its initiator');
+  });
+
+  describe('attachments', () => {
+    const CASE_ID = 'instance-1';
+    const attachment = Object.assign(new AttachmentEntity(), {
+      id: '9dd3f2e8-6d7e-4f28-8801-f6859b25669e',
+      instanceId: CASE_ID,
+      mimeType: 'application/pdf',
+      taskId: null,
+      uploaderMemberId: 'member-uploader',
+    });
+
+    // The real attachment service asks the real engine, the way the running
+    // module hands it over through `ModuleRef`.
+    function createAttachments(
+      options?: Parameters<typeof createGrantFixture>[0],
+      engine?: object,
+    ): AttachmentService {
+      const fixture = createGrantFixture(options);
+      const empty = {
+        find: (): Promise<readonly never[]> => Promise.resolve([]),
+      };
+
+      return new AttachmentService(
+        {
+          create: (value: Partial<AttachmentEntity>): AttachmentEntity =>
+            Object.assign(new AttachmentEntity(), value),
+          find: (): Promise<readonly AttachmentEntity[]> =>
+            Promise.resolve([attachment]),
+          findOne: (): Promise<AttachmentEntity> => Promise.resolve(attachment),
+        } as unknown as Repository<AttachmentEntity>,
+        {
+          findOne: (): Promise<ApprovalInstanceEntity> =>
+            Promise.resolve(
+              createApprovalInstance({ id: CASE_ID, templateId: GRANTED_ID }),
+            ),
+        } as unknown as Repository<ApprovalInstanceEntity>,
+        empty as unknown as Repository<TaskEntity>,
+        empty as unknown as Repository<TaskCandidateEntity>,
+        empty as unknown as Repository<TaskDecisionEntity>,
+        {} as unknown as AttachmentStorage,
+        undefined,
+        undefined,
+        undefined,
+        {
+          get: (): unknown => engine ?? fixture.service,
+        } as unknown as ModuleRef,
+      );
+    }
+
+    const list = (
+      service: AttachmentService,
+      scope?: WorkflowReadScope,
+    ): Promise<readonly AttachmentEntity[]> =>
+      service.listAttachments({
+        instanceId: CASE_ID,
+        requestedByMemberId: VIEWER,
+        scope,
+      });
+    const sign = (
+      service: AttachmentService,
+      scope?: WorkflowReadScope,
+    ): Promise<string> =>
+      service.createSignedUrl({
+        disposition: 'attachment',
+        id: attachment.id,
+        requestedByMemberId: VIEWER,
+        scope,
+      });
+
+    it('lists and signs for a granted reader', async (): Promise<void> => {
+      const service = createAttachments();
+
+      await expect(list(service, viewer)).resolves.toEqual([attachment]);
+      await expect(sign(service, viewer)).resolves.toContain('/download');
+    });
+
+    it('ignores grants without a scope that asks for them', async (): Promise<void> => {
+      const service = createAttachments();
+
+      for (const scope of [undefined, reader(VIEWER, false)]) {
+        await expect(list(service, scope)).resolves.toEqual([]);
+        await expect(sign(service, scope)).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+      }
+    });
+
+    it('gives nothing for a template the policy excludes', async (): Promise<void> => {
+      const service = createAttachments({ excluded: [GRANTED_ID] });
+
+      await expect(list(service, viewer)).resolves.toEqual([]);
+      await expect(sign(service, viewer)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('lets the policy failure through instead of listing nothing', async (): Promise<void> => {
+      const service = createAttachments({ policyFails: true });
+
+      await expect(list(service, viewer)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+      await expect(sign(service, viewer)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+    });
+
+    it('opens nothing when the host engine knows no viewer grants', async (): Promise<void> => {
+      const service = createAttachments(undefined, {});
+
+      await expect(list(service, viewer)).resolves.toEqual([]);
+      await expect(sign(service, viewer)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('is asked with grants on by the GraphQL queries', async (): Promise<void> => {
+      const queries = new AttachmentQueries(createAttachments());
+
+      await expect(
+        queries.attachments(
+          CASE_ID,
+          null,
+          null,
+          VIEWER,
+          createAuthContext(VIEWER),
+        ),
+      ).resolves.toEqual([attachment]);
+      await expect(
+        queries.attachmentDownloadUrl(
+          attachment.id,
+          null,
+          VIEWER,
+          null,
+          createAuthContext(VIEWER),
+        ),
+      ).resolves.toContain('/download');
+    });
+
+    it('does not let a granted reader bind an upload to the case', async (): Promise<void> => {
+      const service = createAttachments();
+
+      await expect(
+        service.uploadAttachment({
+          checksumSha256: null,
+          contentBase64: Buffer.from('hello').toString('base64'),
+          filename: 'hello.pdf',
+          formFieldPath: null,
+          instanceId: CASE_ID,
+          mimeType: 'application/pdf',
+          sizeBytes: 5,
+          taskId: null,
+          uploaderMemberId: VIEWER,
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+  });
+
+  it('serves a granted reader the signatures of the case', async (): Promise<void> => {
+    const fixture = createGrantFixture();
+    const listSignatures = jest.fn(() => Promise.resolve([]));
+    const queries = new SignatureQueries(
+      {} as unknown as Repository<SignatureEntity>,
+      { listSignatures } as unknown as SignatureService,
+      { get: (): unknown => fixture.service } as unknown as ModuleRef,
+    );
+
+    await expect(
+      queries.signatures('instance-1', createAuthContext(VIEWER)),
+    ).resolves.toEqual([]);
+  });
+
+  it('does not let a read-all administrator with a grant cancel a case of an excluded template', async (): Promise<void> => {
+    const { service } = createGrantFixture({ excluded: [GRANTED_ID] });
+
+    await expect(
+      service.adminCancelApprovalInstance(
+        {
+          cancelledByMemberId: 'member-admin',
+          instanceId: 'instance-1',
+          reason: 'clean up',
+        },
+        reader('member-admin', true, ['BPM_ADMIN']),
+      ),
+    ).rejects.toThrow(NOT_FOUND);
+  });
+});
+
 function createServiceFixture({
   additionalProcessInstances = [],
   additionalProcessTasks = [],
@@ -33823,6 +36679,7 @@ function createServiceFixture({
   templateLaunchMode = ApprovalTemplateLaunchModeEnum.OPEN,
   templateVersionStatus,
   templateWorkflowDefinition,
+  templateViewerGrantReader,
   transactionalInstanceUpdatedAt,
   webhookDeliveryService,
 }: {
@@ -33900,6 +36757,7 @@ function createServiceFixture({
   readonly templateIsActive?: boolean;
   readonly templateVersionStatus: ApprovalTemplateVersionStatusEnum;
   // The published template version's workflow; defaults to start -> end.
+  readonly templateViewerGrantReader?: TemplateViewerGrantReader;
   readonly templateWorkflowDefinition?: WorkflowDefinition;
   readonly transactionalInstanceUpdatedAt?: Date;
   readonly formDataSourceValueResolver?: BPMFormDataSourceValueResolver;
@@ -34651,7 +37509,11 @@ function createServiceFixture({
       ),
       save: jest.fn((entity: TaskDecisionEntity) => {
         savedDecision = entity;
-        processTaskDecisionRows = [...processTaskDecisionRows, entity];
+        // A row that is already there is updated, as TypeORM does by id.
+        processTaskDecisionRows = [
+          ...processTaskDecisionRows.filter(({ id }) => id !== entity.id),
+          entity,
+        ];
 
         return Promise.resolve(entity);
       }),
@@ -35165,6 +38027,9 @@ function createServiceFixture({
       new InstanceEventWriter(
         new InstanceEventService(instanceEventObserver, undefined),
       ),
+      undefined,
+      undefined,
+      templateViewerGrantReader,
     ),
     notificationService,
   };
@@ -37054,6 +39919,7 @@ function createSequentialDecisionFixture({
   submittedByMemberId,
   processMemberships,
   processPositions,
+  rootOptions,
 }: {
   readonly activeIndex?: number;
   readonly additionalProcessTasks?: readonly TaskEntity[];
@@ -37071,6 +39937,7 @@ function createSequentialDecisionFixture({
   readonly submittedByMemberId?: string | null;
   readonly processMemberships?: readonly MembershipEntity[];
   readonly processPositions?: readonly PositionEntity[];
+  readonly rootOptions?: BPMRootRuntimeOptions;
 } = {}): ServiceFixture {
   const memberIds = ['member-a', 'member-b', 'member-c'];
 
@@ -37100,6 +39967,7 @@ function createSequentialDecisionFixture({
     processMemberships,
     processPositions,
     processTaskDecisions,
+    rootOptions,
     processTaskCandidates: memberIds.map((memberId, index) =>
       createTaskCandidate({
         id: `candidate-${memberId.slice(-1)}`,
@@ -40697,6 +43565,23 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
       await expect(approversOf(fixture)).resolves.toEqual(['member-director']);
     });
 
+    it('still climbs from the approver who delegated to the picked person when the host keeps the principal', async (): Promise<void> => {
+      const fixture = fixtureFor(
+        workflow({
+          excludeFormMembers: exclude('EXCLUDED_APPROVER_MANAGER'),
+        }),
+        { subject: 'member-x' },
+        {
+          delegationResolutionByMember: {
+            'member-head': delegateTo('member-head', 'member-x'),
+          },
+          rootOptions: { keepPrincipalWhenDelegateIsInitiator: true },
+        },
+      );
+
+      await expect(approversOf(fixture)).resolves.toEqual(['member-director']);
+    });
+
     it('climbs from the picked person who delegated their seat away', async (): Promise<void> => {
       const fixture = fixtureFor(
         workflow({
@@ -41560,5 +44445,320 @@ describe('WorkflowEngineService excludeFormMembers', (): void => {
         ),
       ).toMatchObject({ assigneeMemberId: 'member-head' });
     });
+  });
+});
+
+describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
+  const createPreviewFixture = (
+    rootOptions: BPMRootRuntimeOptions,
+    templateInitiatorPolicyCel: string | null = null,
+  ): ReturnType<typeof createServiceFixture> =>
+    createServiceFixture({
+      currentVersionId: 'template-version-1',
+      delegationResolutionByMember: {
+        'member-finance': {
+          delegationChain: [
+            {
+              from: 'member-finance',
+              reason: 'ALL',
+              ruleId: 'delegation-rule-1',
+              to: 'member-deputy',
+            },
+          ],
+          finalAssigneeMemberId: 'member-deputy',
+        },
+      },
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions,
+      templateInitiatorPolicyCel,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: createLinearUserTaskWorkflow(),
+    });
+  const preview = (
+    fixture: ReturnType<typeof createServiceFixture>,
+  ): ReturnType<WorkflowEngineService['previewSubmissionApprovers']> =>
+    fixture.service.previewSubmissionApprovers(
+      {
+        formDataJson: '{"amount":1000}',
+        memberId: 'member-001',
+        templateId: 'template-1',
+      },
+      createAuthContext('member-001'),
+    );
+
+  it('takes the route of an org unit however its id is spelled', async (): Promise<void> => {
+    const unitId = '3f2b8c1e-5d4a-4b7e-9c0a-1d2e3f4a5b6c';
+    const workflow = createLinearUserTaskWorkflow();
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formSchema: {
+        fields: [
+          { fieldKey: 'unit', label: '部門', required: true, type: 'org_unit' },
+        ],
+        schemaVersion: 1,
+      },
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions: { submissionApproverPreviewEnabled: true },
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: {
+        ...workflow,
+        nodes: workflow.nodes.map((node) =>
+          node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  entryCondition: `form.unit == "${unitId}"`,
+                },
+              }
+            : node,
+        ),
+      },
+    });
+    const readStages = async (unit: string): Promise<readonly unknown[]> =>
+      (
+        await fixture.service.previewSubmissionApprovers(
+          {
+            formDataJson: JSON.stringify({ unit }),
+            memberId: 'member-001',
+            templateId: 'template-1',
+          },
+          createAuthContext('member-001'),
+        )
+      ).stages;
+
+    await expect(readStages(` ${unitId.toUpperCase()}`)).resolves.toHaveLength(
+      1,
+    );
+    await expect(
+      readStages('00000000-0000-4000-8000-000000000000'),
+    ).resolves.toEqual([]);
+  });
+
+  it.each([
+    [false, 'member-001'],
+    [true, 'member-finance'],
+  ])(
+    'names who gets the seat of an approver delegating to the applicant (keep: %s)',
+    async (keepPrincipalWhenDelegateIsInitiator, memberId): Promise<void> => {
+      const fixture = createServiceFixture({
+        currentVersionId: 'template-version-1',
+        delegationResolutionByMember: {
+          'member-finance': {
+            delegationChain: [
+              {
+                from: 'member-finance',
+                reason: 'ALL',
+                ruleId: 'delegation-rule-1',
+                to: 'member-001',
+              },
+            ],
+            finalAssigneeMemberId: 'member-001',
+          },
+        },
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        rootOptions: {
+          keepPrincipalWhenDelegateIsInitiator,
+          submissionApproverPreviewEnabled: true,
+        },
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        templateWorkflowDefinition: createLinearUserTaskWorkflow(),
+      });
+
+      expect((await preview(fixture)).stages[0]?.memberIds).toEqual([memberId]);
+    },
+  );
+
+  it('answers with the delegate who would really get the task, and stores nothing', async (): Promise<void> => {
+    const fixture = createPreviewFixture({
+      submissionApproverPreviewEnabled: true,
+    });
+
+    await expect(preview(fixture)).resolves.toEqual({
+      complete: true,
+      routeUnresolved: false,
+      stages: [
+        {
+          decisionPolicyType: 'SINGLE',
+          label: '財務簽核',
+          mayBeSkipped: false,
+          mayChange: false,
+          memberIds: ['member-deputy'],
+          nodeId: 'task_finance',
+          order: 1,
+          status: 'RESOLVED',
+        },
+      ],
+    });
+    expect(fixture.savedInstance).toBeNull();
+    expect(fixture.savedTasks).toEqual([]);
+  });
+
+  it.each([
+    ['the title the submission would carry', '急件', 'RESOLVED'],
+    ['the template name when none is given', undefined, 'NONE'],
+  ])('reads %s in an entry condition', async (_, title, expected): Promise<void> => {
+    const linear = createLinearUserTaskWorkflow();
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions: { submissionApproverPreviewEnabled: true },
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: {
+        ...linear,
+        nodes: linear.nodes.map((node) =>
+          node.type === 'userTask'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  entryCondition: 'instance.title == "急件"',
+                },
+              }
+            : node,
+        ),
+      },
+    });
+
+    const { stages } = await fixture.service.previewSubmissionApprovers(
+      {
+        formDataJson: '{"amount":1000}',
+        memberId: 'member-001',
+        templateId: 'template-1',
+        title,
+      },
+      createAuthContext('member-001'),
+    );
+
+    expect(stages[0]?.status ?? 'NONE').toBe(expected);
+  });
+
+  it('leaves a later stage open when it finds who an earlier signer acts for', async (): Promise<void> => {
+    const linear = createLinearUserTaskWorkflow();
+    const first = createLinearUserTaskWorkflow().nodes.find(
+      (node) => node.id === 'task_finance',
+    ) as UserTaskNode;
+    const delegatedTo = (
+      from: string,
+      to: string,
+    ): { delegationChain: DelegationStep[]; finalAssigneeMemberId: string } => ({
+      delegationChain: [
+        { from, reason: 'ALL', ruleId: 'delegation-rule-1', to },
+      ],
+      finalAssigneeMemberId: to,
+    });
+    const fixture = createServiceFixture({
+      currentVersionId: 'template-version-1',
+      delegationResolutionByMember: {
+        'member-finance': delegatedTo('member-finance', 'member-deputy'),
+        'member-other': delegatedTo('member-other', 'member-finance'),
+      },
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      rootOptions: { submissionApproverPreviewEnabled: true },
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      templateWorkflowDefinition: {
+        ...linear,
+        edges: [
+          linear.edges[0],
+          {
+            data: {},
+            id: 'edge_task_second',
+            source: 'task_finance',
+            target: 'task_second',
+            type: 'smoothstep',
+          },
+          { ...linear.edges[1], source: 'task_second' },
+        ],
+        nodes: [
+          ...linear.nodes,
+          {
+            ...first,
+            data: {
+              ...first.data,
+              approverResolver: {
+                memberIds: ['member-other'],
+                type: 'DIRECT',
+              },
+              excludeNodeActors: {
+                nodeIds: ['task_finance'],
+                whenEmpty: 'INITIATOR_MANAGER',
+              },
+              label: '覆核',
+            },
+            id: 'task_second',
+          },
+        ],
+      },
+    });
+
+    // The exclusion reads the case's log and tasks; a preview has none.
+    const { getRepository } = (
+      fixture.service as unknown as {
+        readonly approvalInstanceRepository: {
+          readonly manager: { readonly getRepository: jest.Mock };
+        };
+      }
+    ).approvalInstanceRepository.manager;
+    const readRepository = getRepository.getMockImplementation() as (
+      entity: unknown,
+    ) => object;
+
+    getRepository.mockImplementation((entity: unknown): object => ({
+      find: (): Promise<readonly never[]> => Promise.resolve([]),
+      ...readRepository(entity),
+    }));
+
+    const { stages } = await preview(fixture);
+
+    expect(stages.map((stage) => [stage.nodeId, stage.status])).toEqual([
+      ['task_finance', 'RESOLVED'],
+      ['task_second', 'DECIDED_LATER'],
+    ]);
+  });
+
+  it('tells the customFields resolver it is only a preview', async (): Promise<void> => {
+    const resolveCustomFields = jest.fn(
+      (
+        _input: BPMInitiatorCustomFieldsInput,
+      ): Promise<Readonly<Record<string, unknown>>> => Promise.resolve({}),
+    );
+    const fixture = createPreviewFixture({
+      initiatorCustomFieldsResolver: { resolveCustomFields },
+      submissionApproverPreviewEnabled: true,
+    });
+
+    await preview(fixture);
+    await fixture.service.submitApprovalInstance({
+      formDataJson: '{"amount":1000}',
+      initiatorMemberId: 'member-001',
+      initiatorMetadataSnapshotJson: null,
+      templateId: 'template-1',
+      title: null,
+    });
+
+    const [previewed, submitted] = resolveCustomFields.mock.calls.map(
+      ([input]) => input,
+    );
+
+    expect(previewed).toMatchObject({ preview: true, purpose: 'SUBMISSION' });
+    expect(submitted).toMatchObject({ purpose: 'SUBMISSION' });
+    expect(submitted).not.toHaveProperty('preview');
+  });
+
+  it('answers 403 while the host has not turned it on', async (): Promise<void> => {
+    await expect(preview(createPreviewFixture({}))).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  it('refuses a member who may not start the template', async (): Promise<void> => {
+    await expect(
+      preview(
+        createPreviewFixture(
+          { submissionApproverPreviewEnabled: true },
+          'initiator.memberId == "someone-else"',
+        ),
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });

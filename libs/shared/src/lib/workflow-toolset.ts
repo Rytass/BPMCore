@@ -50,6 +50,12 @@ import {
   isExclusiveGatewaySourceEdge,
   readWorkflowDefinitionIssue,
   readDefaultExcludeFormMembersWhenEmpty,
+  readConditionField,
+  readConditionValueList,
+  convertConditionValue,
+  shouldConditionOperatorUseValue,
+  readFilledEntryCondition,
+  readNextConditionOperator,
 } from './workflow-graph';
 import { readNodeFieldAccess } from './field-access';
 import { FIELD_ACCESS_DISPLAYS, FIELD_ACCESS_FILLS } from './field-access-lint';
@@ -163,11 +169,12 @@ const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
     "startPositionLevel 為起始職等，職等低於它的主管穿過不簽、第一位達到的主管才開始簽，省略＝第一位有職等的主管就開始簽，不可高於 minPositionLevel。改寫簽核人時，若沒有帶 startFrom／startPositionLevel／skipWhenStartReached 這三個 key，會沿用節點原有的設定；要改回從發起人起算請傳 startFrom: { type: 'INITIATOR' } 或 null，要清掉起始職等請傳 startPositionLevel: null，要取消略過請傳 skipWhenStartReached: false 或 null。" +
     '只有真的互斥時才不沿用：這次傳 CHAIN_CONTINUATION 起點就不沿用原有的 skipWhenStartReached；這次傳 skipWhenStartReached: true 而節點原本是接續起點，就不沿用原有的起點（改回從發起人起算，節點摘要會顯示主管鏈起點=發起人））；ORG_UNIT_MANAGER: { type, orgUnitId, fallback? }；' +
     "fallback（無主管時的改派）可為 { type: 'NONE' }（預設，停止流程）、{ type: 'DIRECT', memberId, allowInitiatorSelfApproval? }（改派固定會員）、或 { type: 'POSITION', positionId, allowInitiatorSelfApproval?, limitToInitiatorOrgUnitScope? }（改派給該職位目前的有效成員，多人時全部成為簽核人；limitToInitiatorOrgUnitScope 同 POSITION 來源，沿用規則也相同）；" +
-    'DYNAMIC_FORM: { type, formPath }（formPath 指向表單上的「人員選擇」欄位，直接由欄位裡的人簽；欄位須是必填且不會被隱藏。用在知會節點時可以是非必填欄位，空白就不通知任何人，但不能是可能被隱藏、或由後面關卡才補填的欄位）；EXPRESSION: { type, expression }；' +
+    'DYNAMIC_FORM: { type, formPath }（formPath 指向表單上的「人員選擇」欄位，直接由欄位裡的人簽；欄位須是必填且不會被隱藏；簽核關卡要用非必填欄位時，這一關的進入條件必須剛好是該欄位「已填寫」的運算式（list_form_fields 的 filledCondition，原樣貼上），空白就略過這一關，FORM_MEMBER_MANAGER 與 startFrom FORM_MEMBER 同此規則。用在知會節點時可以是非必填欄位，空白就不通知任何人，但不能是可能被隱藏、或由後面關卡才補填的欄位）；EXPRESSION: { type, expression }；' +
+    'INITIATOR: { type }（申請人本人；代送的單仍是申請人，不是代送的人。不能與「申請人不可自簽」excludeInitiator 並用；知會節點也能用）；' +
     'FORM_ORG_UNIT_MANAGER: { type, formPath, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「組織選擇」欄位，簽該組織的主管）；' +
     'FORM_MEMBER_MANAGER: { type, formPath, levelsUp, preferClosestOrgUnit?, fallback? }（formPath 指向表單上的「人員選擇」單選欄位，簽該成員往上 levelsUp 層的主管）；' +
     'NODE_ACTOR: { type, nodeIds[] }（簽核人是前面指定簽核關卡實際簽核的人，nodeIds 為那些關卡的節點 id；複選多個關卡時只取最近實際走到的那一關的簽核人，不是全部關卡的簽核人）；' +
-    'NODE_ACTOR_MANAGER: { type, nodeIds[], levelsUp, preferClosestOrgUnit?, fallback? }（前面指定關卡實際簽核的人往上 levelsUp 層的主管）。FORM_ORG_UNIT_MANAGER／FORM_MEMBER_MANAGER／NODE_ACTOR_MANAGER 的 fallback 規則同上，NODE_ACTOR 沒有 fallback；這四種來源必填的 formPath／nodeIds 缺漏時不會被改成直屬主管，而是保留為未完成的設定，validate_workflow 會回報；知會節點的收件人也能用這四種來源，規則與簽核節點相同（表單欄位須是必填且不會被隱藏、前面關卡須是每條路徑都會經過、一定有人簽核的簽核關卡），不符時發布檢查會回報（validate_workflow 只回報結構問題：缺 formPath／nodeIds、levelsUp 無效、fallback 空白；表單欄位與前面關卡的規則只有發布檢查會擋）。',
+    'NODE_ACTOR_MANAGER: { type, nodeIds[], levelsUp, preferClosestOrgUnit?, fallback? }（前面指定關卡實際簽核的人往上 levelsUp 層的主管）。FORM_ORG_UNIT_MANAGER／FORM_MEMBER_MANAGER／NODE_ACTOR_MANAGER 的 fallback 規則同上，NODE_ACTOR 沒有 fallback；這四種來源必填的 formPath／nodeIds 缺漏時不會被改成直屬主管，而是保留為未完成的設定，validate_workflow 會回報；知會節點的收件人也能用這四種來源，規則與簽核節點相同（知會節點用 FORM_MEMBER_MANAGER／FORM_ORG_UNIT_MANAGER 時表單欄位須是必填且不會被隱藏、前面關卡須是每條路徑都會經過、一定有人簽核的簽核關卡），不符時發布檢查會回報（validate_workflow 只回報結構問題：缺 formPath／nodeIds、levelsUp 無效、fallback 空白；表單欄位與前面關卡的規則只有發布檢查會擋）。',
   properties: {
     type: {
       enum: [
@@ -180,6 +187,7 @@ const APPROVER_RESOLVER_SCHEMA: JsonSchema = {
         'ORG_UNIT_MANAGER',
         'DYNAMIC_FORM',
         'EXPRESSION',
+        'INITIATOR',
         'FORM_ORG_UNIT_MANAGER',
         'FORM_MEMBER_MANAGER',
         'NODE_ACTOR',
@@ -405,7 +413,8 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
     description:
       '設定簽核節點的時效與逾時處理。每次呼叫都會用你給的欄位整組取代原有時效，沒給的欄位用預設（期限 2 日、日曆日、逾時=REMIND 提醒、不預警）；只想改其中一項時，要連同其他欄位的原值一起傳（原值見 get_workflow_snapshot）。enabled=false 會移除整組時效設定。期限以「數量 + 單位」表示（DAY 日 / HOUR 小時），不接受 ISO duration 字串。' +
       'calendar=BUSINESS_DAY 時「日」會跳過非工作日（由 host 注入的行事曆決定，含國定假日與補班日），僅在 durationUnit=DAY 時有意義。' +
-      'onTimeout=ESCALATE 時可用 escalateLevelsUp 指定往上幾層主管。warningAt 為預警比例，必須大於 0 且小於 1，否則整個呼叫會失敗。',
+      'onTimeout=ESCALATE 時可用 escalateLevelsUp 指定往上幾層主管。warningAt 為預警比例，必須大於 0 且小於 1，否則整個呼叫會失敗。' +
+      'AUTO_APPROVE（自動核准）、ESCALATE（升級主管）、TERMINATE_INSTANCE（終止案件）都可以設定，但要執行逾期掃描的系統端有開啟才會執行，否則逾期只會提醒。',
     inputSchema: objectSchema(
       {
         nodeId: { type: 'string' },
@@ -424,7 +433,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_user_task_exclude_initiator',
     description:
-      '設定簽核節點的「申請人不可自簽」（職責分離）。enabled=true 時，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。' +
+      '設定簽核節點的「申請人不可自簽」（職責分離）。enabled=true 時，申請人本人（含其代理人）不會成為此關的簽核人，也不能被轉簽或加簽到此關；enabled=false 會移除此設定。簽核人是申請人本人（INITIATOR）的關卡不可開啟。' +
       'whenEmpty 為排除後沒有任何簽核人時的處理：INITIATOR_MANAGER=改由申請人的直屬主管簽核（預設）；SKIP_NODE=跳過此關；FAIL=停止流程並提示。',
     inputSchema: objectSchema(
       {
@@ -522,13 +531,14 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'set_edge_condition',
     description:
-      '設定條件分流輸出連線的條件（依綁定表單欄位）。fieldKey 不存在或還沒有表單時不會報錯，而是把條件清空；運算子不適用該欄位型別、或選項值不在選項裡時，會被改成該欄位的預設運算子或第一個選項；呼叫後要看回傳 snapshot 的條件確認寫對了。fieldKey 為表單欄位、operator 為比較運算子、value 為比較值；系統會自動編譯為 CEL 條件並產生標籤。多選欄位（核取方塊，或多選模式的下拉）的值是清單，EQUALS 代表「包含」該選項、NOT_EQUALS 代表「不包含」；IS_FILLED／IS_EMPTY 代表有／沒有勾選任何選項。需先綁定表單。',
+      '設定條件分流輸出連線的條件（依綁定表單欄位）。fieldKey 不存在或還沒有表單時不會報錯，而是把條件清空；運算子不適用該欄位型別、或選項值不在選項裡時，會被改成該欄位的預設運算子或第一個選項；呼叫後要看回傳 snapshot 的條件確認寫對了。fieldKey 為表單欄位、operator 為比較運算子、value 為比較值；系統會自動編譯為 CEL 條件並產生標籤。多選欄位（核取方塊，或多選模式的下拉）的值是清單，EQUALS 代表「包含」該選項、NOT_EQUALS 代表「不包含」，CONTAINS_ANY 代表「包含任一個」（要比對的選項值放 values 陣列，不要放 value；用在不是多選的欄位、或有值不在選項裡時會報錯，不會寫入）；組織選擇（org_unit）欄位的值是一個組織 id：EQUALS／NOT_EQUALS 的 value 放一個 id，CONTAINS_ANY 代表「屬於任一個」（id 放 values 陣列）；只比對列出的組織，不含下層；id 要先用 list_org_units 查，查不到的會報錯、不寫入；IS_FILLED／IS_EMPTY 代表有／沒有勾選任何選項。需先綁定表單。',
     inputSchema: objectSchema(
       {
         edgeId: { type: 'string' },
         fieldKey: { type: ['string', 'null'] },
         operator: { enum: [...CONDITION_OPERATOR_ENUM, null], type: ['string', 'null'] },
         value: { type: ['string', 'null'] },
+        values: { items: { type: 'string' }, type: 'array' },
       },
       ['edgeId'],
     ),
@@ -667,7 +677,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'list_form_fields',
     description:
-      '列出目前綁定表單的欄位，供設定條件分流條件與簽核人來源時參考：fieldKey、型別（type）、標籤、必填、是否隱藏（hidden）、顯示條件摘要（visibility，沒有條件為 null）；單選／下拉／自動完成／複選欄位另有 selection（single＝單選、multiple＝複選）與 options（value 是存的值、label 是畫面文字；選項來自資料來源時沒有 options、optionsFromDataSource 為 true）；人員選擇（member）與組織選擇（org_unit）欄位另有 flowUse，說明可用在哪種簽核人來源，formPath 填 fieldKey。',
+      '列出目前綁定表單的欄位，供設定條件分流條件與簽核人來源時參考：fieldKey、型別（type）、標籤、必填、是否隱藏（hidden）、顯示條件摘要（visibility，沒有條件為 null）；單選／下拉／自動完成／複選欄位另有 selection（single＝單選、multiple＝複選）與 options（value 是存的值、label 是畫面文字；選項來自資料來源時沒有 options、optionsFromDataSource 為 true）；人員選擇（member）與組織選擇（org_unit）欄位另有 flowUse，說明可用在哪種簽核人來源，formPath 填 fieldKey；非必填且不會被隱藏的人員選擇欄位另有 filledCondition，是「已填寫」的運算式，簽核關卡要用這個欄位時把它原樣設成該關的進入條件。',
     inputSchema: objectSchema({}, []),
     kind: 'query',
   },
@@ -680,7 +690,7 @@ export const WORKFLOW_TOOLSET: readonly WorkflowTool[] = [
   {
     name: 'list_org_units',
     description:
-      '列出組織單位（id、名稱），供指定 ORG_UNIT_MEMBER / ORG_UNIT_POSITION / ORG_UNIT_MANAGER 簽核人時取得真實 orgUnitId。',
+      '列出組織單位（id、名稱），供指定 ORG_UNIT_MEMBER / ORG_UNIT_POSITION / ORG_UNIT_MANAGER 簽核人，或用組織選擇欄位設定分流條件時取得真實 orgUnitId。',
     inputSchema: objectSchema({}, []),
     kind: 'query',
   },
@@ -1129,10 +1139,15 @@ export async function executeWorkflowTool(
       return finalizeMutation('macro', result);
     }
 
-    const command = carryOverApproverSettings(
+    const primitive = carryOverApproverSettings(
       buildPrimitiveCommand(toolName, input, state.definition),
       state,
       input,
+    );
+    const command = await withOrgUnitConditionNames(
+      primitive,
+      state,
+      options.directory,
     );
     const unmet =
       readCommandPrecondition(state, command) ??
@@ -1162,6 +1177,90 @@ export async function executeWorkflowTool(
   } catch (error: unknown) {
     return { error: readToolError(error), ok: false };
   }
+}
+
+/**
+ * A condition on a 組織選擇 field with the directory's names for its label.
+ * Throws on an id the directory does not have, given or carried over from the
+ * stored condition: the command cannot tell, and would store a finished
+ * condition that never holds.
+ */
+async function withOrgUnitConditionNames(
+  command: WorkflowCommand,
+  state: WorkflowDesignerState,
+  directory: ExecuteWorkflowToolOptions['directory'],
+): Promise<WorkflowCommand> {
+  if (command.type !== 'setEdgeCondition' || !directory) {
+    return command;
+  }
+
+  const stored = state.definition.edges.find(
+    (edge) => edge.id === command.edgeId,
+  )?.data;
+  const field = readConditionField(
+    state.formSchema,
+    command.fieldKey ?? stored?.conditionFieldKey ?? null,
+  );
+
+  if (field?.type !== 'org_unit') {
+    return command;
+  }
+
+  const operator = readNextConditionOperator(
+    field,
+    command.operator ?? stored?.conditionOperator ?? null,
+  );
+
+  if (!operator || !shouldConditionOperatorUseValue(operator)) {
+    return command;
+  }
+
+  const storedField = readConditionField(
+    state.formSchema,
+    stored?.conditionFieldKey ?? null,
+  );
+  // As `applySetEdgeCondition` does: without a new value the stored one stays.
+  const nextValue =
+    command.value ??
+    (storedField?.type === 'org_unit'
+      ? convertConditionValue(
+          stored?.conditionValue ?? null,
+          stored?.conditionOperator,
+          operator,
+        )
+      : null);
+  const writtenIds =
+    command.values ??
+    (operator === 'CONTAINS_ANY'
+      ? readConditionValueList(nextValue)
+      : nextValue
+        ? [nextValue]
+        : []);
+
+  if (writtenIds.length === 0) {
+    return command;
+  }
+
+  const units = await directory.listOrgUnits();
+
+  if (units.length === 0) {
+    throw new Error('組織清單是空的，可能還沒載入；條件沒有寫入，請稍後再試。');
+  }
+
+  const unknownId = writtenIds.find(
+    (id) => !units.some((unit) => unit.id === id),
+  );
+
+  if (unknownId !== undefined) {
+    throw new Error(
+      `找不到這個組織：${unknownId}。請先用 list_org_units 查出真實的組織 id。`,
+    );
+  }
+
+  return {
+    ...command,
+    valueOptions: units.map(({ id, name }) => ({ id, name })),
+  };
 }
 
 /**
@@ -1705,6 +1804,13 @@ function buildPrimitiveCommand(
         fieldKey: readNullableString(input, 'fieldKey'),
         operator: readNullableEnum(input, 'operator', CONDITION_OPERATOR_ENUM),
         value: readNullableString(input, 'value'),
+        ...(Array.isArray(input['values'])
+          ? {
+              values: input['values'].filter(
+                (value): value is string => typeof value === 'string',
+              ),
+            }
+          : {}),
       };
     case 'set_edge_default':
       return {
@@ -1816,7 +1922,7 @@ function readFormFieldFlowUse(field: FormFieldDefinition): string | null {
   }
 
   if (field.type === 'org_unit') {
-    return '可當簽核人來源：FORM_ORG_UNIT_MANAGER（簽這個組織的主管）；formPath 填這個 fieldKey';
+    return '可當簽核人來源：FORM_ORG_UNIT_MANAGER（簽這個組織的主管）；formPath 填這個 fieldKey。也可以用 set_edge_condition 比對組織 id';
   }
 
   return null;
@@ -1831,6 +1937,13 @@ function readFormFieldCatalog(schema: FormDefinitionSchema | null): unknown {
         ? readFormFieldSelectionMode(field)
         : null;
       const flowUse = readFormFieldFlowUse(field);
+      const filledCondition =
+        field.type === 'member' &&
+        !field.required &&
+        !field.hidden &&
+        !field.visibleWhen?.trim()
+          ? readFilledEntryCondition(field)
+          : null;
 
       return {
         fieldKey: field.fieldKey,
@@ -1849,6 +1962,7 @@ function readFormFieldCatalog(schema: FormDefinitionSchema | null): unknown {
           ? { optionsFromDataSource: true }
           : {}),
         ...(flowUse === null ? {} : { flowUse }),
+        ...(filledCondition === null ? {} : { filledCondition }),
       };
     }),
     hasBoundForm: Boolean(schema),
@@ -2200,6 +2314,8 @@ function parseApproverResolver(value: unknown): ApproverResolver {
         ...(fallback ? { fallback } : {}),
       };
     }
+    case 'INITIATOR':
+      return { type: 'INITIATOR' };
     case 'DYNAMIC_FORM': {
       const formPath = readNonEmptyString(value['formPath']);
 

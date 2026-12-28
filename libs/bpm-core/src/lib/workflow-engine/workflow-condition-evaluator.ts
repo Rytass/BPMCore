@@ -2,6 +2,7 @@ import {
   WorkflowEdge,
   WorkflowEdgeConditionOperator,
 } from '@rytass/bpm-core-shared/workflow';
+import { readConditionValueList } from '@rytass/bpm-core-shared/workflow-graph';
 import { isEmptyWorkflowValue, readOwnFormValue } from './workflow-form-value';
 
 export type WorkflowConditionContext = Readonly<{
@@ -59,6 +60,15 @@ function compareWorkflowValues(
   // instance on a coincidence, so it never matches (ADR 16 §3.8).
   if (isNonPrimitiveValue(actualValue)) {
     return false;
+  }
+
+  if (operator === 'CONTAINS_ANY') {
+    const picked: readonly unknown[] = Array.isArray(actualValue)
+      ? actualValue
+      : [actualValue];
+    const wanted = new Set<unknown>(readConditionValueList(expectedValue));
+
+    return picked.some((value) => wanted.has(normalizeWorkflowValue(value)));
   }
 
   if (Array.isArray(actualValue)) {

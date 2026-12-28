@@ -2,7 +2,10 @@ import { act, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import * as workflowApi from '@rytass/bpm-core-client/workflow';
 import { BPMGraphQLRequestError } from '@rytass/bpm-core-client';
-import { SIGNER_RECALL_ERROR_CODES } from '@rytass/bpm-core-shared/status';
+import {
+  SIGNER_RECALL_ERROR_CODES,
+  SIGNER_RECALL_REFUSED_BY_HOST,
+} from '@rytass/bpm-core-shared/status';
 import { SignerRecallModal } from './SignerRecallModal';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -300,6 +303,35 @@ describe('SignerRecallModal', () => {
 
     // Every code reads differently: no two share a sentence by accident.
     expect(sentences.size).toBe(12);
+  });
+
+  it('shows what the host said when the host refuses', async (): Promise<void> => {
+    api.recallTaskApproval.mockRejectedValue(
+      new BPMGraphQLRequestError(
+        '憑證已鎖定；額度已占用',
+        [
+          { message: '憑證已鎖定', path: '', reason: 'HOST_RULE' },
+          { message: '額度已占用', path: '', reason: 'HOST_RULE' },
+        ],
+        SIGNER_RECALL_REFUSED_BY_HOST,
+      ),
+    );
+    await render();
+    await click('確認取回');
+
+    expect(errorText()).toBe('憑證已鎖定；額度已占用');
+    expect(button('確認取回').disabled).toBe(true);
+  });
+
+  it('can be retried when the host check did not answer in time', async (): Promise<void> => {
+    api.recallTaskApproval.mockRejectedValue(
+      refusal('BPM_INSTANCE_GUARD_TIMEOUT', 'Instance guard did not answer'),
+    );
+    await render();
+    await click('確認取回');
+
+    expect(errorText()).toBe(GENERIC_MESSAGE);
+    expect(button('確認取回').disabled).toBe(false);
   });
 
   it('treats a code it does not know as a refusal all the same', async (): Promise<void> => {

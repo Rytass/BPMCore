@@ -104,6 +104,7 @@ interface WorkflowLintCopy {
   readonly fieldAccessManagerChainReached: (name: string) => string;
   readonly fieldAccessSkipNode: (name: string) => string;
   readonly fieldAccessUnknownField: (name: string, fieldKey: string) => string;
+  readonly initiatorApproverExcluded: (name: string) => string;
   readonly legacyFieldPermissions: (name: string) => string;
   readonly noPathToEnd: (name: string) => string;
   readonly nodeTypeLabels: ReadonlyMap<string, string>;
@@ -300,6 +301,8 @@ const WORKFLOW_LINT_COPY: Readonly<
       `The approval node "${name}" has fields to fill in, so what "Initiator cannot self-approve" (申請人不能自簽) does when nobody is left to sign cannot be "Skip this step" (跳過此關); otherwise the case would be approved with nobody filling them in.`,
     fieldAccessUnknownField: (name, fieldKey): string =>
       `The field settings of the approval node "${name}" name the field "${fieldKey}", which is not a top-level field of the bound form (a table is set as a whole).`,
+    initiatorApproverExcluded: (name): string =>
+      `The approval node "${name}" is signed by the applicant (申請人本人), so "Initiator cannot self-approve" (申請人不可自簽) must be off; otherwise nobody could ever sign it.`,
     legacyFieldPermissions: (name): string =>
       `The approval node "${name}" still carries the old "fieldPermissions" setting, which never took effect. Remove it from the node (through the API until the designer can) and set the fields again.`,
     noPathToEnd: (name): string =>
@@ -481,6 +484,8 @@ const WORKFLOW_LINT_COPY: Readonly<
       `簽核節點「${name}」有補填欄位，「申請人不能自簽」的無人可簽處理不能選「跳過此關」，否則這張單沒有人補填就核准了。`,
     fieldAccessUnknownField: (name, fieldKey): string =>
       `簽核節點「${name}」的欄位設定指定了表單第一層沒有的欄位「${fieldKey}」（表格整張一起設定）。`,
+    initiatorApproverExcluded: (name): string =>
+      `簽核節點「${name}」的簽核人是「申請人本人」，不能開啟「申請人不可自簽」，否則這一關沒有人可以簽。`,
     legacyFieldPermissions: (name): string =>
       `簽核節點「${name}」還帶著從未生效的舊設定「fieldPermissions」。請先移除（設計器支援前請透過 API 移除），再重新設定欄位。`,
     noPathToEnd: (name): string =>
@@ -1425,6 +1430,10 @@ function readFieldAccessTranslations(
 
   if (node.type === 'userTask') {
     return [
+      [
+        WORKFLOW_LINT_MESSAGES.initiatorApproverExcluded(node.id),
+        copy.initiatorApproverExcluded(name),
+      ],
       [
         WORKFLOW_LINT_MESSAGES.legacyFieldPermissions(node.id),
         copy.legacyFieldPermissions(name),

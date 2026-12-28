@@ -77,6 +77,7 @@ import {
   BPMResolvedNotificationOptions,
   DEFAULT_BPM_NOTIFICATION_OPTIONS,
 } from './notification-options';
+import { isSlaTimeoutActionEnabled } from './sla-timeout-actions';
 import {
   BPMNotificationObserver,
   BPM_NOTIFICATION_OBSERVER,
@@ -557,6 +558,11 @@ export class NotificationService {
     return result.affected ?? 0;
   }
 
+  /** `notificationEmailEnabled` as resolved, `auto` included. */
+  isEmailEnabled(): boolean {
+    return this.notificationOptions.emailEnabled;
+  }
+
   async getPreference(
     memberId: string,
     manager?: EntityManager,
@@ -982,15 +988,32 @@ export class NotificationService {
    * them one at a time, so by the time it reaches a task that task may have
    * been decided, or cancelled by a signer's recall; it must then get no
    * overdue or warning notice and no timeout action.
+   *
+   * A task that several members sign keeps its first signer as assignee while
+   * it waits for the others. It is answered without an assignee then, as it was
+   * before anybody signed, so the scan turns to the seats that are still open.
    */
   private async readOpenSlaTask(taskId: string): Promise<TaskEntity | null> {
     const task = await this.taskRepository.findOne({ where: { id: taskId } });
 
-    return task &&
-      (task.status === TaskStatusEnum.PENDING ||
-        task.status === TaskStatusEnum.IN_PROGRESS)
+    if (
+      !task ||
+      (task.status !== TaskStatusEnum.PENDING &&
+        task.status !== TaskStatusEnum.IN_PROGRESS)
+    ) {
+      return null;
+    }
+
+    if (!task.assigneeMemberId) {
+      return task;
+    }
+
+    const openMemberIds = await this.readOpenSeatMemberIds(task.id);
+
+    return openMemberIds.length === 0 ||
+      openMemberIds.includes(task.assigneeMemberId)
       ? task
-      : null;
+      : Object.assign(new TaskEntity(), task, { assigneeMemberId: null });
   }
 
   /**
@@ -1195,7 +1218,9 @@ export class NotificationService {
           customTemplate: node.data.notification?.customTemplate ?? null,
           instanceId: instance.id,
           payload: {
-            assigneeMemberId: task.assigneeMemberId,
+            // Whoever this notice is for, as in an assignment notice: a task
+            // that several members sign may have no assignee.
+            assigneeMemberId: recipientMemberId,
             instanceId: instance.id,
             instanceTitle: instance.title,
             nodeId: node.id,
@@ -1413,7 +1438,7 @@ export class NotificationService {
     task,
     trigger,
   }: {
-    /** Every manager above the approver is one the stage keeps out. */
+    /** No manager above the approver may take it, or theirs has a seat already. */
     readonly escalationSkipped?: boolean;
     readonly instance: ApprovalInstanceEntity;
     readonly node: UserTaskNode;
@@ -1487,6 +1512,17 @@ export class NotificationService {
     );
 
     if (timeoutAction === 'AUTO_APPROVE') {
+      // A member given a seat later gets the overdue notice, which brings the
+      // scan back here; on a task that several members sign it would sign for
+      // another of them. SEQUENTIAL is left out: each turn times out in turn.
+      if (isGroupTask(task) && (await this.hasSlaAutoApproval(task.id))) {
+        this.logger.log(
+          `SLA auto-approve already applied for task ${task.id}; skipping.`,
+        );
+
+        return;
+      }
+
       const actorMemberId = await this.resolveTaskActorMemberId(task);
 
       try {
@@ -1527,8 +1563,15 @@ export class NotificationService {
     if (timeoutAction === 'ESCALATE') {
       // Escalation moves the work onto a new task that keeps the (already
       // elapsed) due date, so without this guard the next scan would escalate
-      // it again, one management level per scan.
-      if (hasSlaEscalationStep(task)) {
+      // it again, one management level per scan. On a task that several members
+      // sign only a seat moves, and only that seat says so.
+      const seats = isGroupTask(task)
+        ? await this.taskCandidateRepository.find({
+            where: { taskId: task.id },
+          })
+        : [];
+
+      if ([task, ...seats].some(hasSlaEscalationStep)) {
         this.logger.log(
           `SLA escalation already applied for task ${task.id}; skipping.`,
         );
@@ -1545,8 +1588,20 @@ export class NotificationService {
           workflowEngine,
         });
 
-      if (!targetMemberId || targetMemberId === actorMemberId) {
-        if (passedExcluded) {
+      // A member has one seat per task, so the engine refuses to move a seat to
+      // somebody who signed it or still has to.
+      const targetHasSeat = seats.some(
+        (seat) =>
+          seat.memberId === targetMemberId &&
+          !SEAT_LEFT_STATUSES.includes(seat.status),
+      );
+
+      if (
+        !targetMemberId ||
+        targetMemberId === actorMemberId ||
+        targetHasSeat
+      ) {
+        if (passedExcluded || targetHasSeat) {
           await this.recordSlaActivity({
             escalationSkipped: true,
             instance,
@@ -1585,21 +1640,32 @@ export class NotificationService {
     });
   }
 
+  /**
+   * Whether a timeout approval of this task was committed. A failed one rolls
+   * its activity row back with it, so it can be tried again.
+   */
+  private async hasSlaAutoApproval(taskId: string): Promise<boolean> {
+    const decisions = await this.activityLogRepository.find({
+      where: { eventType: ActivityLogEventTypeEnum.TASK_DECIDED, taskId },
+    });
+
+    return decisions.some(
+      ({ payload }) => payload['automatic'] === 'SLA_AUTO_APPROVE',
+    );
+  }
+
   private async resolveTaskActorMemberId(task: TaskEntity): Promise<string> {
     if (task.assigneeMemberId) {
       return task.assigneeMemberId;
     }
 
-    const candidate = await this.taskCandidateRepository.findOne({
-      order: { createdAt: 'ASC' },
-      where: { taskId: task.id },
-    });
+    const [memberId] = await this.readOpenSeatMemberIds(task.id);
 
-    if (!candidate) {
+    if (!memberId) {
       throw new NotFoundException(`Task ${task.id} has no actor candidate`);
     }
 
-    return candidate.memberId;
+    return memberId;
   }
 
   private async resolveTaskRecipientMemberIds(
@@ -1609,19 +1675,20 @@ export class NotificationService {
       return [task.assigneeMemberId];
     }
 
+    return this.readOpenSeatMemberIds(task.id);
+  }
+
+  /** The members who can still act on a task, in seat order, each once. */
+  private async readOpenSeatMemberIds(
+    taskId: string,
+  ): Promise<readonly string[]> {
     const candidates = await this.taskCandidateRepository.find({
       order: { createdAt: 'ASC' },
-      where: { taskId: task.id },
+      where: { taskId },
     });
 
     return uniqueStrings(
-      candidates
-        .filter(
-          (candidate) =>
-            candidate.status === TaskCandidateStatusEnum.PENDING ||
-            candidate.status === TaskCandidateStatusEnum.CLAIMED,
-        )
-        .map((candidate) => candidate.memberId),
+      candidates.filter(isOpenSeat).map((candidate) => candidate.memberId),
     );
   }
 
@@ -1886,29 +1953,37 @@ function readInstanceGuardFailureReason(error: unknown): string {
   return `HTTP_${error.getStatus()}`;
 }
 
-function hasSlaEscalationStep(task: TaskEntity): boolean {
-  return task.delegationChain.some(
+function hasSlaEscalationStep({
+  delegationChain,
+}: Pick<TaskEntity | TaskCandidateEntity, 'delegationChain'>): boolean {
+  return delegationChain.some(
     (step) => step['reason'] === SLA_ESCALATION_DELEGATION_REASON,
   );
 }
 
-function isSlaTimeoutActionEnabled(
-  action: NonNullable<UserTaskNode['data']['sla']>['onTimeout'],
-  options: BPMResolvedNotificationOptions,
-): boolean {
-  if (action === 'AUTO_APPROVE') {
-    return options.slaTimeoutAutoApproveEnabled;
-  }
+/** Whether several members share the task, each with a seat of their own. */
+function isGroupTask(task: TaskEntity): boolean {
+  const policyType = task.decisionPolicySnapshot?.['type'];
 
-  if (action === 'ESCALATE') {
-    return options.slaTimeoutEscalateEnabled;
-  }
+  return (
+    policyType === 'PARALLEL_ALL' ||
+    policyType === 'PARALLEL_ANY' ||
+    policyType === 'QUORUM'
+  );
+}
 
-  if (action === 'TERMINATE_INSTANCE') {
-    return options.slaTimeoutTerminateInstanceEnabled;
-  }
+/** Seat states from which a member can be given the task again. */
+const SEAT_LEFT_STATUSES: readonly TaskCandidateStatusEnum[] = [
+  TaskCandidateStatusEnum.CANCELLED,
+  TaskCandidateStatusEnum.SUPERSEDED,
+  TaskCandidateStatusEnum.TRANSFERRED,
+];
 
-  return options.slaTimeoutRemindEnabled;
+function isOpenSeat({ status }: TaskCandidateEntity): boolean {
+  return (
+    status === TaskCandidateStatusEnum.PENDING ||
+    status === TaskCandidateStatusEnum.CLAIMED
+  );
 }
 
 function createNotificationEntity({

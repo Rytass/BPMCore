@@ -22,6 +22,7 @@ export class ApprovalInstanceCaseTitleFields {
         instance.formDefinitionSnapshot as CaseTitleInstance['formDefinitionSnapshot'],
       id: instance.id,
       title: instance.title,
+      workflowSnapshot: instance.workflowSnapshot,
     });
   }
 }

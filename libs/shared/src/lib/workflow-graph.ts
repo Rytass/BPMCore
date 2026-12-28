@@ -240,6 +240,8 @@ export const WORKFLOW_LINT_MESSAGES = Object.freeze({
     `workflow.nodes.${nodeId}.excludeInitiator.whenEmpty cannot be SKIP_NODE on a node with fillable fields`,
   fieldAccessUnknownField: (nodeId: string, fieldKey: string): string =>
     `workflow.nodes.${nodeId}.fieldAccess must name a field of the bound form: ${fieldKey}`,
+  initiatorApproverExcluded: (nodeId: string): string =>
+    `workflow.nodes.${nodeId}.excludeInitiator cannot be set when approverResolver is INITIATOR`,
   legacyFieldPermissions: (nodeId: string): string =>
     `workflow.nodes.${nodeId}.fieldPermissions is no longer supported: remove it and use fieldAccess instead`,
   noPathToEnd: (nodeId: string): string =>
@@ -264,6 +266,7 @@ export interface ConditionOperatorOption {
 export const CONDITION_OPERATOR_OPTIONS: readonly ConditionOperatorOption[] = [
   { id: 'EQUALS', name: '等於' },
   { id: 'NOT_EQUALS', name: '不等於' },
+  { id: 'CONTAINS_ANY', name: '包含任一個' },
   { id: 'GREATER_THAN', name: '大於' },
   { id: 'GREATER_THAN_OR_EQUALS', name: '大於等於' },
   { id: 'LESS_THAN', name: '小於' },
@@ -285,6 +288,16 @@ const MULTIPLE_SELECTION_OPERATOR_NAMES: Readonly<
 > = {
   EQUALS: '包含',
   NOT_EQUALS: '不包含',
+};
+
+/**
+ * The same for an org unit field, which holds one unit: with `CONTAINS_ANY`
+ * the unit picked is one of those listed.
+ */
+const ORG_UNIT_OPERATOR_NAMES: Readonly<
+  Partial<Record<WorkflowEdgeConditionOperator, string>>
+> = {
+  CONTAINS_ANY: '屬於任一個',
 };
 
 // ── SLA option catalogs & duration helpers ─────────────────────────────────
@@ -373,15 +386,19 @@ export function composeQuorumThreshold(
  * runtime can tell.
  *
  * Deliberately conservative: only `DIRECT` carries its member list in the
- * definition. Every other resolver depends on the org chart at the moment the
- * instance runs — an `ORG_MANAGER` may resolve to one manager, several, or
- * none (falling through to its fallback). Guessing a count for those would
- * reject templates that are in fact fine, which is worse than the check it
- * would buy.
+ * definition, and `INITIATOR` is always one person. Every other resolver
+ * depends on the org chart at the moment the instance runs — an `ORG_MANAGER`
+ * may resolve to one manager, several, or none (falling through to its
+ * fallback). Guessing a count for those would reject templates that are in
+ * fact fine, which is worse than the check it would buy.
  */
 export function readDesignTimeApproverCount(
   resolver: ApproverResolver,
 ): number | null {
+  if (resolver.type === 'INITIATOR') {
+    return 1;
+  }
+
   return resolver.type === 'DIRECT' ? resolver.memberIds.length : null;
 }
 
@@ -440,6 +457,7 @@ export function isSlaCalendarModeApplicable(duration: string): boolean {
 
 export const CONDITION_OPERATORS_REQUIRING_VALUE: readonly WorkflowEdgeConditionOperator[] =
   [
+    'CONTAINS_ANY',
     'EQUALS',
     'GREATER_THAN',
     'GREATER_THAN_OR_EQUALS',
@@ -1081,6 +1099,30 @@ export function isPassThroughExclusiveGateway(
 }
 
 /**
+ * `true` when an edge carries a finished condition. A condition is stored as a
+ * CEL expression, as structured fields, or as both: the designer writes both,
+ * but a definition built in code may carry only the structured fields, which
+ * the engine evaluates on their own. A field picked without an operator, or
+ * without the value its operator compares with, is still unfinished.
+ */
+export function hasCompleteEdgeCondition({
+  condition,
+  conditionFieldKey,
+  conditionOperator,
+  conditionValue,
+}: WorkflowEdgeData): boolean {
+  return Boolean(
+    condition?.trim() ||
+    (conditionFieldKey &&
+      conditionOperator &&
+      (conditionOperator === 'CONTAINS_ANY'
+        ? readConditionValueList(conditionValue).length > 0
+        : conditionValue ||
+          !shouldConditionOperatorUseValue(conditionOperator))),
+  );
+}
+
+/**
  * The nodes an approver at `nodeId` may send a case back to when the node lets
  * them pick (`returnBehavior.allowedTargets: 'ANY'`): the start event, which
  * hands the case back to the applicant, and every other user task that comes
@@ -1403,8 +1445,14 @@ export function readWorkflowDefinitionIssue(
   const excludeInitiatorNode = definition.nodes.find(
     (node) =>
       node.type === 'userTask' &&
-      Boolean(readExcludeInitiatorIssue(node.data.excludeInitiator)),
+      Boolean(
+        readExcludeInitiatorIssue(node.data.excludeInitiator),
+      ),
   );
+  const initiatorApproverExcludedIssue =
+    definition.nodes
+      .map((node) => readInitiatorApproverExcludedIssue(node))
+      .find((issue): issue is string => issue !== null) ?? null;
   // Shape only: whether the stages sit upstream is a publish-time graph rule
   // (`readExcludeNodeActorsIssues`), so a draft can be saved unfinished.
   const excludeNodeActorsIssue =
@@ -1438,7 +1486,7 @@ export function readWorkflowDefinitionIssue(
       isExclusiveGatewaySourceEdge(edge, definition.nodes) &&
       !passThroughGatewayIds.has(edge.source) &&
       !edge.data.isDefault &&
-      !edge.data.condition,
+      !hasCompleteEdgeCondition(edge.data),
   );
   // An exclusive gateway must keep one "其他情況" (default) outgoing edge,
   // otherwise the flow has no path when none of the conditions match — except
@@ -1492,6 +1540,10 @@ export function readWorkflowDefinitionIssue(
     return readExcludeInitiatorIssue(
       excludeInitiatorNode.data.excludeInitiator,
     );
+  }
+
+  if (initiatorApproverExcludedIssue) {
+    return initiatorApproverExcludedIssue;
   }
 
   if (excludeNodeActorsIssue) {
@@ -1552,7 +1604,8 @@ export function readNotifyServiceTaskIssue(node: WorkflowNode): string | null {
 
 /**
  * The designer-facing issue for a node's `excludeInitiator` setting, or `null`
- * when it is absent or well-formed.
+ * when it is absent or well-formed. Whether the setting suits the node's
+ * approver source is {@link readInitiatorApproverExcludedIssue}.
  */
 export function readExcludeInitiatorIssue(
   config: ExcludeInitiatorConfig | undefined,
@@ -1564,6 +1617,22 @@ export function readExcludeInitiatorIssue(
   return EXCLUDE_INITIATOR_WHEN_EMPTY_VALUES.includes(config?.whenEmpty)
     ? null
     : '簽核節點的「申請人不可自簽」需要指定沒有其他簽核人時的處理方式。';
+}
+
+/**
+ * The designer-facing issue for a stage the initiator signs (`INITIATOR`) that
+ * also keeps the initiator out (`excludeInitiator`), or `null`: the only
+ * approver the stage has could never sign it. The node's name is the only text
+ * in 「」, because the designer finds the node an issue is about by it.
+ */
+export function readInitiatorApproverExcludedIssue(
+  node: WorkflowNode,
+): string | null {
+  return node.type === 'userTask' &&
+    node.data.excludeInitiator !== undefined &&
+    node.data.approverResolver?.type === 'INITIATOR'
+    ? `簽核節點「${node.data.label}」由申請人本人簽核，不能同時設定申請人不可自簽，否則這一關沒有人可以簽。`
+    : null;
 }
 
 /**
@@ -2409,8 +2478,8 @@ export function readNodeActorSourceIssues(
  *   is above 1 (the engine reads anything below 1 as 1), and always for a
  *   `PERCENTAGE` threshold, whose head count only the org chart at run time
  *   knows;
- * - a `DIRECT` resolver that lists one member can only ever give one person,
- *   whatever the policy ({@link readDesignTimeApproverCount}), unless the
+ * - a `DIRECT` resolver that lists one member, or an `INITIATOR` one, can only
+ *   ever give one person, whatever the policy ({@link readDesignTimeApproverCount}), unless the
  *   stage keeps the initiator (`excludeInitiator`) or an earlier stage's
  *   approvers (`excludeNodeActors`) out with `whenEmpty: 'INITIATOR_MANAGER'`,
  *   or people picked in the form (`excludeFormMembers`) with
@@ -3533,15 +3602,20 @@ export function readConditionOperator(
 export function readConditionOperatorIds(
   field: FormFieldDefinition,
 ): readonly WorkflowEdgeConditionOperator[] {
-  // A member or org unit id is an opaque directory key: nobody can type the
-  // right one into a condition, so only "was someone picked" is offered.
+  // A member id is an opaque directory key: nobody can type the right one into
+  // a condition, so only "was someone picked" is offered.
   if (
     field.type === 'file_upload' ||
     field.type === 'member' ||
-    field.type === 'org_unit' ||
     field.type === 'table'
   ) {
     return ['IS_FILLED', 'IS_EMPTY'];
+  }
+
+  // An org unit id is just as opaque, but the designer has the org units at
+  // hand and offers them in a picker.
+  if (field.type === 'org_unit') {
+    return ['EQUALS', 'NOT_EQUALS', 'CONTAINS_ANY', 'IS_FILLED', 'IS_EMPTY'];
   }
 
   if (field.type === 'boolean') {
@@ -3566,7 +3640,66 @@ export function readConditionOperatorIds(
     ];
   }
 
-  return ['EQUALS', 'NOT_EQUALS', 'IS_FILLED', 'IS_EMPTY'];
+  return isMultipleSelectionConditionField(field)
+    ? ['EQUALS', 'NOT_EQUALS', 'CONTAINS_ANY', 'IS_FILLED', 'IS_EMPTY']
+    : ['EQUALS', 'NOT_EQUALS', 'IS_FILLED', 'IS_EMPTY'];
+}
+
+/**
+ * The option values of a `CONTAINS_ANY` condition, stored in the one string
+ * `conditionValue` has as a JSON array. Any other non-blank text is one value,
+ * so a value carried over from another operator still reads.
+ */
+export function readConditionValueList(
+  value: string | null | undefined,
+): readonly string[] {
+  if (!value?.trim()) {
+    return [];
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(value);
+
+    if (Array.isArray(parsed)) {
+      return [
+        ...new Set(
+          parsed.filter(
+            (item): item is string => typeof item === 'string' && item !== '',
+          ),
+        ),
+      ];
+    }
+  } catch {
+    // Not JSON: a single value.
+  }
+
+  return [value];
+}
+
+/** What `CONTAINS_ANY` stores for these option values; `[]` for none. */
+export function writeConditionValueList(values: readonly string[]): string {
+  return JSON.stringify([
+    ...new Set(values.filter((value) => value !== '')),
+  ]);
+}
+
+/**
+ * A condition value after its operator changed, so that switching between
+ * 「包含」 and 「包含任一個」 keeps the option picked instead of storing a list
+ * where one value belongs.
+ */
+export function convertConditionValue(
+  value: string | null,
+  from: WorkflowEdgeConditionOperator | null | undefined,
+  to: WorkflowEdgeConditionOperator | null | undefined,
+): string | null {
+  if (value === null || (from === 'CONTAINS_ANY') === (to === 'CONTAINS_ANY')) {
+    return value;
+  }
+
+  return to === 'CONTAINS_ANY'
+    ? writeConditionValueList([value])
+    : (readConditionValueList(value)[0] ?? null);
 }
 
 export interface ConditionValueOption {
@@ -3622,6 +3755,18 @@ export function readNextConditionValue(
 
   const valueOptions = readConditionValueOptions(field);
 
+  if (operator === 'CONTAINS_ANY') {
+    // Unlike one value, an empty list is left unfinished for the author to
+    // fill in: defaulting to the first option would route on a guess.
+    const values = readConditionValueList(value).filter(
+      (candidate) =>
+        valueOptions.length === 0 ||
+        valueOptions.some((option) => option.id === candidate),
+    );
+
+    return values.length > 0 ? writeConditionValueList(values) : undefined;
+  }
+
   if (valueOptions.length === 0) {
     return value ?? undefined;
   }
@@ -3637,39 +3782,63 @@ export function shouldConditionOperatorUseValue(
   return CONDITION_OPERATORS_REQUIRING_VALUE.includes(operator);
 }
 
+/**
+ * What a condition says, for the line it is on. `valueOptions` names values the
+ * form schema cannot: the org units an `org_unit` field is compared with.
+ */
 export function readConditionLabel(
   field: FormFieldDefinition | null,
   operator: WorkflowEdgeConditionOperator | undefined,
   value: string | undefined,
+  valueOptions: readonly ConditionValueOption[] = [],
 ): string | undefined {
   if (!field || !operator) {
     return undefined;
   }
 
   const operatorLabel = readConditionOperatorLabel(operator, field);
+  const readValueLabel = (item: string): string =>
+    valueOptions.find((option) => option.id === item)?.name ??
+    // Not the id: a key says nothing to whoever reads the line.
+    (field.type === 'org_unit'
+      ? '找不到的組織'
+      : readConditionValueLabel(field, item));
 
   if (!shouldConditionOperatorUseValue(operator)) {
     return `${field.label} ${operatorLabel}`;
+  }
+
+  if (operator === 'CONTAINS_ANY') {
+    const values = readConditionValueList(value);
+
+    return values.length > 0
+      ? `${field.label} ${operatorLabel} ${values
+          .map(readValueLabel)
+          .join('、')}`
+      : undefined;
   }
 
   if (!value) {
     return undefined;
   }
 
-  return `${field.label} ${operatorLabel} ${readConditionValueLabel(
-    field,
-    value,
-  )}`;
+  return `${field.label} ${operatorLabel} ${readValueLabel(value)}`;
 }
 
 export function readConditionOperatorLabel(
   operator: WorkflowEdgeConditionOperator,
   field?: FormFieldDefinition | null,
 ): string {
+  const fieldOperatorNames = !field
+    ? {}
+    : field.type === 'org_unit'
+      ? ORG_UNIT_OPERATOR_NAMES
+      : isMultipleSelectionConditionField(field)
+        ? MULTIPLE_SELECTION_OPERATOR_NAMES
+        : {};
+
   return (
-    (field && isMultipleSelectionConditionField(field)
-      ? MULTIPLE_SELECTION_OPERATOR_NAMES[operator]
-      : undefined) ??
+    fieldOperatorNames[operator] ??
     CONDITION_OPERATOR_OPTIONS.find((option) => option.id === operator)?.name ??
     operator
   );
@@ -3789,7 +3958,28 @@ export function readConditionExpression(
   }
 
   if (field.type === 'org_unit') {
-    // One org unit id (a string): only "was one picked" compiles, like member.
+    // One org unit id (a string), compared with the ids the designer picked.
+    if (operator === 'CONTAINS_ANY') {
+      const unitIds = readConditionValueList(value);
+
+      return unitIds.length === 0
+        ? undefined
+        : join([...present, `${fieldReference} in ${JSON.stringify(unitIds)}`]);
+    }
+
+    if (operator === 'EQUALS' || operator === 'NOT_EQUALS') {
+      if (!value) {
+        return undefined;
+      }
+
+      const equals = join([
+        ...present,
+        `${fieldReference} == ${JSON.stringify(value)}`,
+      ]);
+
+      return operator === 'EQUALS' ? equals : `!(${equals})`;
+    }
+
     const filled = [...present, `${fieldReference} != ""`];
 
     if (operator === 'IS_FILLED') {
@@ -3878,6 +4068,37 @@ export function readConditionExpression(
 }
 
 /**
+ * The entry condition 「<field> 已填寫」 as the designer writes it, for a field
+ * whose blank value is then sure to skip the node; `null` for a key that is not
+ * a plain identifier. That key cannot be guarded with `has()`
+ * ({@link readConditionExpression}), so on a form where nobody touched the
+ * field the condition throws instead of skipping.
+ */
+export function readFilledEntryCondition(
+  field: FormFieldDefinition,
+): string | null {
+  return isFormIdentifierKey(field.fieldKey)
+    ? (readConditionExpression(field, 'IS_FILLED', undefined) ?? null)
+    : null;
+}
+
+/**
+ * `true` when a node's entry condition is {@link readFilledEntryCondition} of
+ * the field: the node is then skipped whenever the field is blank, so an
+ * optional member field may name its approver. Compared as text on purpose: a longer or hand-written
+ * condition may well imply the same, but is not proof of it.
+ */
+export function isFieldFilledByEntryCondition(
+  field: FormFieldDefinition,
+  entryCondition: string | null | undefined,
+): boolean {
+  return (
+    typeof entryCondition === 'string' &&
+    entryCondition.trim() === readFilledEntryCondition(field)
+  );
+}
+
+/**
  * `a && (b && (c))` — see {@link readConditionExpression} for why. `terms` must
  * not be empty: the caller always passes the comparison itself, and an empty
  * list would yield `undefined` instead of an expression.
@@ -3931,8 +4152,9 @@ function createConditionGuard(
  * A multiple-selection value is a list, so "equals" cannot be a `==` against
  * one option: `form.x == "A"` is false for `["A"]`, and `!=` is true. The
  * operators keep their ids and get list meanings instead: `EQUALS` is
- * "contains", `NOT_EQUALS` is "does not contain", `IS_FILLED` is "at least one
- * picked", `IS_EMPTY` is "none picked". Ordering operators are not offered
+ * "contains", `NOT_EQUALS` is "does not contain", `CONTAINS_ANY` is "contains
+ * at least one of these", `IS_FILLED` is "at least one picked", `IS_EMPTY` is
+ * "none picked". Ordering operators are not offered
  * (see `readConditionOperatorIds`), so they compile to nothing.
  *
  * Null-safety follows cel-js: `&&` short-circuits (see
@@ -3967,6 +4189,23 @@ function readMultipleSelectionConditionExpression(
       filled,
       `${fieldReference} == null || ${fieldReference} == []`,
     );
+  }
+
+  if (operator === 'CONTAINS_ANY') {
+    const matches = readConditionValueList(value).map(
+      (item) =>
+        `${readConditionExpressionValue(field, item)} in ${fieldReference}`,
+    );
+
+    // The list is known to be one by the time `||` runs, so it does not matter
+    // that cel-js evaluates both of its sides.
+    return matches.length === 0
+      ? undefined
+      : join([
+          ...present,
+          ...(guarded ? [`${fieldReference} != ""`] : []),
+          matches.length === 1 ? matches[0] : `(${matches.join(' || ')})`,
+        ]);
   }
 
   if (!value || (operator !== 'EQUALS' && operator !== 'NOT_EQUALS')) {

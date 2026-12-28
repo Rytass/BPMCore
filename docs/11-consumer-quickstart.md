@@ -51,7 +51,9 @@ pnpm add -D @rytass/secret-adapter-vault-nestjs        # 型別需要，見下�
 
 ### 1a. 版本對照
 
-> 從既有版本升級：每次跨版的必要步驟（migration、宿主設定、被移除的匯出）列在 [`api-reference.md` 的升版清單](./api-reference.md#upgrading-from-025x-to-0260)。
+> 從既有版本升級：每次跨版的必要步驟（migration、宿主設定、被移除的匯出）列在 `api-reference.md` 的升版清單：
+> [從 0.31.x 升級](./api-reference.md#upgrading-from-031x)（必須先跑 migration，否則所有簽核決定都會失敗）、
+> [從 0.25.x 升到 0.26.0](./api-reference.md#upgrading-from-025x-to-0260)。
 
 四個套件的 peer range 是刻意放寬的（`@nestjs/core: >=10.0.0`、`graphql: >=16.0.0` 等），
 讓不同版本的 host 都接得上。代價是 **pnpm 的 `autoInstallPeers` 會把每個 peer 解析到當下最新版**，
@@ -68,7 +70,7 @@ pnpm add -D @rytass/secret-adapter-vault-nestjs        # 型別需要，見下�
 | `@apollo/server`                     | 5.x                |
 | `@as-integrations/express5`          | 1.x                |
 | `graphql`                            | 16.x               |
-| `typeorm`                            | 1.x                |
+| `typeorm`                            | 1.x（最低 0.3.25） |
 | `reflect-metadata`                   | 0.2.x（只能有一份）|
 | `pg`                                 | 8.x                |
 
@@ -523,6 +525,17 @@ BPMRootModule.forRoot({ signerRecallEnabled: true }); // 預設 false
 - 表單欄位不還原；取回者重簽時可以改值。
 - 被拒時，依 `extensions.originalError.code` 對照自己的文案；碼的常數可從 shared 套件的 `status` subpath import
   （`SIGNER_RECALL_ERROR_CODES`）。`message` 是英文，給 log 用。
+- 核准後宿主若已產生收不回的副作用，在 `instanceGuard` 實作選用的 `checkSignerRecall` 就能否決取回，回 409
+  `SIGNER_RECALL_REFUSED_BY_HOST`，畫面顯示宿主回傳的 `message`：
+
+  ```ts
+  checkSignerRecall: async ({ decision, instance, node }) =>
+    (await isVoucherLocked(instance.id, node.id, decision.id))
+      ? [{ message: '憑證附件已鎖定，不能取回', path: '', reason: 'HOST_RULE' }]
+      : [],
+  ```
+
+- 被取回的決定列帶 `recalledAt`（GraphQL `TaskDecision.recalledAt`），仍有效的是 `null`。
 - 開關關著時，`recallableTaskId` query 一律回 `null`；直接呼叫 `recallTaskApproval` mutation 會得到 `SIGNER_RECALL_DISABLED`。
 
 ### 2g. 限縮 read-all（選用）
@@ -542,7 +555,7 @@ BPMRootModule.forRoot({
   但**不是** read-all。
 - 有些表單的內容連管理員都不該看（例如員工關懷紀錄）。宿主綁了 `workflowReadPolicy` 之後，這些範本的案件上，讀者的 read-all 不再放行，
   改走一般關係人判斷：申請人、代送人、處理人（含原處理人）、候選人（含原候選人）、決策人。單筆讀取另外認通知收件人與可補件職位，
-  案件列表不認這兩種。
+  案件列表不認這兩種。這些範本的檢視授權（管理員指定可查看的部門與職位）同樣不生效。
 - 涵蓋：案件列表、筆數、儀表板，以及所有「先開案件」的讀取（tasks、決策、tokens、活動紀錄、臨時指示、表單資料來源查詢、
   `signatures`、`verifySignatureChain`），還有管理員撤銷 `adminCancelApprovalInstance`（撤銷會把整份案件回傳）。讀不到一律回 404。
   撤銷只擋「policy 點名的範本、而且操作者不是關係人」：管理員有沒有 read-all 都一樣，沒被點名的範本照常能撤，policy 回 `[]` 時什麼都不擋。
@@ -552,13 +565,22 @@ BPMRootModule.forRoot({
      卡住案件列表（`stuckApprovalInstances`）仍會列出被排除範本的案件，但管理員不是關係人時按撤銷會得到 404。
   2. `workflowWebhookDeliveries`：管理員查詢，`lastErrorDetail` 可能回顯接收端的回應內容。
   3. 管理員可以替自己取得關係人身分：把待辦改派給自己，或用 `createDelegationRule` 替任何人建代理規則（之後產生的待辦會落到代理人身上），
-     都會讓他成為關係人。附件下載本來就只認關係人，不受影響。
-- policy 只在讀者持有 read-all 時才會被問；沒綁 policy 時行為與以前完全相同。
+     都會讓他成為關係人。
+  4. 管理員可以把自己所在的部門或職位設進某範本的檢視授權，取得該範本案件與附件的唯讀存取（附件本來不受 read-all 影響，
+     這條路會開）。被 policy 排除的範本設不了，排除前設的也不生效。
+- policy 在這些時候被問：讀者持有 read-all；讀者被某個檢視授權指到（套用授權的讀取，含附件，有沒有 read-all 都一樣）；
+  管理員撤銷（不論操作者有沒有 read-all）；檢視授權的管理（以操作的管理員身分）。授權管理只有新增、複製與
+  「這張範本能不能設授權」會問；列出、撤銷授權與人數計算不問，所以 policy 掛掉時仍可撤銷授權。所以**不可以只因為 `scope` 沒有 read-all
+  就回 `[]`**，否則被授權的讀者會打開本來該排除的範本。沒綁 policy 時 read-all 放行所有範本。
 - **每次 service 讀取問一次**；同一個 GraphQL 請求可能問好幾次（案件頁一次會讀 instance、tasks、tokens、activity）。
   引擎不快取答案，成本高請在宿主端做 request 級快取。
 - **失敗一律 fail closed**：丟錯（連 `HttpException` 也是）、超過 `workflowReadPolicyTimeoutMs`、或回傳不是字串陣列，該次讀取回
   503 `BPM_WORKFLOW_READ_POLICY_FAILED` / `BPM_WORKFLOW_READ_POLICY_TIMEOUT`，不會退回成看得到。原始錯誤只進 log，不回給呼叫端。
-  唯一的例外是單筆案件讀取：讀者本來就是關係人時照常回案件（policy 只會縮小 read-all，拿不走關係人身分）；列表，以及不是關係人的讀者，仍回 503。
+  例外一：單筆案件讀取，讀者本來就是關係人時照常回案件（policy 拿不走關係人身分）；read-all 讀者的列表，以及不是關係人的
+  read-all 讀者，仍回 503。例外二：沒有 read-all、只靠檢視授權的讀者，列表、筆數與批次讀取不回 503，而是不套用授權（記一筆 log）；
+  單筆讀取只有在「這張案件的範本有授權給他、而且他不是關係人」時回 503，其他案件照樣 404。
+  附件（列表、下載、預覽）只有在「這張案件的範本有授權給讀者、而且他不是關係人」時回 503，有沒有 read-all 都一樣；
+  其他情況照原本的規則。
   不是 UUID 的值會被忽略（並記一筆 warning）；id 比對不分大小寫。
 
 ### 3. Bootstrap（**不要** 用 `setGlobalPrefix`）
@@ -717,6 +739,45 @@ BPMRootModule.forRoot({ organizationWriteHook: hostOrganizationWriteHook }); // 
 
 - 組織資料每次寫入時，`beforeWrite` 會在同一個交易裡、任何寫入之前被呼叫一次；丟錯就整筆回滾。
 - 用途、呼叫時機與限制見 `docs/10-bpm-embedding-auth.md` 的「組織資料寫入掛勾」。
+
+### 2j. 送出前查看簽核人（選用）
+
+```typescript
+BPMRootModule.forRoot({ submissionApproverPreviewEnabled: true }); // 預設 false
+```
+
+- 開啟後，發起頁多一個「看後面由誰簽」：照目前填寫的內容，列出每一關的名稱、順序與簽核人。用正式派工的同一套程式找人
+  （含代理與排除設定），不建立任何資料。有 GraphQL 操作白名單的宿主要放行 `submissionApproverPreviewEnabled` 與
+  `submissionApproverPreview`。
+- 只回關卡名稱、順序、簽核人，**不回**條件、運算式、被略過的關卡與找不到人的原因。
+- 要看前面誰簽、或簽核人補填欄位才能決定的關卡，顯示「待前面關卡處理後確定」；連走哪條分支都要等之後的資料時，顯示「後續關卡尚未確定」；照目前內容引擎選不出路線（沒有符合的出口、條件出錯）時，顯示目前無法決定後續簽核路線（`routeUnresolved`）。運算式時間額度用完時，該關顯示目前無法判斷簽核人。
+- 申請人改變填寫內容再查一次，就能看到其他情況由誰簽。簽核人名單本身要保密的宿主不要開。
+- 不會呼叫 `BPM_INSTANCE_GUARD`，也不會請資料來源再驗一次選項；送出時照常檢查。
+- 前面簽過的人要排除的關卡（`excludeNodeActors`）會註明實際簽核人可能不同；「任一分支到達即開始」的關卡，會註明它前面各分支的關卡可能不用簽。
+- 會照送出時的方式呼叫 `initiatorCustomFields` resolver（`purpose: 'SUBMISSION'`，輸入另帶 `preview: true`）；只該在真正送出時做的事（記錄、扣額度）看到 `preview` 就略過，回傳值要和送出時一樣。
+
+### 2k. 發起表單草稿（選用）
+
+```typescript
+BPMRootModule.forRoot({ launchFormDraftsEnabled: true }); // 預設 false
+```
+
+- 先跑 migration `LaunchFormDrafts0000000042000`；自行維護 entity 清單的宿主要加 `LaunchFormDraftEntity`。
+- 開啟後，發起頁多一個「存草稿」：填到一半的整份表單（不驗證，含個資或機敏欄位）存進 `launch_form_drafts`，只有本人讀得到。
+- **草稿不會自動清除**：本人送出或捨棄前一直保留。有資料保存期限的宿主要自行清理。
+- 有 GraphQL 操作白名單的宿主要放行 `launchFormDraftsEnabled`、`myLaunchFormDrafts`、`saveLaunchFormDraft`、`deleteLaunchFormDraft`。
+- 關閉時草稿操作一律回 403，畫面沒有入口。
+
+### 2l. 常用簽核意見（選用）
+
+```typescript
+BPMRootModule.forRoot({ commentPhrasesEnabled: true }); // 預設 false
+```
+
+- 先跑 migration `CommentPhrases0000000041000`；自行維護 entity 清單的宿主要加 `CommentPhraseEntity`。
+- 開啟後，簽核的意見欄下方可點選、儲存與刪除自己的常用意見；每人最多 30 句、每句 200 字，只有本人讀得到。
+- 有 GraphQL 操作白名單的宿主要放行 `commentPhrasesEnabled`、`myCommentPhrases`、`addCommentPhrase`、`deleteCommentPhrase`。
+- 關閉時常用意見的操作一律回 403，畫面沒有入口。
 
 ## B. Next.js / React 前端
 

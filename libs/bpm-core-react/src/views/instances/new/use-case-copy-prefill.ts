@@ -33,6 +33,8 @@ export interface CaseCopyPrefill {
 }
 
 type AppliedCaseCopy = Omit<CaseCopyPrefill, 'key' | 'pending'> & {
+  /** The applicant threw the copied values away. */
+  readonly dismissed?: boolean;
   readonly key: string;
 };
 
@@ -86,7 +88,7 @@ export function useCaseCopyPrefill({
   readonly currentMemberId: string | null;
   readonly onPrefill: (values: FormRendererValues) => void;
   readonly templateId: string | null;
-}): CaseCopyPrefill {
+}): CaseCopyPrefill & { readonly dismiss: () => void } {
   const key =
     copyFromInstanceId && templateId
       ? `${templateId}/${copyFromInstanceId}`
@@ -171,11 +173,15 @@ export function useCaseCopyPrefill({
 
   const current = key !== null && applied?.key === key ? applied : null;
 
+  const shown = current?.dismissed ? null : current;
+
   return {
-    dataSourceInitialValues: current?.dataSourceInitialValues,
-    key: current?.key,
-    notice: current?.notice ?? null,
-    optionSnapshots: current?.optionSnapshots,
+    dataSourceInitialValues: shown?.dataSourceInitialValues,
+    dismiss: (): void =>
+      setApplied((copy) => copy && { ...copy, dismissed: true }),
+    key: shown?.key,
+    notice: shown?.notice ?? null,
+    optionSnapshots: shown?.optionSnapshots,
     pending: key !== null && context !== null && current === null,
   };
 }

@@ -45,7 +45,7 @@
 - `pg_trgm` 已是必要條件：`0000000013000-workflow-query-indexes.ts` 第一行即 `CREATE EXTENSION IF NOT EXISTS "pg_trgm"`。
 - 範本有 `current_version_id`；版本狀態為 `DRAFT`／`PUBLISHED`／`ARCHIVED`。範本版本以 `form_definition_version_id` 指向**表單定義版本**；表單定義是獨立實體，API 允許不同範本指向同一個表單版本。
 - fieldKey 規則為 `^[A-Za-z_][A-Za-z0-9_]*$`（`form.ts:660`），不可能含 `.`。
-- table 欄位可用型別：`text`、`number`、`money`、`date`、`datetime`、`select`、`autocomplete`、`boolean`（`TABLE_COLUMN_FIELD_TYPES`），且 table 欄位不得接資料來源（`field-access-lint.ts` ~416），因此 table 內的選項只有靜態選項，沒有選項快照。
+- table 欄位可用型別：`text`、`number`、`money`、`date`、`datetime`、`select`、`autocomplete`、`boolean`、`textarea`（`TABLE_COLUMN_FIELD_TYPES`），且 table 欄位不得接資料來源（`field-access-lint.ts` ~416），因此 table 內的選項只有靜態選項，沒有選項快照。
 - `hidden?: boolean` 是**任何欄位都能設定的旗標**，不是欄位型別。`hidden` 欄位的值照存進 `form_data`，填寫者看不到。
 
 ### 1.3 寫入 `form_data` 的路徑（已逐一查證）
@@ -160,7 +160,7 @@ CREATE INDEX IF NOT EXISTS "IDX_approval_instances_form_data_gin"
 | 位置 | 允許 | 不允許 |
 | --- | --- | --- |
 | 頂層 | `text`、`textarea`、`number`、`money`、`date`、`datetime`、`select`、`autocomplete`、`radio`、`checkbox`、`boolean`、`member`、`org_unit` | `file_upload`、`table` 本身 |
-| table 欄位 | `text`、`number`、`money`、`date`、`datetime`、`select`、`autocomplete`、`boolean`（即 `TABLE_COLUMN_FIELD_TYPES` 全部） | — |
+| table 欄位 | `text`、`textarea`、`number`、`money`、`date`、`datetime`、`select`、`autocomplete`、`boolean`（即 `TABLE_COLUMN_FIELD_TYPES` 全部） | — |
 
 - `hidden` 欄位可以宣告可篩選；`hidden` 只是畫面旗標。
 - 保留字：`submittedAt`、`updatedAt`、`completedAt` 不得作為可篩選欄位的 fieldKey（排序欄位會用到）。

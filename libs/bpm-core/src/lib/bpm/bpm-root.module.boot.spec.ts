@@ -21,6 +21,7 @@ import {
 } from '../expression-function/expression-function.types';
 import { DefaultBPMMemberResolver } from '../identity/default-member-resolver';
 import { MemberMetadataCacheEntity } from '../identity/member-metadata-cache.entity';
+import { stubMemberCacheWrites } from '../testing/member-cache-writes.jest';
 import {
   BPM_MEMBER_RESOLVER,
   BPMMemberResolver,
@@ -38,6 +39,8 @@ import { SignatureQueries } from '../signature/signature.queries';
 import { BPMRootOptionsModule } from './bpm-root-options';
 import { BPMRootModule } from './bpm-root.module';
 import { TemplateService } from '../template/template.service';
+import { TemplateViewerGrantReader } from '../workflow-engine/template-viewer-grant.reader';
+import { TemplateViewerGrantService } from '../workflow-engine/template-viewer-grant.service';
 import {
   BPM_INITIATOR_CUSTOM_FIELDS_RESOLVER,
   BPMInitiatorCustomFieldsResolver,
@@ -141,6 +144,34 @@ describe('BPMRootModule bootstrap', (): void => {
     }
   });
 
+  it('wires template viewer grants into the engine, the attachments and their administration', async (): Promise<void> => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [FakeDataSourceModule, BPMRootModule.forRoot()],
+    }).compile();
+
+    try {
+      // Both collaborators are optional: without either, grants silently open
+      // nothing.
+      expect(
+        Reflect.get(
+          moduleRef.get(WorkflowEngineService, { strict: false }),
+          'templateViewerGrantReader',
+        ),
+      ).toBeInstanceOf(TemplateViewerGrantReader);
+      expect(
+        Reflect.get(
+          moduleRef.get(AttachmentService, { strict: false }),
+          'moduleRef',
+        ),
+      ).toBeInstanceOf(ModuleRef);
+      expect(
+        moduleRef.get(TemplateViewerGrantService, { strict: false }),
+      ).toBeInstanceOf(TemplateViewerGrantService);
+    } finally {
+      await moduleRef.close();
+    }
+  });
+
   it('lets the organization service reach the identity service for a membership search', async (): Promise<void> => {
     const count = jest.fn(async (): Promise<number> => 1);
     const memberResolver: BPMMemberResolver = {
@@ -167,7 +198,7 @@ describe('BPMRootModule bootstrap', (): void => {
       .overrideProvider(getRepositoryToken(MembershipEntity))
       .useValue({ count, find: async () => [{ memberId: 'member-1' }] })
       .overrideProvider(getRepositoryToken(MemberMetadataCacheEntity))
-      .useValue({ find: async () => [], save: async () => undefined })
+      .useValue({ find: async () => [], createQueryBuilder: stubMemberCacheWrites() })
       .compile();
 
     try {

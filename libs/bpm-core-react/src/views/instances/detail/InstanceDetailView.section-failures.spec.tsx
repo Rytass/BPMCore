@@ -1,8 +1,12 @@
 import { act, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Message } from '@mezzanine-ui/react';
-import type { MemberProfileRecord } from '@rytass/bpm-core-client/workflow';
+import type {
+  AdhocDirectiveRecord,
+  MemberProfileRecord,
+} from '@rytass/bpm-core-client/workflow';
 import * as workflowApi from '@rytass/bpm-core-client/workflow';
+import { BPMLanguageProvider } from '../../../lib/language-provider';
 import { InstanceDetailView } from './InstanceDetailView';
 import { InstanceAttachmentsSection } from './sections/InstanceAttachmentsSection';
 import { InstanceSignaturesSection } from './sections/InstanceSignaturesSection';
@@ -39,6 +43,9 @@ jest.mock('@mezzanine-ui/react', () => {
       <button onClick={props.onClick} type="button">
         {props.children}
       </button>
+    ),
+    Empty: (props: Readonly<{ title: string }>): ReactElement => (
+      <p data-empty>{props.title}</p>
     ),
     Message: { error: (): string => 'message' },
     Modal: (
@@ -179,12 +186,21 @@ let mockOnChanged: () => Promise<void> = () => Promise.resolve();
 
 jest.mock('./sections/InstanceTasksSection', () => ({
   InstanceTasksSection: (
-    props: Readonly<{ onChanged: () => Promise<void> }>,
+    props: Readonly<{
+      adhocDirectives: readonly AdhocDirectiveRecord[];
+      onChanged: () => Promise<void>;
+    }>,
   ): ReactElement => {
     mockOnChanged = props.onChanged;
 
     return (
-      <button onClick={(): void => void props.onChanged()} type="button">
+      <button
+        data-held={props.adhocDirectives
+          .map(({ heldMemberId, id }) => `${id}:${heldMemberId ?? '-'}`)
+          .join(',')}
+        onClick={(): void => void props.onChanged()}
+        type="button"
+      >
         重讀
       </button>
     );
@@ -213,6 +229,7 @@ jest.mock('@rytass/bpm-core-client/workflow', () => ({
   ...jest.requireActual('@rytass/bpm-core-client/workflow'),
   listAdhocDirectives: jest.fn(),
   listAttachments: jest.fn(),
+  readAdhocHeldMemberIds: jest.fn(),
   listWorkflowWebhookDeliveries: jest.fn(),
   cancelApprovalInstance: jest.fn(),
   listTaskDecisionsByTaskIds: jest.fn(),
@@ -431,6 +448,61 @@ describe('InstanceDetailView when a read fails', () => {
     },
   );
 
+  describe('a pre-approval that may hold its requester', () => {
+    const directive = {
+      createdAt: '2026-10-20T01:00:00.000Z',
+      createdByMemberId: 'member-001',
+      id: 'directive-1',
+      instanceId: 'instance-a',
+      originTaskId: 'task-1',
+      status: 'CONSUMED',
+      targetKind: 'MEMBER',
+      targetValueJson: '{"memberIds":["member-009"]}',
+      type: 'PRE_APPROVAL',
+    } as unknown as AdhocDirectiveRecord;
+
+    const held = (): string | null | undefined =>
+      container.querySelector('[data-held]')?.getAttribute('data-held');
+
+    beforeEach((): void => {
+      api.listAdhocDirectives.mockResolvedValue([directive]);
+    });
+
+    it('hands the tasks section the held member read on its own', async (): Promise<void> => {
+      api.readAdhocHeldMemberIds.mockResolvedValue(
+        new Map([['directive-1', 'member-002']]),
+      );
+      await renderPage();
+
+      expect(api.readAdhocHeldMemberIds).toHaveBeenCalledWith('instance-a');
+      expect(held()).toBe('directive-1:member-002');
+      // Named in the page as well.
+      expect(api.resolveMemberProfiles).toHaveBeenCalledWith(
+        expect.arrayContaining(['member-002']),
+      );
+    });
+
+    it('keeps the directives on a server that cannot answer it', async (): Promise<void> => {
+      api.readAdhocHeldMemberIds.mockRejectedValue(
+        new Error('Cannot query field "heldMemberId"'),
+      );
+      await renderPage();
+
+      expect(api.readAdhocHeldMemberIds).toHaveBeenCalled();
+      expect(held()).toBe('directive-1:-');
+      expect(text()).not.toContain('heldMemberId');
+    });
+
+    it('is not asked for without a pre-approval', async (): Promise<void> => {
+      api.listAdhocDirectives.mockResolvedValue([
+        { ...directive, type: 'COUNTERSIGN' },
+      ]);
+      await renderPage();
+
+      expect(api.readAdhocHeldMemberIds).not.toHaveBeenCalled();
+    });
+  });
+
   it('says the attachments could not be read, not that there are none', async (): Promise<void> => {
     api.listAttachments.mockRejectedValue(new Error('read is down'));
     await renderPage();
@@ -517,6 +589,67 @@ describe('InstanceDetailView when a read fails', () => {
     expect(error()).toContain('case is down');
     expect(text()).toContain('附件讀取失敗');
     expect(text()).toContain('簽章紀錄讀取失敗');
+  });
+
+  describe('when the case is not found', () => {
+    const NOT_FOUND = '找不到這個案件，或你沒有權限查看。';
+    const refuse = (id: string): Promise<never> =>
+      Promise.reject(new Error(`Approval instance ${id} was not found`));
+    const empty = (): string | null | undefined =>
+      container.querySelector('[data-empty]')?.textContent;
+
+    it('says so once instead of drawing empty sections', async (): Promise<void> => {
+      api.readApprovalInstance.mockImplementation(refuse);
+      await renderPage();
+
+      expect(empty()).toBe(NOT_FOUND);
+      expect(text()).not.toContain('was not found');
+      expect(text()).not.toContain('讀取失敗');
+      expect(text()).not.toContain('載入');
+      expect(container.querySelector('[data-error]')).toBeNull();
+      expect(container.querySelector('[data-history]')).toBeNull();
+    });
+
+    it('says so on a page without the form section', async (): Promise<void> => {
+      api.readApprovalInstance.mockImplementation(refuse);
+      await render(
+        <InstanceDetailView instanceId="instance-a" showForm={false} />,
+      );
+
+      expect(empty()).toBe(NOT_FOUND);
+    });
+
+    it('follows the language of the page', async (): Promise<void> => {
+      api.readApprovalInstance.mockImplementation(refuse);
+      await render(
+        <BPMLanguageProvider language="en">
+          <InstanceDetailView instanceId="instance-a" />
+        </BPMLanguageProvider>,
+      );
+
+      expect(empty()).toBe(
+        'This case was not found, or you do not have permission to view it.',
+      );
+    });
+
+    it('draws the next case that can be read', async (): Promise<void> => {
+      api.readApprovalInstance.mockImplementationOnce(refuse);
+      await renderPage();
+      await renderPage('instance-b');
+
+      expect(empty()).toBeUndefined();
+      expect(rows()).toContain('a.txt');
+    });
+
+    it('keeps a case read before, with the reason above it', async (): Promise<void> => {
+      await renderPage();
+      api.readApprovalInstance.mockImplementation(refuse);
+      await reread();
+
+      expect(empty()).toBeUndefined();
+      expect(error()).toBe(NOT_FOUND);
+      expect(rows()).toContain('a.txt');
+    });
   });
 
   it('carries nothing over to another case', async (): Promise<void> => {

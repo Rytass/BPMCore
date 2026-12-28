@@ -768,6 +768,13 @@ describe('form schema validator', () => {
                   type: 'number',
                 },
                 {
+                  fieldKey: 'note',
+                  label: 'Note',
+                  maxLength: 500,
+                  required: false,
+                  type: 'textarea',
+                },
+                {
                   dataSource: {
                     bindings: [
                       {
@@ -880,6 +887,52 @@ describe('form schema validator', () => {
       ]);
     });
 
+    it('accepts case title fields that read as text, and names the ones that do not', (): void => {
+      const lint = (
+        caseTitleFieldKeys: unknown,
+      ): ReturnType<typeof lintFormSchemaJson> =>
+        lintFormSchemaJson(
+          JSON.stringify({
+            fields: [
+              {
+                fieldKey: 'subject',
+                label: 'Subject',
+                required: true,
+                type: 'text',
+              },
+              { fieldKey: 'day', label: 'Day', required: true, type: 'date' },
+              {
+                fieldKey: 'owner',
+                label: 'Owner',
+                required: false,
+                type: 'member',
+              },
+            ],
+            schemaVersion: 1,
+          }),
+          JSON.stringify({
+            caseTitleFieldKeys,
+            layout: [
+              { fieldKey: 'subject', width: 'FULL' },
+              { fieldKey: 'day', width: 'FULL' },
+              { fieldKey: 'owner', width: 'FULL' },
+            ],
+            schemaVersion: 1,
+          }),
+        );
+
+      expect(lint(['day', 'subject'])).toEqual({ errors: [], valid: true });
+      expect(lint([]).valid).toBe(true);
+      expect(lint('subject').errors).toEqual([
+        'uiSchema.caseTitleFieldKeys must be an array of field keys',
+      ]);
+      expect(lint(['subject', 'subject', 'gone', 'owner']).errors).toEqual([
+        'uiSchema.caseTitleFieldKeys[1] is duplicated: subject',
+        'uiSchema.caseTitleFieldKeys[2] does not match a schema field',
+        'uiSchema.caseTitleFieldKeys[3] names a field that cannot be part of a case title (hidden, table, member, org unit, attachment, date-time or boolean): owner',
+      ]);
+    });
+
     it('rejects empty, unsupported, nested, and duplicated columns', (): void => {
       const result = lintFormSchemaJson(
         JSON.stringify({
@@ -897,7 +950,7 @@ describe('form schema validator', () => {
                   fieldKey: 'memo',
                   label: 'Memo',
                   required: false,
-                  type: 'textarea',
+                  type: 'radio',
                 },
                 {
                   fieldKey: 'receipt',

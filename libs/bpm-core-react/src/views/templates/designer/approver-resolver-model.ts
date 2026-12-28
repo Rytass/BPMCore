@@ -36,6 +36,7 @@ export type ApproverResolverMode = Extract<
   ApproverResolver['type'],
   | 'DIRECT'
   | 'DYNAMIC_FORM'
+  | 'INITIATOR'
   | 'NODE_ACTOR'
   | 'ORG_MANAGER'
   | 'ORG_MANAGER_CHAIN'
@@ -75,6 +76,7 @@ export const APPROVER_RESOLVER_MODE_OPTIONS: readonly ApproverResolverModeOption
   [
     { id: 'DIRECT', name: '指定會員' },
     { id: 'DYNAMIC_FORM', name: '表單欄位指定' },
+    { id: 'INITIATOR', name: '申請人本人' },
     { id: 'NODE_ACTOR', name: '前關簽核者' },
     { id: 'ORG_MANAGER', name: '發起人主管' },
     { id: 'ORG_MANAGER_CHAIN', name: '主管鏈' },
@@ -174,6 +176,7 @@ export function readApproverResolverMode(value: string): ApproverResolverMode {
   }
 
   return value === 'DYNAMIC_FORM' ||
+    value === 'INITIATOR' ||
     value === 'NODE_ACTOR' ||
     value === 'ORG_MANAGER' ||
     value === 'ORG_MANAGER_CHAIN' ||
@@ -193,6 +196,10 @@ export function readDefaultApproverResolver(
 
   if (mode === 'DYNAMIC_FORM') {
     return { formPath: '', type: 'DYNAMIC_FORM' };
+  }
+
+  if (mode === 'INITIATOR') {
+    return { type: 'INITIATOR' };
   }
 
   if (mode === 'NODE_ACTOR') {
@@ -396,6 +403,10 @@ export function readApproverResolverSummary(
     return readFormOrgUnitManagerSummary(formSchema, resolver.formPath);
   }
 
+  if (resolver.type === 'INITIATOR') {
+    return '申請人本人';
+  }
+
   if (resolver.type === 'NODE_ACTOR') {
     return `前面關卡的簽核者：${readStageSummary(resolver.nodeIds, nodes)}`;
   }
@@ -550,6 +561,8 @@ export function readApproverResolverDetail(resolver: ApproverResolver): string {
       return '表單欄位指定';
     case 'EXPRESSION':
       return '運算式';
+    case 'INITIATOR':
+      return '申請人本人';
     case 'FORM_MEMBER_MANAGER':
       return '表單欄位人員的主管';
     case 'FORM_ORG_UNIT_MANAGER':

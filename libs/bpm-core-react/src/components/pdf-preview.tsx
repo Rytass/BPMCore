@@ -117,6 +117,7 @@ export function PDFPreview({
             aria-label="上一頁"
             disabled={!hasPreviousPage}
             icon={ChevronLeftIcon}
+            iconType="icon-only"
             onClick={(): void => {
               setPageNumber((currentPageNumber) =>
                 Math.max(1, currentPageNumber - 1),
@@ -136,6 +137,7 @@ export function PDFPreview({
             aria-label="下一頁"
             disabled={!hasNextPage}
             icon={ChevronRightIcon}
+            iconType="icon-only"
             onClick={(): void => {
               setPageNumber((currentPageNumber) =>
                 numPages === null
@@ -152,6 +154,7 @@ export function PDFPreview({
             aria-label="縮小"
             disabled={!canZoomOut}
             icon={ZoomOutIcon}
+            iconType="icon-only"
             onClick={(): void => {
               setScale((currentScale) =>
                 Math.max(MIN_SCALE, currentScale - SCALE_STEP),
@@ -171,6 +174,7 @@ export function PDFPreview({
             aria-label="放大"
             disabled={!canZoomIn}
             icon={ZoomInIcon}
+            iconType="icon-only"
             onClick={(): void => {
               setScale((currentScale) =>
                 Math.min(MAX_SCALE, currentScale + SCALE_STEP),

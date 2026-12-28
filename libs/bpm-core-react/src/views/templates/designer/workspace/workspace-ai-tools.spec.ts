@@ -483,6 +483,7 @@ describe('buildWorkspaceScreenContext', (): void => {
       initiatorRecall: true,
       managerOrgScope: null,
       supplementAttachments: '申請人',
+      slaTimeoutActionsOffOnApi: ['自動核准'],
     },
     status: 'DRAFT' as const,
     tab: 'flow' as const,
@@ -508,6 +509,7 @@ describe('buildWorkspaceScreenContext', (): void => {
       initiatorRecall: true,
       managerOrgScope: null,
       supplementAttachments: '申請人',
+      slaTimeoutActionsOffOnApi: ['自動核准'],
     });
   });
 

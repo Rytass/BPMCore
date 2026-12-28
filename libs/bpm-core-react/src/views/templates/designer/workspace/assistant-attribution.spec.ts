@@ -249,6 +249,32 @@ describe('mergeAttributedChanges', () => {
   });
 });
 
+describe('the case title', () => {
+  const before = parts({ caseTitleFieldKeys: ['f1', 'f2'] });
+  const after = parts({
+    caseTitleFieldKeys: ['f1'],
+    formFields: [{ fieldKey: 'f1', label: 'F1' }],
+    formLayout: [{ fieldKey: 'f1', width: 'FULL' }],
+  });
+
+  it('comes back with the field the assistant deleted', () => {
+    expect(undo(before, after, after).result.caseTitleFieldKeys).toEqual([
+      'f1',
+      'f2',
+    ]);
+  });
+
+  it('stays as the user set it afterwards, and is named', () => {
+    const { conflicts, result } = undo(before, after, {
+      ...after,
+      caseTitleFieldKeys: [],
+    });
+
+    expect(result.caseTitleFieldKeys).toEqual([]);
+    expect(describeAttributionKeys(conflicts, [])).toEqual(['案件主旨']);
+  });
+});
+
 describe('diffAttributionSnapshots and labels', () => {
   it('lists the objects that differ', () => {
     const base = readAttributionSnapshot(parts());

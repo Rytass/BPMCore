@@ -49,7 +49,10 @@ import {
 import { readFormDataIssues, readRequestErrorCode } from '@rytass/bpm-core-client';
 import { searchOrgUnitOptions } from '@rytass/bpm-core-client/organization';
 import type { FormDataIssue } from '@rytass/bpm-core-shared/form';
-import { TASK_ACTION_ERROR_CODES } from '@rytass/bpm-core-shared/status';
+import {
+  TASK_ACTION_ERROR_CODES,
+  TASK_ON_HOLD_ERROR_CODE,
+} from '@rytass/bpm-core-shared/status';
 import { formatDateTime } from '../../../../lib/format-date-time';
 import {
   BPMResponsiveTable,
@@ -57,6 +60,7 @@ import {
 } from '../../../../lib/responsive';
 import { readTaskNodeText } from '../../../../lib/task-node-label';
 import { BPMFormField } from '../../../../components/bpm-form-field';
+import { CommentPhrasePicker } from '../../../../components/comment-phrase-picker';
 import {
   readFillFieldCount,
   readFillFieldCountLabel,
@@ -81,6 +85,7 @@ import {
   readErrorMessage,
   readMemberDisplayText,
   readMemberOption,
+  isHoldingPreApproval,
   isPresentMemberOption,
   readAdhocTargetDraft,
   readMemberOptionFromValue,
@@ -88,9 +93,10 @@ import {
   isLastApprovedReturnNode,
   readReturnTargetOptions,
   readTaskAssigneeLabel,
-  readTaskStatusLabel,
+  readTaskStatusText,
   readUniqueMemberOption,
 } from './shared';
+import { useBPMLanguage } from '../../../../lib/language-provider';
 import { useStableCallback } from '../../../../lib/use-stable-callback';
 
 const REJECT_REASON_FORM_STYLE: CSSProperties = {
@@ -127,12 +133,16 @@ const STALE_TASK_MESSAGE = '這筆待辦已經處理過了';
 // Only the page noticed: the case may have been withdrawn or the task moved to
 // somebody else, so this does not say the task was dealt with.
 const CHANGED_TASK_MESSAGE = '這筆待辦的狀態已經變了';
+// Set on hold from another window: it was not dealt with, and comes back.
+const HELD_TASK_MESSAGE = '這筆待辦正在等加簽的人先簽';
+const ENDED_PRE_APPROVAL_MESSAGE = '這筆加簽已經結束，不能撤回了';
 const STALE_TASK_WINDOW_NOTE =
   '，這次沒有送出。填過的內容還在，需要的話請先複製，再關閉視窗。';
 
-const STALE_TASK_CODES: readonly string[] = Object.values(
-  TASK_ACTION_ERROR_CODES,
-);
+const STALE_TASK_CODES: readonly string[] = [
+  ...Object.values(TASK_ACTION_ERROR_CODES),
+  TASK_ON_HOLD_ERROR_CODE,
+];
 
 /**
  * What an open decision window showed when the server said the task was
@@ -156,11 +166,17 @@ interface DecisionWindow {
   readonly taskId: string | null;
 }
 
-/** The server refused because the task was already dealt with. */
+/** The server refused because the task no longer waits for this member. */
 function isStaleTaskError(requestError: unknown): boolean {
   const code = readRequestErrorCode(requestError);
 
   return code !== null && STALE_TASK_CODES.includes(code);
+}
+
+function readStaleTaskMessage(requestError: unknown): string {
+  return readRequestErrorCode(requestError) === TASK_ON_HOLD_ERROR_CODE
+    ? HELD_TASK_MESSAGE
+    : STALE_TASK_MESSAGE;
 }
 
 function applyFullWidthTextareaHost(element: HTMLDivElement | null): void {
@@ -298,6 +314,17 @@ const ADHOC_ON_REJECT_OPTIONS: readonly {
   { id: 'RETURN_TO_ORIGIN', name: '加簽拒絕時退回給我重新處理' },
 ];
 
+const ADHOC_ORDER_OPTIONS: readonly {
+  readonly id: 'HOLD' | 'TOGETHER';
+  readonly name: string;
+}[] = [
+  { id: 'TOGETHER', name: '同時簽核，我可以先簽' },
+  { id: 'HOLD', name: '對方先簽，簽完再回到我' },
+];
+
+const ADHOC_HOLD_SUPPORTING_TEXT =
+  '對方簽完前，這筆不會在你的待辦；簽完會再通知你。';
+
 const ADHOC_NOTIFY_TARGET_OPTIONS: readonly {
   readonly id: 'MEMBER' | 'WEBHOOK';
   readonly name: string;
@@ -363,6 +390,7 @@ export const InstanceTasksSection = forwardRef<
   }: InstanceTasksSectionProps,
   ref,
 ): ReactElement {
+  const language = useBPMLanguage();
   const [deciding, setDeciding] = useState(false);
   const [error, setShownError] = useState<string | null>(null);
   // Set until the refused window closes. The reload may give this member the
@@ -442,6 +470,7 @@ export const InstanceTasksSection = forwardRef<
   const [adhocMode, setAdhocMode] = useState<AdhocActionMode>('COUNTERSIGN');
   const [adhocOnReject, setAdhocOnReject] =
     useState<AdhocPreApprovalRejectBehavior>('REJECT_INSTANCE');
+  const [adhocHoldRequester, setAdhocHoldRequester] = useState(false);
   const [adhocSubmitting, setAdhocSubmitting] = useState(false);
   const [adhocTargetKind, setAdhocTargetKind] = useState<'MEMBER' | 'WEBHOOK'>(
     'MEMBER',
@@ -549,10 +578,16 @@ export const InstanceTasksSection = forwardRef<
     currentTaskNode?.type === 'userTask' &&
     currentTaskNode.data.allowAddSigner;
 
+  // What can still be withdrawn: directives waiting to take effect, and a
+  // pre-approval that keeps its requester waiting.
   const pendingAdhocDirectives = useMemo(
     (): readonly AdhocDirectiveRecord[] =>
-      adhocDirectives.filter((directive) => directive.status === 'PENDING'),
-    [adhocDirectives],
+      adhocDirectives.filter(
+        (directive) =>
+          directive.status === 'PENDING' ||
+          isHoldingPreApproval(directive, tasks),
+      ),
+    [adhocDirectives, tasks],
   );
 
   const selectedReturnTargetOption =
@@ -585,9 +620,14 @@ export const InstanceTasksSection = forwardRef<
             instance?.workflowSnapshot ?? null,
           ),
         }),
-        statusLabel: readTaskStatusLabel(task.status),
+        statusLabel: readTaskStatusText(
+          task,
+          tasks,
+          adhocDirectives,
+          memberProfilesById,
+        ),
       })),
-    [instance, memberProfilesById, tasks],
+    [adhocDirectives, instance, memberProfilesById, tasks],
   );
 
   const taskColumns = useMemo(
@@ -705,7 +745,8 @@ export const InstanceTasksSection = forwardRef<
       {
         key: 'actions',
         render: (record: AdhocDirectiveRow): ReactElement =>
-          record.createdByMemberId === currentMemberId ? (
+          (record.heldMemberId ?? record.createdByMemberId) ===
+          currentMemberId ? (
             <Button
               disabled={adhocSubmitting}
               onClick={(): void =>
@@ -782,8 +823,8 @@ export const InstanceTasksSection = forwardRef<
     Message.error(
       `「${caseTitle}」的${action}沒有完成：${
         isStaleTaskError(requestError)
-          ? STALE_TASK_MESSAGE
-          : readErrorMessage(requestError)
+          ? readStaleTaskMessage(requestError)
+          : readErrorMessage(requestError, language)
       }`,
     );
   }
@@ -858,7 +899,7 @@ export const InstanceTasksSection = forwardRef<
       }
 
       if (isStaleTaskError(requestError)) {
-        await showStaleDecision();
+        await showStaleDecision(readStaleTaskMessage(requestError));
 
         return false;
       }
@@ -879,7 +920,7 @@ export const InstanceTasksSection = forwardRef<
         return false;
       }
 
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
 
       return false;
     }
@@ -888,7 +929,7 @@ export const InstanceTasksSection = forwardRef<
       await onChanged();
     } catch (requestError: unknown) {
       if (!isCaseLeft()) {
-        setError(readErrorMessage(requestError));
+        setError(readErrorMessage(requestError, language));
       }
     } finally {
       if (!isCaseLeft()) {
@@ -1087,7 +1128,7 @@ export const InstanceTasksSection = forwardRef<
           .map(readMemberOption),
       );
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       setTransferMemberLoading(false);
     }
@@ -1162,6 +1203,7 @@ export const InstanceTasksSection = forwardRef<
     setAdhocComment('');
     setAdhocLookupMode('NAME');
     replaceAdhocMembers([]);
+    setAdhocHoldRequester(false);
     setAdhocOnReject('REJECT_INSTANCE');
     setAdhocTargetKind('MEMBER');
     setAdhocWebhookUrl('');
@@ -1195,7 +1237,7 @@ export const InstanceTasksSection = forwardRef<
         (await searchMembers(searchText)).map(readMemberOption),
       );
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       setAdhocMemberLoading(false);
     }
@@ -1241,7 +1283,7 @@ export const InstanceTasksSection = forwardRef<
       if (adhocOrgUnitSearchRef.current === requestId) {
         setAdhocLookupNotice({
           severity: 'error',
-          text: readErrorMessage(requestError),
+          text: readErrorMessage(requestError, language),
         });
       }
     } finally {
@@ -1285,7 +1327,7 @@ export const InstanceTasksSection = forwardRef<
       }
 
       if (isStaleTaskError(requestError)) {
-        await showStaleDecision();
+        await showStaleDecision(readStaleTaskMessage(requestError));
       } else {
         setAdhocLookupNotice(
           readAdhocBulkAddNotice({
@@ -1364,7 +1406,7 @@ export const InstanceTasksSection = forwardRef<
       }
 
       if (isStaleTaskError(requestError)) {
-        await showStaleDecision();
+        await showStaleDecision(readStaleTaskMessage(requestError));
       } else {
         setAdhocLookupNotice(
           readAdhocBulkAddNotice({
@@ -1400,6 +1442,16 @@ export const InstanceTasksSection = forwardRef<
       return;
     }
 
+    if (
+      adhocMode === 'PRE_APPROVAL' &&
+      adhocHoldRequester &&
+      adhocMembers.every((member) => member.id === currentMemberId)
+    ) {
+      setError('先簽的人不能只有你自己');
+
+      return;
+    }
+
     const { target } = targetDraft;
     const trimmedAdhocComment = adhocComment.trim() || null;
 
@@ -1420,6 +1472,7 @@ export const InstanceTasksSection = forwardRef<
       } else if (adhocMode === 'PRE_APPROVAL') {
         await requestAdhocPreApproval({
           comment: trimmedAdhocComment,
+          holdRequester: adhocHoldRequester,
           onReject: adhocOnReject,
           target,
           taskId: currentTask.id,
@@ -1455,9 +1508,9 @@ export const InstanceTasksSection = forwardRef<
           );
         }
       } else if (isStaleTaskError(requestError)) {
-        await showStaleDecision();
+        await showStaleDecision(readStaleTaskMessage(requestError));
       } else {
-        setError(readErrorMessage(requestError));
+        setError(readErrorMessage(requestError, language));
       }
     } finally {
       if (!isCaseLeft()) {
@@ -1479,10 +1532,16 @@ export const InstanceTasksSection = forwardRef<
       sent = true;
       await onChanged();
     } catch (requestError: unknown) {
-      if (!isCaseLeft()) {
-        setError(readErrorMessage(requestError));
-      } else if (!sent) {
-        reportUnfinished(caseTitle, '撤回加簽', requestError);
+      if (isCaseLeft()) {
+        if (!sent) {
+          reportUnfinished(caseTitle, '撤回加簽', requestError);
+        }
+      } else if (!sent && isStaleTaskError(requestError)) {
+        // The added signer was faster: say so, and show where it stands now.
+        setError(ENDED_PRE_APPROVAL_MESSAGE);
+        await Promise.resolve(onChanged()).catch((): void => undefined);
+      } else {
+        setError(readErrorMessage(requestError, language));
       }
     } finally {
       if (!isCaseLeft()) {
@@ -1551,6 +1610,10 @@ export const InstanceTasksSection = forwardRef<
   const selectedAdhocOnRejectOption =
     ADHOC_ON_REJECT_OPTIONS.find((option) => option.id === adhocOnReject) ??
     ADHOC_ON_REJECT_OPTIONS[0];
+  const selectedAdhocOrderOption =
+    ADHOC_ORDER_OPTIONS.find(
+      (option) => (option.id === 'HOLD') === adhocHoldRequester,
+    ) ?? ADHOC_ORDER_OPTIONS[0];
   const selectedAdhocNotifyTargetOption =
     ADHOC_NOTIFY_TARGET_OPTIONS.find(
       (option) => option.id === adhocTargetKind,
@@ -1688,6 +1751,11 @@ export const InstanceTasksSection = forwardRef<
               style={REJECT_REASON_TEXTAREA_STYLE}
               value={approveComment}
             />
+            <CommentPhrasePicker
+              disabled={deciding}
+              onChange={setApproveComment}
+              value={approveComment}
+            />
           </BPMFormField>
         </div>
       </Modal>
@@ -1728,6 +1796,14 @@ export const InstanceTasksSection = forwardRef<
               rows={4}
               style={REJECT_REASON_TEXTAREA_STYLE}
               type={rejectReasonError ? 'error' : 'default'}
+              value={rejectReason}
+            />
+            <CommentPhrasePicker
+              disabled={deciding}
+              onChange={(nextReason): void => {
+                setRejectReason(nextReason);
+                setRejectReasonError(null);
+              }}
               value={rejectReason}
             />
           </BPMFormField>
@@ -1806,6 +1882,11 @@ export const InstanceTasksSection = forwardRef<
               style={REJECT_REASON_TEXTAREA_STYLE}
               value={transferComment}
             />
+            <CommentPhrasePicker
+              disabled={deciding}
+              onChange={setTransferComment}
+              value={transferComment}
+            />
           </BPMFormField>
         </div>
       </Modal>
@@ -1867,6 +1948,11 @@ export const InstanceTasksSection = forwardRef<
               style={REJECT_REASON_TEXTAREA_STYLE}
               value={returnComment}
             />
+            <CommentPhrasePicker
+              disabled={deciding}
+              onChange={setReturnComment}
+              value={returnComment}
+            />
           </BPMFormField>
         </div>
       </Modal>
@@ -1887,7 +1973,11 @@ export const InstanceTasksSection = forwardRef<
         showModalFooter
         showModalHeader
         size="regular"
-        supportingText={ADHOC_MODE_SUPPORTING_TEXT[adhocMode]}
+        supportingText={
+          adhocMode === 'PRE_APPROVAL' && adhocHoldRequester
+            ? ADHOC_HOLD_SUPPORTING_TEXT
+            : ADHOC_MODE_SUPPORTING_TEXT[adhocMode]
+        }
         title={ADHOC_MODE_LABELS[adhocMode]}
       >
         <div style={MODAL_FORM_STYLE}>
@@ -2092,6 +2182,19 @@ export const InstanceTasksSection = forwardRef<
             </BPMFormField>
           )}
           {adhocMode === 'PRE_APPROVAL' ? (
+            <BPMFormField label="簽核順序" name="adhocOrder" required>
+              <Select
+                clearable={false}
+                fullWidth
+                onChange={(option): void =>
+                  setAdhocHoldRequester(option?.id === 'HOLD')
+                }
+                options={[...ADHOC_ORDER_OPTIONS]}
+                value={selectedAdhocOrderOption}
+              />
+            </BPMFormField>
+          ) : null}
+          {adhocMode === 'PRE_APPROVAL' ? (
             <BPMFormField label="拒簽處理方式" name="adhocOnReject" required>
               <Select
                 clearable={false}
@@ -2193,7 +2296,9 @@ function readOpenTaskFillLabel(
 ): FillFieldCountLabel | null {
   if (
     task.isAdhoc ||
-    (task.status !== 'PENDING' && task.status !== 'IN_PROGRESS')
+    (task.status !== 'PENDING' &&
+      task.status !== 'IN_PROGRESS' &&
+      task.status !== 'ON_HOLD')
   ) {
     return null;
   }

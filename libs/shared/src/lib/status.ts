@@ -14,6 +14,7 @@ export type WorkflowTokenStatus = 'ACTIVE' | 'WAITING' | 'CONSUMED';
 export type TaskStatus =
   | 'PENDING'
   | 'IN_PROGRESS'
+  | 'ON_HOLD'
   | 'COMPLETED'
   | 'TRANSFERRED'
   | 'CANCELLED';
@@ -34,7 +35,9 @@ export type DelegationScopeType = 'ALL' | 'TEMPLATE_LIST' | 'CONDITION_BASED';
  * `{ code, error: 'Conflict', message, statusCode: 409 }`: over GraphQL that
  * body is `extensions.originalError`, so `code` is one of these values and
  * `statusCode` is 409. `message` is English, for logs; a client maps each
- * `code` to its own wording. Defined here so the server and the React package
+ * `code` to its own wording. A host's own
+ * refusal has a code outside this list, {@link SIGNER_RECALL_REFUSED_BY_HOST}.
+ * Defined here so the server and the React package
  * read the same list.
  */
 export const SIGNER_RECALL_ERROR_CODES = {
@@ -56,6 +59,17 @@ export const SIGNER_RECALL_ERROR_CODES = {
 
 export type SignerRecallErrorCode =
   (typeof SIGNER_RECALL_ERROR_CODES)[keyof typeof SIGNER_RECALL_ERROR_CODES];
+
+/**
+ * The `code` of the 409 when the host's `BPMInstanceGuard.checkSignerRecall`
+ * refuses a recall. The body also carries `formDataErrors`, whose `message`s
+ * are the host's own words and are meant to be shown.
+ *
+ * Kept out of `SIGNER_RECALL_ERROR_CODES` on purpose: a consumer that maps
+ * every `SignerRecallErrorCode` with a `Record` would stop compiling on
+ * upgrade, and only a host that implements the check can ever see this code.
+ */
+export const SIGNER_RECALL_REFUSED_BY_HOST = 'SIGNER_RECALL_REFUSED_BY_HOST';
 
 /**
  * Why an initiator may not take back a case they submitted. Refused the same
@@ -105,3 +119,24 @@ export const TASK_ACTION_ERROR_CODES = {
 
 export type TaskActionErrorCode =
   (typeof TASK_ACTION_ERROR_CODES)[keyof typeof TASK_ACTION_ERROR_CODES];
+
+/**
+ * The `code` of the 409 when a member acts on a stage they put on hold: they
+ * asked someone to sign first (`requestAdhocPreApproval` with
+ * `holdRequester`), and it is not back with them yet. Same body as the
+ * {@link TASK_ACTION_ERROR_CODES} refusals; a client should reload the case.
+ *
+ * Kept out of `TASK_ACTION_ERROR_CODES` on purpose: the task is not over, and
+ * a consumer that maps every `TaskActionErrorCode` with a `Record` would stop
+ * compiling on upgrade.
+ */
+export const TASK_ON_HOLD_ERROR_CODE = 'TASK_ON_HOLD';
+
+/** Longest reusable comment a member may keep, in characters (code points). */
+export const COMMENT_PHRASE_MAX_LENGTH = 200;
+
+/** How many reusable comments one member may keep. */
+export const COMMENT_PHRASE_MAX_COUNT = 30;
+
+/** Longest launch-form draft kept, as the length of its form data JSON. */
+export const LAUNCH_FORM_DRAFT_MAX_LENGTH = 65_536;

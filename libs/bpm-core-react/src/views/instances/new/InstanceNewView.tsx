@@ -2,6 +2,7 @@
 
 import {
   BPMResponsiveTable,
+  useCompactViewport,
   type BPMResponsiveColumn,
 } from '../../../lib/responsive';
 import {
@@ -16,6 +17,7 @@ import {
 import {
   Button,
   InlineMessage,
+  Modal,
   PageHeader,
   Section,
   SectionGroup,
@@ -24,7 +26,11 @@ import {
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { CheckedIcon } from '@mezzanine-ui/icons';
 import type { TableActions } from '@mezzanine-ui/core/table';
-import { FormFieldDefinition } from '@rytass/bpm-core-shared/form';
+import {
+  FormDefinitionSchema,
+  FormFieldDefinition,
+  FormFieldOption,
+} from '@rytass/bpm-core-shared/form';
 import {
   buildFormRendererValues,
   focusFormRendererField,
@@ -46,8 +52,13 @@ import {
   readApplicantFormSchema,
   readApplicantSubmission,
 } from '../approver-filled-form';
+import {
+  readCaseTitleOptionNames,
+  readCaseTitleValues,
+} from '../case-title-values';
 import { formatDateTime } from '../../../lib/format-date-time';
 import { useAuth } from '../../../lib/auth-provider';
+import { useBPMLanguage } from '../../../lib/language-provider';
 import { useReadFormDateRuleClock } from '../../../lib/use-form-date-rule-clock';
 import { useRouterAdapter } from '../../../lib/router-adapter';
 import { useBPMRoutes } from '../../../lib/routes-config';
@@ -59,7 +70,15 @@ import {
 import { useFileUploadFieldStates } from '../../forms/renderer/file-upload-field';
 import { readErrorMessage } from '../instance-error-message';
 import { InitiatorScopeSelect } from './InitiatorScopeSelect';
+import { SubmissionApproverPreview } from './SubmissionApproverPreview';
 import { useCaseCopyPrefill } from './use-case-copy-prefill';
+import { useLaunchFormDraft } from './use-launch-form-draft';
+
+/**
+ * Nothing vouches for a data-source value in a draft: each is resolved against
+ * its source again.
+ */
+const DRAFT_INITIAL_VALUES: FormRendererValues = {};
 
 const FORM_SECTION_STYLE: CSSProperties = {
   display: 'grid',
@@ -128,6 +147,7 @@ function NewApprovalInstanceContent({
   readonly initiatorOrgUnitScopeIds: readonly string[] | null;
   readonly templateId?: string;
 }): ReactElement {
+  const language = useBPMLanguage();
   const router = useRouterAdapter();
   const routes = useBPMRoutes();
   const { member } = useAuth();
@@ -144,11 +164,15 @@ function NewApprovalInstanceContent({
   >({});
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const compactViewport = useCompactViewport();
   const [dataSourceStates, setDataSourceStates] = useState<
     Readonly<
       Record<
         string,
-        Pick<FormDataSourceFieldState, 'hasValue' | 'selectionExpired' | 'status'>
+        Pick<FormDataSourceFieldState, 'hasValue' | 'selectionExpired' | 'status'> &
+          { readonly selectedOptions?: readonly FormFieldOption[] }
       >
     >
   >({});
@@ -169,6 +193,12 @@ function NewApprovalInstanceContent({
     onPrefill: setFormValues,
     templateId,
   });
+  const draft = useLaunchFormDraft({
+    context,
+    copying: copyFromInstanceId !== null,
+    onPrefill: setFormValues,
+  });
+  const prefillPending = caseCopy.pending || draft.pending;
 
   // The form the applicant sees: approver-filled fields are not theirs to fill
   // (the server drops them), so they are left out of everything below.
@@ -189,7 +219,7 @@ function NewApprovalInstanceContent({
       state: Pick<
         FormDataSourceFieldState,
         'hasValue' | 'invalidValues' | 'selectionExpired' | 'status'
-      >,
+      > & { readonly selectedOptions?: readonly FormFieldOption[] },
     ): void => {
       setDataSourceStates((currentStates) => {
         const currentState = currentStates[fieldKey];
@@ -197,7 +227,9 @@ function NewApprovalInstanceContent({
         if (
           currentState?.hasValue === state.hasValue &&
           currentState.selectionExpired === (state.selectionExpired === true) &&
-          currentState.status === state.status
+          currentState.status === state.status &&
+          JSON.stringify(currentState.selectedOptions) ===
+            JSON.stringify(state.selectedOptions)
         ) {
           return currentStates;
         }
@@ -206,6 +238,7 @@ function NewApprovalInstanceContent({
           ...currentStates,
           [fieldKey]: {
             hasValue: state.hasValue,
+            selectedOptions: state.selectedOptions,
             selectionExpired: state.selectionExpired === true,
             status: state.status,
           },
@@ -307,7 +340,7 @@ function NewApprovalInstanceContent({
     try {
       setTemplates(await listLaunchableTemplates());
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       setLoading(false);
     }
@@ -322,18 +355,56 @@ function NewApprovalInstanceContent({
     try {
       setContext(await readLaunchContext(nextTemplateId));
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleSubmit(): Promise<void> {
-    if (!context || !applicantSchema || !currentMemberId || caseCopy.pending) {
-      return;
-    }
+  const submissionScopeIds =
+    initiatorOrgUnitScopeIds ?? (scopeChoiceId ? [scopeChoiceId] : null);
+  // By content: a host may pass an equal list as a new array on every render.
+  const submissionScopeKey = submissionScopeIds?.join('\n') ?? null;
+  // A new object whenever what would be submitted changes, so an answer about
+  // the form as it was is not shown beside the form as it is.
+  const submissionRevision = useMemo(
+    (): Readonly<Record<string, unknown>> => ({
+      formValues,
+      submissionScopeKey,
+    }),
+    [formValues, submissionScopeKey],
+  );
 
-    setSubmitting(true);
+  function readSubmittedTitle(
+    launch: LaunchContext,
+    schema: FormDefinitionSchema,
+    formData: FormRendererValues,
+  ): string {
+    return readFormDataCaseTitle({
+      fallbackTitle: launch.template.name,
+      formData: readCaseTitleValues(
+        formData,
+        schema,
+        launch.formVersion.uiSchema,
+      ),
+      // Data-source title fields are named, not shown as their values.
+      optionSnapshots: readCaseTitleOptionNames(
+        launch.formVersion.uiSchema,
+        dataSourceStates,
+      ),
+      schema,
+      uiSchema: launch.formVersion.uiSchema,
+    });
+  }
+
+  /**
+   * The values a submission sends, or `null` after showing what has to be
+   * fixed first.
+   */
+  async function readSubmittedValues(
+    launch: LaunchContext,
+    schema: FormDefinitionSchema,
+  ): Promise<FormRendererValues | null> {
     setError(null);
     setFormErrors({});
 
@@ -343,18 +414,16 @@ function NewApprovalInstanceContent({
 
     if (dataSourceBlockMessage) {
       setError(dataSourceBlockMessage);
-      setSubmitting(false);
 
-      return;
+      return null;
     }
 
     // A file still uploading, or one that failed, is listed in its field but
     // is not in the value; submitting now would leave it off the case.
     if (fileUploads.blockMessage) {
       setError(fileUploads.blockMessage);
-      setSubmitting(false);
 
-      return;
+      return null;
     }
 
     // What the renderer shows, not just what has been touched: a table seeds
@@ -363,53 +432,106 @@ function NewApprovalInstanceContent({
     // submitting the raw state would reject a table the user can plainly see
     // rows in — and submit a default the backend never receives.
     const submittedValues = readApplicantSubmission(
-      buildFormRendererValues(applicantSchema.fields, formValues),
-      context.templateVersion.workflowDefinition,
+      buildFormRendererValues(schema.fields, formValues),
+      launch.templateVersion.workflowDefinition,
     );
+    // The format patterns run in a worker under the engine's time budget, so
+    // a pattern that backtracks cannot freeze the page.
+    const validation = await validateFormRendererValuesInWorker({
+      clock: readFormDateRuleClock(),
+      schema,
+      uiSchema: launch.formVersion.uiSchema,
+      values: submittedValues,
+    });
+
+    if (!validation.valid) {
+      setFormErrors(validation.errors);
+      setError('請先修正表單中標示的欄位。');
+
+      if (validation.firstInvalidFieldKey) {
+        focusFormRendererField(validation.firstInvalidFieldKey);
+      }
+
+      return null;
+    }
+
+    return submittedValues;
+  }
+
+  async function handleSubmit(): Promise<void> {
+    if (!context || !applicantSchema || !currentMemberId || prefillPending) {
+      return;
+    }
+
+    setSubmitting(true);
+
     // Inside the `try`, so a validation that throws still clears `submitting`
     // and shows its error instead of leaving the button busy for good.
     try {
-      // The format patterns run in a worker under the engine's time budget, so
-      // a pattern that backtracks cannot freeze the page.
-      const validation = await validateFormRendererValuesInWorker({
-        clock: readFormDateRuleClock(),
-        schema: applicantSchema,
-        uiSchema: context.formVersion.uiSchema,
-        values: submittedValues,
-      });
+      const submittedValues = await readSubmittedValues(
+        context,
+        applicantSchema,
+      );
 
-      if (!validation.valid) {
-        setFormErrors(validation.errors);
-        setError('請先修正表單中標示的欄位。');
-
-        if (validation.firstInvalidFieldKey) {
-          focusFormRendererField(validation.firstInvalidFieldKey);
-        }
-
+      if (!submittedValues) {
         return;
       }
 
       const instanceId = await submitApprovalInstance({
         formData: submittedValues,
         initiatorMemberId: currentMemberId,
-        initiatorOrgUnitScopeIds:
-          initiatorOrgUnitScopeIds ??
-          (scopeChoiceId ? [scopeChoiceId] : null),
+        initiatorOrgUnitScopeIds: submissionScopeIds,
         templateId: context.template.id,
-        title: readFormDataCaseTitle({
-          fallbackTitle: context.template.name,
-          formData: submittedValues,
-          schema: applicantSchema,
-          uiSchema: context.formVersion.uiSchema,
-        }),
+        title: readSubmittedTitle(context, applicantSchema, submittedValues),
       });
 
+      await draft.forget();
       router.push(routes.caseDetail(instanceId));
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setError(readErrorMessage(requestError, language));
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function runDraftAction(action: () => Promise<void>): Promise<void> {
+    setDraftBusy(true);
+    setError(null);
+
+    try {
+      await action();
+    } catch (requestError: unknown) {
+      setError(readErrorMessage(requestError, language));
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
+  function handleSaveDraft(): Promise<void> {
+    return runDraftAction(async (): Promise<void> => {
+      if (!applicantSchema) {
+        return;
+      }
+
+      // Not in the value yet: the draft would silently lack the file.
+      if (fileUploads.blockMessage) {
+        setError(fileUploads.blockMessage);
+
+        return;
+      }
+
+      await draft.save(buildFormRendererValues(applicantSchema.fields, formValues));
+    });
+  }
+
+  function handleDiscardDraft(): Promise<void> {
+    return runDraftAction(async (): Promise<void> => {
+      if (await draft.discard()) {
+        caseCopy.dismiss();
+        setFormErrors({});
+        setDataSourceStates({});
+      }
+    });
   }
 
   async function handleUploadAttachment(
@@ -439,9 +561,18 @@ function NewApprovalInstanceContent({
             }
             title="發起簽核"
           >
+            {context && draft.available ? (
+              <Button
+                disabled={loading || submitting || draftBusy || prefillPending}
+                onClick={handleSaveDraft}
+                variant="base-secondary"
+              >
+                存草稿
+              </Button>
+            ) : null}
             {context ? (
               <Button
-                disabled={loading || submitting || caseCopy.pending}
+                disabled={loading || submitting || draftBusy || prefillPending}
                 icon={CheckedIcon}
                 iconType="leading"
                 onClick={handleSubmit}
@@ -469,7 +600,27 @@ function NewApprovalInstanceContent({
                 />
               ) : null}
 
-              {loading || caseCopy.pending ? (
+              {draft.notice ? (
+                <InlineMessage
+                  content={draft.notice.content}
+                  severity={draft.notice.severity}
+                />
+              ) : null}
+
+              {draft.current ? (
+                <div>
+                  <Button
+                    disabled={submitting || draftBusy}
+                    onClick={(): void => setConfirmingDiscard(true)}
+                    size="sub"
+                    variant="destructive-secondary"
+                  >
+                    捨棄草稿，重新填寫
+                  </Button>
+                </div>
+              ) : null}
+
+              {loading || prefillPending ? (
                 <Typography color="text-neutral" variant="body">
                   載入中...
                 </Typography>
@@ -484,15 +635,19 @@ function NewApprovalInstanceContent({
                 />
               ) : null}
 
-              {context && applicantSchema && !caseCopy.pending ? (
+              {context && applicantSchema && !prefillPending ? (
                 <FormRenderer
+                  attachments={draft.attachments}
                   dataSourceContext={{
                     kind: 'runtime',
                     templateId: context.template.id,
                   }}
-                  dataSourceInitialValues={caseCopy.dataSourceInitialValues}
+                  dataSourceInitialValues={
+                    caseCopy.dataSourceInitialValues ??
+                    (draft.restored ? DRAFT_INITIAL_VALUES : undefined)
+                  }
                   errors={formErrors}
-                  key={caseCopy.key}
+                  key={caseCopy.key ?? draft.key}
                   onChange={(values): void => {
                     setFormValues(values);
                     setFormErrors({});
@@ -504,6 +659,35 @@ function NewApprovalInstanceContent({
                   schema={applicantSchema}
                   uiSchema={context.formVersion.uiSchema}
                   value={formValues}
+                />
+              ) : null}
+
+              {context && applicantSchema && !prefillPending ? (
+                <SubmissionApproverPreview
+                  disabled={loading || submitting || draftBusy}
+                  onError={(previewError): void =>
+                    setError(readErrorMessage(previewError, language))
+                  }
+                  readSubmission={async () => {
+                    const formData = await readSubmittedValues(
+                      context,
+                      applicantSchema,
+                    );
+
+                    return (
+                      formData && {
+                        formData,
+                        initiatorOrgUnitScopeIds: submissionScopeIds,
+                        title: readSubmittedTitle(
+                          context,
+                          applicantSchema,
+                          formData,
+                        ),
+                      }
+                    );
+                  }}
+                  revision={submissionRevision}
+                  templateId={context.template.id}
                 />
               ) : null}
 
@@ -523,6 +707,30 @@ function NewApprovalInstanceContent({
             </div>
           </Section>
         </SectionGroup>
+
+        <Modal
+          cancelText="取消"
+          confirmButtonProps={{ variant: 'destructive-primary' }}
+          confirmText="捨棄"
+          fullScreen={compactViewport}
+          modalStatusType="error"
+          modalType="standard"
+          onCancel={(): void => setConfirmingDiscard(false)}
+          onClose={(): void => setConfirmingDiscard(false)}
+          onConfirm={(): void => {
+            setConfirmingDiscard(false);
+            void handleDiscardDraft();
+          }}
+          open={confirmingDiscard}
+          showModalFooter
+          showModalHeader
+          size="regular"
+          title="捨棄草稿"
+        >
+          <Typography color="text-neutral" variant="body">
+            草稿與目前填寫的內容都會清除，無法復原。
+          </Typography>
+        </Modal>
       </>
   );
 }

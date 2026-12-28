@@ -329,6 +329,19 @@ describe('list_form_fields', () => {
     );
     expect(flowUse('amount')).toBeUndefined();
   });
+
+  it('gives the entry condition an optional member field needs as an approver', async () => {
+    const fields = await readFields();
+    const withCondition = fields.filter((field) => 'filledCondition' in field);
+
+    expect(withCondition.map((field) => field['fieldKey'])).toEqual([
+      'owner',
+      'cc',
+    ]);
+    expect(withCondition[0]['filledCondition']).toBe(
+      'has(form.owner) && (form.owner != null && (form.owner != "" && form.owner != []))',
+    );
+  });
 });
 
 describe('list_positions', () => {
@@ -1972,6 +1985,16 @@ describe('set_user_task_approver — form / prior-node sources', () => {
     });
   });
 
+  it('keeps an INITIATOR resolver instead of the default manager', async () => {
+    const { nodeId, state } = await stateWithUserTask();
+    const next = await runTool(state, 'set_user_task_approver', {
+      approverResolver: { formPath: 'dropped', type: 'INITIATOR' },
+      nodeId,
+    });
+
+    expect(readApproverResolver(next)).toEqual({ type: 'INITIATOR' });
+  });
+
   it('keeps a complete FORM_ORG_UNIT_MANAGER resolver', async () => {
     const { nodeId, state } = await stateWithUserTask();
     const next = await runTool(state, 'set_user_task_approver', {
@@ -2265,6 +2288,12 @@ describe('set_service_action — NOTIFY recipients', () => {
       baseFromInitiator: true,
       levelsUp: 1,
       type: 'ORG_MANAGER',
+    });
+  });
+
+  it('keeps an INITIATOR recipient as written', async () => {
+    expect(await recipientsAfter({ type: 'INITIATOR' })).toEqual({
+      type: 'INITIATOR',
     });
   });
 
@@ -3515,4 +3544,157 @@ describe('set_user_task_exclude_form_members', () => {
       });
     },
   );
+});
+
+describe('set_edge_condition with several values', () => {
+  async function runTool(
+    state: WorkflowDesignerState,
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+  ): Promise<WorkflowDesignerState> {
+    const result = await executeWorkflowTool(state, name, input);
+
+    if (!result.ok || result.kind !== 'mutation') {
+      throw new Error(`${name} did not write`);
+    }
+
+    return result.result.state;
+  }
+
+  it('stores values as a CONTAINS_ANY list', async () => {
+    const withForm: WorkflowDesignerState = {
+      ...initialState(),
+      formSchema: {
+        fields: [
+          {
+            fieldKey: 'tags',
+            label: '標籤',
+            options: [
+              { label: '急件', value: 'urgent' },
+              { label: '機密', value: 'secret' },
+            ],
+            required: false,
+            type: 'checkbox',
+          },
+        ],
+        schemaVersion: 1,
+      },
+    };
+    const added = await runTool(withForm, 'add_node', {
+      nodeType: 'exclusiveGateway',
+    });
+    const edgeId =
+      added.definition.edges.find((edge) =>
+        added.definition.nodes.some(
+          (node) => node.id === edge.source && node.type === 'exclusiveGateway',
+        ),
+      )?.id ?? '';
+    const next = await runTool(added, 'set_edge_condition', {
+      edgeId,
+      fieldKey: 'tags',
+      operator: 'CONTAINS_ANY',
+      values: ['urgent', 'secret'],
+    });
+
+    expect(
+      next.definition.edges.find((edge) => edge.id === edgeId)?.data,
+    ).toMatchObject({
+      conditionOperator: 'CONTAINS_ANY',
+      conditionValue: '["urgent","secret"]',
+      label: '標籤 包含任一個 急件、機密',
+    });
+  });
+
+  it('compares an org unit field only with units the directory has', async () => {
+    const withForm: WorkflowDesignerState = {
+      ...initialState(),
+      formSchema: {
+        fields: [
+          { fieldKey: 'unit', label: '部門', required: false, type: 'org_unit' },
+        ],
+        schemaVersion: 1,
+      },
+    };
+    const added = await runTool(withForm, 'add_node', {
+      nodeType: 'exclusiveGateway',
+    });
+    const edgeId =
+      added.definition.edges.find((edge) =>
+        added.definition.nodes.some(
+          (node) => node.id === edge.source && node.type === 'exclusiveGateway',
+        ),
+      )?.id ?? '';
+    const units = [
+      { id: 'u1', name: '甲部' },
+      { id: 'u2', name: '乙部' },
+    ];
+    const run = (
+      input: Readonly<Record<string, unknown>>,
+      state: WorkflowDesignerState = added,
+      orgUnits: typeof units = units,
+    ): ReturnType<typeof executeWorkflowTool> =>
+      executeWorkflowTool(
+        state,
+        'set_edge_condition',
+        { edgeId, fieldKey: 'unit', ...input },
+        {
+          directory: {
+            listOrgUnits: async () => orgUnits,
+            listPositions: async () => [],
+            searchMembers: async () => [],
+          },
+        },
+      );
+    const stored = await run({
+      operator: 'CONTAINS_ANY',
+      values: ['u1', 'u2'],
+    });
+
+    expect(
+      stored.ok && stored.kind === 'mutation'
+        ? stored.result.state.definition.edges.find(({ id }) => id === edgeId)
+            ?.data
+        : null,
+    ).toMatchObject({
+      conditionValue: '["u1","u2"]',
+      label: '部門 屬於任一個 甲部、乙部',
+    });
+
+    const refused = await Promise.all([
+      run({ operator: 'CONTAINS_ANY', values: ['u1', '丙部'] }),
+      run({ operator: 'EQUALS', value: '甲部' }),
+      // A list is not one id: stored as text it would never match.
+      run({ operator: 'EQUALS', value: '["u1"]' }),
+    ]);
+
+    refused.forEach((result) => {
+      expect(result).toMatchObject({
+        error: expect.stringContaining('找不到這個組織'),
+        ok: false,
+      });
+    });
+
+    const compared =
+      stored.ok && stored.kind === 'mutation' ? stored.result.state : added;
+
+    // u1 has been retired since: changing only the operator would keep it.
+    expect(
+      await run({ operator: 'EQUALS' }, compared, units.slice(1)),
+    ).toMatchObject({
+      error: expect.stringContaining('找不到這個組織：u1'),
+      ok: false,
+    });
+    expect(await run({ operator: 'EQUALS' }, compared)).toMatchObject({
+      ok: true,
+    });
+    expect(
+      await run({ operator: 'EQUALS', value: 'u1' }, added, []),
+    ).toMatchObject({
+      error: expect.stringContaining('組織清單是空的'),
+      ok: false,
+    });
+    expect(await run({ operator: 'IS_FILLED' }, compared, [])).toMatchObject({
+      ok: true,
+    });
+  });
 });

@@ -1435,6 +1435,8 @@ async function truncateDemoTables(queryRunner: QueryRunner): Promise<void> {
       positions,
       org_units,
       member_metadata_cache,
+      member_comment_phrases,
+      launch_form_drafts,
       api_test_members,
       ${API_FORM_DATA_SOURCE_OPTIONS_TABLE}
     RESTART IDENTITY CASCADE

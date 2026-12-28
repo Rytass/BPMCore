@@ -124,6 +124,7 @@ describe('multiple-selection operator names', () => {
     expect(readConditionOperatorOptionsForField(field)).toEqual([
       { id: 'EQUALS', name: '包含' },
       { id: 'NOT_EQUALS', name: '不包含' },
+      { id: 'CONTAINS_ANY', name: '包含任一個' },
       { id: 'IS_FILLED', name: '已填寫' },
       { id: 'IS_EMPTY', name: '未填寫' },
     ]);
@@ -153,10 +154,11 @@ describe('multiple-selection operator names', () => {
     );
   });
 
-  it('offers the same operator ids as before, so stored definitions still load', () => {
+  it('still offers every operator id stored definitions use, plus CONTAINS_ANY', () => {
     expect(readConditionOperatorIds(CHECKBOX)).toEqual([
       'EQUALS',
       'NOT_EQUALS',
+      'CONTAINS_ANY',
       'IS_FILLED',
       'IS_EMPTY',
     ]);
