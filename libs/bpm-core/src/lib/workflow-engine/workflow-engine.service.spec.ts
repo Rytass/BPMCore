@@ -42530,7 +42530,9 @@ describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
     await fixture.service.submitApprovalInstance({
       formDataJson: '{"amount":1000}',
       initiatorMemberId: 'member-001',
+      initiatorMetadataSnapshotJson: null,
       templateId: 'template-1',
+      title: null,
     });
 
     const [previewed, submitted] = resolveCustomFields.mock.calls.map(
