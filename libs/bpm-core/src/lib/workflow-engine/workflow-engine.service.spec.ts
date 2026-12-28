@@ -42378,6 +42378,7 @@ describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
         {
           decisionPolicyType: 'SINGLE',
           label: '財務簽核',
+          mayBeSkipped: false,
           mayChange: false,
           memberIds: ['member-deputy'],
           nodeId: 'task_finance',

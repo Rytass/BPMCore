@@ -336,11 +336,16 @@ function NewApprovalInstanceContent({
 
   const submissionScopeIds =
     initiatorOrgUnitScopeIds ?? (scopeChoiceId ? [scopeChoiceId] : null);
+  // By content: a host may pass an equal list as a new array on every render.
+  const submissionScopeKey = submissionScopeIds?.join('\n') ?? null;
   // A new object whenever what would be submitted changes, so an answer about
   // the form as it was is not shown beside the form as it is.
   const submissionRevision = useMemo(
-    (): Readonly<Record<string, unknown>> => ({ formValues, scopeChoiceId }),
-    [formValues, scopeChoiceId],
+    (): Readonly<Record<string, unknown>> => ({
+      formValues,
+      submissionScopeKey,
+    }),
+    [formValues, submissionScopeKey],
   );
 
   /**

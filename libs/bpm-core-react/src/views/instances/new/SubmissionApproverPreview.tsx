@@ -14,6 +14,7 @@ import {
   type SubmissionApproverPreviewRecord,
   type SubmissionApproverStageRecord,
 } from '@rytass/bpm-core-client/workflow';
+import { resolveMemberProfilesPerIdOnFailure } from '../../../lib/member-profile-resolution';
 
 const PREVIEW_STYLE: CSSProperties = {
   display: 'grid',
@@ -93,13 +94,18 @@ export function SubmissionApproverPreview({
         ...submission,
         templateId,
       });
-      const profiles = await resolveMemberProfiles([
+      const memberIds = [
         ...new Set(
           preview.stages.flatMap((stage) =>
             stage.memberIds.slice(0, MAX_LISTED_NAMES),
           ),
         ),
-      ]);
+      ];
+      // One id the directory cannot handle must not hide everybody else.
+      const { profiles } = await resolveMemberProfilesPerIdOnFailure(
+        memberIds,
+        resolveMemberProfiles,
+      );
 
       setAnswer({
         namesById: new Map(
@@ -159,12 +165,17 @@ function readStageText(
   stage: SubmissionApproverStageRecord,
   namesById: ReadonlyMap<string, string>,
 ): string {
-  if (stage.status === 'DECIDED_LATER') {
-    return '要等前面的關卡處理完才知道';
-  }
+  const skipNote = stage.mayBeSkipped
+    ? '其他分支先簽完時，這關可能不用簽'
+    : null;
 
-  if (stage.status === 'UNRESOLVED') {
-    return '目前找不到簽核人，請洽系統管理員';
+  if (stage.status !== 'RESOLVED') {
+    const text =
+      stage.status === 'DECIDED_LATER'
+        ? '要等前面的關卡處理完才知道'
+        : '目前找不到簽核人，請洽系統管理員';
+
+    return skipNote ? `${text}（${skipNote}）` : text;
   }
 
   const names = stage.memberIds.map(
@@ -177,7 +188,10 @@ function readStageText(
       : listed;
   const notes = [
     names.length > 1 ? readPolicyText(stage.decisionPolicyType) : null,
-    stage.mayChange ? '前面簽過的人不會重複簽，名單可能減少' : null,
+    stage.mayChange
+      ? '前面簽過的人不會在這關簽，實際簽核人可能不同或略過這關'
+      : null,
+    skipNote,
   ].filter((note): note is string => note !== null);
 
   return notes.length > 0 ? `${who}（${notes.join('；')}）` : who;

@@ -12,7 +12,7 @@ import { readApproverFilledDeferral } from './approver-filled-table-columns';
 
 /**
  * - `RESOLVED`: these people would get the stage's task today;
- * - `DECIDED_LATER`: it depends on who signs an earlier stage or on what an
+ * - `DECIDED_LATER`: it depends on who signs an earlier stage, or on what an
  *   approver fills in, so nobody can say yet;
  * - `UNRESOLVED`: the stage finds nobody to ask as things stand.
  */
@@ -22,7 +22,15 @@ export type SubmissionApproverStageStatus =
 export interface SubmissionApproverStage {
   readonly decisionPolicyType: string;
   readonly label: string;
-  /** Whether an earlier signature may still take somebody off this stage. */
+  /**
+   * A later stage starts as soon as one of its branches arrives, which cancels
+   * this one if it is still open.
+   */
+  readonly mayBeSkipped: boolean;
+  /**
+   * People who signed an earlier stage are left out here, so somebody else may
+   * sign, or nobody.
+   */
   readonly mayChange: boolean;
   readonly memberIds: readonly string[];
   readonly nodeId: string;
@@ -121,7 +129,25 @@ export async function previewSubmissionApprovers(
     queue.push(...edges.map((edge) => edge.target));
   }
 
-  const readDepth = createStageDepthReader(takenEdges, outcomes);
+  const earlyStartIds = readEarlyStartNodeIds(definition, takenEdges);
+  const readDepth = createStageDepthReader(takenEdges, outcomes, earlyStartIds);
+  const skippableIds = readSkippableNodeIds(takenEdges, visited, earlyStartIds);
+
+  // In signing order, so a stage that turns out to be unknown makes the ones
+  // that leave its signers out unknown as well.
+  for (const nodeId of [...outcomes.keys()].sort(
+    (left, right) => readDepth(left) - readDepth(right),
+  )) {
+    const node = nodesById.get(nodeId);
+
+    if (
+      node?.type === 'userTask' &&
+      mayFindSomebodyElse(node, outcomes, complete)
+    ) {
+      outcomes.set(nodeId, DECIDED_LATER);
+    }
+  }
+
   const stages = [...outcomes].flatMap(([nodeId, outcome]) => {
     const node = nodesById.get(nodeId);
 
@@ -131,6 +157,7 @@ export async function previewSubmissionApprovers(
             ...outcome,
             decisionPolicyType: node.data.decisionPolicy.type,
             label: node.data.label,
+            mayBeSkipped: skippableIds.has(nodeId),
             mayChange:
               outcome.status === 'RESOLVED' &&
               Boolean(node.data.excludeNodeActors),
@@ -209,6 +236,117 @@ function readsEarlierSigner(node: UserTaskNode): boolean {
 }
 
 /**
+ * Whether leaving out the signers of earlier stages (`excludeNodeActors`) may
+ * bring in somebody the lookup did not name: a manager chain climbs past them,
+ * and `INITIATOR_MANAGER` replaces them once nobody is left. Nobody has signed
+ * yet, so the engine cannot tell; it matters only when an earlier stage may be
+ * signed by the same people, or by people not known yet.
+ */
+function mayFindSomebodyElse(
+  node: UserTaskNode,
+  outcomes: ReadonlyMap<string, StageOutcome>,
+  complete: boolean,
+): boolean {
+  const { approverResolver, excludeNodeActors } = node.data;
+  const outcome = outcomes.get(node.id);
+
+  if (
+    !excludeNodeActors ||
+    outcome?.status !== 'RESOLVED' ||
+    (approverResolver.type !== 'ORG_MANAGER_CHAIN' &&
+      excludeNodeActors.whenEmpty !== 'INITIATOR_MANAGER')
+  ) {
+    return false;
+  }
+
+  return excludeNodeActors.nodeIds.some((nodeId) => {
+    const earlier = outcomes.get(nodeId);
+
+    // A stage the walk skipped has no signer to leave out.
+    return earlier
+      ? earlier.status !== 'RESOLVED' ||
+          earlier.memberIds.some((id) => outcome.memberIds.includes(id))
+      : !complete;
+  });
+}
+
+/**
+ * The nodes that start when the first of several branches arrives
+ * (`triggerMode: 'OR'`) and that more than one branch of this case leads to.
+ */
+function readEarlyStartNodeIds(
+  definition: WorkflowDefinition,
+  takenEdges: readonly WorkflowEdge[],
+): ReadonlySet<string> {
+  return new Set(
+    definition.nodes
+      .filter(
+        (node) =>
+          node.data.triggerMode === 'OR' &&
+          takenEdges.filter((edge) => edge.target === node.id).length > 1,
+      )
+      .map((node) => node.id),
+  );
+}
+
+/**
+ * The nodes whose open tasks an early start cancels: those that lead to it
+ * without being on every way there, and whatever comes only after them.
+ */
+function readSkippableNodeIds(
+  takenEdges: readonly WorkflowEdge[],
+  visited: ReadonlySet<string>,
+  earlyStartIds: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const roots = [...visited].filter(
+    (nodeId) => !takenEdges.some((edge) => edge.target === nodeId),
+  );
+
+  return new Set(
+    [...earlyStartIds].flatMap((joinId) => {
+      const cancelled = [...visited].filter(
+        (nodeId) =>
+          nodeId !== joinId &&
+          readReachableNodeIds(takenEdges, [nodeId]).has(joinId) &&
+          readReachableNodeIds(takenEdges, roots, nodeId).has(joinId),
+      );
+      const certain = readReachableNodeIds(takenEdges, [joinId]);
+
+      return [...readReachableNodeIds(takenEdges, cancelled)].filter(
+        (nodeId) => !certain.has(nodeId),
+      );
+    }),
+  );
+}
+
+/** The nodes `from` leads to, themselves included, without going through `without`. */
+function readReachableNodeIds(
+  edges: readonly WorkflowEdge[],
+  from: readonly string[],
+  without?: string,
+): ReadonlySet<string> {
+  const reached = new Set<string>();
+  const queue = [...from];
+
+  for (let nodeId = queue.pop(); nodeId !== undefined; nodeId = queue.pop()) {
+    if (nodeId === without || reached.has(nodeId)) {
+      continue;
+    }
+
+    const source = nodeId;
+
+    reached.add(source);
+    queue.push(
+      ...edges
+        .filter((edge) => edge.source === source)
+        .map((edge) => edge.target),
+    );
+  }
+
+  return reached;
+}
+
+/**
  * Tests whether a piece of node or edge configuration reads something that
  * only exists once the case is running: a field an approver or a service task
  * fills, or the last decision. By name, anywhere in the configuration, so it
@@ -232,18 +370,37 @@ function createLaterFactTest(
   return (config) =>
     config !== undefined &&
     config !== null &&
-    (JSON.stringify(config).match(/[\p{L}\p{N}_$-]+/gu) ?? []).some((word) =>
-      names.has(word),
+    readTexts(config).some((text) =>
+      (text.match(/[\p{L}\p{N}_]+/gu) ?? []).some((word) => names.has(word)),
     );
 }
 
 /**
+ * Every string and key in a piece of configuration, as written. Not its JSON:
+ * there a line break is an escape whose letter sticks to the next word.
+ */
+function readTexts(config: unknown): readonly string[] {
+  if (typeof config === 'string') {
+    return [config];
+  }
+
+  return typeof config === 'object' && config !== null
+    ? Object.entries(config).flatMap(([key, value]) => [
+        key,
+        ...readTexts(value),
+      ])
+    : [];
+}
+
+/**
  * How many stages the case passes before a node, along its longest path. A
- * loop in the definition counts once.
+ * loop in the definition counts once. A node that starts when its first branch
+ * arrives counts the shortest of them.
  */
 function createStageDepthReader(
   edges: readonly WorkflowEdge[],
   outcomes: ReadonlyMap<string, StageOutcome>,
+  earlyStartIds: ReadonlySet<string>,
 ): (nodeId: string) => number {
   const depths = new Map<string, number>();
   const readDepth = (nodeId: string): number => {
@@ -255,16 +412,17 @@ function createStageDepthReader(
 
     depths.set(nodeId, 0);
 
-    const depth = edges
+    const arrivals = edges
       .filter((edge) => edge.target === nodeId)
-      .reduce(
-        (deepest, edge) =>
-          Math.max(
-            deepest,
-            readDepth(edge.source) + (outcomes.has(edge.source) ? 1 : 0),
-          ),
-        0,
+      .map(
+        (edge) => readDepth(edge.source) + (outcomes.has(edge.source) ? 1 : 0),
       );
+    const depth =
+      arrivals.length === 0
+        ? 0
+        : earlyStartIds.has(nodeId)
+          ? Math.min(...arrivals)
+          : Math.max(...arrivals);
 
     depths.set(nodeId, depth);
 

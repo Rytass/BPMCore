@@ -12,7 +12,15 @@ export type SubmissionApproverStageStatus =
 export interface SubmissionApproverStageRecord {
   readonly decisionPolicyType: string;
   readonly label: string;
-  /** An earlier signature may still take somebody off this stage. */
+  /**
+   * A later stage starts as soon as one of its branches arrives, which cancels
+   * this one if it is still open.
+   */
+  readonly mayBeSkipped: boolean;
+  /**
+   * People who signed an earlier stage are left out here, so somebody else may
+   * sign, or nobody.
+   */
   readonly mayChange: boolean;
   readonly memberIds: readonly string[];
   readonly nodeId: string;
@@ -68,6 +76,7 @@ export async function previewSubmissionApprovers({
         stages {
           decisionPolicyType
           label
+          mayBeSkipped
           mayChange
           memberIds
           nodeId

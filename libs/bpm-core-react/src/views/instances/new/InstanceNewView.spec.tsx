@@ -421,6 +421,7 @@ describe('InstanceNewView approver preview', () => {
         {
           decisionPolicyType: 'PARALLEL_ANY',
           label: '主管',
+          mayBeSkipped: false,
           mayChange: false,
           memberIds: ['m1', 'm2'],
           nodeId: 'n1',
@@ -430,6 +431,7 @@ describe('InstanceNewView approver preview', () => {
         {
           decisionPolicyType: 'SINGLE',
           label: '覆核',
+          mayBeSkipped: false,
           mayChange: false,
           memberIds: [],
           nodeId: 'n2',

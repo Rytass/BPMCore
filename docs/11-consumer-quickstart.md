@@ -728,10 +728,19 @@ BPMRootModule.forRoot({ initiatorRecallEnabled: true }); // 預設 false
 - 開啟前先處理事件：收回寫的是活動與宿主事件 `INSTANCE_RECALLED`，**不是** `INSTANCE_RETURNED`。
   靠退回事件把自家單據改回可編輯的宿主，收到 `INSTANCE_RECALLED` 也要同樣處理；被取消的任務 id 在活動紀錄的 `payload.cancelledTaskIds`。
 - 已寄出的通知（email、webhook）收不回；重送時路線從頭跑，知會節點與 webhook 會再觸發一次。
+- 被拒時，依 `extensions.originalError.code` 對照自己的文案；碼的常數可從 shared 套件的 `status` subpath import
+  （`INITIATOR_RECALL_ERROR_CODES`）。開關關著時 `canRecallApprovalInstance` 回 `false`，直接呼叫 `recallApprovalInstance` 會得到 `INITIATOR_RECALL_DISABLED`。
 
----
+### 2i. 組織資料寫入掛勾（選用）
 
-### 2i. 送出前查看簽核人（選用）
+```typescript
+BPMRootModule.forRoot({ organizationWriteHook: hostOrganizationWriteHook }); // 實作 BPMOrganizationWriteHook
+```
+
+- 組織資料每次寫入時，`beforeWrite` 會在同一個交易裡、任何寫入之前被呼叫一次；丟錯就整筆回滾。
+- 用途、呼叫時機與限制見 `docs/10-bpm-embedding-auth.md` 的「組織資料寫入掛勾」。
+
+### 2j. 送出前查看簽核人（選用）
 
 ```typescript
 BPMRootModule.forRoot({ submissionApproverPreviewEnabled: true }); // 預設 false
@@ -744,17 +753,8 @@ BPMRootModule.forRoot({ submissionApproverPreviewEnabled: true }); // 預設 fal
 - 要看前面誰簽、或簽核人補填欄位才能決定的關卡，顯示「要等前面的關卡處理完才知道」；連走哪條分支都無法決定時，會註明後面可能還有關卡。
 - 申請人改變填寫內容再查一次，就能看到其他情況由誰簽。簽核人名單本身要保密的宿主不要開。
 - 不會呼叫 `BPM_INSTANCE_GUARD`，也不會請資料來源再驗一次選項；送出時照常檢查。
-- 被拒時，依 `extensions.originalError.code` 對照自己的文案；碼的常數可從 shared 套件的 `status` subpath import
-  （`INITIATOR_RECALL_ERROR_CODES`）。開關關著時 `canRecallApprovalInstance` 回 `false`，直接呼叫 `recallApprovalInstance` 會得到 `INITIATOR_RECALL_DISABLED`。
-
-### 2i. 組織資料寫入掛勾（選用）
-
-```typescript
-BPMRootModule.forRoot({ organizationWriteHook: hostOrganizationWriteHook }); // 實作 BPMOrganizationWriteHook
-```
-
-- 組織資料每次寫入時，`beforeWrite` 會在同一個交易裡、任何寫入之前被呼叫一次；丟錯就整筆回滾。
-- 用途、呼叫時機與限制見 `docs/10-bpm-embedding-auth.md` 的「組織資料寫入掛勾」。
+- 前面簽過的人要排除的關卡（`excludeNodeActors`）會註明實際簽核人可能不同；「任一分支到達即開始」的關卡，會註明它前面各分支的關卡可能不用簽。
+- 會照送出時的方式呼叫 `initiatorCustomFields` resolver（`purpose: 'SUBMISSION'`）；不要在那裡把一次呼叫當成一次送出。
 
 ## B. Next.js / React 前端
 

@@ -29,9 +29,15 @@ export class SubmissionApproverStageObject {
 
   @Field(() => Boolean, {
     description:
-      'The stage leaves out people who signed an earlier stage, so memberIds may shrink.',
+      'People who signed an earlier stage are left out of this one, so somebody else may sign it, or nobody.',
   })
   mayChange!: boolean;
+
+  @Field(() => Boolean, {
+    description:
+      'A later stage starts when the first of its branches arrives, which cancels this one if it is still open.',
+  })
+  mayBeSkipped!: boolean;
 }
 
 @ObjectType('SubmissionApproverPreview')

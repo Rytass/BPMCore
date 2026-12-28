@@ -174,6 +174,97 @@ describe('previewSubmissionApprovers', () => {
     expect(summary(preview)).toEqual([['a', 1, 'RESOLVED']]);
   });
 
+  it('marks what the first arrival at an OR join cancels, and starts the join early', async () => {
+    const definition = workflow(
+      [
+        task('first'),
+        task('a1'),
+        task('a2'),
+        task('b1'),
+        task('m', { triggerMode: 'OR' }),
+      ],
+      [
+        edge('start', 'first'),
+        edge('first', 'a1'),
+        edge('first', 'b1'),
+        edge('a1', 'a2'),
+        edge('a2', 'm'),
+        edge('b1', 'm'),
+        edge('m', 'end'),
+      ],
+    );
+    const { stages } = await run(definition);
+
+    expect(
+      stages.map((stage) => [stage.nodeId, stage.order, stage.mayBeSkipped]),
+    ).toEqual([
+      ['first', 1, false],
+      ['a1', 2, true],
+      ['b1', 2, true],
+      ['a2', 3, true],
+      ['m', 3, false],
+    ]);
+  });
+
+  it.each([
+    ['the initiator manager takes over', 'INITIATOR_MANAGER', 'DECIDED_LATER'],
+    ['the stage is skipped', 'SKIP_NODE', 'RESOLVED'],
+  ] as const)(
+    'does not name the signer of an earlier stage again when %s',
+    async (_, whenEmpty, status) => {
+      const definition = workflow(
+        [
+          task('a'),
+          task('b', { excludeNodeActors: { nodeIds: ['a'], whenEmpty } }),
+        ],
+        [edge('start', 'a'), edge('a', 'b'), edge('b', 'end')],
+      );
+      const same = await run(definition, {
+        resolveMemberIds: async () => ['m'],
+      });
+      const other = await run(definition);
+
+      expect(same.stages[1]).toMatchObject({
+        mayChange: status === 'RESOLVED',
+        status,
+      });
+      expect(other.stages[1]).toMatchObject({
+        mayChange: true,
+        status: 'RESOLVED',
+      });
+    },
+  );
+
+  it.each([
+    ['a line break', 'form.x > 0 &&\nlastDecision != null'],
+    ['a tab', '\tlastDecision != null'],
+    ['a minus sign', 'form.total-form.paid > 1000'],
+  ])('finds a later fact next to %s', async (_, condition) => {
+    const definition = workflow(
+      [
+        {
+          data: {
+            action: { fieldPath: 'total', type: 'SET_FORM_FIELD', value: '1' },
+            label: '設定合計',
+          },
+          id: 'set',
+          position,
+          type: 'serviceTask',
+        } as unknown as WorkflowNode,
+        task('a'),
+        task('b'),
+      ],
+      [
+        edge('start', 'set'),
+        edge('set', 'a'),
+        edge('a', 'b', { condition }),
+        edge('a', 'end', { isDefault: true }),
+      ],
+    );
+
+    expect((await run(definition)).complete).toBe(false);
+  });
+
   it('keeps the reason of a refusal to itself and goes on to the next stage', async () => {
     const definition = workflow(
       [task('a'), task('b')],
