@@ -19320,6 +19320,48 @@ describe('WorkflowEngineService', () => {
       },
     );
 
+    it('returns a seat reassigned by hand to its approver when the node keeps out whoever received it', async (): Promise<void> => {
+      const fixture = createSequentialDecisionFixture({
+        candidateOverrides: {
+          'member-b': {
+            delegationChain: [
+              {
+                from: 'member-b',
+                reason: 'ADMIN_REASSIGN',
+                ruleId: null,
+                to: SUBMITTER,
+              },
+            ],
+            memberId: SUBMITTER,
+            originalMemberId: 'member-b',
+          },
+        },
+        excludeInitiator: { whenEmpty: 'FAIL' },
+        rootOptions,
+        submittedByMemberId: SUBMITTER,
+      });
+
+      fixture.delegationService.resolveAssignee.mockImplementation(
+        (memberId: string): Promise<DelegationResolution> =>
+          Promise.resolve(
+            memberId === 'member-b'
+              ? delegateAlong('member-b', INITIATOR)
+              : delegateAlong(memberId),
+          ),
+      );
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        comment: '同意',
+        decidedByMemberId: 'member-a',
+        taskId: 'task-seq',
+      });
+
+      expect(readLatestTask(fixture, 'task-seq')).toMatchObject({
+        assigneeMemberId: 'member-b',
+        delegationChain: [],
+      });
+    });
+
     it('leaves an added signer their seat when their delegate is the initiator, and records it', async (): Promise<void> => {
       const fixture = createFixture({
         decisionTask: createTask({

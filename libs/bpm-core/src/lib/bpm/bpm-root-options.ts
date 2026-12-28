@@ -360,8 +360,10 @@ export interface BPMRootRuntimeOptions
    *    allowed, since the seat would stay with them.
    *
    * When a waiting signer's turn comes, the seat goes back to the approver even
-   * if another delegate was stored for it. A seat that was transferred or
-   * reassigned by hand while it waited stays with whoever received it.
+   * if another delegate was stored for it. In that case a seat that was
+   * transferred or reassigned by hand while it waited stays with whoever
+   * received it, unless the stage now keeps them out, and an approver who
+   * already holds another seat on the task does not get a second one.
    *
    * Read when a task is created, when a waiting signer's turn comes, and when a
    * transfer or reassignment is checked. Tasks already assigned stay as they

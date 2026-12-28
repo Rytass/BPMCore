@@ -813,7 +813,7 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
     `{ principalMemberId, agentMemberId, excludedMemberId, reason: 'AGENT_EXCLUDED' }`；`agentMemberId` 是代理鏈最後的人，
     `excludedMemberId` 是路徑上第一個被擋的人。
   - `SEQUENTIAL` 輪到下一位時重新解析，代理路徑碰到被排除的人就由本人簽，不沿用建立時存下的代理人。
-    兩個例外沿用存下的值（被拒絕的代理仍會記錄）：等待期間席位被人工轉簽或改派過，以及本人在同一個 task 已有另一列。
+    兩個例外沿用存下的值（被拒絕的代理仍會記錄）：等待期間席位被人工轉簽或改派過（接手人此時沒有被本節點排除才算），以及本人在同一個 task 已有另一列。
   - 轉簽與改派：目標自己的代理人是被排除的人時不再拒絕（席位會留在目標本人）；目標是被排除者的代理人時照樣拒絕。
   - 開啟後，席位只因代理人被排除而全部移除的節點不再走 `whenEmpty`：原本整關略過（`SKIP_NODE`，例如代理人簽過前面關卡）
     或改派主管的，都改等本人簽；三種排除設定都一樣。
@@ -975,7 +975,7 @@ instance 會記錄它（`approval_instances.submitted_by_member_id`，GraphQL �
     兩種都是先拿掉被排除的主管再排序，所以會落到下一條規則。這關三條規則排除的人都不能接手；
     申請人與代送人**只有開了 `excludeInitiator` 時**才排除（與 `INITIATOR_MANAGER` 不同）。候選列的來源是
     `EXCLUDE_FORM_MEMBER_MANAGER`。全部都找不到主管就丟 `ConflictException`；部分席位找不到時，由找到的主管簽。
-    找到的主管若把席位代理給被排除者，該席位照代理規則拿掉，不會再往上找（與 `INITIATOR_MANAGER` 相同）。
+    找到的主管若把席位代理給被排除者，該席位照代理規則拿掉，不會再往上找（與 `INITIATOR_MANAGER` 相同）（宿主開 `keepPrincipalWhenDelegateExcluded` 時改為留給該主管本人，見 §4.4）。
   - `SKIP_NODE`：不建立任務，寫一筆 `TOKEN_ADVANCED`（`payload: { skippedByFormMembers: true, tokenId }`）。
     本節點有可由簽核人補填的欄位時不能選。
 - **後門一起關**：手動轉簽、臨時加簽／會簽、依序簽輪到下一位、管理員改派（`TARGET_IS_EXCLUDED_FORM_MEMBER`）的

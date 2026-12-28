@@ -9632,7 +9632,8 @@ export class WorkflowEngineService {
    * candidate waited must not bring them back. With
    * `keepPrincipalWhenDelegateExcluded` such a path returns the candidate to
    * the member it was meant for instead, unless somebody transferred or
-   * reassigned the waiting seat by hand: that choice stands.
+   * reassigned the waiting seat by hand: that choice stands while the node
+   * does not keep out whoever received it.
    */
   private async resolveActivationDelegation({
     candidate,
@@ -9674,6 +9675,7 @@ export class WorkflowEngineService {
 
     const handedOver =
       skippedDelegation?.reason === 'AGENT_EXCLUDED' &&
+      !excludedMemberIds.includes(candidate.memberId) &&
       readDelegationSteps(candidate.delegationChain).some(
         (step) => step.ruleId === null,
       );
