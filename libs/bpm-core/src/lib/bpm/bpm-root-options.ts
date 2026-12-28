@@ -294,6 +294,16 @@ export interface BPMRootRuntimeOptions
   readonly initiatorOrgUnitScopeEnabled?: boolean;
 
   /**
+   * Lets a member keep an unfinished launch form (「存草稿」 on the launch
+   * page). Default `false`: the draft query and mutations answer 403, nothing
+   * reads or writes `launch_form_drafts`, and the page shows no button.
+   *
+   * A draft keeps what was filled in, unchecked, until the member submits or
+   * discards it; nothing clears it on its own.
+   */
+  readonly launchFormDraftsEnabled?: boolean;
+
+  /**
    * Names the templates whose cases a reader's read-all role or permission
    * does not open. Read-all is the role `BPM_ADMIN` or the permission `bpm:*`,
    * `bpm.workflow.read_all`, `bpm:workflow:read_all` or `workflow.read_all`,

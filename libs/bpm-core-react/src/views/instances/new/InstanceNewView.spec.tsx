@@ -7,6 +7,7 @@ import {
   listInitiatorOrgUnitScopeOptions,
   readApprovalInstance,
   readLaunchContext,
+  readLaunchFormDraftsEnabled,
   readLaunchFormVersion,
   readMyLaunchFormDraft,
   saveLaunchFormDraft,
@@ -188,6 +189,7 @@ jest.mock(
     return {
       ...actual,
       deleteLaunchFormDraft: jest.fn(() => Promise.resolve(true)),
+      readLaunchFormDraftsEnabled: jest.fn(() => Promise.resolve(true)),
       readLaunchFormVersion: jest.fn(),
       readMyLaunchFormDraft: jest.fn(() => Promise.resolve(null)),
       saveLaunchFormDraft: jest.fn(() =>
@@ -1360,6 +1362,33 @@ describe('InstanceNewView drafts', () => {
     await clickSubmit(harness.container);
 
     expect(deleteDraftMock).not.toHaveBeenCalled();
+
+    await unmountLaunchView(harness);
+  });
+
+  it.each([
+    ['the host left drafts off', (): Promise<boolean> => Promise.resolve(false)],
+    [
+      'the API is older',
+      (): Promise<boolean> => Promise.reject(new Error('Cannot query field')),
+    ],
+  ])('asks for no draft when %s', async (_, answer): Promise<void> => {
+    jest.mocked(readLaunchFormDraftsEnabled).mockImplementationOnce(answer);
+
+    const harness = await mountLaunchView();
+
+    expect(readDraftMock).not.toHaveBeenCalled();
+    expect(
+      harness.container.querySelector('[data-mock-button="存草稿"]'),
+    ).toBeNull();
+    expect(inputValues(harness.container)).toHaveLength(1);
+
+    typeInto(harness.container, '', '搬遷');
+    await clickSubmit(harness.container);
+
+    expect(submitMock).toHaveBeenCalled();
+    expect(deleteDraftMock).not.toHaveBeenCalled();
+    expect(harness.container.textContent).not.toContain('草稿');
 
     await unmountLaunchView(harness);
   });

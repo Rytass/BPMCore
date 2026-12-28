@@ -134,6 +134,8 @@ import {
           // from BPM_INITIATOR_ORG_UNIT_SCOPE_ENABLED.
           initiatorOrgUnitScopeEnabled:
             process.env.API_INITIATOR_ORG_UNIT_SCOPE_ENABLED === 'true',
+          // 「存草稿」 on the launch page; on so the demo shows it.
+          launchFormDraftsEnabled: true,
           // Demo pre-decision guard (ADR 27 §2); outside production only.
           instanceGuard: readApiDemoInstanceGuard(process.env.NODE_ENV),
           // Database-managed webhook endpoints (ADR 18 §3.13). Needs both an

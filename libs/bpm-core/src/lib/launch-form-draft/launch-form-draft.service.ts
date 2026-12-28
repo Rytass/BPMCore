@@ -1,12 +1,19 @@
 import {
   BadRequestException,
+  ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { LAUNCH_FORM_DRAFT_MAX_LENGTH } from '@rytass/bpm-core-shared/status';
 import { AttachmentEntity } from '../attachment/attachment.entity';
+import {
+  BPM_ROOT_OPTIONS,
+  type BPMRootRuntimeOptions,
+} from '../bpm/bpm-root-options';
 import { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
 import { LaunchFormDraftEntity } from './launch-form-draft.entity';
 
@@ -22,13 +29,23 @@ export class LaunchFormDraftService {
     private readonly versionRepository: Repository<ApprovalTemplateVersionEntity>,
     @InjectRepository(AttachmentEntity)
     private readonly attachmentRepository: Repository<AttachmentEntity>,
+    @Optional()
+    @Inject(BPM_ROOT_OPTIONS)
+    private readonly rootOptions?: BPMRootRuntimeOptions | null,
   ) {}
+
+  /** See `BPMRootRuntimeOptions.launchFormDraftsEnabled`. */
+  get enabled(): boolean {
+    return this.rootOptions?.launchFormDraftsEnabled === true;
+  }
 
   /** The member's own drafts, newest first; of one template when named. */
   async listDrafts(
     memberId: string,
     templateId: string | null = null,
   ): Promise<readonly LaunchFormDraftEntity[]> {
+    this.assertEnabled();
+
     return this.draftRepository.find({
       order: { updatedAt: 'DESC' },
       where: { memberId, ...(templateId ? { templateId } : {}) },
@@ -46,6 +63,8 @@ export class LaunchFormDraftService {
     readonly templateId: string;
     readonly templateVersionId: string;
   }): Promise<LaunchFormDraftEntity> {
+    this.assertEnabled();
+
     const { memberId, templateId, templateVersionId } = input;
     const formData = parseFormData(input.formDataJson);
     const version = await this.versionRepository.findOne({
@@ -107,9 +126,17 @@ export class LaunchFormDraftService {
 
   /** `false` when the member keeps no draft of the template. */
   async deleteDraft(memberId: string, templateId: string): Promise<boolean> {
+    this.assertEnabled();
+
     const result = await this.draftRepository.delete({ memberId, templateId });
 
     return (result.affected ?? 0) > 0;
+  }
+
+  private assertEnabled(): void {
+    if (!this.enabled) {
+      throw new ForbiddenException('這個系統未開放表單草稿');
+    }
   }
 }
 

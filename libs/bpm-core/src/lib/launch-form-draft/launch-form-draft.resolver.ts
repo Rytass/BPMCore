@@ -17,6 +17,14 @@ import { LaunchFormDraftService } from './launch-form-draft.service';
 export class LaunchFormDraftResolver {
   constructor(private readonly draftService: LaunchFormDraftService) {}
 
+  @Query(() => Boolean, {
+    description:
+      'Whether the host turned launchFormDraftsEnabled on; while it is off the other draft operations answer 403.',
+  })
+  launchFormDraftsEnabled(): boolean {
+    return this.draftService.enabled;
+  }
+
   @Query(() => [LaunchFormDraftEntity], {
     description:
       'The launch forms the signed-in member kept unfinished, newest first; of one template when named.',

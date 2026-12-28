@@ -1,7 +1,12 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { LAUNCH_FORM_DRAFT_MAX_LENGTH } from '@rytass/bpm-core-shared/status';
 import { IsNull, Repository } from 'typeorm';
 import { AttachmentEntity } from '../attachment/attachment.entity';
+import type { BPMRootRuntimeOptions } from '../bpm/bpm-root-options';
 import { ApprovalTemplateVersionEntity } from '../template/approval-template-version.entity';
 import { LaunchFormDraftEntity } from './launch-form-draft.entity';
 import { LaunchFormDraftService } from './launch-form-draft.service';
@@ -20,7 +25,9 @@ interface Harness {
   readonly values: jest.Mock;
 }
 
-const createHarness = (): Harness => {
+const createHarness = (
+  options: BPMRootRuntimeOptions | null = { launchFormDraftsEnabled: true },
+): Harness => {
   const values = jest.fn();
   const orUpdate = jest.fn();
   const builder = {
@@ -58,6 +65,7 @@ const createHarness = (): Harness => {
         findOne: findVersion,
       } as unknown as Repository<ApprovalTemplateVersionEntity>,
       { find: findAttachments } as unknown as Repository<AttachmentEntity>,
+      options,
     ),
     values,
   };
@@ -71,6 +79,30 @@ const input = {
 };
 
 describe('LaunchFormDraftService', () => {
+  it.each([
+    ['no host options', null],
+    ['the option unset', {}],
+    ['the option off', { launchFormDraftsEnabled: false }],
+  ])('refuses every read and write with %s', async (_, options) => {
+    const { deleteRow, find, findVersion, service, values } =
+      createHarness(options);
+
+    expect(service.enabled).toBe(false);
+    await expect(service.listDrafts('member-001')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    await expect(service.saveDraft(input)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    await expect(
+      service.deleteDraft('member-001', TEMPLATE_ID),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(find).not.toHaveBeenCalled();
+    expect(findVersion).not.toHaveBeenCalled();
+    expect(values).not.toHaveBeenCalled();
+    expect(deleteRow).not.toHaveBeenCalled();
+  });
+
   it('keeps one draft per member and template, unchecked', async () => {
     const { orUpdate, service, values } = createHarness();
 

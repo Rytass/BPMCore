@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormRendererValues } from '@rytass/bpm-core-client/form';
 import {
   deleteLaunchFormDraft,
+  readLaunchFormDraftsEnabled,
   readLaunchFormVersion,
   readMyLaunchFormDraft,
   saveLaunchFormDraft,
@@ -19,7 +20,7 @@ import {
 import type { CaseCopyNotice } from './use-case-copy-prefill';
 
 type DraftLookup =
-  /** The API cannot keep drafts (an older one, or a failed read). */
+  /** No drafts here: turned off, an older API, or a failed read. */
   | { readonly status: 'unavailable'; readonly templateId: string }
   | {
       readonly draft: LaunchFormDraftRecord | null;
@@ -87,6 +88,11 @@ async function lookUpDraft(context: LaunchContext): Promise<DraftLookup> {
   const templateId = context.template.id;
 
   try {
+    // Asked first, so a host that left drafts off is never asked for one.
+    if (!(await readLaunchFormDraftsEnabled())) {
+      return { status: 'unavailable', templateId };
+    }
+
     const draft = await readMyLaunchFormDraft(templateId);
     const source =
       draft && draft.templateVersionId !== context.templateVersion.id

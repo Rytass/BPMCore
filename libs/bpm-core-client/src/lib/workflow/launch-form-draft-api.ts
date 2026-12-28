@@ -25,6 +25,19 @@ export interface LaunchFormVersionRecord {
   readonly schema: FormDefinitionSchema;
 }
 
+/** Whether the host lets a member keep an unfinished launch form. */
+export async function readLaunchFormDraftsEnabled(): Promise<boolean> {
+  const data = await requestGraphQl<{
+    readonly launchFormDraftsEnabled: boolean;
+  }>(
+    `query LaunchFormDraftsEnabled {
+      launchFormDraftsEnabled
+    }`,
+  );
+
+  return data.launchFormDraftsEnabled;
+}
+
 /** The member's draft of the template, or `null`. */
 export async function readMyLaunchFormDraft(
   templateId: string,
