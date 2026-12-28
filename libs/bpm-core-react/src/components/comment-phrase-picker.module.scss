@@ -1,9 +1,9 @@
 .host {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--mzn-spacing-gap-tight, 8px);
   align-items: center;
-  margin-top: 8px;
+  margin-top: var(--mzn-spacing-gap-tight, 8px);
 }
 
 .phrase {
