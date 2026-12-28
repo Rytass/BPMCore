@@ -46,6 +46,7 @@ import {
   readApplicantFormSchema,
   readApplicantSubmission,
 } from '../approver-filled-form';
+import { readCaseTitleValues } from '../case-title-values';
 import { formatDateTime } from '../../../lib/format-date-time';
 import { useAuth } from '../../../lib/auth-provider';
 import { useBPMLanguage } from '../../../lib/language-provider';
@@ -400,7 +401,11 @@ function NewApprovalInstanceContent({
         templateId: context.template.id,
         title: readFormDataCaseTitle({
           fallbackTitle: context.template.name,
-          formData: submittedValues,
+          formData: readCaseTitleValues(
+            submittedValues,
+            applicantSchema,
+            context.formVersion.uiSchema,
+          ),
           schema: applicantSchema,
           uiSchema: context.formVersion.uiSchema,
         }),

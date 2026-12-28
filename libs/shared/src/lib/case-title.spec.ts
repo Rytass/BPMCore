@@ -112,6 +112,34 @@ describe('case title made of chosen fields', () => {
     expect(read('EXP-001 搬遷')).toBe('EXP-001 搬遷');
   });
 
+  it('still knows a title once a field missing from it is filled in', () => {
+    const keys = ['site', 'subject'];
+    const stored = title({ site: 'S1' }, keys);
+    const input = {
+      formData: { site: 'S1', subject: 'OK' },
+      optionSnapshots: {
+        site: { options: [{ label: '台北', value: 'S1' }] },
+      } as unknown as FormDataSourceValueSnapshots,
+      schema,
+      uiSchema: uiSchema(keys),
+    };
+    const read = (storedTitle: string): string =>
+      readApprovalInstanceCaseTitle({
+        formData: input.formData,
+        formDataOptionSnapshot: input.optionSnapshots,
+        formDefinitionSnapshot: { schema, uiSchema: input.uiSchema },
+        id: 'case-1',
+        title: storedTitle,
+      });
+
+    expect(stored).toBe('S1');
+    expect(read(stored)).toBe('台北');
+    expect(read('S1 - OK')).toBe('台北 - OK');
+    expect(read('OK - S1')).toBe('OK - S1');
+    expect(isFormDataCaseTitle({ ...input, title: stored })).toBe(true);
+    expect(isFormDataCaseTitle({ ...input, title: 'S1 - 其他' })).toBe(false);
+  });
+
   it('recognises such a title only with the form layout that made it', () => {
     const input = {
       formData: { day: '2026-01-05', subject: '搬遷' },

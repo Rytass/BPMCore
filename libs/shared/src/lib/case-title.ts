@@ -57,23 +57,16 @@ export function readApprovalInstanceCaseTitle(
 
   if (instance.title.trim()) {
     // Named again with the snapshot labels, like a one-field title below.
-    if (
-      isCaseTitleFromParts({
-        formData: instance.formData,
-        optionSnapshots,
-        schema,
-        title: instance.title,
-        uiSchema,
-      })
-    ) {
-      return (
-        readCaseTitleFromParts({
-          formData: instance.formData,
-          optionSnapshots,
-          schema,
-          uiSchema,
-        }) ?? instance.title
-      );
+    const parts = readTitledParts({
+      formData: instance.formData,
+      optionSnapshots,
+      schema,
+      title: instance.title,
+      uiSchema,
+    });
+
+    if (parts) {
+      return joinCaseTitleParts(parts);
     }
 
     const titleField = readFormDataCaseTitleField({
@@ -124,7 +117,7 @@ export function isFormDataCaseTitle(input: {
   readonly uiSchema?: FormUiSchema | null;
 }): boolean {
   return (
-    isCaseTitleFromParts({ ...input, uiSchema: input.uiSchema ?? null }) ||
+    readTitledParts({ ...input, uiSchema: input.uiSchema ?? null }) !== null ||
     readFormDataCaseTitleField(input) !== null
   );
 }
@@ -184,59 +177,106 @@ interface CaseTitlePartsInput {
   readonly uiSchema: FormUiSchema | null;
 }
 
-/**
- * The title made of `caseTitleFieldKeys`, or `null` when none are set or none
- * of them is filled in. A blank field is left out with its separator.
- */
-function readCaseTitleFromParts({
+/** One field's piece of a title, named from the option snapshot and not. */
+interface CaseTitlePart {
+  readonly label: string;
+  readonly stored: string;
+}
+
+function readCaseTitlePartText(
+  field: FormFieldDefinition,
+  value: FormFieldValue | undefined,
+  options?: readonly FormFieldOption[],
+): string {
+  const characters = [
+    ...(readFieldValueLabel(field, value, options) ?? '')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  ];
+
+  return characters.length > CASE_TITLE_PART_MAX_LENGTH
+    ? `${characters.slice(0, CASE_TITLE_PART_MAX_LENGTH).join('')}…`
+    : characters.join('');
+}
+
+/** The filled-in fields of `caseTitleFieldKeys`, in that order. */
+function readCaseTitleParts({
   formData,
   optionSnapshots,
   schema,
   uiSchema,
-}: CaseTitlePartsInput): string | null {
-  const fieldKeys = uiSchema?.caseTitleFieldKeys ?? [];
-  const parts = fieldKeys.flatMap((fieldKey): readonly string[] => {
-    const field = schema?.fields.find((item) => item.fieldKey === fieldKey);
+}: CaseTitlePartsInput): readonly CaseTitlePart[] {
+  return (uiSchema?.caseTitleFieldKeys ?? []).flatMap(
+    (fieldKey): readonly CaseTitlePart[] => {
+      const field = schema?.fields.find((item) => item.fieldKey === fieldKey);
 
-    if (!field || !isCaseTitlePartField(field)) {
-      return [];
-    }
+      if (!field || !isCaseTitlePartField(field)) {
+        return [];
+      }
 
-    const characters = [
-      ...(
-        readFieldValueLabel(
-          field,
-          formData[fieldKey],
-          optionSnapshots?.[fieldKey]?.options,
-        ) ?? ''
-      )
-        .replace(/\s+/g, ' ')
-        .trim(),
-    ];
+      const value = formData[fieldKey];
+      const stored = readCaseTitlePartText(field, value);
+      const label = readCaseTitlePartText(
+        field,
+        value,
+        optionSnapshots?.[fieldKey]?.options,
+      );
 
-    if (characters.length === 0) {
-      return [];
-    }
-
-    return [
-      characters.length > CASE_TITLE_PART_MAX_LENGTH
-        ? `${characters.slice(0, CASE_TITLE_PART_MAX_LENGTH).join('')}…`
-        : characters.join(''),
-    ];
-  });
-
-  return parts.length > 0 ? parts.join(CASE_TITLE_PART_SEPARATOR) : null;
+      return stored && label ? [{ label, stored }] : [];
+    },
+  );
 }
 
-/** Whether `title` is what the parts make, by stored value or by label. */
-function isCaseTitleFromParts({
+function joinCaseTitleParts(parts: readonly CaseTitlePart[]): string {
+  return parts.map((part) => part.label).join(CASE_TITLE_PART_SEPARATOR);
+}
+
+/** The parts, in order and possibly not all of them, that spell `title`. */
+function matchCaseTitleParts(
+  title: string,
+  parts: readonly CaseTitlePart[],
+  readText: (part: CaseTitlePart) => string,
+): readonly CaseTitlePart[] | null {
+  for (const [index, part] of parts.entries()) {
+    const text = readText(part);
+
+    if (title === text) {
+      return [part];
+    }
+
+    const start = `${text}${CASE_TITLE_PART_SEPARATOR}`;
+    const rest = title.startsWith(start)
+      ? matchCaseTitleParts(
+          title.slice(start.length),
+          parts.slice(index + 1),
+          readText,
+        )
+      : null;
+
+    if (rest) {
+      return [part, ...rest];
+    }
+  }
+
+  return null;
+}
+
+/**
+ * The parts a stored title was made of, by stored value or by label, or `null`
+ * when it was not made that way. Some may be missing from the title: a field
+ * an approver or a service node filled in after the case was submitted, or one
+ * the form did not show then.
+ */
+function readTitledParts({
   title,
   ...input
-}: CaseTitlePartsInput & { readonly title: string }): boolean {
+}: CaseTitlePartsInput & { readonly title: string }):
+  readonly CaseTitlePart[] | null {
+  const parts = readCaseTitleParts(input);
+
   return (
-    title ===
-      readCaseTitleFromParts({ ...input, optionSnapshots: undefined }) ||
-    title === readCaseTitleFromParts(input)
+    matchCaseTitleParts(title, parts, (part) => part.stored) ??
+    matchCaseTitleParts(title, parts, (part) => part.label)
   );
 }
 
@@ -289,15 +329,15 @@ export function readFormDataCaseTitle({
   readonly schema: FormDefinitionSchema | null;
   readonly uiSchema: FormUiSchema | null;
 }): string {
-  const titleFromParts = readCaseTitleFromParts({
+  const parts = readCaseTitleParts({
     formData,
     optionSnapshots,
     schema,
     uiSchema,
   });
 
-  if (titleFromParts !== null) {
-    return titleFromParts;
+  if (parts.length > 0) {
+    return joinCaseTitleParts(parts);
   }
 
   const firstField = readFirstCaseTitleField(schema, uiSchema);

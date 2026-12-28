@@ -118,6 +118,7 @@ import {
   INSTANCE_NOT_FOUND_MESSAGES,
   isInstanceNotFoundError,
 } from '../instance-error-message';
+import { readCaseTitleValues } from '../case-title-values';
 import {
   readActingTask,
   readErrorMessage,
@@ -1365,7 +1366,11 @@ export function InstanceDetailView({
         })
           ? readFormDataCaseTitle({
               fallbackTitle: instance.title,
-              formData: resubmittedValues,
+              formData: readCaseTitleValues(
+                resubmittedValues,
+                applicantSchema,
+                instance.formDefinitionSnapshot.uiSchema ?? null,
+              ),
               schema: applicantSchema,
               uiSchema: instance.formDefinitionSnapshot.uiSchema ?? null,
             })
