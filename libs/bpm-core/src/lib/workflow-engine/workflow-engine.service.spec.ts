@@ -28976,6 +28976,15 @@ describe('pre-approval that holds its requester (holdRequester)', (): void => {
       await expect(withdraw(fixture, adhocTask)).rejects.toMatchObject({
         response: { code: 'TASK_NOT_PENDING' },
       });
+      // Anyone else is not told that it ended.
+      await expect(
+        withdraw(fixture, adhocTask, 'member-d'),
+      ).rejects.toMatchObject({
+        message: expect.stringContaining(
+          'can only be cancelled by the member it holds',
+        ),
+        response: expect.not.objectContaining({ code: expect.anything() }),
+      });
     });
 
     it('says TASK_NOT_PENDING when it was withdrawn already', async (): Promise<void> => {
