@@ -404,6 +404,10 @@ export function createFieldDefinition(
     };
   }
 
+  if (type === 'static_text') {
+    return { ...base, text: '說明文字', type };
+  }
+
   return base as FormFieldDefinition;
 }
 
@@ -477,6 +481,7 @@ function readDefaultFieldLabel(
     org_unit: '組織選擇',
     radio: '單選',
     select: '下拉選單',
+    static_text: '文字標籤',
     table: '表格',
     text: '文字',
     textarea: '長文字',

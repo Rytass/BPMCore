@@ -1925,6 +1925,10 @@ function readFormFieldFlowUse(field: FormFieldDefinition): string | null {
     return '可當簽核人來源：FORM_ORG_UNIT_MANAGER（簽這個組織的主管）；formPath 填這個 fieldKey。也可以用 set_edge_condition 比對組織 id';
   }
 
+  if (field.type === 'static_text') {
+    return '文字標籤，只顯示文字、沒有值：不能當條件、簽核人來源或寫入目標，也不能由簽核人補填；只能設定各關要不要顯示';
+  }
+
   return null;
 }
 

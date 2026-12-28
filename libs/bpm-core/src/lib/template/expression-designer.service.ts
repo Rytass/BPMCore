@@ -695,6 +695,7 @@ function readCatalogFields(
     .filter(
       (field) =>
         typeof field?.fieldKey === 'string' &&
+        field.type !== 'static_text' &&
         /^[A-Za-z_][A-Za-z0-9_]*$/u.test(field.fieldKey),
     )
     .map(
@@ -792,10 +793,12 @@ function buildSampleContext(
   const form: Readonly<Record<string, unknown>> =
     sample === 'FILLED'
       ? Object.fromEntries(
-          (formSchema?.fields ?? []).map((field): readonly [string, unknown] => [
-            field.fieldKey,
-            readSampleFieldValue(field),
-          ]),
+          (formSchema?.fields ?? [])
+            .filter((field) => field.type !== 'static_text')
+            .map((field): readonly [string, unknown] => [
+              field.fieldKey,
+              readSampleFieldValue(field),
+            ]),
         )
       : {};
   const env = { now: SAMPLE_NOW };

@@ -43,6 +43,7 @@ import {
   isFormDataSourceFieldDefinition,
   isFormStaticOptionFieldDefinition,
   isFormTableCellValue,
+  isStaticTextFieldDefinition,
   isTableFieldDefinition,
   readFormFieldSelectionMode,
 } from '@rytass/bpm-core-shared/form';
@@ -79,7 +80,13 @@ import {
   type FormRendererAttachment,
 } from './file-upload-field';
 import { readStringArrayValue } from './form-value-readers';
-import { resolveFormFieldLink } from './form-field-link';
+import {
+  EXTERNAL_LINK_CUE,
+  EXTERNAL_LINK_TITLE,
+  FORM_LINK_STYLE,
+  resolveFormFieldLink,
+} from './form-field-link';
+import { StaticTextBlock } from './static-text-block';
 import { FORM_CONTROL_MENU_MAX_HEIGHT } from './form-control-menu';
 import { MemberFieldControl } from './member-field';
 import { OrgUnitFieldControl } from './org-unit-field';
@@ -391,56 +398,68 @@ export function FormRenderer({
         ...(stacked ? { width: '100%' } : {}),
       }}
     >
-      {visibleFields.map((field) => (
-        <FormRendererField
-          dataSourceContext={dataSourceContext}
-          dataSourceInitialValues={dataSourceInitialValues}
-          field={field}
-          error={errors[field.fieldKey] ?? null}
-          errors={errors}
-          fields={schema.fields}
-          key={field.fieldKey}
-          narrow={narrow}
-          labelMarker={
-            fieldLabelMarkers !== undefined &&
-            Object.prototype.hasOwnProperty.call(
-              fieldLabelMarkers,
-              field.fieldKey,
-            )
-              ? fieldLabelMarkers[field.fieldKey]
-              : undefined
-          }
-          onChange={updateValue}
-          fileUpload={fileUpload}
-          onDataSourceStateChange={onDataSourceStateChange}
-          optionSnapshots={optionSnapshots}
-          readonly={readFieldRendererReadonly(
-            field,
-            readOwnFieldAccess(fieldAccess, field.fieldKey),
-            readOwnTableAccess(tableAccess, field.fieldKey),
-            readonly,
-          )}
-          schema={schema}
-          stackLabel={
-            // A ⅓ or ½ field has no room for a label column beside its
-            // input, so once one is present every label goes above its
-            // input. Below 600px every field is stacked.
-            narrow || mixedWidths
-          }
-          tableAccess={readOwnTableAccess(tableAccess, field.fieldKey)}
-          style={{
-            ...FORM_RENDERER_FIELD_STYLE,
-            gridColumn: `span ${
-              stacked ? 12 : readFieldColumnSpan(field, uiSchema)
-            }`,
-            ...(stacked && !isTableFieldDefinition(field) ? { maxWidth } : {}),
-            ...(mixedWidths ? UNCAPPED_INPUT_STYLE : {}),
-          }}
-          value={values[field.fieldKey]}
-          values={values}
-          uiSchema={uiSchema}
-        />
-      ))}
+      {visibleFields.map((field) => {
+        const style: CSSProperties = {
+          ...FORM_RENDERER_FIELD_STYLE,
+          gridColumn: `span ${
+            stacked ? 12 : readFieldColumnSpan(field, uiSchema)
+          }`,
+          ...(stacked && !isTableFieldDefinition(field) ? { maxWidth } : {}),
+          ...(mixedWidths ? UNCAPPED_INPUT_STYLE : {}),
+        };
+
+        return isStaticTextFieldDefinition(field) ? (
+          <div
+            data-form-field-key={field.fieldKey}
+            key={field.fieldKey}
+            style={style}
+          >
+            <StaticTextBlock text={field.text} />
+          </div>
+        ) : (
+          <FormRendererField
+            dataSourceContext={dataSourceContext}
+            dataSourceInitialValues={dataSourceInitialValues}
+            field={field}
+            error={errors[field.fieldKey] ?? null}
+            errors={errors}
+            fields={schema.fields}
+            key={field.fieldKey}
+            narrow={narrow}
+            labelMarker={
+              fieldLabelMarkers !== undefined &&
+              Object.prototype.hasOwnProperty.call(
+                fieldLabelMarkers,
+                field.fieldKey,
+              )
+                ? fieldLabelMarkers[field.fieldKey]
+                : undefined
+            }
+            onChange={updateValue}
+            fileUpload={fileUpload}
+            onDataSourceStateChange={onDataSourceStateChange}
+            optionSnapshots={optionSnapshots}
+            readonly={readFieldRendererReadonly(
+              field,
+              readOwnFieldAccess(fieldAccess, field.fieldKey),
+              readOwnTableAccess(tableAccess, field.fieldKey),
+              readonly,
+            )}
+            schema={schema}
+            stackLabel={
+              // A ⅓ or ½ field has no room for a label column beside its
+              // input, so once one is present every label goes above its
+              // input. Below 600px every field is stacked.
+              narrow || mixedWidths
+            }
+            tableAccess={readOwnTableAccess(tableAccess, field.fieldKey)}
+            style={style}
+            value={values[field.fieldKey]}
+            values={values}
+            uiSchema={uiSchema}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -690,15 +709,6 @@ function FormRendererField({
     </div>
   );
 }
-
-const EXTERNAL_LINK_CUE = '（另開新分頁）';
-const EXTERNAL_LINK_TITLE = '另開新分頁';
-
-const LINK_STYLE: CSSProperties = {
-  color: 'inherit',
-  textDecoration: 'underline',
-  wordBreak: 'break-all',
-};
 
 const DATA_SOURCE_FEEDBACK_STYLE: CSSProperties = {
   alignItems: 'center',
@@ -1801,7 +1811,7 @@ function renderStaticControl(
       <Typography color="text-brand" component="span" variant="body">
         <a
           href={link.href}
-          style={LINK_STYLE}
+          style={FORM_LINK_STYLE}
           {...(link.external
             ? {
                 // The cue lives in attributes, not in a child node, so
@@ -2289,6 +2299,7 @@ function readInputPlaceholder(type: FormFieldDefinition['type']): string {
     org_unit: '搜尋組織名稱',
     radio: '請選擇一個選項',
     select: '請選擇一個選項',
+    static_text: '',
     table: '',
     text: '請輸入文字',
     textarea: '請輸入多行文字',

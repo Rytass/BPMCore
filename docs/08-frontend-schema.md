@@ -772,9 +772,9 @@ apps/client/src/app/templates/[id]/designer
 
 ---
 
-## 7. 表單欄位的顯示選項（`hidden`、`displayAs`）
+## 7. 表單欄位的顯示選項（`hidden`、`displayAs`、文字標籤）
 
-型別來源是 `libs/shared/src/lib/form.ts`。這兩個選項只影響畫面如何呈現，不改變
+型別來源是 `libs/shared/src/lib/form.ts`。`hidden` 與 `displayAs` 只影響畫面如何呈現，不改變
 `form_data` 的內容。
 
 ### `hidden`：只存不顯示
@@ -834,6 +834,24 @@ apps/client/src/app/templates/[id]/designer
 
 判斷邏輯在 `libs/bpm-core-react/src/views/forms/renderer/form-field-link.ts`。
 設計器欄位設定的「以連結顯示」。
+
+### 文字標籤（`static_text`）：只顯示、沒有值
+
+```ts
+{ fieldKey: 'guide', label: '填寫說明', required: false, type: 'static_text',
+  text: '請先閱讀 https://example.com/guide\n有問題請來信 mailto:help@example.com' }
+```
+
+- **畫面**：填寫與唯讀畫面都直接顯示 `text`，保留換行。`label` 只是設計器裡的名稱，不會顯示。
+- **連結**：`http://`、`https://`、`mailto:` 開頭的網址自動變成連結，前兩種另開新分頁；網址遇到
+  空白、中文或全形標點就結束。`mailto:` 只顯示信箱。帶帳號密碼的網址、其他協定、站內路徑、HTML
+  都當純文字。判斷邏輯在 `libs/bpm-core-react/src/views/forms/renderer/static-text-segments.ts`。
+- **沒有值**：前端不送這個 key，後端收到也會丟掉，所以不會進 `form_data`。
+- **發布檢查**：`text` 必填、最多 2000 個字元；不可設必填、隱藏、唯讀、預設值、提示、說明、
+  可篩選；不可被條件、運算式、選項來源、webhook 引用，不可當案件主旨，不可由 `SET_FORM_FIELD`
+  寫入或由簽核人補填；不是表格的欄位型別。
+- **可以設**：`visibleWhen`（符合條件才顯示）、各關的顯示／隱藏（§8）、寬度（預設全寬）。
+- **升級順序**：API 與所有前端都升級後才發布用到它的表單；舊 API 會拒絕，舊前端會顯示成空白輸入框。
 
 ### 唯讀的 `text` 欄位值含換行
 

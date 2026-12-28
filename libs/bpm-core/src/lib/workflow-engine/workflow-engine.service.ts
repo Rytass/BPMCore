@@ -139,7 +139,6 @@ import {
 import type { FormDataIssue } from '@rytass/bpm-core-shared/form';
 import {
   isSubmittableOrgUnitValue,
-  canonicalizeOrgUnitValues,
   readSubmittedOrgUnitValueErrors,
 } from '../form/form-org-unit-value.validator';
 import { BPM_FORM_DATA_SOURCE_VALUE_RESOLVER } from '../form-data-source/form-data-source.types';
@@ -196,6 +195,7 @@ import {
 } from './dto/submit-approval-instance.input';
 import { readInitiatorPolicyOrgUnitIds } from './initiator-policy-org-units';
 import { InitiatorOrgUnitScopeOptionObject } from './initiator-org-unit-scope-option.object';
+import { canonicalizeFormData } from '../form/form-data-canonicalizer';
 import { fillMissingFormFields } from './missing-form-fields';
 import { ActivityLogEntity } from './activity-log.entity';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
@@ -2168,7 +2168,7 @@ export class WorkflowEngineService {
     const deferral = readApproverFilledDeferral(
       templateVersion.workflowDefinition,
     );
-    const formData = canonicalizeOrgUnitValues(
+    const formData = canonicalizeFormData(
       formDefinitionVersion.schema.fields,
       input.endUserSubmission === true
         ? applyOpenColumnCells(
@@ -2604,7 +2604,7 @@ export class WorkflowEngineService {
     const deferral = readApproverFilledDeferral(instance.workflowSnapshot);
     // Same overlay as inside the lock, so the options resolved here are for
     // the form data that is actually saved.
-    const formData = canonicalizeOrgUnitValues(
+    const formData = canonicalizeFormData(
       schema.fields,
       input.endUserSubmission === true
         ? applyOpenColumnCells(
@@ -3131,7 +3131,7 @@ export class WorkflowEngineService {
           filledFormData === null
             ? null
             : settleColumnFillPayload(
-                canonicalizeOrgUnitValues(
+                canonicalizeFormData(
                   readSnapshotFormFields(instance.formDefinitionSnapshot),
                   filledFormData,
                 ),
@@ -4173,7 +4173,7 @@ export class WorkflowEngineService {
         // loses a key the stored data never had: the renderer seeds `false`,
         // `[]` and empty rows for every field, none of which an approver wrote.
         // An open cell of a table is settled per row the same way.
-        const formData = canonicalizeOrgUnitValues(
+        const formData = canonicalizeFormData(
           resubmitSchema.fields,
           input.endUserSubmission === true
             ? applyOpenColumnCells(
@@ -6670,7 +6670,7 @@ export class WorkflowEngineService {
     const deferral = readApproverFilledDeferral(
       templateVersion.workflowDefinition,
     );
-    const formData = canonicalizeOrgUnitValues(
+    const formData = canonicalizeFormData(
       formVersion.schema.fields,
       applyOpenColumnCells(
         omitFormDataKeys(submittedFormData, deferral.wholeKeys),
@@ -6821,7 +6821,7 @@ export class WorkflowEngineService {
     const sampleFormData = parseJsonObject(input.formDataJson, 'formDataJson');
     const formSchema = readDryRunFormSchema(input.formSchemaJson);
     // As a submission stores it, so a path tried here is the one a case takes.
-    const formData = canonicalizeOrgUnitValues(
+    const formData = canonicalizeFormData(
       formSchema?.fields ?? [],
       sampleFormData,
     );
@@ -14856,7 +14856,7 @@ export class WorkflowEngineService {
         node.data.label,
       );
 
-      const updatedFormData = canonicalizeOrgUnitValues(
+      const updatedFormData = canonicalizeFormData(
         readSnapshotFormFields(instance.formDefinitionSnapshot),
         writeValueAtPath(instance.formData, action.fieldPath, value),
       );

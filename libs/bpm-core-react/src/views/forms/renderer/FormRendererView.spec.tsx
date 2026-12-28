@@ -2923,3 +2923,41 @@ async function waitForCondition(predicate: () => boolean): Promise<void> {
     });
   }
 }
+
+describe('FormRenderer static text', () => {
+  const schema: FormDefinitionSchema = {
+    fields: [
+      {
+        fieldKey: 'note',
+        label: '內部名稱',
+        required: false,
+        text: '第一行\n<b>詳見</b> https://example.com/x 或 mailto:a@example.com',
+        type: 'static_text',
+      },
+    ],
+    schemaVersion: 1,
+  };
+
+  it.each([true, false])(
+    'shows its text and links, not its name or an input (readonly: %s)',
+    async (readonly): Promise<void> => {
+      const harness = await mountRenderer({ readonly, schema, value: {} });
+
+      try {
+        const [web, mail] = [...harness.container.querySelectorAll('a')];
+
+        expect(harness.container.textContent).toBe(
+          '第一行\n<b>詳見</b> https://example.com/x 或 a@example.com',
+        );
+        expect(harness.container.querySelector('b')).toBeNull();
+        expect(harness.container.querySelector('input, textarea')).toBeNull();
+        expect(web?.getAttribute('target')).toBe('_blank');
+        expect(web?.getAttribute('rel')).toBe('noopener noreferrer');
+        expect(mail?.getAttribute('href')).toBe('mailto:a@example.com');
+        expect(mail?.getAttribute('target')).toBeNull();
+      } finally {
+        await unmountRenderer(harness);
+      }
+    },
+  );
+});

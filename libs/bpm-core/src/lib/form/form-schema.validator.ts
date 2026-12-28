@@ -16,6 +16,7 @@ import {
   normalizeFormDefinitionSchema,
   TEXT_FIELD_PATTERN_ERROR_MESSAGE_MAX_LENGTH,
   TEXT_FIELD_PATTERN_MAX_LENGTH,
+  STATIC_TEXT_MAX_LENGTH,
 } from '@rytass/bpm-core-shared/form';
 import {
   isCaseTitlePartField,
@@ -24,7 +25,10 @@ import {
   isFormDataValueEmpty,
 } from '@rytass/bpm-core-shared';
 import { isSubmittableOrgUnitValue } from './form-org-unit-value.validator';
-import { referencesTableInternals } from './form-table-reference';
+import {
+  referencesFormField,
+  referencesTableInternals,
+} from './form-table-reference';
 import { readExpressionBindingDependencies } from '../form-data-source/form-data-source.expression';
 
 /** The longest `EXPRESSION` binding the runtime evaluates (ConditionService). */
@@ -43,6 +47,7 @@ const SUPPORTED_FIELD_TYPES: readonly FormFieldDefinition['type'][] = [
   'autocomplete',
   'radio',
   'select',
+  'static_text',
   'table',
   'text',
   'textarea',
@@ -92,6 +97,7 @@ interface FieldReferenceScope {
    * owning table) by key, for the rules that name a sibling of one date type.
    */
   readonly siblingTypes: ReadonlyMap<string, unknown>;
+  readonly staticTextFieldKeys: ReadonlySet<string>;
   readonly tableFieldKeys: ReadonlySet<string>;
 }
 
@@ -222,6 +228,7 @@ function lintDefinitionSchema(schema: unknown): readonly string[] {
     columnKeys: null,
     scalarFieldKeys: readScalarFieldKeySet(schema),
     siblingTypes: readFieldTypeMap(fields),
+    staticTextFieldKeys: readStaticTextFieldKeySet(schema),
     tableFieldKeys,
   };
   const fieldErrors = fields.flatMap((field, index) =>
@@ -266,6 +273,11 @@ function lintFieldDefinition(
     ...lintFilterableFlag(field, path, 'top-level'),
     ...(isSupportedFieldType(type) ? [] : [`${path}.type is not supported`]),
     ...lintConditionTableReferences(field, path, scope.tableFieldKeys),
+    ...lintConditionStaticTextReferences(
+      field,
+      path,
+      scope.staticTextFieldKeys,
+    ),
   ];
 
   if (!isSupportedFieldType(type)) {
@@ -436,6 +448,10 @@ function lintFieldTypeSpecifics(
     return lintTableField(field, path, scope);
   }
 
+  if (type === 'static_text') {
+    return lintStaticTextField(field, path);
+  }
+
   return lintFileUploadField(field, path);
 }
 
@@ -594,6 +610,59 @@ function lintConditionTableReferences(
           `${path}.${conditionKey} must not reference table field internals: ${tableKey}`,
       );
   });
+}
+
+/** A 文字標籤 holds no value, so no condition of the form can read one. */
+function lintConditionStaticTextReferences(
+  field: Readonly<Record<string, unknown>>,
+  path: string,
+  staticTextFieldKeys: ReadonlySet<string>,
+): readonly string[] {
+  return CONDITION_FIELD_KEYS.flatMap((conditionKey) => {
+    const expression = field[conditionKey];
+
+    return typeof expression === 'string'
+      ? [...staticTextFieldKeys]
+          .filter((fieldKey) => referencesFormField(expression, fieldKey))
+          .map(
+            (fieldKey) =>
+              `${path}.${conditionKey} 不可引用文字標籤欄位（沒有值）：${fieldKey}`,
+          )
+      : [];
+  });
+}
+
+/** Settings about a value, or about filling one in: none apply to `static_text`. */
+const STATIC_TEXT_REFUSED_KEYS: readonly string[] = [
+  'defaultValue',
+  'description',
+  'placeholder',
+  'readonlyWhen',
+  'requiredErrorMessage',
+  'requiredWhen',
+];
+
+/**
+ * A 文字標籤 only shows `text`. `visibleWhen` is the one rule it takes:
+ * `hidden` would leave a field that neither shows nor stores anything.
+ */
+function lintStaticTextField(
+  field: Readonly<Record<string, unknown>>,
+  path: string,
+): readonly string[] {
+  return [
+    ...lintRequiredString(field.text, `${path}.text`),
+    ...(typeof field.text === 'string' &&
+    field.text.length > STATIC_TEXT_MAX_LENGTH
+      ? [`${path}.text 最多 ${STATIC_TEXT_MAX_LENGTH} 個字元`]
+      : []),
+    ...['hidden', 'readonly', 'required']
+      .filter((key) => field[key] === true)
+      .map((key) => `${path}.${key} 不支援文字標籤欄位`),
+    ...STATIC_TEXT_REFUSED_KEYS.filter(
+      (key) => field[key] !== undefined && field[key] !== null,
+    ).map((key) => `${path}.${key} 不支援文字標籤欄位`),
+  ];
 }
 
 function lintTextField(
@@ -1064,6 +1133,10 @@ function lintFieldBindingTarget(
   // semantics in V1 (ADR 16 §3.4).
   if (scope.tableFieldKeys.has(fieldKey)) {
     return [`${path} must not reference a table field`];
+  }
+
+  if (scope.staticTextFieldKeys.has(fieldKey)) {
+    return [`${path} must not reference a static_text field`];
   }
 
   return scope.scalarFieldKeys.has(fieldKey)
@@ -1894,6 +1967,10 @@ function findDependencyCycle(
 
 function readFieldKeySet(schema: unknown): ReadonlySet<string> {
   return readFieldKeySetBy(schema, () => true);
+}
+
+function readStaticTextFieldKeySet(schema: unknown): ReadonlySet<string> {
+  return readFieldKeySetBy(schema, (field) => field.type === 'static_text');
 }
 
 function readTableFieldKeySet(schema: unknown): ReadonlySet<string> {

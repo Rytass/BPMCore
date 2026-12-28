@@ -17,6 +17,7 @@ export type FormFieldDefinition =
   | FileUploadFieldDefinition
   | MemberFieldDefinition
   | OrgUnitFieldDefinition
+  | StaticTextFieldDefinition
   | TableFieldDefinition;
 
 interface BaseFormFieldDefinition<TType extends string> {
@@ -386,6 +387,22 @@ export function readMemberSelectableSourceTypes(
  * `multiple` is not supported and it is not a table column type.
  */
 export type OrgUnitFieldDefinition = BaseFormFieldDefinition<'org_unit'>;
+
+/**
+ * 文字標籤: text shown on the form, for instructions and links. It holds no
+ * value — nothing is submitted or stored for it, so it cannot be required,
+ * compared with, filtered on, bound or filled in by an approver. `label` only
+ * names it in the designer; the form shows `text`: plain text that keeps its
+ * line breaks, where `http://`, `https://` and `mailto:` addresses become links
+ * and HTML is shown as typed. Not a table column type.
+ */
+export type StaticTextFieldDefinition =
+  BaseFormFieldDefinition<'static_text'> & {
+    readonly text: string;
+  };
+
+/** Longest `text` of a `static_text` field, in characters. */
+export const STATIC_TEXT_MAX_LENGTH = 2000;
 
 /**
  * Field types a table column may use. `radio`, `checkbox`, `file_upload` and
@@ -771,6 +788,12 @@ export function isOrgUnitFieldDefinition(
   field: FormFieldDefinition,
 ): field is OrgUnitFieldDefinition {
   return field.type === 'org_unit';
+}
+
+export function isStaticTextFieldDefinition(
+  field: FormFieldDefinition,
+): field is StaticTextFieldDefinition {
+  return field.type === 'static_text';
 }
 
 /** Whether `value` is a well-formed stored org unit value: a non-blank string. */

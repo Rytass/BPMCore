@@ -124,7 +124,9 @@ function copyValue(
   if (
     isFormDataValueEmpty(value) ||
     isSystemField(source) ||
-    isSystemField(target)
+    isSystemField(target) ||
+    // Nothing to fill in again: a 文字標籤 takes no value.
+    target.type === 'static_text'
   ) {
     return NOTHING;
   }

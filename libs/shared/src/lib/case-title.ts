@@ -14,6 +14,7 @@ import {
   isFormStaticOptionFieldDefinition,
   isMemberFieldDefinition,
   isOrgUnitFieldDefinition,
+  isStaticTextFieldDefinition,
   isTableFieldDefinition,
 } from './form';
 import type { WorkflowDefinition } from './workflow';
@@ -443,7 +444,7 @@ function readFirstCaseTitleField(
   // — the first non-table field takes its place (ADR 16 §3.8). A member or org
   // unit field holds raw ids, which are no better, so it is skipped the same
   // way. A hidden (store-only) field is never shown to people, so it cannot title a
-  // case either.
+  // case either, and a 文字標籤 has no value to title one with.
   const firstLayoutField = uiSchema?.layout
     ?.map((layoutItem) => fieldsByKey.get(layoutItem.fieldKey) ?? null)
     .find(
@@ -459,6 +460,7 @@ function isCaseTitleField(field: FormFieldDefinition): boolean {
     !isTableFieldDefinition(field) &&
     !isMemberFieldDefinition(field) &&
     !isOrgUnitFieldDefinition(field) &&
+    !isStaticTextFieldDefinition(field) &&
     !field.hidden
   );
 }

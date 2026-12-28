@@ -5,6 +5,7 @@ import {
   isFormIdentifierKey,
   isFormOptionFieldDefinition,
   isFormStaticOptionFieldDefinition,
+  isStaticTextFieldDefinition,
   readFormFieldSelectionMode,
 } from './form';
 import {
@@ -191,6 +192,8 @@ export const WORKFLOW_LINT_MESSAGES = Object.freeze({
     `formData.${fieldKey} is filled in by an approver, so it cannot be a file upload field`,
   approverFilledFieldFormRule: (fieldKey: string, rule: string): string =>
     `formData.${fieldKey} is filled in by an approver, so the form cannot set ${rule} on it`,
+  approverFilledFieldStaticText: (fieldKey: string): string =>
+    `formData.${fieldKey} is a static text field, so an approver cannot fill it in`,
   approverFilledFieldReadEarly: (label: string, fieldKey: string): string =>
     `${label} reads formData.${fieldKey} before an approver fills it in`,
   approverFilledMultipleFillNodesOnPath: (
@@ -3048,6 +3051,10 @@ export function isFormFieldCompatibleWithWebhookParameter(
   field: FormFieldDefinition,
   type: NotifyWebhookParameterType,
 ): boolean {
+  if (isStaticTextFieldDefinition(field)) {
+    return false;
+  }
+
   if (type === 'json') {
     return true;
   }
@@ -3602,6 +3609,11 @@ export function readConditionOperator(
 export function readConditionOperatorIds(
   field: FormFieldDefinition,
 ): readonly WorkflowEdgeConditionOperator[] {
+  // It holds no value, so there is nothing to compare or to be filled in.
+  if (isStaticTextFieldDefinition(field)) {
+    return [];
+  }
+
   // A member id is an opaque directory key: nobody can type the right one into
   // a condition, so only "was someone picked" is offered.
   if (

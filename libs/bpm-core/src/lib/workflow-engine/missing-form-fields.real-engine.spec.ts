@@ -17,6 +17,13 @@ const SCHEMA: FormDefinitionSchema = {
     { fieldKey: 'amount', label: '金額', required: false, type: 'number' },
     { fieldKey: 'note', label: '備註', required: false, type: 'text' },
     {
+      fieldKey: 'tip',
+      label: '說明',
+      required: false,
+      text: '請先閱讀',
+      type: 'static_text',
+    },
+    {
       columns: [
         { fieldKey: 'qty', label: '數量', required: false, type: 'number' },
       ],

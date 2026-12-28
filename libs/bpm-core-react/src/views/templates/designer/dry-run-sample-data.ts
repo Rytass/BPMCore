@@ -3,18 +3,20 @@ import {
   FormFieldDefinition,
   isFormOptionFieldDefinition,
   isFormStaticOptionFieldDefinition,
+  isStaticTextFieldDefinition,
   readFormFieldSelectionMode,
 } from '@rytass/bpm-core-shared/form';
 
 export function readDryRunSampleFormData(
   schema: FormDefinitionSchema | null,
 ): Readonly<Record<string, unknown>> {
-  return (schema?.fields ?? []).reduce<Readonly<Record<string, unknown>>>(
-    (formData, field) => ({
-      ...formData,
-      [field.fieldKey]: readDryRunSampleFieldValue(field),
-    }),
-    {},
+  return Object.fromEntries(
+    (schema?.fields ?? [])
+      .filter((field) => !isStaticTextFieldDefinition(field))
+      .map((field): readonly [string, unknown] => [
+        field.fieldKey,
+        readDryRunSampleFieldValue(field),
+      ]),
   );
 }
 
