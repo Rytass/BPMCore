@@ -172,10 +172,7 @@ function readStageText(
     : null;
 
   if (stage.status !== 'RESOLVED') {
-    const text =
-      stage.status === 'DECIDED_LATER'
-        ? '要等前面的關卡處理完才知道'
-        : '目前找不到簽核人，請洽系統管理員';
+    const text = readPendingText(stage.status);
 
     return skipNote ? `${text}（${skipNote}）` : text;
   }
@@ -197,6 +194,19 @@ function readStageText(
   ].filter((note): note is string => note !== null);
 
   return notes.length > 0 ? `${who}（${notes.join('；')}）` : who;
+}
+
+function readPendingText(
+  status: Exclude<SubmissionApproverStageRecord['status'], 'RESOLVED'>,
+): string {
+  switch (status) {
+    case 'DECIDED_LATER':
+      return '要等前面的關卡處理完才知道';
+    case 'UNKNOWN':
+      return '目前無法判斷簽核人';
+    case 'UNRESOLVED':
+      return '目前找不到簽核人，請洽系統管理員';
+  }
 }
 
 function readPolicyText(decisionPolicyType: string): string | null {

@@ -6,6 +6,7 @@ import type {
   WorkflowNode,
 } from '@rytass/bpm-core-shared';
 
+import { ExpressionRuntimeError } from '../condition/expression-errors';
 import {
   previewSubmissionApprovers,
   type SubmissionApproverPreview,
@@ -332,6 +333,23 @@ describe('previewSubmissionApprovers', () => {
       ['b', 2, 'RESOLVED'],
     ]);
     expect(JSON.stringify(preview)).not.toContain('副總');
+  });
+
+  it('does not call a stage nobody signs when expression time ran out', async () => {
+    const definition = workflow(
+      [task('a')],
+      [edge('start', 'a'), edge('a', 'end')],
+    );
+    const preview = await run(definition, {
+      isEntryConditionMet: () => {
+        throw new ExpressionRuntimeError(
+          'EXPRESSION_BUDGET_EXCEEDED',
+          'entryCondition',
+        );
+      },
+    });
+
+    expect(summary(preview)).toEqual([['a', 1, 'UNKNOWN']]);
   });
 
   it('throws on an error that is not a refusal', async () => {

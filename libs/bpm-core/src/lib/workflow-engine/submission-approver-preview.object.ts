@@ -17,7 +17,8 @@ export class SubmissionApproverStageObject {
     description:
       'RESOLVED: memberIds would get the task today. DECIDED_LATER: it ' +
       'depends on an earlier signer or on what an approver fills in. ' +
-      'UNRESOLVED: nobody is found as things stand.',
+      'UNRESOLVED: nobody is found as things stand. UNKNOWN: the ' +
+      'expressions ran out of time.',
   })
   status!: string;
 

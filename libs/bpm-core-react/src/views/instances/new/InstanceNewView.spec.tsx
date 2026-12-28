@@ -471,6 +471,36 @@ describe('InstanceNewView approver preview', () => {
     }
   });
 
+  it('says a stage it could not work out is unknown', async (): Promise<void> => {
+    previewMock.mockResolvedValue({
+      complete: true,
+      routeUnresolved: false,
+      stages: [
+        {
+          decisionPolicyType: 'SINGLE',
+          label: '主管',
+          mayBeSkipped: false,
+          mayChange: false,
+          memberIds: [],
+          nodeId: 'n1',
+          order: 1,
+          status: 'UNKNOWN',
+        },
+      ],
+    });
+    const harness = await mountLaunchView();
+
+    try {
+      await clickPreview(harness.container);
+
+      expect(harness.container.textContent).toContain(
+        '1. 主管：目前無法判斷簽核人',
+      );
+    } finally {
+      await unmountLaunchView(harness);
+    }
+  });
+
   it('says a route cannot be chosen rather than that it waits', async (): Promise<void> => {
     previewMock.mockResolvedValue({
       complete: false,

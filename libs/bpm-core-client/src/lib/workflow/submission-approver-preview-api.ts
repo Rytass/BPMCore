@@ -4,10 +4,11 @@ import { requestGraphQl } from '../graphql-client';
  * - `RESOLVED`: `memberIds` would get the stage's task today;
  * - `DECIDED_LATER`: it depends on an earlier signer or on what an approver
  *   fills in;
- * - `UNRESOLVED`: nobody is found as things stand.
+ * - `UNRESOLVED`: nobody is found as things stand;
+ * - `UNKNOWN`: the server ran out of time working it out.
  */
 export type SubmissionApproverStageStatus =
-  'DECIDED_LATER' | 'RESOLVED' | 'UNRESOLVED';
+  'DECIDED_LATER' | 'RESOLVED' | 'UNKNOWN' | 'UNRESOLVED';
 
 export interface SubmissionApproverStageRecord {
   readonly decisionPolicyType: string;

@@ -9,16 +9,18 @@ import {
   WorkflowNode,
 } from '@rytass/bpm-core-shared';
 
+import { ExpressionRuntimeError } from '../condition/expression-errors';
 import { readApproverFilledDeferral } from './approver-filled-table-columns';
 
 /**
  * - `RESOLVED`: these people would get the stage's task today;
  * - `DECIDED_LATER`: it depends on who signs an earlier stage, or on what an
  *   approver fills in, so nobody can say yet;
- * - `UNRESOLVED`: the stage finds nobody to ask as things stand.
+ * - `UNRESOLVED`: the stage finds nobody to ask as things stand;
+ * - `UNKNOWN`: the expressions ran out of time, so nothing can be said.
  */
 export type SubmissionApproverStageStatus =
-  'DECIDED_LATER' | 'RESOLVED' | 'UNRESOLVED';
+  'DECIDED_LATER' | 'RESOLVED' | 'UNKNOWN' | 'UNRESOLVED';
 
 export interface SubmissionApproverStage {
   readonly decisionPolicyType: string;
@@ -209,6 +211,7 @@ async function readStageOutcome(
       return memberIds && { memberIds, status: 'RESOLVED' };
     },
     { memberIds: [], status: 'UNRESOLVED' },
+    { memberIds: [], status: 'UNKNOWN' },
   );
 }
 
@@ -450,17 +453,22 @@ function createStageDepthReader(
 /**
  * The engine refuses a stage or a route by throwing an HTTP error with the
  * reason in it; the preview answers `refused` instead and drops the reason.
- * Anything else (a database error, a bug) is thrown on.
+ * Anything else (a database error, a bug) is thrown on. Running out of
+ * expression time is an HTTP error too but not a refusal: `outOfTime`.
  */
 async function orOnRefusal<TResult>(
   read: () => Promise<TResult>,
   refused: TResult,
+  outOfTime: TResult = refused,
 ): Promise<TResult> {
   try {
     return await read();
   } catch (error: unknown) {
     if (error instanceof HttpException && error.getStatus() < 500) {
-      return refused;
+      return error instanceof ExpressionRuntimeError &&
+        error.code === 'EXPRESSION_BUDGET_EXCEEDED'
+        ? outOfTime
+        : refused;
     }
 
     throw error;
