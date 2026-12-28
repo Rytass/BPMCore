@@ -109,8 +109,9 @@ export interface AdhocDirectiveRecord {
   readonly createdByMemberId: string;
   /**
    * `PRE_APPROVAL` requested with `holdRequester`: the member whose turn waits
-   * until it ends. Kept after it ended, so read it together with the status of
-   * the ad-hoc task.
+   * until it ends, `null` once they have it back. The bundled directive queries
+   * do not select it, so an older server keeps answering them: merge it in
+   * from {@link readAdhocHeldMemberIds}.
    */
   readonly heldMemberId?: string | null;
   readonly id: string;
@@ -3453,7 +3454,6 @@ const ADHOC_DIRECTIVE_FIELDS = `
   consumedAt
   createdAt
   createdByMemberId
-  heldMemberId
   id
   instanceId
   onReject
@@ -3512,6 +3512,13 @@ interface CancelAdhocDirectiveMutationData {
 
 interface AdhocDirectivesQueryData {
   readonly adhocDirectives: readonly AdhocDirectiveRecord[];
+}
+
+interface AdhocHeldMembersQueryData {
+  readonly adhocDirectives?: readonly Pick<
+    AdhocDirectiveRecord,
+    'heldMemberId' | 'id'
+  >[];
 }
 
 function buildAdhocTargetInput(
@@ -3703,9 +3710,10 @@ export async function configureAdhocCompletionNotification({
  * creation and therefore cannot be withdrawn.
  *
  * The exception is a pre-approval requested with `holdRequester`: while it
- * runs, the member it holds (`heldMemberId`) may withdraw it. The added tasks
- * are cancelled and the stage is assigned to that member again. Once it ended
- * the call is refused with 409 `TASK_NOT_PENDING`.
+ * runs, the member it holds (see {@link readAdhocHeldMemberIds}) may withdraw
+ * it. The added tasks are cancelled and the stage is assigned to that member
+ * again. Once it ended, that member is refused with 409 `TASK_NOT_PENDING`;
+ * anyone else gets a 409 without a code, ended or not.
  */
 export async function cancelAdhocDirective(
   directiveId: string,
@@ -3742,6 +3750,34 @@ export async function listAdhocDirectives(
   // Tolerate hosts (and test mocks) whose GraphQL layer does not answer the
   // adhocDirectives query yet.
   return data.adhocDirectives ?? [];
+}
+
+/**
+ * Who each pre-approval of `instanceId` keeps waiting, by directive id (see
+ * {@link AdhocDirectiveRecord.heldMemberId}); directives that hold nobody are
+ * left out. A separate query rather than a field of the directive queries: a
+ * server that predates `holdRequester` rejects only this one, and callers treat
+ * a failure as nobody.
+ */
+export async function readAdhocHeldMemberIds(
+  instanceId: string,
+): Promise<ReadonlyMap<string, string>> {
+  const data = await requestGraphQl<AdhocHeldMembersQueryData>(
+    `query AdhocHeldMembers($instanceId: String!) {
+      adhocDirectives(instanceId: $instanceId) {
+        id
+        heldMemberId
+      }
+    }`,
+    { instanceId },
+  );
+
+  return new Map(
+    (data.adhocDirectives ?? []).flatMap(
+      ({ heldMemberId, id }): readonly (readonly [string, string])[] =>
+        heldMemberId ? [[id, heldMemberId]] : [],
+    ),
+  );
 }
 
 /**
