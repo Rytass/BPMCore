@@ -164,6 +164,27 @@ jest.mock('@mezzanine-ui/react', () => {
       </div>
     ),
     Input: MockInput,
+    Modal: (props: Readonly<Record<string, unknown>>): ReactElement | null =>
+      props.open === true ? (
+        <div
+          data-mock-modal={String(props.title)}
+          data-mock-modal-confirm-variant={String(
+            (props.confirmButtonProps as { readonly variant?: string })
+              .variant,
+          )}
+        >
+          <button
+            data-mock-modal-cancel=""
+            onClick={props.onCancel as never}
+            type="button"
+          />
+          <button
+            data-mock-modal-confirm=""
+            onClick={props.onConfirm as never}
+            type="button"
+          />
+        </div>
+      ) : null,
     PageHeader: MockContainer,
     RadioGroup: MockContainer,
     Section: MockContainer,
@@ -847,6 +868,29 @@ describe('InstanceNewView copy of an earlier case', () => {
     await unmountLaunchView(harness);
   });
 
+  it('drops the copy notice with the draft when it is discarded', async (): Promise<void> => {
+    readInstanceMock.mockResolvedValue(sourceCase());
+
+    const harness = await mountLaunchView('case-1');
+
+    for (const name of ['存草稿', '捨棄草稿，重新填寫']) {
+      await act(async (): Promise<void> => {
+        (
+          harness.container.querySelector(
+            `[data-mock-button="${name}"]`,
+          ) as HTMLButtonElement
+        ).click();
+      });
+    }
+
+    await pressModal(harness.container, 'confirm');
+
+    expect(harness.container.querySelector('[data-mock-inline]')).toBeNull();
+    expect(inputValues(harness.container)).not.toContain('出差');
+
+    await unmountLaunchView(harness);
+  });
+
   it('names the fields the form no longer has', async (): Promise<void> => {
     readInstanceMock.mockResolvedValue(
       sourceCase({
@@ -1017,6 +1061,19 @@ async function unmountLaunchView(harness: LaunchHarness): Promise<void> {
     harness.root.unmount();
   });
   harness.container.remove();
+}
+
+async function pressModal(
+  container: HTMLElement,
+  button: 'cancel' | 'confirm',
+): Promise<void> {
+  await act(async (): Promise<void> => {
+    (
+      container.querySelector(
+        `[data-mock-modal-${button}]`,
+      ) as HTMLButtonElement
+    ).click();
+  });
 }
 
 async function clickSubmit(container: HTMLElement): Promise<void> {
@@ -1299,6 +1356,22 @@ describe('InstanceNewView drafts', () => {
 
     await click(harness.container, '捨棄草稿，重新填寫');
 
+    // Nothing is thrown away before the applicant confirms.
+    expect(deleteDraftMock).not.toHaveBeenCalled();
+    expect(
+      harness.container
+        .querySelector('[data-mock-modal]')
+        ?.getAttribute('data-mock-modal-confirm-variant'),
+    ).toBe('destructive-primary');
+
+    await pressModal(harness.container, 'cancel');
+
+    expect(deleteDraftMock).not.toHaveBeenCalled();
+    expect(inputValues(harness.container)).toContain('搬遷');
+
+    await click(harness.container, '捨棄草稿，重新填寫');
+    await pressModal(harness.container, 'confirm');
+
     expect(deleteDraftMock).toHaveBeenCalledWith('template-1');
     expect(inputValues(harness.container)).not.toContain('搬遷');
     expect(readNotice(harness.container)).toBe('');
@@ -1331,6 +1404,11 @@ describe('InstanceNewView drafts', () => {
       const harness = await mountLaunchView();
 
       await click(harness.container, button);
+
+      if (request === deleteDraftMock) {
+        await pressModal(harness.container, 'confirm');
+      }
+
       await act(async (): Promise<void> => {
         harness.root.render(<InstanceNewView templateId="template-2" />);
       });

@@ -2,6 +2,7 @@
 
 import {
   BPMResponsiveTable,
+  useCompactViewport,
   type BPMResponsiveColumn,
 } from '../../../lib/responsive';
 import {
@@ -16,6 +17,7 @@ import {
 import {
   Button,
   InlineMessage,
+  Modal,
   PageHeader,
   Section,
   SectionGroup,
@@ -154,6 +156,8 @@ function NewApprovalInstanceContent({
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [draftBusy, setDraftBusy] = useState(false);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const compactViewport = useCompactViewport();
   const [dataSourceStates, setDataSourceStates] = useState<
     Readonly<
       Record<
@@ -462,6 +466,7 @@ function NewApprovalInstanceContent({
   function handleDiscardDraft(): Promise<void> {
     return runDraftAction(async (): Promise<void> => {
       if (await draft.discard()) {
+        caseCopy.dismiss();
         setFormErrors({});
         setDataSourceStates({});
       }
@@ -545,9 +550,9 @@ function NewApprovalInstanceContent({
                 <div>
                   <Button
                     disabled={submitting || draftBusy}
-                    onClick={handleDiscardDraft}
+                    onClick={(): void => setConfirmingDiscard(true)}
                     size="sub"
-                    variant="base-secondary"
+                    variant="destructive-secondary"
                   >
                     捨棄草稿，重新填寫
                   </Button>
@@ -612,6 +617,30 @@ function NewApprovalInstanceContent({
             </div>
           </Section>
         </SectionGroup>
+
+        <Modal
+          cancelText="取消"
+          confirmButtonProps={{ variant: 'destructive-primary' }}
+          confirmText="捨棄"
+          fullScreen={compactViewport}
+          modalStatusType="error"
+          modalType="standard"
+          onCancel={(): void => setConfirmingDiscard(false)}
+          onClose={(): void => setConfirmingDiscard(false)}
+          onConfirm={(): void => {
+            setConfirmingDiscard(false);
+            void handleDiscardDraft();
+          }}
+          open={confirmingDiscard}
+          showModalFooter
+          showModalHeader
+          size="regular"
+          title="捨棄草稿"
+        >
+          <Typography color="text-neutral" variant="body">
+            草稿與目前填寫的內容都會清除，無法復原。
+          </Typography>
+        </Modal>
       </>
   );
 }
