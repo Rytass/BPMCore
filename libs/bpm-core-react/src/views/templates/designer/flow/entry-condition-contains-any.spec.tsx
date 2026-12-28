@@ -1,8 +1,10 @@
 import { act, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { FormDefinitionSchema } from '@rytass/bpm-core-shared/form';
+import type { OrgUnitRecord } from '@rytass/bpm-core-client/organization';
 import {
   ConditionAnyValuePicker,
+  ConditionOrgUnitPicker,
   EntryConditionEditor,
 } from './NodeInspectorParts';
 
@@ -32,7 +34,9 @@ jest.mock('@mezzanine-ui/react', () => {
         <div data-mode={props.mode as string}>
           {props.mode === 'multiple' ? (
             <output>{picked.map((option) => option.name).join(',')}</output>
-          ) : null}
+          ) : (
+            <s>{(props.value as Option | null | undefined)?.name}</s>
+          )}
           {(props.options as readonly Option[]).map((option) => (
             <button
               key={option.id}
@@ -75,9 +79,15 @@ const SCHEMA = {
       required: false,
       type: 'checkbox',
     },
+    { fieldKey: 'unit', label: '部門', required: false, type: 'org_unit' },
   ],
   schemaVersion: 1,
 } as unknown as FormDefinitionSchema;
+
+const ORG_UNITS = [
+  { code: 'D1', id: 'u1', name: '甲部' },
+  { code: 'D2', id: 'u2', name: '乙部' },
+] as unknown as readonly OrgUnitRecord[];
 
 const CONTAINS_A = 'has(form.tags) && (form.tags != null && "A" in form.tags)';
 
@@ -111,6 +121,7 @@ describe('包含任一個', (): void => {
   function renderEditor(
     expression: string,
     onChange: (value: string) => void,
+    orgUnits: readonly OrgUnitRecord[] = ORG_UNITS,
   ): void {
     act((): void =>
       root.render(
@@ -119,6 +130,7 @@ describe('包含任一個', (): void => {
           formSchema={SCHEMA}
           key={expression}
           onChange={onChange}
+          orgUnits={orgUnits}
           renderExpressionField={(): ReactElement => <p>expression</p>}
         />,
       ),
@@ -156,6 +168,77 @@ describe('包含任一個', (): void => {
     expect(picked()).toBe('');
     expect(onChange).not.toHaveBeenCalled();
     expect(container.textContent).toContain('至少要有一個值');
+  });
+
+  it('picks org units by name, stores their ids and re-opens with both', (): void => {
+    const onChange = jest.fn<void, [string]>();
+
+    renderEditor(
+      'has(form.unit) && (form.unit != null && form.unit in ["u1"])',
+      onChange,
+    );
+    expect(picked()).toBe('甲部 · D1');
+    click('乙部 · D2');
+
+    const stored = onChange.mock.lastCall?.[0] ?? '';
+
+    expect(stored).toBe(
+      'has(form.unit) && (form.unit != null && form.unit in ["u1","u2"])',
+    );
+
+    renderEditor(stored, onChange);
+    expect(picked()).toBe('甲部 · D1,乙部 · D2');
+  });
+
+  it('keeps a retired unit in view and marked, once the directory has loaded', (): void => {
+    const stored =
+      'has(form.unit) && (form.unit != null && form.unit in ["u1","gone"])';
+
+    renderEditor(stored, jest.fn());
+    expect(picked()).toBe('甲部 · D1,已停用或不存在的組織');
+
+    renderEditor(stored, jest.fn(), []);
+    expect(picked()).toBe('尚未載入的組織,尚未載入的組織');
+  });
+
+  it('asks for an org unit while none is picked', (): void => {
+    const onChange = jest.fn<void, [string]>();
+
+    renderEditor(
+      'has(form.unit) && (form.unit != null && form.unit in ["u1"])',
+      onChange,
+    );
+    onChange.mockClear();
+    click('甲部 · D1');
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('請選擇組織');
+    expect(container.textContent).not.toContain('至少要有一個值');
+  });
+
+  it('picks a single org unit by name and stores its bare id', (): void => {
+    const onChange = jest.fn<void, [string]>();
+    const render = (value: string): void =>
+      act((): void =>
+        root.render(
+          <ConditionOrgUnitPicker
+            multiple={false}
+            onChange={onChange}
+            orgUnits={ORG_UNITS}
+            value={value}
+          />,
+        ),
+      );
+
+    render('gone');
+    expect(container.querySelector('s')?.textContent).toBe(
+      '已停用或不存在的組織',
+    );
+    click('乙部 · D2');
+    expect(onChange).toHaveBeenLastCalledWith('u2');
+
+    render('u2');
+    expect(container.querySelector('s')?.textContent).toBe('乙部 · D2');
   });
 
   it('takes one typed value per line and follows a change from outside', (): void => {

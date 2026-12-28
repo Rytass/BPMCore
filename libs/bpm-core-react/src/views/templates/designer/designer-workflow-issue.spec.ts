@@ -12,6 +12,7 @@ import {
   isIncompleteConditionEdge,
   readDesignerWorkflowIssue,
   readEdgeCanvasLabel,
+  readEdgeLabel,
   readEdgeEndpointsLabel,
 } from './designer-workflow-issue';
 
@@ -259,8 +260,32 @@ describe('readEdgeCanvasLabel', () => {
   ])('%s — %s', (_id, _name, type, direction, outgoing, edgeId, expected) => {
     const definition = gatewayDefinition(type, direction, outgoing);
 
-    expect(readEdgeCanvasLabel(readEdge(definition, edgeId), definition)).toBe(
+    expect(
+      readEdgeCanvasLabel(readEdge(definition, edgeId), definition, null),
+    ).toBe(expected);
+    expect(readEdgeLabel(readEdge(definition, edgeId), definition)).toBe(
       expected,
+    );
+  });
+});
+
+describe('a condition edge that lists many values', () => {
+  const definition = gatewayDefinition('exclusiveGateway', 'split', [
+    {
+      conditionFieldKey: 'tags',
+      conditionOperator: 'CONTAINS_ANY',
+      conditionValue: '["A","B","C"]',
+      label: '標籤 包含任一個 急件、機密、一般',
+    },
+  ]);
+  const edge = readEdge(definition, 'e1');
+
+  it('is cut short on the canvas and whole elsewhere', () => {
+    expect(readEdgeCanvasLabel(edge, definition, null)).toBe(
+      '標籤 包含任一個 急件、機密 等 3 個',
+    );
+    expect(readEdgeLabel(edge, definition)).toBe(
+      '標籤 包含任一個 急件、機密、一般',
     );
   });
 });

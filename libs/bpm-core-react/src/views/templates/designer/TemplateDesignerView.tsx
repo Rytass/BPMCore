@@ -76,6 +76,7 @@ import {
   CapabilityCheckbox,
   DecisionPolicyRadios,
   ConditionAnyValuePicker,
+  ConditionOrgUnitPicker,
   EntryConditionEditor,
   ExceptionSummaryList,
   GatewayRouteList,
@@ -338,6 +339,7 @@ import {
   isIncompleteConditionEdge,
   readDesignerWorkflowIssue,
   readEdgeCanvasLabel,
+  readEdgeLabel,
   readEdgeEndpointsLabel,
 } from './designer-workflow-issue';
 import { readMinPositionLevelOptions } from './position-level-options';
@@ -1621,18 +1623,6 @@ export function TemplateDesignerView({
       orgUnits,
     ],
   );
-  const flowEdges = useMemo(
-    (): FlowEdge[] =>
-      workflowDefinition.edges.map((edge) =>
-        readFlowEdge(
-          edge,
-          workflowDefinition,
-          selectedEdgeIds.includes(edge.id),
-        ),
-      ),
-    [selectedEdgeIds, workflowDefinition],
-  );
-
   const selectedFormVersionOption = useMemo(
     (): FormVersionSelectOption | null =>
       readSelectOption(formVersionOptions, formDefinitionVersionId) ??
@@ -1657,6 +1647,18 @@ export function TemplateDesignerView({
       record?.formVersionIndex,
       record?.formVersions,
     ],
+  );
+  const flowEdges = useMemo(
+    (): FlowEdge[] =>
+      workflowDefinition.edges.map((edge) =>
+        readFlowEdge(
+          edge,
+          workflowDefinition,
+          selectedEdgeIds.includes(edge.id),
+          selectedFormVersionOption?.schema ?? null,
+        ),
+      ),
+    [selectedEdgeIds, selectedFormVersionOption, workflowDefinition],
   );
   const visibleFormVersionOptions = useMemo(
     (): readonly FormVersionSelectOption[] =>
@@ -4713,6 +4715,7 @@ export function TemplateDesignerView({
       operator,
       type: 'setEdgeCondition',
       value,
+      valueOptions: orgUnits.map(({ id, name }) => ({ id, name })),
     });
   }
 
@@ -5982,6 +5985,7 @@ export function TemplateDesignerView({
                     setWorkflowNodeEntryCondition(definition, node.id, condition),
                   )
                 }
+                orgUnits={orgUnits}
                 renderExpressionField={(): ReactElement => (
                   <ExpressionField
                     dialect={expressionDialect}
@@ -6025,7 +6029,7 @@ export function TemplateDesignerView({
       (edge): GatewayRoute => ({
         condition: edge.data.isDefault
           ? '其他情況'
-          : (readEdgeCanvasLabel(edge, workflowDefinition) ?? '尚未設定條件'),
+          : (readEdgeLabel(edge, workflowDefinition) ?? '尚未設定條件'),
         edgeId: edge.id,
         isDefault: Boolean(edge.data.isDefault),
         targetName: labelOf(edge.target),
@@ -7460,6 +7464,7 @@ export function TemplateDesignerView({
                       ),
                     )
                   }
+                  orgUnits={orgUnits}
                   renderExpressionField={(): ReactElement => (
                     <ExpressionField
                       dialect={expressionDialect}
@@ -8690,7 +8695,11 @@ export function TemplateDesignerView({
   }
 
   function renderConditionEdgeSettingsForm(edge: WorkflowEdge): ReactElement {
-    const pathLabelPreview = readEdgeCanvasLabel(edge, workflowDefinition);
+    const pathLabelPreview = readEdgeCanvasLabel(
+      edge,
+      workflowDefinition,
+      selectedFormVersionOption?.schema ?? null,
+    );
     const conditionFieldOptions = readConditionFieldOptions(
       selectedFormVersionOption?.schema ?? null,
     );
@@ -8850,7 +8859,19 @@ export function TemplateDesignerView({
             {selectedConditionOperator &&
             shouldConditionOperatorUseValue(selectedConditionOperator.id) ? (
               <BPMFormField label="條件值" name="edgeConditionValue" required>
-                {selectedConditionOperator.id === 'CONTAINS_ANY' ? (
+                {selectedConditionField?.type === 'org_unit' ? (
+                  <ConditionOrgUnitPicker
+                    multiple={selectedConditionOperator.id === 'CONTAINS_ANY'}
+                    onChange={(value): void =>
+                      updateSelectedEdgeConditionState({
+                        edgeId: edge.id,
+                        value,
+                      })
+                    }
+                    orgUnits={orgUnits}
+                    value={edge.data.conditionValue ?? ''}
+                  />
+                ) : selectedConditionOperator.id === 'CONTAINS_ANY' ? (
                   <ConditionAnyValuePicker
                     key={`${edge.id}:${edge.data.conditionFieldKey ?? ''}`}
                     onChange={(value): void =>
@@ -9051,8 +9072,9 @@ function readFlowEdge(
   edge: WorkflowEdge,
   definition: Pick<WorkflowDefinition, 'edges' | 'nodes'>,
   selected: boolean,
+  formSchema: FormDefinitionSchema | null,
 ): FlowEdge {
-  const label = readEdgeCanvasLabel(edge, definition);
+  const label = readEdgeCanvasLabel(edge, definition, formSchema);
   const isConditionEdge = isExclusiveGatewaySourceEdge(edge, definition.nodes);
   const incomplete = isIncompleteConditionEdge(edge, definition);
   const labelColor = incomplete
