@@ -147,7 +147,9 @@ export function SubmissionApproverPreview({
           ))}
           {shown.preview.complete ? null : (
             <Typography variant="body">
-              後面可能還有關卡，要等前面簽完或補填內容後才能確定。
+              {shown.preview.routeUnresolved
+                ? '目前無法決定後續簽核路線，請洽系統管理員'
+                : '後面可能還有關卡，要等前面簽完或補填內容後才能確定。'}
             </Typography>
           )}
           <Typography color="text-neutral" variant="caption">

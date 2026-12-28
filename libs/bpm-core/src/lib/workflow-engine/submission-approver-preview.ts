@@ -43,6 +43,11 @@ export interface SubmissionApproverStage {
 export interface SubmissionApproverPreview {
   /** `false` when a branch could not be followed to its end. */
   readonly complete: boolean;
+  /**
+   * The engine would refuse a route as things stand (no edge matches, a
+   * condition fails), so signing earlier stages would not settle it.
+   */
+  readonly routeUnresolved: boolean;
   readonly stages: readonly SubmissionApproverStage[];
 }
 
@@ -86,6 +91,7 @@ export async function previewSubmissionApprovers(
     .filter((node) => node.type === 'startEvent')
     .map((node) => node.id);
   let complete = true;
+  let routeUnresolved = false;
 
   for (
     let nodeId = queue.shift();
@@ -121,8 +127,9 @@ export async function previewSubmissionApprovers(
       dependsOnLater,
     );
 
-    if (!edges) {
+    if (typeof edges === 'string') {
       complete = false;
+      routeUnresolved ||= edges === 'UNRESOLVED';
       continue;
     }
 
@@ -171,6 +178,7 @@ export async function previewSubmissionApprovers(
 
   return {
     complete,
+    routeUnresolved,
     stages: [...stages].sort((left, right) => left.order - right.order),
   };
 }
@@ -204,20 +212,26 @@ async function readStageOutcome(
   );
 }
 
-/** The edges the case would take, or `null` when that is not known yet. */
+/**
+ * The edges the case would take; `DECIDED_LATER` when they depend on what is
+ * not there yet, `UNRESOLVED` when the engine refuses to choose.
+ */
 async function readKnownEdges(
   definition: WorkflowDefinition,
   node: WorkflowNode,
   engine: SubmissionApproverPreviewEngine,
   dependsOnLater: (config: unknown) => boolean,
-): Promise<readonly WorkflowEdge[] | null> {
+): Promise<readonly WorkflowEdge[] | 'DECIDED_LATER' | 'UNRESOLVED'> {
   const undecided = definition.edges.some(
     (edge) => edge.source === node.id && dependsOnLater(edge.data),
   );
 
   return undecided
-    ? null
-    : orOnRefusal(() => engine.readOutgoingEdges(node), null);
+    ? 'DECIDED_LATER'
+    : orOnRefusal<readonly WorkflowEdge[] | 'UNRESOLVED'>(
+        () => engine.readOutgoingEdges(node),
+        'UNRESOLVED',
+      );
 }
 
 /**

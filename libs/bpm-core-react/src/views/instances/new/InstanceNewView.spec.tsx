@@ -417,6 +417,7 @@ describe('InstanceNewView approver preview', () => {
   it('lists the stages by name without submitting, and drops them once the form changes', async (): Promise<void> => {
     previewMock.mockResolvedValue({
       complete: false,
+      routeUnresolved: false,
       stages: [
         {
           decisionPolicyType: 'PARALLEL_ANY',
@@ -465,6 +466,24 @@ describe('InstanceNewView approver preview', () => {
 
       typeIntoCell(harness.container, 'name', 0, '螺絲');
       expect(harness.container.textContent).not.toContain('Alice');
+    } finally {
+      await unmountLaunchView(harness);
+    }
+  });
+
+  it('says a route cannot be chosen rather than that it waits', async (): Promise<void> => {
+    previewMock.mockResolvedValue({
+      complete: false,
+      routeUnresolved: true,
+      stages: [],
+    });
+    const harness = await mountLaunchView();
+
+    try {
+      await clickPreview(harness.container);
+
+      expect(harness.container.textContent).toContain('目前無法決定後續簽核路線');
+      expect(harness.container.textContent).not.toContain('後面可能還有關卡');
     } finally {
       await unmountLaunchView(harness);
     }

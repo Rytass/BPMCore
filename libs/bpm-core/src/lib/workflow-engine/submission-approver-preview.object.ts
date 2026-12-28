@@ -44,9 +44,16 @@ export class SubmissionApproverStageObject {
 export class SubmissionApproverPreviewObject {
   @Field(() => Boolean, {
     description:
-      'False when a route depends on something decided after submission, so later stages may be missing.',
+      'False when a route could not be followed, so later stages may be missing.',
   })
   complete!: boolean;
+
+  @Field(() => Boolean, {
+    description:
+      'True when a route cannot be chosen at all as things stand: no edge ' +
+      'matches or a condition fails.',
+  })
+  routeUnresolved!: boolean;
 
   @Field(() => [SubmissionApproverStageObject])
   stages!: readonly SubmissionApproverStageObject[];

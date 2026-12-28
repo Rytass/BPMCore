@@ -42374,6 +42374,7 @@ describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
 
     await expect(preview(fixture)).resolves.toEqual({
       complete: true,
+      routeUnresolved: false,
       stages: [
         {
           decisionPolicyType: 'SINGLE',

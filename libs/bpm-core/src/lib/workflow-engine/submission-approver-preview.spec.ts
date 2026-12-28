@@ -171,7 +171,27 @@ describe('previewSubmissionApprovers', () => {
     const preview = await run(definition);
 
     expect(preview.complete).toBe(false);
+    expect(preview.routeUnresolved).toBe(false);
     expect(summary(preview)).toEqual([['a', 1, 'RESOLVED']]);
+  });
+
+  it('says a route the engine refuses cannot be chosen, not that it waits', async () => {
+    const definition = workflow(
+      [task('a'), task('b')],
+      [edge('start', 'a'), edge('a', 'b'), edge('b', 'end')],
+    );
+    const preview = await run(definition, {
+      readOutgoingEdges: async (node) => {
+        if (node.id === 'a') {
+          throw new ConflictException('no matching outgoing edge');
+        }
+
+        return definition.edges.filter((item) => item.source === node.id);
+      },
+    });
+
+    expect(preview).toMatchObject({ complete: false, routeUnresolved: true });
+    expect(JSON.stringify(preview)).not.toContain('outgoing');
   });
 
   it.each(['form.grade', 'formData.grade', ' form . grade '])(

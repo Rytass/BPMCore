@@ -32,6 +32,8 @@ export interface SubmissionApproverStageRecord {
 export interface SubmissionApproverPreviewRecord {
   /** `false` when later stages may be missing from the list. */
   readonly complete: boolean;
+  /** A route cannot be chosen at all as things stand. */
+  readonly routeUnresolved: boolean;
   readonly stages: readonly SubmissionApproverStageRecord[];
 }
 
@@ -73,6 +75,7 @@ export async function previewSubmissionApprovers({
         templateId: $templateId
       ) {
         complete
+        routeUnresolved
         stages {
           decisionPolicyType
           label
