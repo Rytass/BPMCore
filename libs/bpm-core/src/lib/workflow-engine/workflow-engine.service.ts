@@ -137,6 +137,7 @@ import {
 import type { FormDataIssue } from '@rytass/bpm-core-shared/form';
 import {
   isSubmittableOrgUnitValue,
+  canonicalizeOrgUnitValues,
   readSubmittedOrgUnitValueErrors,
 } from '../form/form-org-unit-value.validator';
 import { BPM_FORM_DATA_SOURCE_VALUE_RESOLVER } from '../form-data-source/form-data-source.types';
@@ -2103,14 +2104,16 @@ export class WorkflowEngineService {
     const deferral = readApproverFilledDeferral(
       templateVersion.workflowDefinition,
     );
-    const formData =
+    const formData = canonicalizeOrgUnitValues(
+      formDefinitionVersion.schema.fields,
       input.endUserSubmission === true
         ? applyOpenColumnCells(
             omitFormDataKeys(submittedFormData, deferral.wholeKeys),
             null,
             deferral,
           )
-        : submittedFormData;
+        : submittedFormData,
+    );
     validateSubmittedFormData(
       projectOpenColumnsOptional(formDefinitionVersion.schema, deferral),
       formData,
@@ -2537,7 +2540,8 @@ export class WorkflowEngineService {
     const deferral = readApproverFilledDeferral(instance.workflowSnapshot);
     // Same overlay as inside the lock, so the options resolved here are for
     // the form data that is actually saved.
-    const formData =
+    const formData = canonicalizeOrgUnitValues(
+      schema.fields,
       input.endUserSubmission === true
         ? applyOpenColumnCells(
             overlayStoredFormDataKeys(
@@ -2548,7 +2552,8 @@ export class WorkflowEngineService {
             instance.formData,
             deferral,
           )
-        : submittedFormData;
+        : submittedFormData,
+    );
     validateSubmittedFormData(
       projectOpenColumnsOptional(schema, deferral),
       formData,
@@ -3070,7 +3075,10 @@ export class WorkflowEngineService {
           filledFormData === null
             ? null
             : settleColumnFillPayload(
-                filledFormData,
+                canonicalizeOrgUnitValues(
+                  readSnapshotFormFields(instance.formDefinitionSnapshot),
+                  filledFormData,
+                ),
                 instance.formData,
                 nodeColumnFillMap,
               );
@@ -4096,7 +4104,8 @@ export class WorkflowEngineService {
         // loses a key the stored data never had: the renderer seeds `false`,
         // `[]` and empty rows for every field, none of which an approver wrote.
         // An open cell of a table is settled per row the same way.
-        const formData =
+        const formData = canonicalizeOrgUnitValues(
+          resubmitSchema.fields,
           input.endUserSubmission === true
             ? applyOpenColumnCells(
                 overlayStoredFormDataKeys(
@@ -4107,7 +4116,8 @@ export class WorkflowEngineService {
                 instance.formData,
                 deferral,
               )
-            : submittedFormData;
+            : submittedFormData,
+        );
         validateSubmittedFormData(
           projectOpenColumnsOptional(resubmitSchema, deferral),
           formData,
@@ -5997,8 +6007,13 @@ export class WorkflowEngineService {
     const workflowDefinition = parseWorkflowDefinition(
       input.workflowDefinitionJson,
     );
-    const formData = parseJsonObject(input.formDataJson, 'formDataJson');
+    const sampleFormData = parseJsonObject(input.formDataJson, 'formDataJson');
     const formSchema = readDryRunFormSchema(input.formSchemaJson);
+    // As a submission stores it, so a path tried here is the one a case takes.
+    const formData = canonicalizeOrgUnitValues(
+      formSchema?.fields ?? [],
+      sampleFormData,
+    );
     // The snapshot here is the caller's own sample (the designer always sends
     // one) or a bare `{ customFields: {}, memberId }`. It is not the one a real
     // submission builds, and a dry run has no template version to hand the
@@ -13963,10 +13978,9 @@ export class WorkflowEngineService {
         node.data.label,
       );
 
-      const updatedFormData = writeValueAtPath(
-        instance.formData,
-        action.fieldPath,
-        value,
+      const updatedFormData = canonicalizeOrgUnitValues(
+        readSnapshotFormFields(instance.formDefinitionSnapshot),
+        writeValueAtPath(instance.formData, action.fieldPath, value),
       );
 
       await this.assertCurrentFilterableFormDataValues(
@@ -17794,6 +17808,15 @@ function readFormDefinitionSnapshotSchema(
   }
 
   throw new BadRequestException('Approval instance form schema is invalid');
+}
+
+/** The snapshot's fields, none when it is unreadable. */
+function readSnapshotFormFields(
+  snapshot: Readonly<Record<string, unknown>>,
+): readonly FormFieldDefinition[] {
+  const schema = snapshot?.schema;
+
+  return isFormDefinitionSchema(schema) ? schema.fields : [];
 }
 
 function isFormDefinitionSchema(value: unknown): value is FormDefinitionSchema {

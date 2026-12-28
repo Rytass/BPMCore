@@ -512,6 +512,8 @@ type OrgUnitFieldDefinition = BaseFormFieldDefinition<'org_unit'>;
 - **送出驗證**：必填沿用既有檢查；有值時必須是非空白、且是 uuid 的字串（和引擎在 `FORM_ORG_UNIT_MANAGER`
   節點查組織前的檢查同一條），否則 `400`：`formData.<fieldKey> must be an organization unit id`。
   簽核者補填的 `org_unit` 欄位（欄位權限不限欄位類型）同一條。後端不會查組織是否存在。
+  存下來的值一律去掉前後空白並轉成小寫（送出、重送、簽核者補填、系統節點寫入都是），和組織目錄的寫法一致；
+  條件是比對文字，寫法不同會走錯路。
 - **Builder**：欄位庫的「組織選擇」，沒有專屬設定項（只有標題、必填等一般欄位共有的設定）；
   不提供預設值 UI，也不能當作表格欄。表單內的顯示／必填／唯讀規則不會把組織選擇欄位列為
   條件來源。

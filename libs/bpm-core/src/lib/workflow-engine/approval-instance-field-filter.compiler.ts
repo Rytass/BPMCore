@@ -17,6 +17,7 @@ import {
   isFormStaticOptionFieldDefinition,
   isTableFieldDefinition,
 } from '@rytass/bpm-core-shared/form';
+import { canonicalizeOrgUnitId } from '../form/form-org-unit-value.validator';
 
 /**
  * Compiles the list query's field filters and sort into SQL fragments for the
@@ -497,10 +498,17 @@ function compileOperator(
       return equalsAny(
         target,
         kind,
-        filter.values.length > 0 ? filter.values : [filter.value ?? ''],
+        readStoredSpellings(
+          filter.path,
+          filter.values.length > 0 ? filter.values : [filter.value ?? ''],
+        ),
       );
     case 'NOT_EQUALS': {
-      const equal = equalsAny(target, kind, [filter.value ?? '']);
+      const equal = equalsAny(
+        target,
+        kind,
+        readStoredSpellings(filter.path, [filter.value ?? '']),
+      );
 
       // "No stored value equals it", and a field with no value matches no condition.
       return {
@@ -513,6 +521,23 @@ function compileOperator(
     case 'CONTAINS':
       return containsPredicate(target, kind, filter.value ?? '');
   }
+}
+
+/**
+ * An org unit id is stored in the directory's spelling, but a case submitted
+ * before that kept the one it was sent in: a filter matches both.
+ */
+function readStoredSpellings(
+  path: FilterableFieldPath,
+  values: readonly string[],
+): readonly string[] {
+  return path.field.type === 'org_unit'
+    ? [
+        ...new Set(
+          values.flatMap((value) => [value, canonicalizeOrgUnitId(value)]),
+        ),
+      ]
+    : values;
 }
 
 /**

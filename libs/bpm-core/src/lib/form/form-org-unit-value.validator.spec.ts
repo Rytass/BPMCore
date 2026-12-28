@@ -1,5 +1,8 @@
 import { FormFieldDefinition } from '@rytass/bpm-core-shared/form';
-import { readSubmittedOrgUnitValueErrors } from './form-org-unit-value.validator';
+import {
+  canonicalizeOrgUnitValues,
+  readSubmittedOrgUnitValueErrors,
+} from './form-org-unit-value.validator';
 
 const UNIT_ID = '3f2b8c1e-5d4a-4b7e-9c0a-1d2e3f4a5b6c';
 const UNIT: FormFieldDefinition = {
@@ -55,5 +58,30 @@ describe('readSubmittedOrgUnitValueErrors', () => {
     const field: FormFieldDefinition = { ...UNIT, fieldKey: 'constructor' };
 
     expect(readSubmittedOrgUnitValueErrors([field], {})).toEqual([]);
+  });
+});
+
+describe('canonicalizeOrgUnitValues', () => {
+  it.each([UNIT_ID.toUpperCase(), ` ${UNIT_ID}\n`, UNIT_ID])(
+    'stores %j as the directory spells it',
+    (sent): void => {
+      expect(
+        canonicalizeOrgUnitValues([UNIT, MEMBER], {
+          note: 'A',
+          ownerUnit: sent,
+          reviewer: 'Member-A',
+        }),
+      ).toEqual({ note: 'A', ownerUnit: UNIT_ID, reviewer: 'Member-A' });
+    },
+  );
+
+  it('leaves a value the shape check refuses, and adds no key', (): void => {
+    expect(canonicalizeOrgUnitValues([UNIT], { ownerUnit: 'DEPT-1' })).toEqual({
+      ownerUnit: 'DEPT-1',
+    });
+    expect(canonicalizeOrgUnitValues([UNIT], { ownerUnit: null })).toEqual({
+      ownerUnit: null,
+    });
+    expect(canonicalizeOrgUnitValues([UNIT], {})).toEqual({});
   });
 });
