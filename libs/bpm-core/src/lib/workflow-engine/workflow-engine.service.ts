@@ -968,18 +968,28 @@ interface ResolvedApproverCandidate {
 }
 
 /**
- * A delegation that was resolved for a manager-chain candidate but not applied
- * because the delegate's grade is below the grade of the member they would
- * replace. Recorded on the activity payload (not in `delegationChain`, which
- * consumers read as a real delegation).
+ * A delegation that was resolved for a candidate but not applied: on a manager
+ * chain because the delegate's grade is below the grade of the member they
+ * would replace, or because the delegation runs into someone who must not sign
+ * ({@link applyExcludedDelegateGate}). Recorded on the activity payload (not in
+ * `delegationChain`, which consumers read as a real delegation).
  */
-interface SkippedDelegation {
-  readonly agentLevel: number | null;
-  readonly agentMemberId: string;
-  readonly principalLevel: number;
-  readonly principalMemberId: string;
-  readonly reason: 'AGENT_POSITION_LEVEL_TOO_LOW';
-}
+type SkippedDelegation =
+  | {
+      readonly agentLevel: number | null;
+      readonly agentMemberId: string;
+      readonly principalLevel: number;
+      readonly principalMemberId: string;
+      readonly reason: 'AGENT_POSITION_LEVEL_TOO_LOW';
+    }
+  | {
+      readonly agentMemberId: string;
+      // The member on the delegation path the stage keeps out: the delegate
+      // themselves, or someone the delegation passed through.
+      readonly excludedMemberId: string;
+      readonly principalMemberId: string;
+      readonly reason: 'AGENT_EXCLUDED';
+    };
 
 interface RuntimeTaskCandidate {
   readonly delegationChain: readonly DelegationStep[];
@@ -989,7 +999,7 @@ interface RuntimeTaskCandidate {
   readonly sourceType: CandidateSourceType;
 }
 
-interface GradeGatedDelegation extends DelegationResolution {
+interface GatedDelegation extends DelegationResolution {
   readonly skippedDelegation?: SkippedDelegation;
 }
 
@@ -1370,6 +1380,8 @@ export class WorkflowEngineService {
     // On unless the host turned it off, unlike the switches above.
     this.managerChainDelegateGradeCheckEnabled =
       rootOptions?.managerChainDelegateGradeCheckEnabled !== false;
+    this.keepPrincipalWhenDelegateExcluded =
+      rootOptions?.keepPrincipalWhenDelegateExcluded === true;
     // Same three-way order as the guard: a host binding under the token, then
     // the runtime instance, then no policy at all.
     this.workflowReadPolicy =
@@ -1555,6 +1567,9 @@ export class WorkflowEngineService {
 
   /** See `BPMRootRuntimeOptions.managerChainDelegateGradeCheckEnabled`; on unless the host turned it off. */
   private readonly managerChainDelegateGradeCheckEnabled: boolean;
+
+  /** See `BPMRootRuntimeOptions.keepPrincipalWhenDelegateExcluded`; off unless the host set it. */
+  private readonly keepPrincipalWhenDelegateExcluded: boolean;
 
   private readonly serviceTaskDispatcher: BPMWorkflowServiceTaskDispatcher;
 
@@ -5173,6 +5188,7 @@ export class WorkflowEngineService {
       readAdhocTargetValue(directive),
     );
     const primaryCandidate = candidates[0];
+    const skippedDelegations = collectSkippedDelegations(candidates, false, []);
     const task = await taskRepository.save(
       taskRepository.create({
         adhocDirectiveId: directive.id,
@@ -5248,6 +5264,7 @@ export class WorkflowEngineService {
             (candidate) => candidate.memberId,
           ),
           originTaskId: directive.originTaskId,
+          ...(skippedDelegations.length > 0 ? { skippedDelegations } : {}),
           tokenId,
         },
         taskId: task.id,
@@ -5298,6 +5315,7 @@ export class WorkflowEngineService {
       node.id,
       resolvedCandidates,
       false,
+      this.readKeptOutDelegateIds(instance, exclusions.memberIds),
     );
     const candidates = selectNodeCandidates(
       delegatedCandidates,
@@ -9628,6 +9646,7 @@ export class WorkflowEngineService {
       candidate.originalMemberId,
       this.buildDelegationContext(instance, nodeId),
       gradeGated,
+      this.readKeptOutDelegateIds(instance, excludedMemberIds),
     );
     const collides = candidates.some(
       (other) =>
@@ -11023,6 +11042,7 @@ export class WorkflowEngineService {
       node.id,
       resolvedCandidates,
       this.isDelegateGradeGatedNode(node),
+      this.readKeptOutDelegateIds(instance, exclusions.memberIds),
     );
     const hasExclusion = hasSeatExclusion(node);
     const hasSubmitter = readDistinctSubmitterMemberId(instance) !== null;
@@ -11530,11 +11550,16 @@ export class WorkflowEngineService {
 
     const context = this.buildDelegationContext(instance, node.id);
     const gradeGated = this.isDelegateGradeGatedNode(node);
+    const keptOutMemberIds = this.readKeptOutDelegateIds(
+      instance,
+      excludedMemberIds,
+    );
     const ownDelegation = await this.resolveDelegation(
       manager,
       targetMemberId,
       context,
       gradeGated,
+      keptOutMemberIds,
     );
 
     if (
@@ -11557,6 +11582,7 @@ export class WorkflowEngineService {
           memberId,
           context,
           gradeGated,
+          keptOutMemberIds,
         );
 
         return isExcludedMemberOnCandidatePath(
@@ -11854,6 +11880,7 @@ export class WorkflowEngineService {
       node.id,
       managerMemberIds.map((memberId) => ({ memberId, sourceType })),
       this.isDelegateGradeGatedNode(node),
+      this.readKeptOutDelegateIds(instance, excludedMemberIds),
     );
 
     return {
@@ -11922,6 +11949,24 @@ export class WorkflowEngineService {
     );
   }
 
+  /**
+   * Whom {@link applyExcludedDelegateGate} refuses as a delegate: the people
+   * the node keeps out, plus the initiator and the submitter whether or not
+   * the node excludes them. Empty while the host has the option off, which
+   * leaves every delegation as it is.
+   */
+  private readKeptOutDelegateIds(
+    instance: ApprovalInstanceEntity,
+    excludedMemberIds: readonly string[],
+  ): readonly string[] {
+    return this.keepPrincipalWhenDelegateExcluded
+      ? uniqueTexts([
+          ...readInitiatorAndSubmitter(instance),
+          ...excludedMemberIds,
+        ])
+      : [];
+  }
+
   // Not deduplicated: a node that excludes the initiator filters first, so a
   // first-seen entry that must be dropped cannot shadow a legitimate one.
   private async delegateResolvedCandidates(
@@ -11930,6 +11975,7 @@ export class WorkflowEngineService {
     nodeId: string,
     resolvedCandidates: readonly ResolvedApproverCandidate[],
     gradeGated: boolean,
+    keptOutMemberIds: readonly string[],
   ): Promise<readonly RuntimeTaskCandidate[]> {
     // One batch for the node, so the host directory is asked once for every
     // candidate's delegation agents rather than once per candidate.
@@ -11953,12 +11999,12 @@ export class WorkflowEngineService {
       : new Map<string, number | null>();
 
     return resolved.map(({ candidate, resolution }): RuntimeTaskCandidate => {
-      const { skippedDelegation, ...delegationResolution } = applyGradeGate(
-        candidate.memberId,
-        resolution,
-        gradeGated,
-        levels,
-      );
+      const { skippedDelegation, ...delegationResolution } =
+        applyExcludedDelegateGate(
+          candidate.memberId,
+          applyGradeGate(candidate.memberId, resolution, gradeGated, levels),
+          keptOutMemberIds,
+        );
 
       return {
         delegationChain: delegationResolution.delegationChain,
@@ -11970,13 +12016,17 @@ export class WorkflowEngineService {
     });
   }
 
-  /** One member's delegation, grade-gated as {@link applyGradeGate} says. */
+  /**
+   * One member's delegation, gated as {@link applyGradeGate} and
+   * {@link applyExcludedDelegateGate} say.
+   */
   private async resolveDelegation(
     manager: EntityManager,
     principalMemberId: string,
     context: Parameters<DelegationService['resolveAssignee']>[1],
     gradeGated: boolean,
-  ): Promise<GradeGatedDelegation> {
+    keptOutMemberIds: readonly string[],
+  ): Promise<GatedDelegation> {
     const resolution = await this.delegationService.resolveAssignee(
       principalMemberId,
       { ...context, manager },
@@ -11993,7 +12043,11 @@ export class WorkflowEngineService {
           )
         : new Map<string, number | null>();
 
-    return applyGradeGate(principalMemberId, resolution, gradeGated, levels);
+    return applyExcludedDelegateGate(
+      principalMemberId,
+      applyGradeGate(principalMemberId, resolution, gradeGated, levels),
+      keptOutMemberIds,
+    );
   }
 
   /**
@@ -15324,7 +15378,7 @@ function applyGradeGate(
   resolution: DelegationResolution,
   gradeGated: boolean,
   levels: ReadonlyMap<string, number | null>,
-): GradeGatedDelegation {
+): GatedDelegation {
   if (!gradeGated || resolution.finalAssigneeMemberId === principalMemberId) {
     return resolution;
   }
@@ -15350,6 +15404,46 @@ function applyGradeGate(
       principalLevel,
       principalMemberId,
       reason: 'AGENT_POSITION_LEVEL_TOO_LOW',
+    },
+  };
+}
+
+/**
+ * A delegation that ends at, or passes through, one of `keptOutMemberIds` is
+ * not applied: the member stays and the refusal is returned so it can be
+ * recorded. As with {@link applyGradeGate}, nobody further down the chain is
+ * tried instead. A member who is kept out themselves gets nothing back: their
+ * delegation is left alone for the node's own exclusion rules to judge.
+ */
+function applyExcludedDelegateGate(
+  principalMemberId: string,
+  resolution: GatedDelegation,
+  keptOutMemberIds: readonly string[],
+): GatedDelegation {
+  if (
+    resolution.finalAssigneeMemberId === principalMemberId ||
+    keptOutMemberIds.includes(principalMemberId)
+  ) {
+    return resolution;
+  }
+
+  const excludedMemberId = [
+    ...resolution.delegationChain.map((step) => step.to),
+    resolution.finalAssigneeMemberId,
+  ].find((memberId) => keptOutMemberIds.includes(memberId));
+
+  if (excludedMemberId === undefined) {
+    return resolution;
+  }
+
+  return {
+    delegationChain: [],
+    finalAssigneeMemberId: principalMemberId,
+    skippedDelegation: {
+      agentMemberId: resolution.finalAssigneeMemberId,
+      excludedMemberId,
+      principalMemberId,
+      reason: 'AGENT_EXCLUDED',
     },
   };
 }

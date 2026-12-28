@@ -316,6 +316,8 @@ export interface BPMRootRuntimeOptions
    *    someone it keeps out: the manager does not get the task back. The
    *    managers left can then finish the stage without anyone at
    *    `minPositionLevel`, and `whenEmpty` applies only when nobody is left.
+   *    `keepPrincipalWhenDelegateExcluded` leaves the manager on the stage
+   *    instead, for this point and the one above.
    *    The same goes for a manager who delegates to a lower manager on the
    *    chain, who then holds one seat for both.
    * 4. A stage that continues an earlier chain (`CHAIN_CONTINUATION`) goes by
@@ -328,6 +330,38 @@ export interface BPMRootRuntimeOptions
    * refused). Tasks already assigned stay as they are.
    */
   readonly managerChainDelegateGradeCheckEnabled?: boolean;
+
+  /**
+   * What happens to an approver's seat when their delegation ends at, or passes
+   * through, someone who must not sign the case: the applicant, whoever
+   * submitted it for them, or anyone the stage keeps out (`excludeInitiator`,
+   * `excludeNodeActors`, `excludeFormMembers`).
+   *
+   * `true` leaves the seat with the approver. The delegation is not applied,
+   * nobody further down the chain is tried, and the task's activity records it
+   * under `skippedDelegations` with the reason `AGENT_EXCLUDED`. The applicant
+   * and the submitter count on every stage, also one without
+   * `excludeInitiator`.
+   *
+   * Default `false`: on a stage that excludes them the whole seat is removed,
+   * and `whenEmpty` decides once nobody is left; on any other stage the
+   * delegation applies, so the applicant can sign their own case.
+   *
+   * Know three things before turning it on:
+   *
+   * 1. It settles delegation only. An approver who is the applicant, or who is
+   *    kept out for another reason, is treated as before.
+   * 2. A stage that used to be skipped because the approver's delegate had
+   *    signed an earlier one (`excludeNodeActors` with `SKIP_NODE`) now waits
+   *    for the approver, who may be away.
+   * 3. A transfer or reassignment to someone whose own delegate is kept out is
+   *    allowed, since the seat would stay with them.
+   *
+   * Read when a task is created, when a waiting signer's turn comes, and when a
+   * transfer or reassignment is checked. Tasks already assigned stay as they
+   * are.
+   */
+  readonly keepPrincipalWhenDelegateExcluded?: boolean;
 
   /**
    * Names the templates whose cases a reader's read-all role or permission

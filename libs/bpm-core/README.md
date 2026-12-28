@@ -2084,6 +2084,16 @@ An exclusion removes the manager's whole seat when their delegate is someone it
 keeps out, so the lower managers left on the chain can finish the stage without
 anyone at `minPositionLevel`; `whenEmpty` applies only when nobody is left.
 
+> Unreleased: keeping the approver when their delegate is excluded.
+
+Set `keepPrincipalWhenDelegateExcluded: true` on `BPMRootModule` (default
+`false`) to leave the seat with the approver when their delegation ends at, or
+passes through, the applicant, whoever submitted the case for them, or anyone
+the stage keeps out. It applies to every kind of stage, for the applicant and
+the submitter also without `excludeInitiator`. The activity payload records it
+under `skippedDelegations` with the reason `AGENT_EXCLUDED`. An approver who is
+kept out themselves is treated as before.
+
 ## GraphQL Surface
 
 Importing `BPMRootModule` registers GraphQL resolvers for:

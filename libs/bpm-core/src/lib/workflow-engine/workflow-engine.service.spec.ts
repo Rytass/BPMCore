@@ -11823,6 +11823,7 @@ describe('WorkflowEngineService', () => {
           formData,
           org,
           resolver,
+          rootOptions,
           snapshot,
           tasks = aSignedAct3.tasks,
         }: {
@@ -11840,6 +11841,7 @@ describe('WorkflowEngineService', () => {
           readonly formData?: Readonly<Record<string, unknown>>;
           readonly org?: OrgData;
           readonly resolver: ApproverResolver;
+          readonly rootOptions?: BPMRootRuntimeOptions;
           readonly snapshot?: (
             linear: WorkflowDefinition,
           ) => WorkflowDefinition;
@@ -11855,6 +11857,7 @@ describe('WorkflowEngineService', () => {
             processFormData: formData,
             processTaskCandidates: candidates,
             processTaskDecisions: decisions,
+            rootOptions,
             processWorkflowSnapshot: (snapshot ?? ((linear) => linear))(
               createLinearUserTaskWorkflow({
                 approverResolver: resolver,
@@ -12045,6 +12048,22 @@ describe('WorkflowEngineService', () => {
                 resolver: directOf('member-d', 'member-b'),
               }),
             ).resolves.toEqual(['member-b']);
+          });
+
+          it('keeps a candidate who delegated to the earlier approver when the host keeps the principal', async (): Promise<void> => {
+            await expect(
+              candidatesAfterProcessing({
+                delegationResolutionByMember: {
+                  'member-a': delegateTo('member-a', 'member-x'),
+                  'member-d': delegateTo('member-d', 'member-a'),
+                },
+                excludeNodeActors: nodeActors(['ACT3']),
+                // member-a signed ACT3: their own seat, delegated or not,
+                // still goes.
+                resolver: directOf('member-a', 'member-d'),
+                rootOptions: { keepPrincipalWhenDelegateExcluded: true },
+              }),
+            ).resolves.toEqual(['member-d']);
           });
 
           it('drops the earlier approver even when they delegated their seat to someone else', async (): Promise<void> => {
@@ -18849,6 +18868,337 @@ describe('WorkflowEngineService', () => {
           ).resolves.toBeDefined();
         });
       });
+    });
+  });
+
+  describe('keepPrincipalWhenDelegateExcluded', () => {
+    const INITIATOR = 'member-001';
+    const SUBMITTER = 'member-assistant';
+    const rootOptions: BPMRootRuntimeOptions = {
+      keepPrincipalWhenDelegateExcluded: true,
+    };
+    const delegateAlong = (
+      ...path: readonly string[]
+    ): DelegationResolution => ({
+      delegationChain: path.slice(1).map((to, index) => ({
+        from: path[index],
+        reason: 'ALL',
+        ruleId: `delegation-rule-${index + 1}`,
+        to,
+      })),
+      finalAssigneeMemberId: path[path.length - 1],
+    });
+    const createFixture = ({
+      delegations,
+      node = {},
+      options = rootOptions,
+      ...overrides
+    }: {
+      readonly delegations: Readonly<Record<string, DelegationResolution>>;
+      readonly node?: Parameters<typeof createLinearUserTaskWorkflow>[0];
+      readonly options?: BPMRootRuntimeOptions;
+    } & Partial<Parameters<typeof createServiceFixture>[0]>): ServiceFixture =>
+      createServiceFixture({
+        currentVersionId: 'template-version-1',
+        delegationResolutionByMember: delegations,
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        processWorkflowSnapshot: createLinearUserTaskWorkflow(node),
+        rootOptions: options,
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        ...overrides,
+      });
+    const readSeats = (
+      fixture: ServiceFixture,
+    ): readonly (readonly [string, number])[] =>
+      fixture.savedTaskCandidates.map(
+        (candidate): readonly [string, number] => [
+          candidate.memberId,
+          candidate.delegationChain.length,
+        ],
+      );
+    const readSkipped = (fixture: ServiceFixture): unknown =>
+      fixture.savedSingleActivityLogs.find(
+        (log) => log.eventType === ActivityLogEventTypeEnum.TASK_CREATED,
+      )?.payload['skippedDelegations'];
+
+    describe.each([
+      ['excludes the initiator', { excludeInitiator: { whenEmpty: 'FAIL' } }],
+      ['does not exclude the initiator', {}],
+    ] as const)('on a node that %s', (_name, node) => {
+      it('leaves the seat with an approver whose delegate is the initiator and records why', async (): Promise<void> => {
+        const fixture = createFixture({
+          delegations: {
+            'member-finance': delegateAlong('member-finance', INITIATOR),
+          },
+          node,
+        });
+
+        await fixture.service.processInstance('instance-1');
+
+        expect(readSeats(fixture)).toEqual([['member-finance', 0]]);
+        expect(readSkipped(fixture)).toEqual([
+          {
+            agentMemberId: INITIATOR,
+            excludedMemberId: INITIATOR,
+            principalMemberId: 'member-finance',
+            reason: 'AGENT_EXCLUDED',
+          },
+        ]);
+      });
+
+      it('leaves the seat with an approver whose delegate is the submitter', async (): Promise<void> => {
+        const fixture = createFixture({
+          delegations: {
+            'member-finance': delegateAlong('member-finance', SUBMITTER),
+          },
+          node,
+          submittedByMemberId: SUBMITTER,
+        });
+
+        await fixture.service.processInstance('instance-1');
+
+        expect(readSeats(fixture)).toEqual([['member-finance', 0]]);
+      });
+
+      it.each([
+        ['ends at', ['member-finance', 'member-b', INITIATOR]],
+        ['passes through', ['member-finance', INITIATOR, 'member-b']],
+      ] as const)(
+        'returns to the approver, not to someone on the way, when the chain %s the initiator',
+        async (_position, path): Promise<void> => {
+          const fixture = createFixture({
+            delegations: { 'member-finance': delegateAlong(...path) },
+            node,
+          });
+
+          await fixture.service.processInstance('instance-1');
+
+          expect(readSeats(fixture)).toEqual([['member-finance', 0]]);
+          expect(readSkipped(fixture)).toEqual([
+            {
+              agentMemberId: path[2],
+              excludedMemberId: INITIATOR,
+              principalMemberId: 'member-finance',
+              reason: 'AGENT_EXCLUDED',
+            },
+          ]);
+        },
+      );
+
+      it('still applies a delegation that avoids everyone kept out', async (): Promise<void> => {
+        const fixture = createFixture({
+          delegations: {
+            'member-finance': delegateAlong('member-finance', 'member-b'),
+          },
+          node,
+        });
+
+        await fixture.service.processInstance('instance-1');
+
+        expect(readSeats(fixture)).toEqual([['member-b', 1]]);
+        expect(readSkipped(fixture)).toBeUndefined();
+      });
+    });
+
+    it('applies the delegation of an approver who is the initiator where the node allows it', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: { [INITIATOR]: delegateAlong(INITIATOR, 'member-b') },
+        node: { approverResolver: { memberIds: [INITIATOR], type: 'DIRECT' } },
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(readSeats(fixture)).toEqual([['member-b', 1]]);
+    });
+
+    it('leaves the delegation of an approver who is the initiator alone, whoever it goes to', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: { [INITIATOR]: delegateAlong(INITIATOR, SUBMITTER) },
+        node: { approverResolver: { memberIds: [INITIATOR], type: 'DIRECT' } },
+        submittedByMemberId: SUBMITTER,
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(readSeats(fixture)).toEqual([[SUBMITTER, 1]]);
+      expect(readSkipped(fixture)).toBeUndefined();
+    });
+
+    it('still keeps an approver who is the initiator out of a node that excludes them', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: { [INITIATOR]: delegateAlong(INITIATOR, 'member-b') },
+        node: {
+          approverResolver: { memberIds: [INITIATOR], type: 'DIRECT' },
+          excludeInitiator: { whenEmpty: 'FAIL' },
+        },
+      });
+
+      await expect(
+        fixture.service.processInstance('instance-1'),
+      ).rejects.toThrow('此節點不允許申請人自簽');
+    });
+
+    it('lets the initiator sign as a delegate while the option is off', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: {
+          'member-finance': delegateAlong('member-finance', INITIATOR),
+        },
+        options: {},
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(readSeats(fixture)).toEqual([[INITIATOR, 1]]);
+      expect(readSkipped(fixture)).toBeUndefined();
+    });
+
+    describe('on a manager chain', () => {
+      const createChainFixture = (
+        delegations: Readonly<Record<string, DelegationResolution>>,
+        options: BPMRootRuntimeOptions,
+        excludeInitiator: ExcludeInitiatorConfig = { whenEmpty: 'FAIL' },
+      ): ServiceFixture =>
+        createFixture({
+          delegations,
+          node: {
+            approverResolver: {
+              minPositionLevel: 2,
+              type: 'ORG_MANAGER_CHAIN',
+            },
+            decisionPolicy: { type: 'SEQUENTIAL' },
+            excludeInitiator,
+          },
+          options,
+          ...createManagerChainOrg({
+            grades: { [INITIATOR]: 1, 'member-m1': 1, 'member-m2': 2 },
+            links: [
+              [INITIATOR, 'member-m1'],
+              ['member-m1', 'member-m2'],
+            ],
+          }),
+        });
+
+      it('keeps the manager who reaches the level when the grade check is off', async (): Promise<void> => {
+        const fixture = createChainFixture(
+          { 'member-m2': delegateAlong('member-m2', INITIATOR) },
+          { ...rootOptions, managerChainDelegateGradeCheckEnabled: false },
+        );
+
+        await fixture.service.processInstance('instance-1');
+
+        expect(readSeats(fixture)).toEqual([
+          ['member-m1', 0],
+          ['member-m2', 0],
+        ]);
+        expect(readSkipped(fixture)).toMatchObject([
+          { principalMemberId: 'member-m2', reason: 'AGENT_EXCLUDED' },
+        ]);
+      });
+
+      it('records the grade when the grade check refused the delegate first', async (): Promise<void> => {
+        const fixture = createChainFixture(
+          { 'member-m2': delegateAlong('member-m2', INITIATOR) },
+          rootOptions,
+        );
+
+        await fixture.service.processInstance('instance-1');
+
+        expect(readSkipped(fixture)).toMatchObject([
+          {
+            principalMemberId: 'member-m2',
+            reason: 'AGENT_POSITION_LEVEL_TOO_LOW',
+          },
+        ]);
+      });
+    });
+
+    it('leaves the seat with the manager who replaces an excluded initiator', async (): Promise<void> => {
+      const fixture = createFixture({
+        delegations: { 'member-m1': delegateAlong('member-m1', INITIATOR) },
+        node: {
+          approverResolver: { memberIds: [INITIATOR], type: 'DIRECT' },
+          excludeInitiator: { whenEmpty: 'INITIATOR_MANAGER' },
+        },
+        ...createManagerChainOrg({
+          grades: { 'member-m1': 1 },
+          links: [[INITIATOR, 'member-m1']],
+        }),
+      });
+
+      await fixture.service.processInstance('instance-1');
+
+      expect(readSeats(fixture)).toEqual([['member-m1', 0]]);
+    });
+
+    it('returns to the approver, not to the stored delegate, when the turn of a waiting candidate comes', async (): Promise<void> => {
+      const fixture = createSequentialDecisionFixture({
+        candidateOverrides: {
+          'member-b': {
+            delegationChain: delegateAlong('member-b', 'member-x')
+              .delegationChain,
+            memberId: 'member-x',
+            originalMemberId: 'member-b',
+          },
+        },
+        rootOptions,
+      });
+
+      fixture.delegationService.resolveAssignee.mockImplementation(
+        (memberId: string): Promise<DelegationResolution> =>
+          Promise.resolve(
+            memberId === 'member-b'
+              ? delegateAlong('member-b', INITIATOR)
+              : delegateAlong(memberId),
+          ),
+      );
+      await fixture.service.decideTask({
+        action: TaskDecisionActionEnum.APPROVED,
+        comment: '同意',
+        decidedByMemberId: 'member-a',
+        taskId: 'task-seq',
+      });
+
+      expect(readLatestTask(fixture, 'task-seq')).toMatchObject({
+        assigneeMemberId: 'member-b',
+        delegationChain: [],
+      });
+      expect(
+        fixture.savedSingleActivityLogs.find(
+          (log) =>
+            log.eventType === ActivityLogEventTypeEnum.TASK_CANDIDATE_ACTIVATED,
+        )?.payload['skippedDelegations'],
+      ).toMatchObject([
+        { principalMemberId: 'member-b', reason: 'AGENT_EXCLUDED' },
+      ]);
+    });
+
+    it('leaves an added signer their seat when their delegate is the initiator, and records it', async (): Promise<void> => {
+      const fixture = createFixture({
+        decisionTask: createTask({
+          nodeId: 'task_finance',
+          status: TaskStatusEnum.PENDING,
+          tokenId: 'token-1',
+        }),
+        decisionToken: createWorkflowToken({
+          currentNodeId: 'task_finance',
+          status: WorkflowTokenStatusEnum.WAITING,
+        }),
+        delegations: { 'member-d': delegateAlong('member-d', INITIATOR) },
+        node: { allowAddSigner: true },
+      });
+
+      await expect(
+        fixture.service.requestAdhocPreApproval({
+          comment: null,
+          onReject: AdhocPreApprovalRejectBehaviorEnum.REJECT_INSTANCE,
+          requestedByMemberId: 'member-finance',
+          target: { kind: AdhocTargetKindEnum.MEMBER, memberIds: ['member-d'] },
+          taskId: 'task-1',
+        }),
+      ).resolves.toMatchObject({ assigneeMemberId: 'member-d' });
+      expect(readSkipped(fixture)).toMatchObject([
+        { principalMemberId: 'member-d', reason: 'AGENT_EXCLUDED' },
+      ]);
     });
   });
 
@@ -29135,6 +29485,49 @@ describe('administrator task reassignment', (): void => {
           dryRun: true,
           fromMemberId: 'member-from',
           toMemberId: 'member-to',
+        }),
+      ).resolves.toMatchObject({ errorCode, outcome });
+    },
+  );
+
+  it.each([
+    [
+      'member-to',
+      'member-earlier',
+      'member-to',
+      null,
+      TaskReassignmentOutcomeEnum.WOULD_REASSIGN,
+    ],
+    [
+      'member-earlier',
+      'member-to',
+      'member-to',
+      TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_NODE_ACTOR,
+      TaskReassignmentOutcomeEnum.REJECTED,
+    ],
+  ])(
+    'with keepPrincipalWhenDelegateExcluded, %s delegating to %s and %s taking over gives %s',
+    async (from, to, toMemberId, errorCode, outcome): Promise<void> => {
+      const { fixture } = createOpenTaskFixture({
+        assigneeMemberId: 'member-from',
+        delegationResolutionByMember: {
+          [from]: {
+            delegationChain: [
+              { from, reason: 'ALL', ruleId: 'rule-excluded', to },
+            ],
+            finalAssigneeMemberId: to,
+          },
+        },
+        earlierApproval: { memberId: 'member-earlier' },
+        excludeNodeActors: { nodeIds: ['ACT3'], whenEmpty: 'FAIL' },
+        rootOptions: { keepPrincipalWhenDelegateExcluded: true },
+      });
+
+      await expect(
+        reassign(fixture, {
+          dryRun: true,
+          fromMemberId: 'member-from',
+          toMemberId,
         }),
       ).resolves.toMatchObject({ errorCode, outcome });
     },
