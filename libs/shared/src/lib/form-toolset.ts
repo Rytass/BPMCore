@@ -53,7 +53,7 @@ const OPTION_INPUT_SCHEMA: JsonSchema = {
 
 const COLUMN_INPUT_SCHEMA: JsonSchema = {
   description:
-    '表格的欄。type 只能是 text、number、money、date、datetime、boolean、select、autocomplete；select／autocomplete 欄可帶 options。key 省略時自動產生。',
+    '表格的欄。type 只能是 text、textarea、number、money、date、datetime、boolean、select、autocomplete；select／autocomplete 欄可帶 options。key 省略時自動產生。',
   items: objectSchema(
     {
       key: { type: 'string' },
@@ -63,6 +63,7 @@ const COLUMN_INPUT_SCHEMA: JsonSchema = {
       type: {
         enum: [
           'text',
+          'textarea',
           'number',
           'money',
           'date',

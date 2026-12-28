@@ -124,12 +124,12 @@ describe('form table contracts', () => {
   it('reports which field types a column may use', (): void => {
     expect(isTableColumnFieldType('text')).toBe(true);
     expect(isTableColumnFieldType('select')).toBe(true);
-    expect(isTableColumnFieldType('textarea')).toBe(false);
+    expect(isTableColumnFieldType('textarea')).toBe(true);
     expect(isTableColumnFieldType('radio')).toBe(false);
     expect(isTableColumnFieldType('checkbox')).toBe(false);
     expect(isTableColumnFieldType('file_upload')).toBe(false);
     expect(isTableColumnFieldType('table')).toBe(false);
-    expect(TABLE_COLUMN_FIELD_TYPES).not.toContain('textarea');
+    expect(TABLE_COLUMN_FIELD_TYPES).not.toContain('radio');
   });
 
   it('separates cell values from row values', (): void => {

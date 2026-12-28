@@ -218,6 +218,7 @@ const LINE_BREAK_PATTERN = /\r\n|\r|\n/;
 // rows, then scrolls, so a value with hundreds of lines cannot stretch the
 // case page.
 const READONLY_TEXT_MAX_ROWS = 8;
+const LONG_TEXT_ROWS = 3;
 // What an empty read-only control shows instead of an input hint: the hint
 // asks for input nobody can give there, and a blank box reads as missing.
 const READONLY_EMPTY_PLACEHOLDER = '—';
@@ -713,6 +714,8 @@ const TABLE_FIELD_ACTIONS_STYLE: CSSProperties = {
 // the defence for tables wide enough that even the full width would squeeze
 // them, and it is what makes the Table's own scroller scroll when that happens.
 const TABLE_COLUMN_MIN_WIDTH = 160;
+// Several lines need more room than one control before they read as text.
+const TABLE_LONG_TEXT_COLUMN_MIN_WIDTH = 240;
 
 // Mezzanine caps a field's input area at this container size (640px).
 const UNCAPPED_INPUT_STYLE = {
@@ -733,6 +736,20 @@ const TABLE_CELL_STYLE: CSSProperties = {
   gap: 4,
   minWidth: 0,
 };
+
+/** A read-only long-text cell shows its lines, within the shared limit. */
+function readReadonlyCellRows(text: string): number {
+  return Math.min(
+    Math.max(text.split(LINE_BREAK_PATTERN).length, LONG_TEXT_ROWS),
+    READONLY_TEXT_MAX_ROWS,
+  );
+}
+
+function readTableColumnMinWidth(column: TableColumnDefinition): number {
+  return column.type === 'textarea'
+    ? TABLE_LONG_TEXT_COLUMN_MIN_WIDTH
+    : TABLE_COLUMN_MIN_WIDTH;
+}
 
 type FormTableRowRecord = Readonly<
   Record<string, unknown> & {
@@ -840,7 +857,7 @@ function FormTableField({
   const columns: TableColumn<FormTableRowRecord>[] = field.columns.map(
     (column) => ({
       key: column.fieldKey,
-      minWidth: TABLE_COLUMN_MIN_WIDTH,
+      minWidth: readTableColumnMinWidth(column),
       render: (row): ReactElement => (
         <FormTableCell
           column={column}
@@ -993,6 +1010,8 @@ const MASTER_DETAIL_SUMMARY_CELL_STYLE: CSSProperties = {
   gap: 2,
   minWidth: 0,
   overflowWrap: 'anywhere',
+  // A long-text column keeps its line breaks in the row list.
+  whiteSpace: 'pre-line',
 };
 
 /**
@@ -1249,7 +1268,7 @@ function FormTableMasterDetailField({
   const columns: TableColumn<FormTableRowRecord>[] = summaryColumns.map(
     (column, columnIndex) => ({
       key: column.fieldKey,
-      minWidth: TABLE_COLUMN_MIN_WIDTH,
+      minWidth: readTableColumnMinWidth(column),
       render: (row): ReactElement => {
         const path = readFormTableCellPath(
           field.fieldKey,
@@ -1823,7 +1842,11 @@ function renderStaticControl(
         placeholder={readControlPlaceholder(field, readonly, '請輸入多行文字')}
         readOnly={readonly}
         ref={applyFullWidthTextareaHost}
-        rows={3}
+        rows={
+          readonly && size === 'sub'
+            ? readReadonlyCellRows(readStringValue(value))
+            : LONG_TEXT_ROWS
+        }
         style={TEXTAREA_STYLE}
         value={readStringValue(value)}
       />

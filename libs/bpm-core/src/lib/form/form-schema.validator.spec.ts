@@ -768,6 +768,13 @@ describe('form schema validator', () => {
                   type: 'number',
                 },
                 {
+                  fieldKey: 'note',
+                  label: 'Note',
+                  maxLength: 500,
+                  required: false,
+                  type: 'textarea',
+                },
+                {
                   dataSource: {
                     bindings: [
                       {
@@ -897,7 +904,7 @@ describe('form schema validator', () => {
                   fieldKey: 'memo',
                   label: 'Memo',
                   required: false,
-                  type: 'textarea',
+                  type: 'radio',
                 },
                 {
                   fieldKey: 'receipt',
