@@ -750,7 +750,10 @@ describe('InstanceNewView copy of an earlier case', () => {
     schemaVersion: 1,
   } as unknown as FormDefinitionSchema;
 
-  const launchWith = (formSchema: FormDefinitionSchema): void => {
+  const launchWith = (
+    formSchema: FormDefinitionSchema,
+    caseTitleFieldKeys?: readonly string[],
+  ): void => {
     readLaunchContextMock.mockResolvedValue({
       formVersion: {
         schema: formSchema,
@@ -760,6 +763,7 @@ describe('InstanceNewView copy of an earlier case', () => {
             width: 'FULL',
           })),
           schemaVersion: 1,
+          ...(caseTitleFieldKeys ? { caseTitleFieldKeys } : {}),
         },
         version: 2,
       },
@@ -908,6 +912,33 @@ describe('InstanceNewView copy of an earlier case', () => {
       await unmountLaunchView(harness);
     },
   );
+
+  it('titles a case with the name of the picked data-source option', async (): Promise<void> => {
+    launchWith(dynamicSchema, ['vendor']);
+    readOptionsMock.mockResolvedValue({
+      dataSourceKey: 'vendors',
+      dataSourceVersion: 1,
+      nextCursor: null,
+      options: [{ label: '供應商甲', value: 'v-1' }],
+      waitingForFieldKeys: [],
+    });
+
+    const harness = await mountLaunchView();
+
+    await act(async (): Promise<void> => {
+      harness.container
+        .querySelector<HTMLButtonElement>('[data-mock-select-pick="v-1"]')
+        ?.click();
+    });
+    await clickSubmit(harness.container);
+
+    expect(submitMock.mock.calls[0]?.[0]).toMatchObject({
+      formData: { vendor: 'v-1' },
+      title: '供應商甲',
+    });
+
+    await unmountLaunchView(harness);
+  });
 
   it('reads no case on a plain launch', async (): Promise<void> => {
     const harness = await mountLaunchView();

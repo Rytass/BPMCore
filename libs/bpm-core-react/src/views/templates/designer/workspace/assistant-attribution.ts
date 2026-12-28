@@ -22,6 +22,7 @@ export type AttributionSnapshot = Readonly<Record<string, AttributionEntry>>;
 export type AttributionPatch = Readonly<Record<string, AttributionEntry | null>>;
 
 export const FORM_ORDER_KEY = 'form:order';
+export const CASE_TITLE_KEY = 'form:caseTitle';
 export const LAUNCH_MODE_KEY = 'basics:launchMode';
 export const INITIATOR_POLICY_KEY = 'basics:initiatorPolicyCel';
 
@@ -54,6 +55,8 @@ export interface AttributionParts<
   TField extends AttributionField = AttributionField,
   TLayout extends AttributionLayoutItem = AttributionLayoutItem,
 > {
+  /** The fields the case title is made of; none when unset. */
+  readonly caseTitleFieldKeys?: readonly string[];
   readonly edges: readonly TEdge[];
   readonly formFields: readonly TField[];
   readonly formLayout: readonly TLayout[];
@@ -158,6 +161,13 @@ export function readAttributionSnapshot(
   entries.push([
     FORM_ORDER_KEY,
     { sig: stableStringify(order), value: order },
+  ]);
+  entries.push([
+    CASE_TITLE_KEY,
+    {
+      sig: stableStringify(parts.caseTitleFieldKeys ?? []),
+      value: parts.caseTitleFieldKeys ?? [],
+    },
   ]);
   entries.push([
     LAUNCH_MODE_KEY,
@@ -410,6 +420,10 @@ export function describeAttributionKeys(
           return '表單欄位的順序';
         }
 
+        if (key === CASE_TITLE_KEY) {
+          return '案件主旨';
+        }
+
         if (key === LAUNCH_MODE_KEY) {
           return '發起方式';
         }
@@ -544,6 +558,10 @@ export function applyAttributionPatch<
   });
 
   return {
+    caseTitleFieldKeys:
+      CASE_TITLE_KEY in patch
+        ? readOrder(patch[CASE_TITLE_KEY] ?? undefined)
+        : parts.caseTitleFieldKeys,
     edges,
     formFields,
     formLayout,

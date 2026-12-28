@@ -24,7 +24,10 @@ import {
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { CheckedIcon } from '@mezzanine-ui/icons';
 import type { TableActions } from '@mezzanine-ui/core/table';
-import { FormFieldDefinition } from '@rytass/bpm-core-shared/form';
+import {
+  FormFieldDefinition,
+  FormFieldOption,
+} from '@rytass/bpm-core-shared/form';
 import {
   buildFormRendererValues,
   focusFormRendererField,
@@ -46,6 +49,10 @@ import {
   readApplicantFormSchema,
   readApplicantSubmission,
 } from '../approver-filled-form';
+import {
+  readCaseTitleOptionNames,
+  readCaseTitleValues,
+} from '../case-title-values';
 import { formatDateTime } from '../../../lib/format-date-time';
 import { useAuth } from '../../../lib/auth-provider';
 import { useBPMLanguage } from '../../../lib/language-provider';
@@ -150,7 +157,8 @@ function NewApprovalInstanceContent({
     Readonly<
       Record<
         string,
-        Pick<FormDataSourceFieldState, 'hasValue' | 'selectionExpired' | 'status'>
+        Pick<FormDataSourceFieldState, 'hasValue' | 'selectionExpired' | 'status'> &
+          { readonly selectedOptions?: readonly FormFieldOption[] }
       >
     >
   >({});
@@ -191,7 +199,7 @@ function NewApprovalInstanceContent({
       state: Pick<
         FormDataSourceFieldState,
         'hasValue' | 'invalidValues' | 'selectionExpired' | 'status'
-      >,
+      > & { readonly selectedOptions?: readonly FormFieldOption[] },
     ): void => {
       setDataSourceStates((currentStates) => {
         const currentState = currentStates[fieldKey];
@@ -199,7 +207,9 @@ function NewApprovalInstanceContent({
         if (
           currentState?.hasValue === state.hasValue &&
           currentState.selectionExpired === (state.selectionExpired === true) &&
-          currentState.status === state.status
+          currentState.status === state.status &&
+          JSON.stringify(currentState.selectedOptions) ===
+            JSON.stringify(state.selectedOptions)
         ) {
           return currentStates;
         }
@@ -208,6 +218,7 @@ function NewApprovalInstanceContent({
           ...currentStates,
           [fieldKey]: {
             hasValue: state.hasValue,
+            selectedOptions: state.selectedOptions,
             selectionExpired: state.selectionExpired === true,
             status: state.status,
           },
@@ -400,7 +411,16 @@ function NewApprovalInstanceContent({
         templateId: context.template.id,
         title: readFormDataCaseTitle({
           fallbackTitle: context.template.name,
-          formData: submittedValues,
+          formData: readCaseTitleValues(
+            submittedValues,
+            applicantSchema,
+            context.formVersion.uiSchema,
+          ),
+          // Data-source title fields are named, not shown as their values.
+          optionSnapshots: readCaseTitleOptionNames(
+            context.formVersion.uiSchema,
+            dataSourceStates,
+          ),
           schema: applicantSchema,
           uiSchema: context.formVersion.uiSchema,
         }),

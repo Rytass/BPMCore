@@ -82,7 +82,8 @@ type CaseRecord = Pick<
 type CaseForm = Pick<
   ApprovalInstanceEntity,
   'formData' | 'formDataOptionSnapshot' | 'formDefinitionSnapshot' | 'id'
->;
+> &
+  Partial<Pick<ApprovalInstanceEntity, 'workflowSnapshot'>>;
 
 type TemplateRecord = Pick<ApprovalTemplateEntity, 'id' | 'key' | 'name'>;
 
@@ -108,6 +109,13 @@ function unique(values: readonly string[]): readonly string[] {
   return [...new Set(values)];
 }
 
+function hasCaseTitleFields(form: CaseForm): boolean {
+  const definition =
+    form.formDefinitionSnapshot as CaseTitleInstance['formDefinitionSnapshot'];
+
+  return Boolean(definition?.uiSchema?.caseTitleFieldKeys?.length);
+}
+
 function readCaseTitle(record: CaseRecord, form: CaseForm | undefined): string {
   return readApprovalInstanceCaseTitle({
     formData: (form?.formData ?? {}) as CaseTitleInstance['formData'],
@@ -116,6 +124,7 @@ function readCaseTitle(record: CaseRecord, form: CaseForm | undefined): string {
       {}) as CaseTitleInstance['formDefinitionSnapshot'],
     id: record.id,
     title: record.title,
+    workflowSnapshot: form?.workflowSnapshot,
   });
 }
 
@@ -409,8 +418,25 @@ export class InboxTaskPageService {
       },
       where: { id: In([...instanceIds]) },
     });
+    // A title made of chosen fields also needs the workflow, to know which of
+    // them could be filled in later; it is read for those cases only.
+    const composedIds = forms.filter(hasCaseTitleFields).map((form) => form.id);
+    const workflows = composedIds.length
+      ? await this.instanceRepository.find({
+          select: { id: true, workflowSnapshot: true },
+          where: { id: In(composedIds) },
+        })
+      : [];
+    const workflowById = new Map(
+      workflows.map((item) => [item.id, item.workflowSnapshot]),
+    );
 
-    return new Map(forms.map((form) => [form.id, form]));
+    return new Map(
+      forms.map((form) => [
+        form.id,
+        { ...form, workflowSnapshot: workflowById.get(form.id) },
+      ]),
+    );
   }
 
   /**

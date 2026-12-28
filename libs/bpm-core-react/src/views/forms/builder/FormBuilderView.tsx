@@ -120,8 +120,10 @@ import {
 } from '@rytass/bpm-core-shared/form';
 import {
   describeFormCondition,
+  isCaseTitlePartField,
   isFormDataValueEmpty,
   readFilterableFieldPaths,
+  syncCaseTitleFieldKeys,
 } from '@rytass/bpm-core-shared';
 import {
   createFieldDefinition,
@@ -1494,7 +1496,7 @@ export function FormBuilderView({
       fields: remainingFields,
     });
     setUiSchema({
-      ...uiSchema,
+      ...syncCaseTitleFieldKeys(uiSchema, remainingFields),
       layout: uiSchema.layout.filter((item) => item.fieldKey !== fieldKey),
     });
     setSelectedFieldKey(
@@ -1741,7 +1743,10 @@ export function FormBuilderView({
 
     setSchema(nextSchema);
     setUiSchema({
-      ...uiSchema,
+      ...syncCaseTitleFieldKeys(uiSchema, nextSchema.fields, {
+        from: previousFieldKey,
+        to: nextFieldKey,
+      }),
       layout: uiSchema.layout.map((item) =>
         item.fieldKey === previousFieldKey
           ? { ...item, fieldKey: nextFieldKey }
@@ -2255,6 +2260,7 @@ export function FormBuilderView({
           {renderLibraryPane()}
           <div style={CANVAS_PANE_STYLE}>
             {renderCanvasToolbar()}
+            {viewMode === 'design' ? renderCaseTitleSetting() : null}
             {viewMode === 'design' ? renderDesignCanvas() : renderPreview()}
           </div>
           {renderSettingsPane()}
@@ -2456,6 +2462,59 @@ export function FormBuilderView({
           {schema.fields.length} 個欄位 · {conditionalCount} 個有條件
         </Typography>
       </div>
+    );
+  }
+
+  /** 案件主旨: which fields' values name a case; see `caseTitleFieldKeys`. */
+  function renderCaseTitleSetting(): ReactElement | null {
+    const options = schema.fields.filter(isCaseTitlePartField).map((field) => ({
+      id: field.fieldKey,
+      name: field.label || field.fieldKey,
+    }));
+
+    if (options.length === 0) {
+      return null;
+    }
+
+    // In the order they were picked, which is the order in the title.
+    const picked = (uiSchema.caseTitleFieldKeys ?? []).flatMap((fieldKey) =>
+      options.filter((option) => option.id === fieldKey),
+    );
+
+    return (
+      <BPMFormField
+        {...(picked.length > 0
+          ? {
+              hintText: `案件會叫做「${picked.map((option) => option.name).join(' - ')}」`,
+            }
+          : {})}
+        label="案件主旨"
+        layout={FormFieldLayout.VERTICAL}
+        name="caseTitleFieldKeys"
+      >
+        <Select
+          clearable
+          fullWidth
+          inputProps={{ 'aria-label': '案件主旨' }}
+          mode="multiple"
+          onChange={(selected): void => {
+            const { caseTitleFieldKeys: _previous, ...rest } = uiSchema;
+
+            setUiSchema(
+              selected.length > 0
+                ? {
+                    ...rest,
+                    caseTitleFieldKeys: selected.map((option) => option.id),
+                  }
+                : rest,
+            );
+            setAdvancedSchemaMessage(null);
+          }}
+          options={options}
+          placeholder="選擇要組成主旨的欄位"
+          value={picked}
+        />
+      </BPMFormField>
     );
   }
 

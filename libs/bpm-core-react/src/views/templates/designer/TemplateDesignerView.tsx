@@ -132,6 +132,7 @@ import {
 import { readWorkspaceToolLabel } from './workspace/workspace-ai-toolset';
 import {
   applyAttributionPatch,
+  CASE_TITLE_KEY,
   describeAttributionKeys,
   diffAttributionSnapshots,
   FORM_ORDER_KEY,
@@ -156,6 +157,7 @@ import {
   executeFormTool,
   executeWorkflowTool,
   FORM_TOOL_BY_NAME,
+  syncCaseTitleFieldKeys,
   WORKFLOW_TOOL_BY_NAME,
 } from '@rytass/bpm-core-shared';
 import type { FieldAccessPreviewCell } from './field-access-matrix/FieldAccessMatrixDrawer';
@@ -2862,6 +2864,7 @@ export function TemplateDesignerView({
     const form = appliedFormDraftRef.current ?? formDraftRef.current;
 
     return {
+      caseTitleFieldKeys: form?.uiSchema.caseTitleFieldKeys,
       edges: designer.definition.edges,
       formFields: form?.schema.fields ?? [],
       formLayout: form?.uiSchema.layout ?? [],
@@ -2949,7 +2952,14 @@ export function TemplateDesignerView({
       setLaunchMode(launchModeRef.current);
     }
 
-    if (patched.some((key) => key.startsWith('field:') || key === FORM_ORDER_KEY)) {
+    if (
+      patched.some(
+        (key) =>
+          key.startsWith('field:') ||
+          key === FORM_ORDER_KEY ||
+          key === CASE_TITLE_KEY,
+      )
+    ) {
       const base = appliedFormDraftRef.current ??
         formDraftRef.current ?? {
           schema: FORM_EDIT_EMPTY_SCHEMA,
@@ -2958,7 +2968,15 @@ export function TemplateDesignerView({
 
       applyAssistantFormDraft({
         schema: { ...base.schema, fields: next.formFields },
-        uiSchema: { ...base.uiSchema, layout: next.formLayout },
+        // A field the undo takes away again may be in a title the user set.
+        uiSchema: syncCaseTitleFieldKeys(
+          {
+            ...base.uiSchema,
+            caseTitleFieldKeys: next.caseTitleFieldKeys,
+            layout: next.formLayout,
+          },
+          next.formFields,
+        ),
       });
     }
 

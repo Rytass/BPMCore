@@ -1107,6 +1107,42 @@ describe('FormBuilderView field settings', () => {
     }
   });
 
+  it('names cases after the picked fields, in the order they were picked', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        { fieldKey: 'subject', label: '事由', required: false, type: 'text' },
+        { fieldKey: 'day', label: '日期', required: false, type: 'date' },
+        { fieldKey: 'owner', label: '承辦人', required: false, type: 'member' },
+      ]),
+    );
+
+    try {
+      expect(
+        readRuleSelect(harness.container, '案件主旨').querySelector(
+          '[data-mock-select-option="owner"]',
+        ),
+      ).toBeNull();
+      expect(harness.container.textContent).not.toContain('當主旨');
+
+      clickRuleOption(harness.container, '案件主旨', 'day');
+      clickRuleOption(harness.container, '案件主旨', 'subject');
+      expect(harness.readUiSchema().caseTitleFieldKeys).toEqual([
+        'day',
+        'subject',
+      ]);
+      expect(harness.container.textContent).toContain(
+        '案件會叫做「日期 - 事由」',
+      );
+      expect(harness.container.textContent).not.toContain('沒填的略過');
+
+      clickRuleOption(harness.container, '案件主旨', 'day');
+      clickRuleOption(harness.container, '案件主旨', 'subject');
+      expect(harness.readUiSchema()).not.toHaveProperty('caseTitleFieldKeys');
+    } finally {
+      await unmount(harness);
+    }
+  });
+
   it('adds, edits and removes table columns', async (): Promise<void> => {
     const harness = await mountBuilder(createSchema([createTableField()]));
 
