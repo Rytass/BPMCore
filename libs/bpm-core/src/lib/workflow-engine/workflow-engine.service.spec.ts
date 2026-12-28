@@ -29755,6 +29755,45 @@ describe('administrator task reassignment', (): void => {
     },
   );
 
+  it('still rejects whoever stands in for an earlier signer through the initiator when the host keeps the principal', async (): Promise<void> => {
+    const { fixture } = createOpenTaskFixture({
+      assigneeMemberId: 'member-from',
+      delegationResolutionByMember: {
+        'member-earlier': {
+          delegationChain: [
+            {
+              from: 'member-earlier',
+              reason: 'ALL',
+              ruleId: 'rule-1',
+              to: 'member-001',
+            },
+            {
+              from: 'member-001',
+              reason: 'ALL',
+              ruleId: 'rule-2',
+              to: 'member-to',
+            },
+          ],
+          finalAssigneeMemberId: 'member-to',
+        },
+      },
+      earlierApproval: { memberId: 'member-earlier' },
+      excludeNodeActors: { nodeIds: ['ACT3'], whenEmpty: 'FAIL' },
+      rootOptions: { keepPrincipalWhenDelegateIsInitiator: true },
+    });
+
+    await expect(
+      reassign(fixture, {
+        dryRun: true,
+        fromMemberId: 'member-from',
+        toMemberId: 'member-to',
+      }),
+    ).resolves.toMatchObject({
+      errorCode: TaskReassignmentErrorCodeEnum.TARGET_IS_EXCLUDED_NODE_ACTOR,
+      outcome: TaskReassignmentOutcomeEnum.REJECTED,
+    });
+  });
+
   it('reassigns to a member who approved an earlier node when the node omits excludeNodeActors (control)', async (): Promise<void> => {
     const { fixture } = createOpenTaskFixture({
       assigneeMemberId: 'member-from',

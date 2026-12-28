@@ -360,11 +360,11 @@ export interface BPMRootRuntimeOptions
    *    manager, now waits for the approver, who may be away.
    *
    * When a waiting signer's turn comes, the seat goes back to the approver even
-   * if another delegate was stored for it. Two seats keep whoever was stored
-   * instead: one an administrator reassigned while it waited, and one whose
-   * approver has another seat on the task, open or closed. Whoever took over a
-   * waiting seat is not checked again against the stage's exclusions, with the
-   * option on or off.
+   * if another delegate was stored for it. Three seats keep whoever was stored
+   * instead: one an administrator reassigned while it waited, one whose approver
+   * has another seat on the task, open or closed, and one whose approver the
+   * stage now keeps out. Whoever took over a waiting seat is not checked again
+   * against the stage's exclusions, with the option on or off.
    *
    * Read when a task is created, when a waiting signer's turn comes, and when a
    * transfer, reassignment or SLA escalation checks its target's delegation.
