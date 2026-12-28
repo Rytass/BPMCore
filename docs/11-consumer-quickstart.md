@@ -754,7 +754,7 @@ BPMRootModule.forRoot({ submissionApproverPreviewEnabled: true }); // 預設 fal
 - 申請人改變填寫內容再查一次，就能看到其他情況由誰簽。簽核人名單本身要保密的宿主不要開。
 - 不會呼叫 `BPM_INSTANCE_GUARD`，也不會請資料來源再驗一次選項；送出時照常檢查。
 - 前面簽過的人要排除的關卡（`excludeNodeActors`）會註明實際簽核人可能不同；「任一分支到達即開始」的關卡，會註明它前面各分支的關卡可能不用簽。
-- 會照送出時的方式呼叫 `initiatorCustomFields` resolver（`purpose: 'SUBMISSION'`）；不要在那裡把一次呼叫當成一次送出。
+- 會照送出時的方式呼叫 `initiatorCustomFields` resolver（`purpose: 'SUBMISSION'`，輸入另帶 `preview: true`）；只該在真正送出時做的事（記錄、扣額度）看到 `preview` 就略過，回傳值要和送出時一樣。
 
 ## B. Next.js / React 前端
 

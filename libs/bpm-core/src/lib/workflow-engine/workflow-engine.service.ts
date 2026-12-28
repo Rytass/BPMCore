@@ -6073,6 +6073,7 @@ export class WorkflowEngineService {
       {
         authContext,
         memberId,
+        preview: true,
         submission: {
           formData,
           templateId: template.id,
@@ -8547,6 +8548,7 @@ export class WorkflowEngineService {
     authContext,
     formOptions = null,
     memberId,
+    preview = false,
     submission,
   }: {
     readonly authContext: BPMAuthContext;
@@ -8556,6 +8558,8 @@ export class WorkflowEngineService {
       readonly templateVersionId: string;
     } | null;
     readonly memberId: string;
+    /** Set when the submission is only being previewed. */
+    readonly preview?: boolean;
     readonly submission: {
       readonly formData: Readonly<Record<string, unknown>>;
       readonly templateId: string;
@@ -8577,6 +8581,7 @@ export class WorkflowEngineService {
       defaultSnapshot: cloneJsonObject(defaultSnapshot),
       formData: submission ? cloneJsonObject(submission.formData) : null,
       memberId,
+      ...(preview ? { preview: true as const } : {}),
       purpose: readInitiatorCustomFieldsPurpose({ formOptions, submission }),
       templateId: template?.templateId ?? null,
       templateVersionId: template?.templateVersionId ?? null,

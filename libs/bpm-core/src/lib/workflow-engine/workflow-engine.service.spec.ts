@@ -42515,6 +42515,33 @@ describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
     ]);
   });
 
+  it('tells the customFields resolver it is only a preview', async (): Promise<void> => {
+    const resolveCustomFields = jest.fn(
+      (
+        _input: BPMInitiatorCustomFieldsInput,
+      ): Promise<Readonly<Record<string, unknown>>> => Promise.resolve({}),
+    );
+    const fixture = createPreviewFixture({
+      initiatorCustomFieldsResolver: { resolveCustomFields },
+      submissionApproverPreviewEnabled: true,
+    });
+
+    await preview(fixture);
+    await fixture.service.submitApprovalInstance({
+      formDataJson: '{"amount":1000}',
+      initiatorMemberId: 'member-001',
+      templateId: 'template-1',
+    });
+
+    const [previewed, submitted] = resolveCustomFields.mock.calls.map(
+      ([input]) => input,
+    );
+
+    expect(previewed).toMatchObject({ preview: true, purpose: 'SUBMISSION' });
+    expect(submitted).toMatchObject({ purpose: 'SUBMISSION' });
+    expect(submitted).not.toHaveProperty('preview');
+  });
+
   it('answers 403 while the host has not turned it on', async (): Promise<void> => {
     await expect(preview(createPreviewFixture({}))).rejects.toBeInstanceOf(
       ForbiddenException,
