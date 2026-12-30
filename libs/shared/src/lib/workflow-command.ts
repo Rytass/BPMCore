@@ -730,17 +730,20 @@ function withoutStageMoveTarget(
   node: WorkflowNode,
   deletedNodeId: string,
 ): WorkflowNode {
+  // A draft is not shape-checked: the setting may carry no list.
+  const listed: unknown =
+    node.type === 'userTask' ? node.data.stageMove?.targetNodeIds : undefined;
+
   if (
     node.type !== 'userTask' ||
-    !node.data.stageMove?.targetNodeIds.includes(deletedNodeId)
+    !Array.isArray(listed) ||
+    !listed.includes(deletedNodeId)
   ) {
     return node;
   }
 
   const { stageMove, ...data } = node.data;
-  const targetNodeIds = stageMove.targetNodeIds.filter(
-    (id) => id !== deletedNodeId,
-  );
+  const targetNodeIds = listed.filter((id) => id !== deletedNodeId);
 
   return {
     ...node,

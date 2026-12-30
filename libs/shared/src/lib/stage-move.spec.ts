@@ -190,6 +190,30 @@ describe('readStageMoveIssues', (): void => {
     },
   );
 
+  it('takes two edges out of a stage for a fork too', (): void => {
+    const source = node('a', 'userTask', toB) as UserTaskNode;
+
+    expect(
+      readStageMoveIssues(
+        definition(
+          ['start>p>g>a>join>end', 'g>b>end', 'p>c>join'],
+          [
+            node('start', 'startEvent'),
+            node('p', 'userTask'),
+            node('g', 'exclusiveGateway'),
+            source,
+            node('b', 'userTask'),
+            node('c', 'userTask'),
+            node('join', 'parallelGateway'),
+            node('end', 'endEvent'),
+          ],
+        ),
+        source,
+        SCHEMA,
+      ),
+    ).toEqual([expect.stringContaining('會合')]);
+  });
+
   describe('a stage whose approvers come from an earlier signer', (): void => {
     // Three areas; a may move to b, and b on to c.
     const issuesWith = (later: NodeData, laterId = 'b3'): readonly string[] => {

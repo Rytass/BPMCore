@@ -45592,7 +45592,28 @@ describe('moveTaskToStage', (): void => {
   });
 
   it('keeps them off the stages after the target as well', async (): Promise<void> => {
+    // Each area keeps to its own line: b3 only ever follows b1 and b2.
+    const base = areaWorkflow({
+      b3: {
+        approverResolver: {
+          memberIds: ['member-a1', 'member-b3'],
+          type: 'DIRECT',
+        },
+        excludeNodeActors: { nodeIds: ['b1', 'b2'], whenEmpty: 'FAIL' },
+      },
+    });
     const fixture = createMoveFixture({
+      processWorkflowSnapshot: {
+        ...base,
+        edges: [
+          ...base.edges.filter(
+            ({ source, target }) => source !== 'g2' && target !== 'g2',
+          ),
+          edge('a2', 'a3'),
+          edge('b2', 'b3'),
+        ],
+        nodes: base.nodes.filter(({ id }) => id !== 'g2'),
+      },
       additionalProcessTasks: [
         createTask({
           createdAt: new Date('2026-05-01T00:00:00.000Z'),
@@ -45602,15 +45623,6 @@ describe('moveTaskToStage', (): void => {
           tokenId: 'token-0',
         }),
       ],
-      overrides: {
-        b3: {
-          approverResolver: {
-            memberIds: ['member-a1', 'member-b3'],
-            type: 'DIRECT',
-          },
-          excludeNodeActors: { nodeIds: ['b1', 'b2'], whenEmpty: 'FAIL' },
-        },
-      },
       processTaskDecisions: [
         createTaskDecision({
           decidedByMemberId: 'member-a1',
@@ -45669,7 +45681,7 @@ describe('readMovedExcludedNodeIds', (): void => {
   };
   const workflow = {
     edges: AREAS.flatMap((area) =>
-      ['p', `${area}1`, `${area}2`, `${area}3`, 'x']
+      ['start', 'p', `${area}1`, `${area}2`, `${area}3`, 'x']
         .map((id, index, path) => [id, path[index + 1]])
         .slice(0, -1)
         .map(([source, target]) => ({
@@ -45681,6 +45693,7 @@ describe('readMovedExcludedNodeIds', (): void => {
         })),
     ),
     nodes: [
+      { data: { label: 'start' }, id: 'start', type: 'startEvent' },
       stageOf('p'),
       ...AREAS.flatMap((area) =>
         [1, 2, 3].map((step) => stageOf(`${area}${step}`)),
@@ -45729,6 +45742,36 @@ describe('readMovedExcludedNodeIds', (): void => {
       'c1',
       'c2',
     ]);
+  });
+
+  it('counts a stage as missed when only some routes to the source pass it', (): void => {
+    // l leads to s and t, k only to s; t keeps the signer of l out.
+    const target = {
+      ...stageOf('t'),
+      data: {
+        ...stageOf('t').data,
+        excludeNodeActors: { nodeIds: ['l'], whenEmpty: 'FAIL' },
+      },
+    } as UserTaskNode;
+    const twoRoutes = {
+      edges: ['start>l', 'start>k', 'l>g', 'g>s', 'g>t', 'k>s'].map((id) => ({
+        data: {},
+        id,
+        source: id.split('>')[0],
+        target: id.split('>')[1],
+        type: 'smoothstep',
+      })),
+      nodes: [
+        { data: { label: 'start' }, id: 'start', type: 'startEvent' },
+        ...['l', 'k', 's'].map(stageOf),
+        { data: { label: 'g' }, id: 'g', type: 'exclusiveGateway' },
+        target,
+      ],
+    } as unknown as WorkflowDefinition;
+
+    expect(
+      readMovedExcludedNodeIds(twoRoutes, [moved('s', 't')], target),
+    ).toEqual(['l', 'k']);
   });
 
   it('forgets moves once the case starts over, not when it resumes', (): void => {

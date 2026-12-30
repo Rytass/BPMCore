@@ -2,12 +2,10 @@ import type { FormDefinitionSchema, FormFieldDefinition } from './form';
 import type {
   UserTaskNode,
   WorkflowDefinition,
+  WorkflowEdge,
   WorkflowNode,
 } from './workflow';
-import {
-  readReachableWorkflowNodeIds,
-  readWorkflowParallelBranchSets,
-} from './workflow-reachability';
+import { readReachableWorkflowNodeIds } from './workflow-reachability';
 
 // Values of these types come with something else to keep in step: an
 // attachment binding, a pick checked against an organization, table rows.
@@ -35,6 +33,26 @@ function labelOf(node: WorkflowNode): string {
 }
 
 /**
+ * What each outgoing edge of a fork reaches, one list per fork. The engine
+ * forks at every node but an exclusive gateway, not only at a parallel one, so
+ * a stage with two edges out of it counts, whatever their conditions.
+ */
+function readForkBranchSets(
+  definition: WorkflowDefinition,
+): readonly (readonly ReadonlySet<string>[])[] {
+  return definition.nodes
+    .filter(({ type }) => type !== 'exclusiveGateway')
+    .map(({ id }) =>
+      definition.edges
+        .filter((edge) => edge.source === id)
+        .map((edge) =>
+          readReachableWorkflowNodeIds(definition.edges, [edge.target]),
+        ),
+    )
+    .filter((branches) => branches.length > 1);
+}
+
+/**
  * Joins that also wait for a sibling branch and that only one of the two
  * stages leads to: moving there would leave the sibling waiting for ever, or
  * let a join that has already gone through go through again.
@@ -50,11 +68,10 @@ function hasDifferentJoins(
   const fromTarget = readReachableWorkflowNodeIds(definition.edges, [
     targetNodeId,
   ]);
-  const siblings = readWorkflowParallelBranchSets(definition).flatMap(
-    (branches) =>
-      branches.some((branch) => branch.has(sourceNodeId))
-        ? branches.filter((branch) => !branch.has(sourceNodeId))
-        : [],
+  const siblings = readForkBranchSets(definition).flatMap((branches) =>
+    branches.some((branch) => branch.has(sourceNodeId))
+      ? branches.filter((branch) => !branch.has(sourceNodeId))
+      : [],
   );
 
   return definition.nodes.some(
@@ -120,9 +137,39 @@ function readMovedToNodeIds(
 }
 
 /**
+ * The graph with the moves drawn in: whatever leads to a stage that may be
+ * moved also leads to every stage it can end up on. A walk over it takes every
+ * route a case can take, several moves included, and passes a stage only when
+ * the case signs it there. For publish checks, not for running or showing.
+ */
+export function withStageMoveEdges(
+  definition: WorkflowDefinition,
+): WorkflowDefinition {
+  const moveEdges = definition.nodes.flatMap((node): readonly WorkflowEdge[] =>
+    readMovedToNodeIds(definition, node.id)
+      .slice(1)
+      .flatMap((targetNodeId) =>
+        definition.edges
+          .filter((edge) => edge.target === node.id)
+          .map((edge) => ({
+            data: {},
+            id: `${edge.id}:${targetNodeId}`,
+            source: edge.source,
+            target: targetNodeId,
+            type: edge.type,
+          })),
+      ),
+  );
+
+  return moveEdges.length > 0
+    ? { ...definition, edges: [...definition.edges, ...moveEdges] }
+    : definition;
+}
+
+/**
  * The stages, from a move's target on, that take their approvers from an
  * earlier stage the moved case never signed. The approval leading to such a
- * stage could never commit. Only what the move breaks is reported: a path that
+ * stage could never commit. Only what moves break is reported: a path that
  * misses the earlier stage without any move is the source's own issue.
  */
 function readMissingSignerIssues(
@@ -132,46 +179,48 @@ function readMissingSignerIssues(
   const startNodeIds = definition.nodes
     .filter(({ type }) => type === 'startEvent')
     .map(({ id }) => id);
-
-  return readMovedToNodeIds(definition, source.id)
+  const { edges } = withStageMoveEdges(definition);
+  const targets = readMovedToNodeIds(definition, source.id)
     .slice(1)
-    .flatMap((targetNodeId): readonly string[] => {
-      const target = definition.nodes.find(({ id }) => id === targetNodeId);
+    .flatMap((targetNodeId) =>
+      definition.nodes.filter(({ id }) => id === targetNodeId),
+    );
 
-      return target === undefined
-        ? []
-        : definition.nodes
-            .filter((node) => {
-              const required = new Set(readRequiredSignerNodeIds(node));
-              // The moved stage itself is left unsigned.
-              const beforeMove = new Set(
-                [...required].filter((id) => id !== source.id),
-              );
+  return definition.nodes.flatMap((node): readonly string[] => {
+    const required = new Set(readRequiredSignerNodeIds(node));
 
-              return (
-                required.size > 0 &&
-                !readReachableWorkflowNodeIds(
-                  definition.edges,
-                  startNodeIds,
-                  required,
-                ).has(node.id) &&
-                readReachableWorkflowNodeIds(
-                  definition.edges,
-                  startNodeIds,
-                  beforeMove,
-                ).has(source.id) &&
-                readReachableWorkflowNodeIds(
-                  definition.edges,
-                  [targetNodeId],
-                  required,
-                ).has(node.id)
-              );
-            })
-            .map(
-              (node) =>
-                `簽核節點 ${labelOf(source)} 不能移轉到 ${labelOf(target)}：${labelOf(node)} 的人員來自前面關卡的簽核者，但移過去的案件沒有簽過那一關。`,
-            );
-    });
+    if (
+      required.size === 0 ||
+      readReachableWorkflowNodeIds(
+        definition.edges,
+        startNodeIds,
+        required,
+      ).has(node.id)
+    ) {
+      return [];
+    }
+
+    const unsigned = readReachableWorkflowNodeIds(
+      edges,
+      startNodeIds,
+      required,
+    );
+
+    return edges.some(
+      (edge) => edge.target === source.id && unsigned.has(edge.source),
+    )
+      ? targets
+          .filter((target) =>
+            readReachableWorkflowNodeIds(edges, [target.id], required).has(
+              node.id,
+            ),
+          )
+          .map(
+            (target) =>
+              `簽核節點 ${labelOf(source)} 不能移轉到 ${labelOf(target)}：${labelOf(node)} 的人員來自前面關卡的簽核者，但移過去的案件沒有簽過那一關。`,
+          )
+      : [];
+  });
 }
 
 function readTargetIssue(
@@ -203,7 +252,7 @@ function readTargetIssue(
   // Leaving a branch, or entering one, would strand or double what the join
   // after the split waits for.
   if (
-    readWorkflowParallelBranchSets(definition)
+    readForkBranchSets(definition)
       .flat()
       .some((branch) => branch.has(source.id) !== branch.has(target.id))
   ) {

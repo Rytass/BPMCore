@@ -80,6 +80,34 @@ export function hasStageMoves(workflow: WorkflowDefinition): boolean {
   );
 }
 
+/**
+ * The stages before `toNodeId` that a case moved there from `fromNodeId` may
+ * have missed: some route to `fromNodeId` does not pass them.
+ */
+function readMissedStageIds(
+  workflow: WorkflowDefinition,
+  fromNodeId: string,
+  toNodeId: string,
+): readonly string[] {
+  const startNodeIds = workflow.nodes
+    .filter(({ type }) => type === 'startEvent')
+    .map(({ id }) => id);
+
+  return workflow.nodes
+    .filter(
+      ({ id, type }) =>
+        type === 'userTask' &&
+        id !== toNodeId &&
+        readReachableWorkflowNodeIds(workflow.edges, [id]).has(toNodeId) &&
+        readReachableWorkflowNodeIds(
+          workflow.edges,
+          startNodeIds,
+          new Set([id]),
+        ).has(fromNodeId),
+    )
+    .map(({ id }) => id);
+}
+
 /** The stages before `nodeId` that are not before `otherNodeId` as well. */
 function readOwnEarlierStageIds(
   workflow: WorkflowDefinition,
@@ -105,7 +133,7 @@ function readOwnEarlierStageIds(
  * its way there: `node`'s own list, plus
  *
  * - the list of the stage it was moved from, when `node` took its place;
- * - for a listed stage a move made the case miss, the stages it signed instead,
+ * - for a listed stage a move may have made the case miss, the stages it signed instead,
  *   that is the ones before the stage it was moved from and not before the one
  *   it was moved to. Otherwise the person who signed the first stage of one
  *   area could sign a later stage of the other.
@@ -154,7 +182,7 @@ export function readMovedExcludedNodeIds(
         return state;
       }
 
-      const missed = readOwnEarlierStageIds(workflow, toNodeId, fromNodeId);
+      const missed = readMissedStageIds(workflow, fromNodeId, toNodeId);
 
       return {
         excluded: [

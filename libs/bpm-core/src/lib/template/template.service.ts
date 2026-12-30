@@ -21,6 +21,7 @@ import {
   readTopLevelFieldKey,
   readReferencedPositionIds,
   readStageMoveIssues,
+  withStageMoveEdges,
 } from '@rytass/bpm-core-shared';
 import {
   FormDefinitionSchema,
@@ -1507,6 +1508,16 @@ export class TemplateService {
       version.workflowDefinition,
       fieldReader,
     );
+    // A move can miss the stage that fills a field in, which the stages after
+    // the target may read.
+    const movedFilledReadErrors = workflowResult.valid
+      ? lintApproverFilledFieldReads(
+          withStageMoveEdges(version.workflowDefinition),
+          fieldReader,
+        )
+          .filter((message) => !approverFilledReadErrors.includes(message))
+          .map((message) => `workflow stageMove: ${message}`)
+      : [];
     const webhookErrors = await this.lintWorkflowWebhooks(
       version.workflowDefinition,
       formVersion.schema,
@@ -1543,6 +1554,7 @@ export class TemplateService {
       ...chainContinuationErrors,
       ...approverFilledFieldErrors,
       ...approverFilledReadErrors,
+      ...movedFilledReadErrors,
       ...webhookErrors,
       ...positionErrors,
     ];

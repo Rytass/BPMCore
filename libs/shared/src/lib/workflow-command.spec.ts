@@ -144,6 +144,10 @@ describe('applyWorkflowCommand', () => {
     expect(targetsAfterDelete([second, third])).toEqual([third]);
     expect(targetsAfterDelete([third])).toEqual([third]);
     expect(targetsAfterDelete([second])).toBeUndefined();
+    // A hand-written draft without the list.
+    expect(
+      targetsAfterDelete(undefined as unknown as readonly string[]),
+    ).toBeUndefined();
   });
 
   describe('a second end node', () => {
