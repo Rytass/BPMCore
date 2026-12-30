@@ -307,6 +307,7 @@ const readSchemaVariable = (
       .filter(
         (field) =>
           typeof field?.fieldKey === 'string' &&
+          field.type !== 'static_text' &&
           !RESERVED_PATH_SEGMENTS.has(field.fieldKey),
       )
       .map((field): readonly [string, string] => [

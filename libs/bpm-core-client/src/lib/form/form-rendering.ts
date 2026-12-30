@@ -20,6 +20,7 @@ import {
   isFormStaticOptionFieldDefinition,
   isFormTableCellValue,
   isFormTableRowValues,
+  isStaticTextFieldDefinition,
   isTableFieldDefinition,
   readDateEarliestViolation,
   readFormDateRuleFormatText,
@@ -57,7 +58,12 @@ export function buildFormRendererValues(
   fields: readonly FormFieldDefinition[],
   currentValues: FormRendererValues,
 ): FormRendererValues {
-  return fields.reduce<FormRendererValues>(
+  // A 文字標籤 holds no value, so it never gets a key in what is submitted.
+  const valueFields = fields.filter(
+    (field) => !isStaticTextFieldDefinition(field),
+  );
+
+  return valueFields.reduce<FormRendererValues>(
     (values, field) => ({
       ...values,
       [field.fieldKey]:

@@ -1088,6 +1088,64 @@ describe('FormBuilderView field settings', () => {
     }
   });
 
+  it('adds a static text from the palette, full width, with only its own settings', async (): Promise<void> => {
+    const harness = await mountBuilder(createSchema([]));
+
+    try {
+      clickButton(harness.container, '文字標籤');
+
+      expect(harness.readSchema().fields[0]).toEqual({
+        fieldKey: 'static_text_1',
+        label: '文字標籤 1',
+        required: false,
+        text: '說明文字',
+        type: 'static_text',
+      });
+      expect(harness.readUiSchema().layout[0]?.width).toBe('FULL');
+      expect(readFormFieldNames(harness.container)).toEqual(
+        expect.arrayContaining(['fieldLabel', 'fieldStaticText', 'fieldKey']),
+      );
+
+      for (const name of [
+        'fieldPlaceholder',
+        'fieldDescription',
+        'fieldRequired',
+        'fieldFilterable',
+        'fieldHidden',
+      ]) {
+        expect(readFormFieldNames(harness.container)).not.toContain(name);
+      }
+    } finally {
+      await unmount(harness);
+    }
+  });
+
+  it('does not offer a static text as a condition source', async (): Promise<void> => {
+    const harness = await mountBuilder(
+      createSchema([
+        { fieldKey: 'note', label: '備註', required: false, type: 'text' },
+        {
+          fieldKey: 'tip',
+          label: '說明',
+          required: false,
+          text: '請先閱讀',
+          type: 'static_text',
+        },
+      ]),
+    );
+
+    try {
+      selectField(harness.container, 'note');
+      openTab(harness.container, 'condition');
+
+      expect(harness.container.textContent).toContain(
+        '目前沒有其他欄位可作為條件來源',
+      );
+    } finally {
+      await unmount(harness);
+    }
+  });
+
   it('adds a table field as a full-width field with one column', async (): Promise<void> => {
     const harness = await mountBuilder(createSchema([]));
 
@@ -2620,6 +2678,12 @@ function createSchema(fields: readonly unknown[]): {
       schemaVersion: 1,
     },
   };
+}
+
+function readFormFieldNames(container: HTMLElement): readonly string[] {
+  return [...container.querySelectorAll('[data-mock-form-field]')].map(
+    (element) => element.getAttribute('data-mock-form-field') ?? '',
+  );
 }
 
 function readField(

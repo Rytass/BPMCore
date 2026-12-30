@@ -33,6 +33,13 @@ const FORM_SCHEMA: FormDefinitionSchema = {
     { fieldKey: 'amount', label: '金額', required: true, type: 'number' },
     { fieldKey: 'title', label: '標題', required: true, type: 'text' },
     {
+      fieldKey: 'tip',
+      label: '說明',
+      required: false,
+      text: '請先閱讀',
+      type: 'static_text',
+    },
+    {
       fieldKey: 'secret',
       hidden: true,
       label: '代碼',
@@ -429,6 +436,47 @@ describe('TemplateService publish lint on the real engines', (): void => {
         'workflow.nodes.set.action.fieldPath: EXPR_RESERVED_PATH_SEGMENT __proto__',
       );
     });
+
+    it.each(['cel-v2', 'cel-legacy'] as const)(
+      'refuses a SET_FORM_FIELD into a static text field in %s',
+      async (dialect): Promise<void> => {
+        expect(
+          await readPublishError(
+            createService({
+              definition: setFormFieldDefinition('tip', 'form.title', dialect),
+            }),
+          ),
+        ).toContain(
+          'workflow.nodes.set.action.fieldPath 不可寫入文字標籤欄位（沒有值）：tip',
+        );
+      },
+    );
+
+    it('refuses an expression that reads a static text field', async (): Promise<void> => {
+      expect(
+        await readPublishError(
+          createService({
+            definition: edgeConditionDefinition('form.tip == "x"', 'cel-v2'),
+          }),
+        ),
+      ).toContain('EXPR_FIELD_UNKNOWN tip');
+    });
+
+    it.each(['cel-legacy', undefined])(
+      'refuses an expression that reads a static text field in %s',
+      async (dialect): Promise<void> => {
+        expect(
+          await readPublishError(
+            createService({
+              definition: edgeConditionDefinition(
+                'has(form.tip) && form.tip == "x"',
+                dialect,
+              ),
+            }),
+          ),
+        ).toContain('不可引用文字標籤欄位（沒有值）：tip');
+      },
+    );
 
     it('does not ask a cel-legacy SET_FORM_FIELD path to name a declared field', async (): Promise<void> => {
       await expect(

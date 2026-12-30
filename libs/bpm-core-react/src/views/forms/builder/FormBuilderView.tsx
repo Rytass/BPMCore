@@ -94,6 +94,7 @@ import {
   MemberSelectableSource,
   MemberSelectableSourceType,
   NumberFieldDefinition,
+  StaticTextFieldDefinition,
   TableColumnDefinition,
   TableFieldDefinition,
   TableNoOverlapDefinition,
@@ -109,11 +110,13 @@ import {
   isMemberFieldDefinition,
   isMemberSelectableSourceType,
   isOrgUnitFieldDefinition,
+  isStaticTextFieldDefinition,
   isTableColumnFieldType,
   isTableFieldDefinition,
   readFormFieldSelectionMode,
   readMemberSelectableSourceTypes,
   retargetFormDateRules,
+  STATIC_TEXT_MAX_LENGTH,
   syncTableDateRuleColumns,
   syncTableMasterDetailColumns,
   type FormLayoutItem,
@@ -408,6 +411,12 @@ const FIELD_TYPE_OPTIONS: readonly FieldTypeOption[] = [
     icon: DotGridIcon,
     label: '表格',
     type: 'table',
+  },
+  {
+    description: '只顯示的說明文字，可放連結',
+    icon: InfoFilledIcon,
+    label: '文字標籤',
+    type: 'static_text',
   },
 ];
 
@@ -1024,7 +1033,7 @@ const LIBRARY_GROUPS: readonly LibraryGroup[] = [
     types: ['select', 'radio', 'checkbox', 'boolean', 'autocomplete'],
   },
   { title: '人員與組織', types: ['member', 'org_unit'] },
-  { title: '其他', types: ['file_upload', 'table'] },
+  { title: '其他', types: ['file_upload', 'table', 'static_text'] },
 ];
 
 /** The library in display order; a drag's source index addresses this list. */
@@ -1367,7 +1376,10 @@ export function FormBuilderView({
       // A table must be FULL width or the publish lint rejects it
       // (ADR 16 §3.7).
       width:
-        type === 'textarea' || type === 'file_upload' || type === 'table'
+        type === 'textarea' ||
+        type === 'file_upload' ||
+        type === 'table' ||
+        type === 'static_text'
           ? 'FULL'
           : 'HALF',
     };
@@ -2842,6 +2854,14 @@ export function FormBuilderView({
   }
 
   function renderFieldSettings(field: FormFieldDefinition): ReactElement {
+    // A 文字標籤 has no value, so there is nothing to validate.
+    const settingsTabItems = isStaticTextFieldDefinition(field)
+      ? SETTINGS_TAB_ITEMS.filter((item) => item.key !== 'validation')
+      : SETTINGS_TAB_ITEMS;
+    const activeTab = settingsTabItems.some((item) => item.key === settingsTab)
+      ? settingsTab
+      : 'content';
+
     return (
       <div style={FIELD_SETTINGS_FORM_STYLE}>
         <div style={SETTINGS_HEADER_STYLE}>
@@ -2865,20 +2885,71 @@ export function FormBuilderView({
           ) : null}
         </div>
         <Tab
-          activeKey={settingsTab}
+          activeKey={activeTab}
           onChange={(activeKey: Key): void =>
             setSettingsTab(activeKey as SettingsTabKey)
           }
           size="sub"
         >
-          {SETTINGS_TAB_ITEMS.map((item) => (
+          {settingsTabItems.map((item) => (
             <TabItem key={item.key}>{item.label}</TabItem>
           ))}
         </Tab>
-        {settingsTab === 'content' ? renderContentSettings(field) : null}
-        {settingsTab === 'validation' ? renderValidationSettings(field) : null}
-        {settingsTab === 'condition' ? renderConditionSettings(field) : null}
+        {activeTab === 'content'
+          ? isStaticTextFieldDefinition(field)
+            ? renderStaticTextSettings(field)
+            : renderContentSettings(field)
+          : null}
+        {activeTab === 'validation' ? renderValidationSettings(field) : null}
+        {activeTab === 'condition' ? renderConditionSettings(field) : null}
         {renderSystemSettings(field)}
+      </div>
+    );
+  }
+
+  function renderStaticTextSettings(
+    field: StaticTextFieldDefinition,
+  ): ReactElement {
+    return (
+      <div style={FIELD_SETTINGS_SECTION_STYLE}>
+        {renderSettingsFormRow(
+          '名稱',
+          'fieldLabel',
+          <Input
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              updateSelectedField({ label: event.target.value })
+            }
+            placeholder="例如：填寫說明"
+            value={field.label}
+            variant="base"
+          />,
+          false,
+          { severity: 'info', text: '只在設計時辨識用，不會顯示在表單上。' },
+        )}
+        {renderSettingsFormRow(
+          '顯示內容',
+          'fieldStaticText',
+          <Textarea
+            maxLength={STATIC_TEXT_MAX_LENGTH}
+            onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => {
+              const text = event.target.value;
+
+              updateSelectedFieldWith((current) =>
+                isStaticTextFieldDefinition(current)
+                  ? { ...current, text }
+                  : current,
+              );
+            }}
+            placeholder="例如：請先閱讀 https://example.com/guide"
+            rows={6}
+            value={field.text}
+          />,
+          false,
+          {
+            severity: 'info',
+            text: '可以換行。http://、https://、mailto: 開頭的網址會變成連結；不支援 HTML。',
+          },
+        )}
       </div>
     );
   }
@@ -3034,64 +3105,9 @@ export function FormBuilderView({
               variant="base"
             />,
           )}
-          {renderSettingsFormRow(
-            '可在案件搜尋中篩選',
-            'fieldFilterable',
-            <Toggle
-              checked={field.filterable === true}
-              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                updateSelectedFieldWith((current) =>
-                  event.target.checked
-                    ? { ...current, filterable: true }
-                    : removeFieldKey(current, 'filterable'),
-                )
-              }
-            />,
-          )}
-          {field.filterable === true ? (
-            <Typography
-              color="text-neutral"
-              style={FIELD_SETTINGS_HINT_STYLE}
-              variant="body"
-            >
-              {FILTERABLE_WARNING}
-            </Typography>
-          ) : null}
-          {filterableIssueByPath.has(field.fieldKey) ? (
-            <Typography
-              color="text-error"
-              style={FIELD_SETTINGS_HINT_STYLE}
-              variant="body"
-            >
-              {filterableIssueByPath.get(field.fieldKey)}
-            </Typography>
-          ) : null}
-          {renderSettingsFormRow(
-            '只存資料、不顯示',
-            'fieldHidden',
-            <Toggle
-              checked={field.hidden === true}
-              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                // A hidden field can never be required (the publish lint
-                // rejects the pair), so ticking it also clears 必填.
-                updateSelectedFieldWith((current) =>
-                  event.target.checked
-                    ? { ...current, hidden: true, required: false }
-                    : removeFieldKey(current, 'hidden'),
-                )
-              }
-            />,
-          )}
-          {field.hidden === true ? (
-            <Typography
-              color="text-neutral"
-              style={FIELD_SETTINGS_HINT_STYLE}
-              variant="body"
-            >
-              填寫、唯讀與重送畫面都不會顯示這個欄位，值仍會存下來； 透過 API
-              仍然讀得到這個值，不是權限控管。
-            </Typography>
-          ) : null}
+          {isStaticTextFieldDefinition(field)
+            ? null
+            : renderStoredValueSettings(field)}
           <div style={FIELD_SETTINGS_HINT_STYLE}>
             <Button
               onClick={handleOpenJson}
@@ -3104,6 +3120,72 @@ export function FormBuilderView({
           </div>
         </div>
       </Accordion>
+    );
+  }
+
+  /** What only a field with a value has: search filtering and store-only. */
+  function renderStoredValueSettings(field: FormFieldDefinition): ReactElement {
+    return (
+      <>
+        {renderSettingsFormRow(
+          '可在案件搜尋中篩選',
+          'fieldFilterable',
+          <Toggle
+            checked={field.filterable === true}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              updateSelectedFieldWith((current) =>
+                event.target.checked
+                  ? { ...current, filterable: true }
+                  : removeFieldKey(current, 'filterable'),
+              )
+            }
+          />,
+        )}
+        {field.filterable === true ? (
+          <Typography
+            color="text-neutral"
+            style={FIELD_SETTINGS_HINT_STYLE}
+            variant="body"
+          >
+            {FILTERABLE_WARNING}
+          </Typography>
+        ) : null}
+        {filterableIssueByPath.has(field.fieldKey) ? (
+          <Typography
+            color="text-error"
+            style={FIELD_SETTINGS_HINT_STYLE}
+            variant="body"
+          >
+            {filterableIssueByPath.get(field.fieldKey)}
+          </Typography>
+        ) : null}
+        {renderSettingsFormRow(
+          '只存資料、不顯示',
+          'fieldHidden',
+          <Toggle
+            checked={field.hidden === true}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              // A hidden field can never be required (the publish lint
+              // rejects the pair), so ticking it also clears 必填.
+              updateSelectedFieldWith((current) =>
+                event.target.checked
+                  ? { ...current, hidden: true, required: false }
+                  : removeFieldKey(current, 'hidden'),
+              )
+            }
+          />,
+        )}
+        {field.hidden === true ? (
+          <Typography
+            color="text-neutral"
+            style={FIELD_SETTINGS_HINT_STYLE}
+            variant="body"
+          >
+            填寫、唯讀與重送畫面都不會顯示這個欄位，值仍會存下來； 透過 API
+            仍然讀得到這個值，不是權限控管。
+          </Typography>
+        ) : null}
+      </>
     );
   }
 
@@ -5199,10 +5281,17 @@ export function FormBuilderView({
   function renderConditionSettings(field: FormFieldDefinition): ReactElement {
     // A member or organization id is an opaque directory key — there is
     // nothing sensible to compare it with in a form-level rule, so member and
-    // org unit fields are not offered.
+    // org unit fields are not offered. A 文字標籤 has no value to compare, and
+    // showing it is the only rule it can have itself.
+    const ruleConfigs = isStaticTextFieldDefinition(field)
+      ? CONDITION_RULE_CONFIGS.filter(
+          (config) => config.target === 'visibleWhen',
+        )
+      : CONDITION_RULE_CONFIGS;
     const conditionFieldOptions = schema.fields.filter(
       (schemaField) =>
         schemaField.fieldKey !== field.fieldKey &&
+        !isStaticTextFieldDefinition(schemaField) &&
         !isMemberFieldDefinition(schemaField) &&
         !isOrgUnitFieldDefinition(schemaField),
     );
@@ -5214,18 +5303,18 @@ export function FormBuilderView({
           <Typography color="text-neutral" variant="body">
             目前沒有其他欄位可作為條件來源。新增更多欄位後即可設定條件規則。
           </Typography>
-          {CONDITION_RULE_CONFIGS.filter(
-            (config) => config.readonlyLabel !== undefined,
-          ).map((config) =>
-            renderConditionRule(field, config, conditionFieldOptions),
-          )}
+          {ruleConfigs
+            .filter((config) => config.readonlyLabel !== undefined)
+            .map((config) =>
+              renderConditionRule(field, config, conditionFieldOptions),
+            )}
         </div>
       );
     }
 
     return (
       <div style={FIELD_SETTINGS_FORM_STYLE}>
-        {CONDITION_RULE_CONFIGS.map((config) =>
+        {ruleConfigs.map((config) =>
           renderConditionRule(field, config, conditionFieldOptions),
         )}
       </div>
@@ -6849,6 +6938,8 @@ function readFieldPreviewText(field: FormFieldDefinition): string {
         : '拖曳檔案或點擊上傳';
     case 'table':
       return `表格（${field.columns.length} 欄）`;
+    case 'static_text':
+      return field.text;
     default:
       return '';
   }
@@ -6860,7 +6951,13 @@ function readFieldSummary(
   fields: readonly FormFieldDefinition[],
 ): string {
   const parts: readonly string[] = [
-    field.hidden ? '只存資料' : field.required ? '必填' : '選填',
+    isStaticTextFieldDefinition(field)
+      ? '只顯示文字'
+      : field.hidden
+        ? '只存資料'
+        : field.required
+          ? '必填'
+          : '選填',
     ...(isFormStaticOptionFieldDefinition(field)
       ? [`${field.options.length} 個選項`]
       : isFormDataSourceFieldDefinition(field)

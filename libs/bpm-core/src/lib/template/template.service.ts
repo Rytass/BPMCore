@@ -1444,14 +1444,27 @@ export class TemplateService {
         ? this.lintCelV2Expressions(version, formVersion.schema)
         : dialect === null
           ? []
-          : this.lintCelLegacyExpressions(version);
+          : [
+              ...this.lintCelLegacyExpressions(version),
+              ...lintCelLegacyStaticTextReads(
+                version.workflowDefinition,
+                version.initiatorPolicyCel,
+                formVersion.schema,
+              ),
+            ];
     // ADR 22 §5.5 names no dialect, and a write path is not CEL: its reserved
     // segments are refused in either. That it names a declared field is
     // checked for cel-v2 only (`lintCelV2Expressions`).
     const setFormFieldPathErrors =
       dialect === null
         ? []
-        : lintSetFormFieldReservedSegments(version.workflowDefinition);
+        : [
+            ...lintSetFormFieldReservedSegments(version.workflowDefinition),
+            ...lintSetFormFieldStaticText(
+              version.workflowDefinition,
+              formVersion.schema,
+            ),
+          ];
     const tableReferenceErrors = lintWorkflowTableReferences(
       version.workflowDefinition,
       version.initiatorPolicyCel,
@@ -3152,6 +3165,62 @@ function lintSetFormFieldReservedSegments(
         }),
       ),
   );
+}
+
+/**
+ * A `SET_FORM_FIELD` cannot write to a 文字標籤, in either dialect: the field
+ * holds no value, so the engine would drop what the node wrote.
+ */
+function lintSetFormFieldStaticText(
+  definition: WorkflowDefinition,
+  schema: FormDefinitionSchema | null,
+): readonly string[] {
+  const staticTextKeys = new Set(readStaticTextFieldKeys(schema));
+
+  return readSetFormFieldPaths(definition).flatMap(
+    ({ fieldPath, label }): readonly string[] => {
+      const fieldKey = readFormFieldPathTopLevelKey(fieldPath);
+
+      return staticTextKeys.has(fieldKey)
+        ? [`${label} 不可寫入文字標籤欄位（沒有值）：${fieldKey}`]
+        : [];
+    },
+  );
+}
+
+function readStaticTextFieldKeys(
+  schema: FormDefinitionSchema | null,
+): readonly string[] {
+  return (schema?.fields ?? [])
+    .filter((field) => field.type === 'static_text')
+    .map((field) => field.fieldKey);
+}
+
+/**
+ * A 文字標籤 never has a key in the form data, and cel-legacy throws on a
+ * missing key, so a condition that reads one would stop every case at submit.
+ * cel-v2 refuses it as an unknown field (`lintCelV2Expressions`).
+ */
+function lintCelLegacyStaticTextReads(
+  definition: WorkflowDefinition,
+  initiatorPolicyCel: string | null,
+  schema: FormDefinitionSchema | null,
+): readonly string[] {
+  const staticTextKeys = readStaticTextFieldKeys(schema);
+
+  return staticTextKeys.length === 0
+    ? []
+    : readUsagePointExpressions(definition, initiatorPolicyCel).flatMap(
+        ({ expression, label }): readonly string[] =>
+          typeof expression === 'string'
+            ? staticTextKeys
+                .filter((fieldKey) => referencesFormField(expression, fieldKey))
+                .map(
+                  (fieldKey): string =>
+                    `${label} 不可引用文字標籤欄位（沒有值）：${fieldKey}`,
+                )
+            : [],
+      );
 }
 
 /**

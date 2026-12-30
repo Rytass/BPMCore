@@ -85,7 +85,10 @@ export function isFormFieldOption(value: unknown): value is FormFieldOption {
   return (
     isRecord(value) &&
     typeof value.label === 'string' &&
-    typeof value.value === 'string'
+    typeof value.value === 'string' &&
+    (value.href === undefined ||
+      value.href === null ||
+      typeof value.href === 'string')
   );
 }
 

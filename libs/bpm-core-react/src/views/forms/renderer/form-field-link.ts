@@ -1,3 +1,15 @@
+import type { CSSProperties } from 'react';
+
+/** Added to a link's accessible name when it opens a new tab. */
+export const EXTERNAL_LINK_CUE = '（另開新分頁）';
+export const EXTERNAL_LINK_TITLE = '另開新分頁';
+
+export const FORM_LINK_STYLE: CSSProperties = {
+  color: 'inherit',
+  textDecoration: 'underline',
+  wordBreak: 'break-all',
+};
+
 export interface FormFieldLink {
   /** Absolute links open in a new tab; site-relative ones stay in this tab. */
   readonly external: boolean;

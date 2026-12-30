@@ -41,6 +41,7 @@ interface WorkflowLintCopy {
     fieldKey: string,
     ruleLabel: string,
   ) => string;
+  readonly approverFilledFieldStaticText: (fieldKey: string) => string;
   readonly approverFilledFieldNotifiedEarly: (
     name: string,
     fieldKey: string,
@@ -173,6 +174,8 @@ const WORKFLOW_LINT_COPY: Readonly<
       `The field "${fieldKey}" is filled in by an approver, so it cannot be an attachment (附件) field.`,
     approverFilledFieldFormRule: (fieldKey, ruleLabel): string =>
       `The field "${fieldKey}" is filled in by an approver, so the form cannot set ${ruleLabel} on it.`,
+    approverFilledFieldStaticText: (fieldKey): string =>
+      `The field "${fieldKey}" is a static text (文字標籤) field with no value, so an approver cannot fill it in.`,
     approverFilledFieldNotifiedEarly: (name, fieldKey): string =>
       `The notify node "${name}" reads its recipients from the field "${fieldKey}" before an approver fills it in, so it would notify nobody, or whoever was picked in an earlier round. Move the notify node to after the approval node that fills it in.`,
     approverFilledFieldReadEarly: (location, fieldKey): string =>
@@ -349,6 +352,8 @@ const WORKFLOW_LINT_COPY: Readonly<
       `欄位「${fieldKey}」由簽核人補填，不能是「附件」欄位。`,
     approverFilledFieldFormRule: (fieldKey, ruleLabel): string =>
       `欄位「${fieldKey}」由簽核人補填，表單不能設定${ruleLabel}。`,
+    approverFilledFieldStaticText: (fieldKey): string =>
+      `欄位「${fieldKey}」是文字標籤，沒有值，不能由簽核人補填。`,
     approverFilledFieldNotifiedEarly: (name, fieldKey): string =>
       `知會節點「${name}」的通知對象欄位「${fieldKey}」由簽核人補填，但節點排在補填之前，會通知不到人，或通知到上一輪填的人。請把知會節點移到補填那關之後。`,
     approverFilledFieldReadEarly: (location, fieldKey): string =>
@@ -981,6 +986,10 @@ function readApproverFilledFieldTranslations(
       [
         WORKFLOW_LINT_MESSAGES.approverFilledFieldFileUpload(fieldKey),
         copy.approverFilledFieldFileUpload(fieldKey),
+      ],
+      [
+        WORKFLOW_LINT_MESSAGES.approverFilledFieldStaticText(fieldKey),
+        copy.approverFilledFieldStaticText(fieldKey),
       ],
     ],
   );

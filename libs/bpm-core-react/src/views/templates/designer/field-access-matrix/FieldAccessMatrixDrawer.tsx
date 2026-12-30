@@ -877,9 +877,11 @@ export function FieldAccessMatrixDrawer({
       render: ({ row, tableColumn }): string | null =>
         tableColumn !== undefined
           ? null
-          : inline
-            ? FIELD_ACCESS_EFFECTIVE_LABELS.FILL
-            : readApplicantText(row, matrix.columns),
+          : row.field.type === 'static_text'
+            ? FIELD_ACCESS_EFFECTIVE_LABELS.READ_ONLY
+            : inline
+              ? FIELD_ACCESS_EFFECTIVE_LABELS.FILL
+              : readApplicantText(row, matrix.columns),
       title: '申請人',
       width: compactViewport ? 100 : 160,
     },

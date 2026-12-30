@@ -14,6 +14,13 @@ describe('readDryRunSampleFormData', () => {
             type: 'org_unit',
           },
           { fieldKey: 'note', label: '備註', required: false, type: 'text' },
+          {
+            fieldKey: 'tip',
+            label: '說明',
+            required: false,
+            text: '請先閱讀',
+            type: 'static_text',
+          },
         ],
         schemaVersion: 1,
       }),

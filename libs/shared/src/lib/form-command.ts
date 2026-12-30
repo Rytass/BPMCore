@@ -22,6 +22,8 @@ import {
   isFormIdentifierKey,
   isFormOptionFieldDefinition,
   isMemberSelectableSourceType,
+  isStaticTextFieldDefinition,
+  STATIC_TEXT_MAX_LENGTH,
   isTableColumnFieldType,
   TABLE_COLUMN_FIELD_TYPES,
   isTableFieldDefinition,
@@ -69,6 +71,7 @@ export const FORM_FIELD_TYPES: readonly FormFieldType[] = [
   'member',
   'org_unit',
   'table',
+  'static_text',
 ];
 
 export const FORM_FIELD_WIDTHS: readonly FormFieldWidth[] = [
@@ -91,6 +94,7 @@ export const FORM_FIELD_TYPE_LABELS: Readonly<Record<FormFieldType, string>> = {
   org_unit: '組織選擇',
   radio: '單選',
   select: '下拉選單',
+  static_text: '文字標籤',
   table: '表格',
   text: '文字',
   textarea: '長文字',
@@ -108,6 +112,7 @@ const FULL_WIDTH_TYPES: readonly FormFieldType[] = [
   'textarea',
   'file_upload',
   'table',
+  'static_text',
 ];
 
 export function readDefaultFormFieldWidth(type: FormFieldType): FormFieldWidth {
@@ -183,6 +188,8 @@ export const FORM_FIELD_VALIDATION_KEYS: Readonly<
  * - `masterDetail`: table only; `{ summaryColumnKeys }` shows the rows as a
  *   list of those columns with an editor for the picked row; `null` goes back
  *   to filling in the table directly.
+ * - `text`: static_text only, and needed there; what the form shows. It cannot
+ *   be cleared.
  */
 export interface FormFieldProps {
   readonly addRowLabel?: string | null;
@@ -193,6 +200,7 @@ export interface FormFieldProps {
   readonly multiple?: boolean | null;
   readonly readonly?: boolean | null;
   readonly selectableMembers?: MemberSelectableMembers | null;
+  readonly text?: string | null;
 }
 
 /** Props each field type accepts. */
@@ -211,6 +219,7 @@ export const FORM_FIELD_PROP_KEYS: Readonly<
   org_unit: ['hidden', 'readonly'],
   radio: ['hidden', 'readonly'],
   select: ['hidden', 'mode', 'readonly'],
+  static_text: ['text'],
   table: ['addRowLabel', 'hidden', 'masterDetail', 'readonly'],
   text: ['displayAs', 'hidden', 'readonly'],
   textarea: ['displayAs', 'hidden', 'readonly'],
@@ -566,6 +575,34 @@ function buildColumns(
     },
     succeed([]),
   );
+}
+
+/**
+ * Why a 文字標籤 cannot take these settings: it holds no value, so everything
+ * about filling one in is refused, and it is nothing without its text.
+ */
+function readStaticTextError(
+  settings: Pick<
+    FormFieldUpdate,
+    'description' | 'placeholder' | 'props' | 'required'
+  >,
+  text: unknown,
+): string | null {
+  if (settings.required === true) {
+    return '文字標籤沒有值，不能設為必填。';
+  }
+
+  if (isNonBlank(settings.description) || isNonBlank(settings.placeholder)) {
+    return '文字標籤沒有說明與提示文字，要顯示的內容請放 props.text。';
+  }
+
+  if (!isNonBlank(text)) {
+    return '文字標籤要有內容，請用 props.text 提供。';
+  }
+
+  return text.length > STATIC_TEXT_MAX_LENGTH
+    ? `文字標籤的內容最多 ${STATIC_TEXT_MAX_LENGTH} 個字元。`
+    : null;
 }
 
 /** The prop keys a type refuses, as a readable error; null when all apply. */
@@ -1118,6 +1155,15 @@ function buildField(
     }
   }
 
+  const staticTextError =
+    type === 'static_text'
+      ? readStaticTextError(command, command.props?.text)
+      : null;
+
+  if (staticTextError !== null) {
+    return fail(staticTextError);
+  }
+
   const isOption = OPTION_TYPES.includes(type);
 
   if (!isOption && command.options !== undefined) {
@@ -1333,6 +1379,10 @@ function buildVisibilityExpression(
     return fail('表格欄位不能當作條件的判斷依據。');
   }
 
+  if (isStaticTextFieldDefinition(source)) {
+    return fail('文字標籤沒有值，不能當作條件的判斷依據。');
+  }
+
   if (!FORM_CONDITION_OPERATORS.includes(condition.operator)) {
     return fail(
       `不支援的運算子「${String(condition.operator)}」，可用：${FORM_CONDITION_OPERATORS.join('、')}。`,
@@ -1430,6 +1480,17 @@ function applyUpdateField(
 
   if (patch.label !== undefined && !isNonBlank(patch.label)) {
     return refuse(state, '欄位名稱不可為空。');
+  }
+
+  const staticTextError = isStaticTextFieldDefinition(field)
+    ? readStaticTextError(
+        patch,
+        patch.props?.text === undefined ? field.text : patch.props.text,
+      )
+    : null;
+
+  if (staticTextError !== null) {
+    return refuse(state, staticTextError);
   }
 
   if (patch.options !== undefined) {

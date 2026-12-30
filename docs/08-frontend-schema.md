@@ -772,9 +772,9 @@ apps/client/src/app/templates/[id]/designer
 
 ---
 
-## 7. 表單欄位的顯示選項（`hidden`、`displayAs`）
+## 7. 表單欄位的顯示選項（`hidden`、`displayAs`、文字標籤）
 
-型別來源是 `libs/shared/src/lib/form.ts`。這兩個選項只影響畫面如何呈現，不改變
+型別來源是 `libs/shared/src/lib/form.ts`。`hidden` 與 `displayAs` 只影響畫面如何呈現，不改變
 `form_data` 的內容。
 
 ### `hidden`：只存不顯示
@@ -834,6 +834,39 @@ apps/client/src/app/templates/[id]/designer
 
 判斷邏輯在 `libs/bpm-core-react/src/views/forms/renderer/form-field-link.ts`。
 設計器欄位設定的「以連結顯示」。
+
+### 資料來源選項的連結（`href`）：從表單直接打開對應的單
+
+```ts
+// host 的 DataSource：query 與 resolve 都回同樣的 href
+{ value: caseId, label: 'A-0001 出差申請', href: `/cases/${caseId}` }
+```
+
+- **畫面**：唯讀畫面（簽核人看的表單、表格裡的欄位）把選到的選項顯示成連結，一律另開新分頁，
+  簽到一半的意見不會不見。填寫畫面不變。清單加明細的表格，清單那一格只有文字，點開那一列才是連結。
+- **可以用的值**：站內路徑（`/` 開頭）或 `http(s)://` 網址，規則同 `displayAs: 'link'`；其他值當純文字。
+- **不影響權限**：連結只是開頁，看不看得到由那一頁自己判斷。`href` 會存進案件的選項快照，看得到案件的
+  人都讀得到，**不要放 token 或私密資料**。
+- **哪些單可以選**：由資料來源的 `query` 依登入者決定，`resolve` 要用同一套判斷。
+- **舊案件**：送出時資料來源還沒回 `href` 的案件沒有連結，選項重新解析後才有。
+
+### 文字標籤（`static_text`）：只顯示、沒有值
+
+```ts
+{ fieldKey: 'guide', label: '填寫說明', required: false, type: 'static_text',
+  text: '請先閱讀 https://example.com/guide\n有問題請來信 mailto:help@example.com' }
+```
+
+- **畫面**：填寫與唯讀畫面都直接顯示 `text`，保留換行。`label` 只是設計器裡的名稱，不會顯示。
+- **連結**：`http://`、`https://`、`mailto:` 開頭的網址自動變成連結，前兩種另開新分頁；網址遇到
+  空白、中文或全形標點就結束。`mailto:` 只顯示信箱。帶帳號密碼的網址、其他協定、站內路徑、HTML
+  都當純文字。判斷邏輯在 `libs/bpm-core-react/src/views/forms/renderer/static-text-segments.ts`。
+- **沒有值**：前端不送這個 key，後端收到也會丟掉，所以不會進 `form_data`。
+- **發布檢查**：`text` 必填、最多 2000 個字元；不可設必填、隱藏、唯讀、預設值、提示、說明、
+  可篩選；不可被條件、運算式、選項來源、webhook 引用，不可當案件主旨，不可由 `SET_FORM_FIELD`
+  寫入或由簽核人補填；不是表格的欄位型別。
+- **可以設**：`visibleWhen`（符合條件才顯示）、各關的顯示／隱藏（§8）、寬度（預設全寬）。
+- **升級順序**：API 與所有前端都升級後才發布用到它的表單；舊 API 會拒絕，舊前端會顯示成空白輸入框。
 
 ### 唯讀的 `text` 欄位值含換行
 

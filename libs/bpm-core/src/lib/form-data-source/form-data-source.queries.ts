@@ -95,6 +95,9 @@ export class FormDataSourceDescriptorObject {
 
 @ObjectType('BPMFormFieldOption')
 export class FormFieldOptionObject implements FormFieldOption {
+  @Field(() => String, { nullable: true })
+  href?: string | null;
+
   @Field()
   label!: string;
 
@@ -413,6 +416,10 @@ function toOptionObject(option: FormFieldOption): FormFieldOptionObject {
   const optionObject = new FormFieldOptionObject();
   optionObject.label = option.label;
   optionObject.value = option.value;
+
+  if (option.href) {
+    optionObject.href = option.href;
+  }
 
   return optionObject;
 }
