@@ -173,6 +173,9 @@ describe('readFormFieldReferences', () => {
           ],
         }),
         userTask('u6', {}),
+        userTask('u7', {
+          stageMove: { formFieldKeys: ['amount'], targetNodeIds: ['u6'] },
+        }),
       ]),
     });
 
@@ -184,6 +187,7 @@ describe('readFormFieldReferences', () => {
       ['u3', 'APPROVER_RESOLVER'],
       ['u4', 'APPROVER_RESOLVER'],
       ['u5', 'FIELD_ACCESS'],
+      ['u7', 'FIELD_ACCESS'],
     ]);
     expect(references[0].description).toContain('簽核 u1');
   });

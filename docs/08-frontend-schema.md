@@ -154,8 +154,8 @@ Client 端的 `ApprovalInstanceRecord.submittedByMemberId`（選填、可為 `nu
 （設計器以同名 prop 跟隨）。省略時行為與過去完全相同；可與 `excludeInitiator` 同時開，兩組名單取聯集。
 runtime 規則、`whenEmpty` 的決定方式與發布檢查見 [07-workflow-execution.md](./07-workflow-execution.md) §4.5。
 
-`stageMove` 讓簽核人把整關移到同級關卡。發布時檢查：目的關是既有的簽核關卡、不是前後關、在同一條平行路線上，
-而且原關排除的人目的關也要排除；`formFieldKeys` 不支援表格、附件、人員、單位與動態選項欄位。設計器目前沒有這個設定的畫面，
+`stageMove` 讓簽核人把整關移到同級關卡。發布時檢查：目的關是既有的簽核關卡、不是前後關、在同一條平行路線上並在同樣的地方會合，
+原關排除的人目的關也要排除，而且目的關與後面的關卡沒有人員來自移動後沒簽過的關卡；`formFieldKeys` 不支援表格、附件、人員、單位與動態選項欄位。設計器目前沒有這個設定的畫面，
 但編輯其他設定時會保留它。
 
 `excludeFormMembers` 是「申請的對象剛好是簽核人」的權責分離設定（例：異動單上被異動的人是原部門主管）：

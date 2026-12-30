@@ -137,6 +137,133 @@ describe('readStageMoveIssues', (): void => {
     ).toEqual([expect.stringContaining('平行')]);
   });
 
+  it.each<readonly [string, readonly string[], readonly unknown[]]>([
+    [
+      'meet the other branch at the same join',
+      ['a>join', 'b>join', 'join>d>end'],
+      [],
+    ],
+    [
+      'join only from the source',
+      ['a>join', 'join>d>end', 'b>end'],
+      [expect.stringContaining('會合')],
+    ],
+    [
+      'join only from the target',
+      ['b>join', 'join>d>end', 'a>end'],
+      [expect.stringContaining('會合')],
+    ],
+    [
+      'differ only in a merge inside one of the lines',
+      ['a>x', 'x>a3>y', 'x>a4>y', 'y>join', 'b>join', 'join>d>end'],
+      [],
+    ],
+  ])(
+    'judges two stages in one branch that %s',
+    (_name, tail, expected): void => {
+      const source = node('a', 'userTask', toB) as UserTaskNode;
+
+      expect(
+        readStageMoveIssues(
+          definition(
+            ['start>split>g>a', 'g>b', 'split>c>join', ...tail],
+            [
+              node('start', 'startEvent'),
+              node('split', 'parallelGateway'),
+              node('g', 'exclusiveGateway'),
+              source,
+              node('b', 'userTask'),
+              node('c', 'userTask'),
+              node('x', 'exclusiveGateway'),
+              node('a3', 'userTask'),
+              node('a4', 'userTask'),
+              node('y', 'exclusiveGateway'),
+              node('join', 'parallelGateway'),
+              node('d', 'userTask'),
+              node('end', 'endEvent'),
+            ],
+          ),
+          source,
+          SCHEMA,
+        ),
+      ).toEqual(expected);
+    },
+  );
+
+  describe('a stage whose approvers come from an earlier signer', (): void => {
+    // Three areas; a may move to b, and b on to c.
+    const issuesWith = (later: NodeData, laterId = 'b3'): readonly string[] => {
+      const source = node('a', 'userTask', toB) as UserTaskNode;
+      const task = (id: string, data: NodeData = {}): WorkflowNode =>
+        node(id, 'userTask', { ...data, ...(id === laterId ? later : {}) });
+
+      return readStageMoveIssues(
+        definition(
+          ['a1>a>a3', 'b1>b>b3', 'c1>c>c3'].map(
+            (line) => `start>p>g>${line}>x>end`,
+          ),
+          [
+            node('start', 'startEvent'),
+            task('p'),
+            node('g', 'exclusiveGateway'),
+            source,
+            task('b', { stageMove: { targetNodeIds: ['c'] } }),
+            ...['a1', 'a3', 'b1', 'b3', 'c', 'c1', 'c3', 'x'].map((id) =>
+              task(id),
+            ),
+            node('end', 'endEvent'),
+          ],
+        ),
+        source,
+        SCHEMA,
+      );
+    };
+    const signerOf = (...nodeIds: readonly string[]): NodeData => ({
+      approverResolver: { nodeIds, type: 'NODE_ACTOR' },
+    });
+
+    it.each<readonly [string, NodeData, string]>([
+      ['the target itself', signerOf('b1'), 'b'],
+      ['a stage after the target', signerOf('b1'), 'b3'],
+      ['a stage after a second move', signerOf('c1'), 'c3'],
+      [
+        'the start of a manager chain',
+        {
+          approverResolver: {
+            minPositionLevel: 3,
+            startFrom: { nodeIds: ['b1'], type: 'NODE_ACTOR' },
+            type: 'ORG_MANAGER_CHAIN',
+          },
+        },
+        'b3',
+      ],
+      [
+        'a continued manager chain',
+        {
+          approverResolver: {
+            minPositionLevel: 3,
+            startFrom: { nodeId: 'b1', type: 'CHAIN_CONTINUATION' },
+            type: 'ORG_MANAGER_CHAIN',
+          },
+        },
+        'b3',
+      ],
+    ])('refuses when the move misses it: %s', (_name, later, laterId): void => {
+      expect(issuesWith(later, laterId)).toEqual([
+        expect.stringContaining('沒有簽過那一關'),
+      ]);
+    });
+
+    it.each<readonly [string, NodeData, string]>([
+      ['signed before the areas split', signerOf('p'), 'b3'],
+      ['the target itself, signed after the move', signerOf('b'), 'b3'],
+      ['one per area, after they meet', signerOf('a1', 'b1', 'c1'), 'x'],
+      ['a stage the move never reaches', signerOf('a1'), 'a3'],
+    ])('accepts %s', (_name, later, laterId): void => {
+      expect(issuesWith(later, laterId)).toEqual([]);
+    });
+  });
+
   it.each<readonly [string, NodeData, NodeData]>([
     [
       'the initiator',

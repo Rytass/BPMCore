@@ -338,7 +338,7 @@ BPM 可在案件狀態改變時寫入事件（outbox），也可在狀態寫入�
   - `INSTANCE_SUBMITTED`、`INSTANCE_RESUBMITTED`：送出與退回後重送，payload 含 `actorMemberId`。
   - `NODE_ACTIVATED`：建立待辦，payload 含 `nodeId`、`taskIds`。簽核者取回（`signerRecallEnabled`，見 docs/11 §2f）也只發這一個事件，
     `nodeId` 是回到取回者那一關，所以它**可能指向比目前進度更早的節點**。取回不發 `INSTANCE_RETURNED`；
-    下一關被取消的任務沒有對應事件，收到 `NODE_ACTIVATED` 時請重讀該案件的 tasks。
+    下一關被取消的任務沒有對應事件，收到 `NODE_ACTIVATED` 時請重讀該案件的 tasks。移到同級關卡（docs/07 §5.8）也一樣：只發目的關的 `NODE_ACTIVATED`，原關被取消的任務沒有事件。
   - `INSTANCE_APPROVED`、`INSTANCE_REJECTED`、`INSTANCE_RETURNED`、`INSTANCE_CANCELLED`、`INSTANCE_EXPIRED`：案件終局或退回。
   - `INSTANCE_RECALLED`：申請人收回（`initiatorRecallEnabled`，見 docs/07 §5.7），案件變成 `RETURNED`。
     **不發 `INSTANCE_RETURNED`**：靠退回事件把自家單據改回可編輯的宿主，收到這個事件也要同樣處理。

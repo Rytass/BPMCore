@@ -238,9 +238,9 @@ import { readDistinctSubmitterMemberId } from './instance-submitter';
 import { TaskDecisionEntity } from './task-decision.entity';
 import {
   createStageMoveRefusal,
-  isStageMoveTarget,
+  hasStageMoves,
   MoveTaskToStageCommand,
-  readStageMoveSourceNodeIds,
+  readMovedExcludedNodeIds,
   readStageMoveTargetNodeIds,
   StageMoveTarget,
 } from './stage-move';
@@ -2998,26 +2998,31 @@ export class WorkflowEngineService {
           input.action === TaskDecisionActionEnum.TRANSFERRED &&
           options.transferReason === undefined &&
           isNodeActorsExcluded(taskNode) &&
-          transferToMemberId !== null &&
-          (await this.isExcludedSeatTarget(
+          transferToMemberId !== null
+        ) {
+          const excludedNodeIds = await this.readExcludedNodeActorNodeIds(
             manager,
             instance,
             taskNode,
-            await this.readExcludedNodeActorMemberIds(
+          );
+
+          if (
+            await this.isExcludedSeatTarget(
               manager,
               instance,
-              await this.readExcludedNodeActorNodeIds(
+              taskNode,
+              await this.readExcludedNodeActorMemberIds(
                 manager,
                 instance,
-                taskNode,
+                excludedNodeIds,
               ),
-            ),
-            transferToMemberId,
-          ))
-        ) {
-          throw new ConflictException(
-            `簽核節點「${taskNode.data.label}」不允許與前面關卡的簽核者為同一人，不能將任務轉交給前面${readNodeActorNodeNames(instance, await this.readExcludedNodeActorNodeIds(manager, instance, taskNode))}的簽核者`,
-          );
+              transferToMemberId,
+            )
+          ) {
+            throw new ConflictException(
+              `簽核節點「${taskNode.data.label}」不允許與前面關卡的簽核者為同一人，不能將任務轉交給前面${readNodeActorNodeNames(instance, excludedNodeIds)}的簽核者`,
+            );
+          }
         }
 
         // `excludeFormMembers`: nor to someone picked in the form.
@@ -5480,11 +5485,22 @@ export class WorkflowEngineService {
       throw createStageMoveRefusal(STAGE_MOVE_ERROR_CODES.NOT_ALLOWED);
     }
 
-    // A transfer moves a seat and says nothing about the case.
-    const decisions = await manager
-      .getRepository(TaskDecisionEntity)
-      .find({ where: { taskId: task.id } });
+    const tokenTasks = await manager
+      .getRepository(TaskEntity)
+      .find({ where: { instanceId: instance.id, tokenId: task.tokenId } });
+    // A transfer, and a rejected added signer, continue the stage on another
+    // task; what was approved before stays on the earlier one.
+    const decisions = await manager.getRepository(TaskDecisionEntity).find({
+      where: {
+        taskId: In(
+          tokenTasks
+            .filter(({ isAdhoc, nodeId }) => !isAdhoc && nodeId === node.id)
+            .map(({ id }) => id),
+        ),
+      },
+    });
 
+    // A transfer moves a seat and says nothing about the case.
     if (
       decisions.some(
         ({ action }) => action !== TaskDecisionActionEnum.TRANSFERRED,
@@ -5507,9 +5523,6 @@ export class WorkflowEngineService {
           ]),
         },
       });
-    const tokenTasks = await manager
-      .getRepository(TaskEntity)
-      .find({ where: { instanceId: instance.id, tokenId: task.tokenId } });
 
     if (
       pendingDirectives.length > 0 ||
@@ -12715,10 +12728,8 @@ export class WorkflowEngineService {
   }
 
   /**
-   * The earlier stages whose signers `node` keeps out: its own list, and, when
-   * the case was moved here from a peer stage (`stageMove`), that stage's list
-   * as well. The signer of the peer's earlier stage would otherwise be free to
-   * sign this one too, which neither stage allows.
+   * The earlier stages whose signers `node` keeps out: its own list, adjusted
+   * for the peer stages the case was moved between (`stageMove`).
    */
   private async readExcludedNodeActorNodeIds(
     manager: EntityManager,
@@ -12729,10 +12740,8 @@ export class WorkflowEngineService {
       return [];
     }
 
-    const ownNodeIds = readExcludedNodeActorNodeIds(node);
-
-    if (!isStageMoveTarget(instance.workflowSnapshot, node.id)) {
-      return ownNodeIds;
+    if (!hasStageMoves(instance.workflowSnapshot)) {
+      return readExcludedNodeActorNodeIds(node);
     }
 
     const logs = await manager.getRepository(ActivityLogEntity).find({
@@ -12745,16 +12754,8 @@ export class WorkflowEngineService {
         instanceId: instance.id,
       },
     });
-    const sourceNodeIds = readStageMoveSourceNodeIds(logs, node.id);
 
-    return uniqueTexts([
-      ...ownNodeIds,
-      ...instance.workflowSnapshot.nodes.flatMap((source) =>
-        source.type === 'userTask' && sourceNodeIds.includes(source.id)
-          ? readExcludedNodeActorNodeIds(source)
-          : [],
-      ),
-    ]);
+    return readMovedExcludedNodeIds(instance.workflowSnapshot, logs, node);
   }
 
   /**

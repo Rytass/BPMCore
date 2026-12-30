@@ -729,7 +729,7 @@ describe('readActingTask', () => {
     ).toBe('adhoc');
   });
 
-  it('skips tasks that are closed or not the member\'s to act on', () => {
+  it("skips tasks that are closed or not the member's to act on", () => {
     const tasks = [
       task({ id: 'done', status: 'COMPLETED' }),
       task({ assigneeMemberId: 'bob', candidateMemberIds: ['bob'], id: 'bob' }),
@@ -1986,7 +1986,7 @@ describe('decision comments on a task several members signed', (): void => {
       ).toBe('決議：同意 | 同意說明：收回後同意');
     });
 
-    it('looks only at the decisions of the log\'s own task', (): void => {
+    it("looks only at the decisions of the log's own task", (): void => {
       // Same member on two tasks; the other task's decision is closer in time.
       const own = createChainDecision(0, 'task-1', '自己 task 的意見');
       const other = {

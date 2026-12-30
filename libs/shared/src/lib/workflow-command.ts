@@ -90,7 +90,11 @@ export type WorkflowCommand =
       readonly nodeType: NodePaletteType;
       readonly anchor?: WorkflowNodeAnchor;
     }
-  | { readonly type: 'renameNode'; readonly nodeId: string; readonly label: string }
+  | {
+      readonly type: 'renameNode';
+      readonly nodeId: string;
+      readonly label: string;
+    }
   | { readonly type: 'deleteNode'; readonly nodeId: string }
   | {
       /**
@@ -721,6 +725,32 @@ function applyRenameNode(
   );
 }
 
+/** The designer has no screen for `stageMove`, so a deleted target leaves with its stage. */
+function withoutStageMoveTarget(
+  node: WorkflowNode,
+  deletedNodeId: string,
+): WorkflowNode {
+  if (
+    node.type !== 'userTask' ||
+    !node.data.stageMove?.targetNodeIds.includes(deletedNodeId)
+  ) {
+    return node;
+  }
+
+  const { stageMove, ...data } = node.data;
+  const targetNodeIds = stageMove.targetNodeIds.filter(
+    (id) => id !== deletedNodeId,
+  );
+
+  return {
+    ...node,
+    data:
+      targetNodeIds.length > 0
+        ? { ...data, stageMove: { ...stageMove, targetNodeIds } }
+        : data,
+  };
+}
+
 function applyDeleteNode(
   state: WorkflowDesignerState,
   command: Extract<WorkflowCommand, { type: 'deleteNode' }>,
@@ -742,9 +772,9 @@ function applyDeleteNode(
     edges: state.definition.edges.filter(
       (edge) => edge.source !== node.id && edge.target !== node.id,
     ),
-    nodes: state.definition.nodes.filter(
-      (candidate) => candidate.id !== node.id,
-    ),
+    nodes: state.definition.nodes
+      .filter((candidate) => candidate.id !== node.id)
+      .map((candidate) => withoutStageMoveTarget(candidate, node.id)),
   });
 
   // Deleting preserves the remaining nodes' manual positions (matches the

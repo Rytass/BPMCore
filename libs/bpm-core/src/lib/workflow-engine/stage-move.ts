@@ -4,6 +4,7 @@ import {
   StageMoveErrorCode,
   UserTaskNode,
   WorkflowDefinition,
+  readReachableWorkflowNodeIds,
 } from '@rytass/bpm-core-shared';
 import { ActivityLogEntity } from './activity-log.entity';
 import { ActivityLogEventTypeEnum } from './workflow-engine.enums';
@@ -71,26 +72,51 @@ export function readStageMoveTargetNodeIds(
   return node.data.stageMove?.targetNodeIds ?? [];
 }
 
-/** Whether any stage of the case may be moved to `nodeId` at all. */
-export function isStageMoveTarget(
-  workflow: WorkflowDefinition,
-  nodeId: string,
-): boolean {
+/** Whether any stage of the case may be moved at all. */
+export function hasStageMoves(workflow: WorkflowDefinition): boolean {
   return workflow.nodes.some(
     (node) =>
-      node.type === 'userTask' &&
-      readStageMoveTargetNodeIds(node).includes(nodeId),
+      node.type === 'userTask' && readStageMoveTargetNodeIds(node).length > 0,
   );
 }
 
-/**
- * The stages the case was moved from to end up on `nodeId`, directly or
- * through other stages, since it last started from the beginning. `logs` are
- * the case's `TASK_STAGE_MOVED` and `INSTANCE_RESUBMITTED` rows, oldest first.
- */
-export function readStageMoveSourceNodeIds(
-  logs: readonly Pick<ActivityLogEntity, 'eventType' | 'nodeId' | 'payload'>[],
+/** The stages before `nodeId` that are not before `otherNodeId` as well. */
+function readOwnEarlierStageIds(
+  workflow: WorkflowDefinition,
   nodeId: string,
+  otherNodeId: string,
+): readonly string[] {
+  return workflow.nodes
+    .filter(({ id, type }) => {
+      const reached = readReachableWorkflowNodeIds(workflow.edges, [id]);
+
+      return (
+        type === 'userTask' &&
+        id !== nodeId &&
+        reached.has(nodeId) &&
+        !reached.has(otherNodeId)
+      );
+    })
+    .map(({ id }) => id);
+}
+
+/**
+ * The stages whose signers `node` keeps out, given the moves the case made on
+ * its way there: `node`'s own list, plus
+ *
+ * - the list of the stage it was moved from, when `node` took its place;
+ * - for a listed stage a move made the case miss, the stages it signed instead,
+ *   that is the ones before the stage it was moved from and not before the one
+ *   it was moved to. Otherwise the person who signed the first stage of one
+ *   area could sign a later stage of the other.
+ *
+ * `logs` are the case's `TASK_STAGE_MOVED` and `INSTANCE_RESUBMITTED` rows,
+ * oldest first; moves before the case last started over do not count.
+ */
+export function readMovedExcludedNodeIds(
+  workflow: WorkflowDefinition,
+  logs: readonly Pick<ActivityLogEntity, 'eventType' | 'nodeId' | 'payload'>[],
+  node: UserTaskNode,
 ): readonly string[] {
   const restartIndex = logs.reduce(
     (latest, { eventType, payload }, index) =>
@@ -100,18 +126,54 @@ export function readStageMoveSourceNodeIds(
         : latest,
     -1,
   );
+  const readList = (nodeId: string): readonly string[] => {
+    const stage = workflow.nodes.find(({ id }) => id === nodeId);
 
-  return logs
-    .slice(restartIndex + 1)
-    .reduceRight<readonly string[]>(
-      (reached, log) =>
-        log.eventType === ActivityLogEventTypeEnum.TASK_STAGE_MOVED &&
-        log.nodeId !== null &&
-        !reached.includes(log.nodeId) &&
-        reached.includes(String(log.payload['toNodeId']))
-          ? [...reached, log.nodeId]
-          : reached,
-      [nodeId],
-    )
-    .slice(1);
+    return stage?.type === 'userTask'
+      ? (stage.data.excludeNodeActors?.nodeIds ?? [])
+      : [];
+  };
+
+  return logs.slice(restartIndex + 1).reduceRight<{
+    readonly excluded: readonly string[];
+    /** Where the case was, walking back from `node`. */
+    readonly places: readonly string[];
+    /** The ones among them `node` stands in for. */
+    readonly replaced: readonly string[];
+  }>(
+    (state, { eventType, nodeId: fromNodeId, payload }) => {
+      const toNodeId = String(payload['toNodeId']);
+      const replaces = state.replaced.includes(toNodeId);
+      const reached = readReachableWorkflowNodeIds(workflow.edges, [toNodeId]);
+
+      if (
+        eventType !== ActivityLogEventTypeEnum.TASK_STAGE_MOVED ||
+        fromNodeId === null ||
+        !state.places.some((place) => reached.has(place))
+      ) {
+        return state;
+      }
+
+      const missed = readOwnEarlierStageIds(workflow, toNodeId, fromNodeId);
+
+      return {
+        excluded: [
+          ...new Set([
+            ...state.excluded,
+            ...(replaces ? readList(fromNodeId) : []),
+            ...(state.excluded.some((id) => missed.includes(id))
+              ? readOwnEarlierStageIds(workflow, fromNodeId, toNodeId)
+              : []),
+          ]),
+        ],
+        places: [...state.places, fromNodeId],
+        replaced: replaces ? [...state.replaced, fromNodeId] : state.replaced,
+      };
+    },
+    {
+      excluded: readList(node.id),
+      places: [node.id],
+      replaced: [node.id],
+    },
+  ).excluded;
 }

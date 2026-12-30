@@ -127,7 +127,7 @@ import {
 } from '../template/template.enums';
 import { ActivityLogEntity } from './activity-log.entity';
 import { readTransferCarriedArrivals } from './inbox-task-arrival';
-import { MoveTaskToStageCommand, readStageMoveSourceNodeIds } from './stage-move';
+import { MoveTaskToStageCommand, readMovedExcludedNodeIds } from './stage-move';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
 import {
   AdhocDirectiveStatusEnum,
@@ -44642,7 +44642,10 @@ describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
     const delegatedTo = (
       from: string,
       to: string,
-    ): { delegationChain: DelegationStep[]; finalAssigneeMemberId: string } => ({
+    ): {
+      delegationChain: DelegationStep[];
+      finalAssigneeMemberId: string;
+    } => ({
       delegationChain: [
         { from, reason: 'ALL', ruleId: 'delegation-rule-1', to },
       ],
@@ -44849,7 +44852,7 @@ describe('moveTaskToStage', (): void => {
         stage('b2', ['member-b2'], overrides['b2']),
         gateway('g2'),
         stage('a3', ['member-a3']),
-        stage('b3', ['member-b3']),
+        stage('b3', ['member-b3'], overrides['b3']),
         pick('end'),
       ],
     };
@@ -45051,6 +45054,108 @@ describe('moveTaskToStage', (): void => {
     expect(movedLogs(decidedFirst)).toEqual([]);
   });
 
+  it('lets only one of a move and a return win', async (): Promise<void> => {
+    const overrides: Readonly<Record<string, NodeData>> = {
+      a2: {
+        returnBehavior: {
+          allowReturn: true,
+          allowedTargets: 'INITIATOR',
+          resubmitStrategy: 'RESTART',
+        },
+        stageMove: MOVE,
+      },
+    };
+    const movedFirst = createMoveFixture({ overrides });
+
+    await move(movedFirst);
+    await expect(
+      decide(
+        movedFirst,
+        'task-1',
+        'member-a2',
+        TaskDecisionActionEnum.RETURNED,
+      ),
+    ).rejects.toEqual(codeOf('TASK_NOT_PENDING'));
+
+    const returnedFirst = createMoveFixture({ overrides });
+
+    await decide(
+      returnedFirst,
+      'task-1',
+      'member-a2',
+      TaskDecisionActionEnum.RETURNED,
+    );
+    await expect(move(returnedFirst)).rejects.toEqual(
+      codeOf('TASK_NOT_PENDING'),
+    );
+  });
+
+  it('refuses while the case is not running', async (): Promise<void> => {
+    await expect(
+      move(
+        createMoveFixture({
+          instanceState: ApprovalInstanceStateEnum.RETURNED,
+        }),
+      ),
+    ).rejects.toEqual(codeOf('STAGE_MOVE_INSTANCE_NOT_RUNNING'));
+  });
+
+  it('gives the target its own deadline and the parent of the token it replaces', async (): Promise<void> => {
+    const fixture = createMoveFixture({
+      overrides: { b2: { sla: { duration: 'PT2H', onTimeout: 'REMIND' } } },
+      task: { slaDueAt: new Date('2020-01-01T00:00:00.000Z') },
+    });
+    const before = Date.now();
+    const moved = await move(fixture);
+
+    expect(moved.slaDueAt?.getTime()).toBeGreaterThanOrEqual(
+      before + 2 * 60 * 60 * 1000,
+    );
+    expect(
+      fixture.savedWorkflowTokens.find(({ id }) => id === moved.tokenId),
+    ).toMatchObject({ parentTokenId: 'token-parent' });
+  });
+
+  it('still meets a parallel branch that got to the join first, once', async (): Promise<void> => {
+    const base = areaWorkflow();
+    const parallel = (id: string): WorkflowDefinition['nodes'][number] =>
+      ({
+        ...base.nodes.find((node) => node.id === 'g1'),
+        id,
+        type: 'parallelGateway',
+      }) as WorkflowDefinition['nodes'][number];
+    const fixture = createMoveFixture({
+      processWorkflowSnapshot: {
+        ...base,
+        edges: [
+          edge('start', 'split'),
+          edge('split', 'g1'),
+          edge('g1', 'a2', { condition: 'form.area == "A"' }),
+          edge('g1', 'b2', { isDefault: true }),
+          edge('split', 'a1'),
+          edge('a1', 'join'),
+          edge('a2', 'join'),
+          edge('b2', 'join'),
+          edge('join', 'a3'),
+          edge('a3', 'end'),
+        ],
+        nodes: [
+          ...base.nodes.filter(({ id }) => !['b1', 'b3', 'g2'].includes(id)),
+          parallel('split'),
+          parallel('join'),
+        ],
+      },
+    });
+
+    await openSecondToken(fixture, 'join');
+
+    const moved = await move(fixture);
+
+    expect(openTasks(fixture).map(({ nodeId }) => nodeId)).toEqual(['b2']);
+    await decide(fixture, moved.id, 'member-b2');
+    expect(openTasks(fixture).map(({ nodeId }) => nodeId)).toEqual(['a3']);
+  });
+
   it('can be moved on, and back to where it came from', async (): Promise<void> => {
     const fixture = createMoveFixture({
       overrides: {
@@ -45177,6 +45282,43 @@ describe('moveTaskToStage', (): void => {
     await expect(move(fixture)).rejects.toEqual(
       codeOf('STAGE_MOVE_PARTLY_SIGNED'),
     );
+  });
+
+  it('refuses it too when the seat was transferred after that approval', async (): Promise<void> => {
+    const fixture = createMoveFixture({
+      candidates: [
+        createTaskCandidate({
+          id: 'c1',
+          memberId: 'member-first',
+          sequence: 0,
+          status: TaskCandidateStatusEnum.COMPLETED,
+        }),
+        createTaskCandidate({ id: 'c2', memberId: 'member-a2', sequence: 1 }),
+      ],
+      overrides: { a2: { decisionPolicy: { type: 'SEQUENTIAL' } } },
+      processTaskDecisions: [
+        createTaskDecision({ decidedByMemberId: 'member-first' }),
+      ],
+      task: { decisionPolicySnapshot: { type: 'SEQUENTIAL' } },
+    });
+
+    await decide(
+      fixture,
+      'task-1',
+      'member-a2',
+      TaskDecisionActionEnum.TRANSFERRED,
+      { transferToMemberId: 'member-new' },
+    );
+
+    const [replacement] = openTasks(fixture);
+
+    expect(replacement.id).not.toBe('task-1');
+    await expect(
+      move(fixture, {
+        movedByMemberId: 'member-new',
+        taskId: replacement.id,
+      }),
+    ).rejects.toEqual(codeOf('STAGE_MOVE_PARTLY_SIGNED'));
   });
 
   it('lets the delegate who holds the seat move it, and applies delegation on the target', async (): Promise<void> => {
@@ -45312,6 +45454,21 @@ describe('moveTaskToStage', (): void => {
       resubmitStrategy: 'FROM_RETURN_POINT',
       returnedFromNodeId: 'b2',
     });
+
+    // The resubmission of that very return, form still saying the other area.
+    const resubmitting = createMoveFixture({
+      instanceState: ApprovalInstanceStateEnum.RETURNED,
+      latestReturnActivity: returned,
+      task: { status: TaskStatusEnum.CANCELLED },
+    });
+
+    await resubmitting.service.resubmitApprovalInstance({
+      formDataJson: '{"amount":5,"area":"A"}',
+      initiatorMemberId: createApprovalInstance({}).initiatorMemberId,
+      instanceId: 'instance-1',
+      title: null,
+    });
+    expect(openTasks(resubmitting).map(({ nodeId }) => nodeId)).toEqual(['b2']);
   });
 
   it('refuses while another branch can still reach the target', async (): Promise<void> => {
@@ -45413,6 +45570,62 @@ describe('moveTaskToStage', (): void => {
         { transferToMemberId: 'member-a1' },
       ),
     ).rejects.toThrow('不允許與前面關卡的簽核者為同一人');
+    await expect(
+      fixture.service.reassignTask(moved.id, {
+        actorMemberId: 'admin-1',
+        fromMemberId: 'member-b2',
+        reason: REASON,
+        toMemberId: 'member-a1',
+      }),
+    ).rejects.toThrow();
+    expect(readLatestTask(fixture, moved.id)?.assigneeMemberId).toBe(
+      'member-b2',
+    );
+    await expect(
+      fixture.service.reassignTask(moved.id, {
+        actorMemberId: 'admin-1',
+        fromMemberId: 'member-b2',
+        reason: REASON,
+        toMemberId: 'member-new',
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it('keeps them off the stages after the target as well', async (): Promise<void> => {
+    const fixture = createMoveFixture({
+      additionalProcessTasks: [
+        createTask({
+          createdAt: new Date('2026-05-01T00:00:00.000Z'),
+          id: 'task-0',
+          nodeId: 'a1',
+          status: TaskStatusEnum.COMPLETED,
+          tokenId: 'token-0',
+        }),
+      ],
+      overrides: {
+        b3: {
+          approverResolver: {
+            memberIds: ['member-a1', 'member-b3'],
+            type: 'DIRECT',
+          },
+          excludeNodeActors: { nodeIds: ['b1', 'b2'], whenEmpty: 'FAIL' },
+        },
+      },
+      processTaskDecisions: [
+        createTaskDecision({
+          decidedByMemberId: 'member-a1',
+          id: 'decision-0',
+          taskId: 'task-0',
+        }),
+      ],
+    });
+    const moved = await move(fixture);
+
+    await decide(fixture, moved.id, 'member-b2');
+
+    expect(openTasks(fixture)).toEqual([
+      expect.objectContaining({ assigneeMemberId: 'member-b3', nodeId: 'b3' }),
+    ]);
   });
 
   it('lists where the member may move the stage to, without refusing', async (): Promise<void> => {
@@ -45430,7 +45643,51 @@ describe('moveTaskToStage', (): void => {
   });
 });
 
-describe('readStageMoveSourceNodeIds', (): void => {
+describe('readMovedExcludedNodeIds', (): void => {
+  // p leads to three areas; each signs 1, 2, 3 and they meet again at x.
+  const AREAS = ['a', 'b', 'c'] as const;
+  const lists: Readonly<Record<string, readonly string[]>> = {
+    a2: ['a1'],
+    a3: ['a1', 'a2'],
+    b3: ['b1', 'b2'],
+    c2: ['c1'],
+    c3: ['c1', 'c2'],
+    x: ['p'],
+  };
+  const stageOf = (id: string): UserTaskNode => {
+    const node = createUserTaskNode(id, id, `member-${id}`, 0, 0);
+
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        ...(lists[id]
+          ? { excludeNodeActors: { nodeIds: lists[id], whenEmpty: 'FAIL' } }
+          : {}),
+      },
+    } as UserTaskNode;
+  };
+  const workflow = {
+    edges: AREAS.flatMap((area) =>
+      ['p', `${area}1`, `${area}2`, `${area}3`, 'x']
+        .map((id, index, path) => [id, path[index + 1]])
+        .slice(0, -1)
+        .map(([source, target]) => ({
+          data: {},
+          id: `${source}_${target}`,
+          source,
+          target,
+          type: 'smoothstep',
+        })),
+    ),
+    nodes: [
+      stageOf('p'),
+      ...AREAS.flatMap((area) =>
+        [1, 2, 3].map((step) => stageOf(`${area}${step}`)),
+      ),
+      stageOf('x'),
+    ],
+  } as unknown as WorkflowDefinition;
   const moved = (nodeId: string, toNodeId: string): ActivityLogEntity =>
     createActivityLog({
       eventType: ActivityLogEventTypeEnum.TASK_STAGE_MOVED,
@@ -45442,26 +45699,42 @@ describe('readStageMoveSourceNodeIds', (): void => {
       eventType: ActivityLogEventTypeEnum.INSTANCE_RESUBMITTED,
       payload: { resubmitStrategy },
     });
+  const read = (
+    nodeId: string,
+    ...logs: readonly ActivityLogEntity[]
+  ): readonly string[] =>
+    [...readMovedExcludedNodeIds(workflow, logs, stageOf(nodeId))].sort();
 
-  it('follows several moves back, and copes with a move there and back', (): void => {
-    expect(
-      readStageMoveSourceNodeIds([moved('a', 'b'), moved('b', 'c')], 'c'),
-    ).toEqual(['b', 'a']);
-    expect(
-      readStageMoveSourceNodeIds([moved('a', 'b'), moved('b', 'a')], 'a'),
-    ).toEqual(['b']);
-    expect(readStageMoveSourceNodeIds([moved('a', 'b')], 'c')).toEqual([]);
+  it('is the own list when no move led here', (): void => {
+    expect(read('b3')).toEqual(['b1', 'b2']);
+    expect(read('a3', moved('a2', 'b2'))).toEqual(['a1', 'a2']);
+    expect(read('x', moved('a2', 'b2'))).toEqual(['p']);
+  });
+
+  it('takes the list of the stage it replaces', (): void => {
+    expect(read('b2', moved('a2', 'b2'))).toEqual(['a1']);
+    expect(read('b2', moved('a2', 'c2'), moved('c2', 'b2'))).toEqual([
+      'a1',
+      'c1',
+    ]);
+  });
+
+  it('adds the stages signed instead of the listed ones the move missed', (): void => {
+    expect(read('b3', moved('a2', 'b2'))).toEqual(['a1', 'b1', 'b2']);
+    // a1, then b2, then c3: three areas, three signers to keep apart.
+    expect(read('c3', moved('a2', 'b2'), moved('b3', 'c3'))).toEqual([
+      'a1',
+      'b1',
+      'b2',
+      'c1',
+      'c2',
+    ]);
   });
 
   it('forgets moves once the case starts over, not when it resumes', (): void => {
+    expect(read('b2', moved('a2', 'b2'), resubmitted('RESTART'))).toEqual([]);
     expect(
-      readStageMoveSourceNodeIds([moved('a', 'b'), resubmitted('RESTART')], 'b'),
-    ).toEqual([]);
-    expect(
-      readStageMoveSourceNodeIds(
-        [moved('a', 'b'), resubmitted('FROM_RETURN_POINT')],
-        'b',
-      ),
-    ).toEqual(['a']);
+      read('b2', moved('a2', 'b2'), resubmitted('FROM_RETURN_POINT')),
+    ).toEqual(['a1']);
   });
 });
