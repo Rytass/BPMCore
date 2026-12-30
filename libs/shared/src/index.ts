@@ -11,6 +11,7 @@ export * from './lib/identity';
 export * from './lib/inbox';
 export * from './lib/organization';
 export * from './lib/position-references';
+export * from './lib/stage-move';
 export * from './lib/status';
 export * from './lib/workflow';
 export * from './lib/workflow-graph';

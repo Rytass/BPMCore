@@ -128,6 +128,29 @@ export interface UserTaskNodeData extends BaseNodeData {
   readonly requireApprovalComment?: boolean;
   readonly returnBehavior: ReturnBehavior;
   readonly sla?: SlaConfig;
+  /**
+   * Lets whoever may sign this stage hand the whole stage to a peer stage
+   * (docs/33). Absent, nobody may. Read from the case's own snapshot.
+   */
+  readonly stageMove?: StageMoveConfig;
+}
+
+/**
+ * The peer stages an open stage may be moved to with
+ * `WorkflowEngineService.moveTaskToStage`, for stages an earlier gateway
+ * chooses between (the same review done by one of several areas). One way: to
+ * be able to move back, the other stage lists this one too. An older engine
+ * ignores this key.
+ */
+export interface StageMoveConfig {
+  /** User tasks this stage may be moved to. At least one, no repeats. */
+  readonly targetNodeIds: readonly string[];
+  /**
+   * Top-level form fields the host must give a value for on every move, such
+   * as the field the later gateways route on. A move that leaves one out, or
+   * brings any other, is refused, so the stage never moves without them.
+   */
+  readonly formFieldKeys?: readonly string[];
 }
 
 /**
