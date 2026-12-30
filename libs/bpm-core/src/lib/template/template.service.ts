@@ -20,6 +20,7 @@ import {
   readReachableWorkflowNodeIds,
   readTopLevelFieldKey,
   readReferencedPositionIds,
+  readStageMoveIssues,
 } from '@rytass/bpm-core-shared';
 import {
   FormDefinitionSchema,
@@ -1484,6 +1485,17 @@ export class TemplateService {
           formVersion.schema,
         )
       : [];
+    const stageMoveErrors = workflowResult.valid
+      ? version.workflowDefinition.nodes.flatMap((node): readonly string[] =>
+          node.type === 'userTask'
+            ? readStageMoveIssues(
+                version.workflowDefinition,
+                node,
+                formVersion.schema,
+              ).map((issue) => `workflow.nodes.${node.id}.stageMove: ${issue}`)
+            : [],
+        )
+      : [];
     const chainContinuationErrors = workflowResult.valid
       ? lintWorkflowChainContinuations(version.workflowDefinition)
       : [];
@@ -1527,6 +1539,7 @@ export class TemplateService {
       ...nodeActorSourceErrors,
       ...excludeNodeActorsErrors,
       ...excludeFormMembersErrors,
+      ...stageMoveErrors,
       ...chainContinuationErrors,
       ...approverFilledFieldErrors,
       ...approverFilledReadErrors,

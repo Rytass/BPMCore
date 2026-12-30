@@ -2266,6 +2266,12 @@ describe('TemplateService', () => {
       });
     });
 
+    it('rejects a stage that may be moved to one that is not its peer', async (): Promise<void> => {
+      await expect(
+        publish(['leaver'], { stageMove: { targetNodeIds: ['nowhere'] } }),
+      ).rejects.toThrow('workflow.nodes.task_manager.stageMove: ');
+    });
+
     it.each(['missing', 'note', 'owner', 'items.owner'])(
       'rejects %s, which is not a top-level member field',
       async (formPath): Promise<void> => {

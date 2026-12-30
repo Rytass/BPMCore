@@ -58,6 +58,7 @@ const ROUND_START_EVENTS: ReadonlySet<ActivityLogEventTypeEnum> = new Set([
 /** A person (or the engine on a person's seat) acted on the case. */
 const ACTED_EVENTS: ReadonlySet<ActivityLogEventTypeEnum> = new Set([
   ActivityLogEventTypeEnum.TASK_DECIDED,
+  ActivityLogEventTypeEnum.TASK_STAGE_MOVED,
   ActivityLogEventTypeEnum.ADHOC_DIRECTIVE_CREATED,
 ]);
 

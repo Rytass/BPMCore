@@ -1111,6 +1111,7 @@ export function isUserMeaningfulActivity(activityLog: ActivityLogRecord): boolea
     activityLog.eventType === 'SLA_TRIGGERED' ||
     activityLog.eventType === 'TASK_CANDIDATE_ACTIVATED' ||
     activityLog.eventType === 'TASK_REASSIGNED' ||
+    activityLog.eventType === 'TASK_STAGE_MOVED' ||
     activityLog.eventType === 'ADVANCE_FAILED' ||
     isNotableTaskCreation(activityLog) ||
     isHoldActivity(activityLog.eventType, readActivityPayload(activityLog)) ||
@@ -1264,6 +1265,7 @@ export function readActivityEventLabel(
   if (eventType === 'INSTANCE_RESUBMITTED') return '申請人重新送出';
   if (eventType === 'INSTANCE_RECALLED') return '申請人收回修改';
   if (eventType === 'TASK_RECALLED') return '簽核者取回重辦';
+  if (eventType === 'TASK_STAGE_MOVED') return '移轉關卡';
   if (eventType === 'TOKEN_CREATED') return '流程路徑已建立';
   if (eventType === 'ENGINE_PROCESS_REQUESTED') return '流程引擎已處理';
   if (isFormMemberSkip(eventType, payload)) return '已略過此關';
@@ -1474,6 +1476,23 @@ function readActivityDetail(
     // administrator, so a reassigned case no longer said who it had been
     // waiting on (usually someone who has left).
     return readTaskReassignedLabel(payload, memberProfilesById);
+  }
+
+  if (activityLog.eventType === 'TASK_STAGE_MOVED') {
+    // The entry's own node is the stage it left; the payload has the rest.
+    const toNodeId = readStringField(payload, 'toNodeId');
+    const toNodeLabel = workflow?.nodes.find((node) => node.id === toNodeId)
+      ?.data.label;
+    const reason = readStringField(payload, 'reason')?.trim();
+
+    return (
+      [
+        toNodeId ? `移轉到：${toNodeLabel || toNodeId}` : null,
+        reason ? `原因：${reason}` : null,
+      ]
+        .filter(isPresentText)
+        .join('；') || null
+    );
   }
 
   if (isHoldActivity(activityLog.eventType, payload)) {

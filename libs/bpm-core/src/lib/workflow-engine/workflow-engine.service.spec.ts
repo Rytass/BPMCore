@@ -127,6 +127,7 @@ import {
 } from '../template/template.enums';
 import { ActivityLogEntity } from './activity-log.entity';
 import { readTransferCarriedArrivals } from './inbox-task-arrival';
+import { MoveTaskToStageCommand, readStageMoveSourceNodeIds } from './stage-move';
 import { AdhocDirectiveEntity } from './adhoc-directive.entity';
 import {
   AdhocDirectiveStatusEnum,
@@ -44760,5 +44761,707 @@ describe('WorkflowEngineService previewSubmissionApprovers', (): void => {
         ),
       ),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+});
+
+describe('moveTaskToStage', (): void => {
+  // Two areas run the same two reviews; a gateway picks the area by the form
+  // field `area`, and so does the gateway after them.
+  const REASON = '案件屬於乙區';
+  const MOVE = { formFieldKeys: ['area'], targetNodeIds: ['b2'] } as const;
+
+  type NodeData = Partial<UserTaskNode['data']>;
+
+  const stage = (
+    id: string,
+    memberIds: readonly string[],
+    data: NodeData = {},
+  ): UserTaskNode => {
+    const node = createUserTaskNode(id, `關卡 ${id}`, memberIds[0], 0, 0);
+
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        approverResolver: { memberIds, type: 'DIRECT' },
+        ...data,
+      },
+    } as UserTaskNode;
+  };
+
+  const edge = (
+    source: string,
+    target: string,
+    data: WorkflowDefinition['edges'][number]['data'] = {},
+  ): WorkflowDefinition['edges'][number] => ({
+    data,
+    id: `${source}_${target}`,
+    source,
+    target,
+    type: 'smoothstep',
+  });
+
+  const areaWorkflow = (
+    overrides: Readonly<Record<string, NodeData>> = {},
+  ): WorkflowDefinition => {
+    const base = createExclusiveGatewayWorkflow();
+    const pick = (id: string): WorkflowDefinition['nodes'][number] => {
+      const node = base.nodes.find((candidate) => candidate.id === id);
+
+      if (!node) {
+        throw new Error(`no node ${id}`);
+      }
+
+      return node;
+    };
+    const gateway = (id: string): WorkflowDefinition['nodes'][number] => ({
+      ...pick('gateway_amount'),
+      id,
+    });
+    const areaEdges = (
+      source: string,
+      a: string,
+      b: string,
+    ): WorkflowDefinition['edges'] => [
+      edge(source, a, { condition: 'form.area == "A"', label: '甲區' }),
+      edge(source, b, { isDefault: true, label: '乙區' }),
+    ];
+
+    return {
+      ...base,
+      edges: [
+        edge('start', 'g1'),
+        ...areaEdges('g1', 'a1', 'b1'),
+        edge('a1', 'a2'),
+        edge('b1', 'b2'),
+        edge('a2', 'g2'),
+        edge('b2', 'g2'),
+        ...areaEdges('g2', 'a3', 'b3'),
+        edge('a3', 'end'),
+        edge('b3', 'end'),
+      ],
+      nodes: [
+        pick('start'),
+        gateway('g1'),
+        stage('a1', ['member-a1'], overrides['a1']),
+        stage('b1', ['member-b1'], overrides['b1']),
+        stage('a2', ['member-a2'], { stageMove: MOVE, ...overrides['a2'] }),
+        stage('b2', ['member-b2'], overrides['b2']),
+        gateway('g2'),
+        stage('a3', ['member-a3']),
+        stage('b3', ['member-b3']),
+        pick('end'),
+      ],
+    };
+  };
+
+  const createMoveFixture = ({
+    candidates = [createTaskCandidate({ memberId: 'member-a2' })],
+    overrides,
+    task = {},
+    ...options
+  }: {
+    readonly candidates?: readonly TaskCandidateEntity[];
+    readonly overrides?: Readonly<Record<string, NodeData>>;
+    readonly task?: Partial<TaskEntity>;
+  } & Partial<Parameters<typeof createServiceFixture>[0]> = {}): ServiceFixture =>
+    createServiceFixture({
+      currentVersionId: 'template-version-1',
+      decisionTask: createTask({
+        assigneeMemberId: 'member-a2',
+        nodeId: 'a2',
+        originalAssigneeMemberId: 'member-a2',
+        ...task,
+      }),
+      decisionToken: createWorkflowToken({
+        currentNodeId: 'a2',
+        parentTokenId: 'token-parent',
+        status: WorkflowTokenStatusEnum.WAITING,
+      }),
+      formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+      processFormData: { amount: 5, area: 'A' },
+      processFormDefinitionSnapshot: {
+        schema: {
+          fields: [
+            { fieldKey: 'amount', label: '金額', required: true, type: 'number' },
+            { fieldKey: 'area', label: '區別', required: true, type: 'text' },
+          ],
+          schemaVersion: 1,
+        },
+      },
+      processTaskCandidates: candidates,
+      processWorkflowSnapshot: areaWorkflow(overrides),
+      rollbackFailedTransactions: true,
+      templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+      ...options,
+    });
+
+  const move = (
+    fixture: ServiceFixture,
+    command: Partial<MoveTaskToStageCommand> = {},
+  ): Promise<TaskEntity> =>
+    fixture.service.moveTaskToStage({
+      formData: { area: 'B' },
+      movedByMemberId: 'member-a2',
+      reason: REASON,
+      targetNodeId: 'b2',
+      taskId: 'task-1',
+      ...command,
+    });
+
+  const decide = (
+    fixture: ServiceFixture,
+    taskId: string,
+    decidedByMemberId: string,
+    action = TaskDecisionActionEnum.APPROVED,
+    extra: Partial<DecideTaskInput> = {},
+  ): Promise<unknown> =>
+    fixture.service.decideTask({
+      action,
+      decidedByMemberId,
+      taskId,
+      ...extra,
+    } as DecideTaskInput);
+
+  const openTasks = (fixture: ServiceFixture): readonly TaskEntity[] =>
+    readLatestRows(fixture.savedTasks).filter((task) =>
+      [TaskStatusEnum.PENDING, TaskStatusEnum.IN_PROGRESS].includes(
+        task.status,
+      ),
+    );
+
+  const movedLogs = (fixture: ServiceFixture): readonly ActivityLogEntity[] =>
+    [...fixture.savedActivityLogs, ...fixture.savedSingleActivityLogs].filter(
+      ({ eventType }) => eventType === ActivityLogEventTypeEnum.TASK_STAGE_MOVED,
+    );
+
+  const openSecondToken = async (
+    fixture: ServiceFixture,
+    currentNodeId: string,
+  ): Promise<void> => {
+    const { manager } = (
+      fixture.service as unknown as {
+        readonly approvalInstanceRepository: {
+          readonly manager: Pick<EntityManager, 'transaction'>;
+        };
+      }
+    ).approvalInstanceRepository;
+
+    await manager.transaction((transactional) =>
+      transactional.getRepository(WorkflowTokenEntity).save(
+        createWorkflowToken({
+          currentNodeId,
+          id: 'token-90',
+          status: WorkflowTokenStatusEnum.WAITING,
+        }),
+      ),
+    );
+  };
+
+  const codeOf = (code: string): unknown =>
+    expect.objectContaining({ response: expect.objectContaining({ code }) });
+
+  it('closes the stage, opens the target, records why, and routes on the new value', async (): Promise<void> => {
+    const fixture = createMoveFixture();
+
+    const moved = await move(fixture, { impersonatorMemberId: 'admin-1' });
+
+    expect(moved).toMatchObject({
+      assigneeMemberId: 'member-b2',
+      nodeId: 'b2',
+      status: TaskStatusEnum.PENDING,
+    });
+    expect(readLatestTask(fixture, 'task-1')?.status).toBe(
+      TaskStatusEnum.CANCELLED,
+    );
+    expect(readLatestRows(fixture.savedTaskCandidates)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          memberId: 'member-a2',
+          status: TaskCandidateStatusEnum.CANCELLED,
+        }),
+        expect.objectContaining({
+          memberId: 'member-b2',
+          status: TaskCandidateStatusEnum.PENDING,
+        }),
+      ]),
+    );
+    expect(fixture.savedInstance?.formData).toEqual({ amount: 5, area: 'B' });
+    expect(movedLogs(fixture)).toEqual([
+      expect.objectContaining({
+        actorMemberId: 'member-a2',
+        nodeId: 'a2',
+        payload: {
+          changedFieldKeys: ['area'],
+          impersonatorMemberId: 'admin-1',
+          reason: REASON,
+          toNodeId: 'b2',
+          tokenId: moved.tokenId,
+        },
+        taskId: 'task-1',
+      }),
+    ]);
+    expect(fixture.savedDecision).toBeNull();
+    expect(
+      fixture.notificationService.resolveTaskNotifications,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({ supersedeOthers: true, taskId: 'task-1' }),
+    );
+    expect(
+      fixture.notificationService.createTaskAssignedNotification,
+    ).toHaveBeenCalledTimes(1);
+
+    await decide(fixture, moved.id, 'member-b2');
+
+    expect(openTasks(fixture).map(({ nodeId }) => nodeId)).toEqual(['b3']);
+  });
+
+  it('takes the case lock before it reads the task it judges', async (): Promise<void> => {
+    const fixture = createMoveFixture();
+
+    await move(fixture);
+
+    const lock = fixture.managerQuery.mock.calls.findIndex(([sql]) =>
+      sql.includes('pg_advisory_xact_lock'),
+    );
+
+    expect(fixture.managerQuery.mock.calls[lock][1]).toEqual(['instance-1']);
+    expect(
+      fixture.managerQuery.mock.invocationCallOrder[lock],
+    ).toBeLessThan(
+      fixture.transactionalTaskFindOne.mock.invocationCallOrder[1],
+    );
+  });
+
+  it('lets only one of a move, a decision and a second move win', async (): Promise<void> => {
+    const movedFirst = createMoveFixture();
+
+    await move(movedFirst);
+    await expect(decide(movedFirst, 'task-1', 'member-a2')).rejects.toThrow(
+      ConflictException,
+    );
+    await expect(move(movedFirst)).rejects.toEqual(codeOf('TASK_NOT_PENDING'));
+
+    const decidedFirst = createMoveFixture();
+
+    await decide(decidedFirst, 'task-1', 'member-a2');
+    await expect(move(decidedFirst)).rejects.toEqual(
+      codeOf('TASK_NOT_PENDING'),
+    );
+    expect(movedLogs(decidedFirst)).toEqual([]);
+  });
+
+  it('can be moved on, and back to where it came from', async (): Promise<void> => {
+    const fixture = createMoveFixture({
+      overrides: {
+        b2: { stageMove: { formFieldKeys: ['area'], targetNodeIds: ['a2'] } },
+      },
+    });
+    const there = await move(fixture);
+    const back = await move(fixture, {
+      formData: { area: 'A' },
+      movedByMemberId: 'member-b2',
+      targetNodeId: 'a2',
+      taskId: there.id,
+    });
+
+    expect(back.id).not.toBe('task-1');
+    expect(openTasks(fixture).map(({ id, nodeId }) => [id, nodeId])).toEqual([
+      [back.id, 'a2'],
+    ]);
+    expect(movedLogs(fixture)).toHaveLength(2);
+  });
+
+  it.each([
+    ['a stage without the setting', { a2: { stageMove: undefined } }, 'b2'],
+    ['a stage the setting does not list', {}, 'b1'],
+  ])('refuses %s', async (_name, overrides, targetNodeId): Promise<void> => {
+    const fixture = createMoveFixture({ overrides });
+
+    await expect(move(fixture, { targetNodeId })).rejects.toEqual(
+      codeOf('STAGE_MOVE_NOT_ALLOWED'),
+    );
+    expect(openTasks(fixture)).toEqual([]);
+    expect(fixture.savedTasks).toEqual([]);
+  });
+
+  it('asks for a reason and for exactly the listed fields, of the right type', async (): Promise<void> => {
+    const fixture = createMoveFixture();
+
+    await expect(move(fixture, { reason: '  ' })).rejects.toThrow(
+      BadRequestException,
+    );
+    await expect(move(fixture, { formData: undefined })).rejects.toThrow(
+      'exactly these form fields: area',
+    );
+    await expect(
+      move(fixture, { formData: { amount: 1, area: 'B' } }),
+    ).rejects.toThrow('exactly these form fields: area');
+    await expect(move(fixture, { formData: { area: 7 } })).rejects.toThrow(
+      '必須是文字',
+    );
+    await expect(move(fixture, { formData: { area: '' } })).rejects.toThrow(
+      '缺少必填欄位',
+    );
+    await expect(
+      move(fixture, { expectedFormDataFingerprint: 'stale' }),
+    ).rejects.toThrow('form data changed');
+    expect(fixture.savedTasks).toEqual([]);
+  });
+
+  it('refuses somebody who holds no seat, or whose turn has not come', async (): Promise<void> => {
+    const fixture = createMoveFixture({
+      candidates: [
+        createTaskCandidate({ id: 'c1', memberId: 'member-a2', sequence: 0 }),
+        createTaskCandidate({
+          id: 'c2',
+          memberId: 'member-next',
+          sequence: 1,
+          status: TaskCandidateStatusEnum.WAITING,
+        }),
+      ],
+    });
+
+    await expect(
+      move(fixture, { movedByMemberId: 'member-b2' }),
+    ).rejects.toThrow(ConflictException);
+    await expect(
+      move(fixture, { movedByMemberId: 'member-next' }),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('closes every seat of a group stage', async (): Promise<void> => {
+    const fixture = createMoveFixture({
+      candidates: [
+        createTaskCandidate({ id: 'c1', memberId: 'member-a2' }),
+        createTaskCandidate({ id: 'c2', memberId: 'member-other' }),
+      ],
+      overrides: { a2: { decisionPolicy: { type: 'PARALLEL_ALL' } } },
+      task: {
+        assigneeMemberId: null,
+        decisionPolicySnapshot: { type: 'PARALLEL_ALL' },
+      },
+    });
+
+    await move(fixture);
+
+    expect(
+      readLatestRows(fixture.savedTaskCandidates)
+        .filter(({ taskId }) => taskId === 'task-1')
+        .map(({ status }) => status),
+    ).toEqual([
+      TaskCandidateStatusEnum.CANCELLED,
+      TaskCandidateStatusEnum.CANCELLED,
+    ]);
+  });
+
+  it('refuses a stage somebody has already approved', async (): Promise<void> => {
+    const fixture = createMoveFixture({
+      candidates: [
+        createTaskCandidate({ id: 'c1', memberId: 'member-a2' }),
+        createTaskCandidate({
+          id: 'c2',
+          memberId: 'member-other',
+          status: TaskCandidateStatusEnum.COMPLETED,
+        }),
+      ],
+      processTaskDecisions: [
+        createTaskDecision({ decidedByMemberId: 'member-other' }),
+      ],
+      task: {
+        assigneeMemberId: null,
+        decisionPolicySnapshot: { type: 'PARALLEL_ALL' },
+      },
+    });
+
+    await expect(move(fixture)).rejects.toEqual(
+      codeOf('STAGE_MOVE_PARTLY_SIGNED'),
+    );
+  });
+
+  it('lets the delegate who holds the seat move it, and applies delegation on the target', async (): Promise<void> => {
+    const fixture = createMoveFixture({
+      candidates: [
+        createTaskCandidate({
+          memberId: 'member-agent',
+          originalMemberId: 'member-a2',
+        }),
+      ],
+      delegationResolutionByMember: {
+        'member-b2': {
+          delegationChain: [
+            {
+              from: 'member-b2',
+              reason: 'GLOBAL',
+              ruleId: 'rule-1',
+              to: 'member-b2-agent',
+            },
+          ],
+          finalAssigneeMemberId: 'member-b2-agent',
+        },
+      },
+      task: { assigneeMemberId: 'member-agent' },
+    });
+
+    await expect(
+      move(fixture, { movedByMemberId: 'member-agent' }),
+    ).resolves.toMatchObject({
+      assigneeMemberId: 'member-b2-agent',
+      originalAssigneeMemberId: 'member-b2',
+    });
+  });
+
+  it.each([
+    [
+      'an added signer still open',
+      {
+        additionalProcessTasks: [
+          createTask({
+            adhocOriginTaskId: 'task-1',
+            id: 'task-90',
+            isAdhoc: true,
+            nodeId: 'a2',
+          }),
+        ],
+      },
+    ],
+    [
+      'a countersign waiting for the next stage',
+      { processAdhocDirectives: [createAdhocDirective({ originNodeId: 'a2' })] },
+    ],
+  ])('refuses with %s', async (_name, options): Promise<void> => {
+    await expect(move(createMoveFixture(options))).rejects.toEqual(
+      codeOf('STAGE_MOVE_ADHOC_OPEN'),
+    );
+  });
+
+  it('refuses a stage on hold, and an ad-hoc task', async (): Promise<void> => {
+    await expect(
+      move(createMoveFixture({ task: { status: TaskStatusEnum.ON_HOLD } })),
+    ).rejects.toEqual(codeOf('TASK_ON_HOLD'));
+    await expect(
+      move(createMoveFixture({ task: { isAdhoc: true } })),
+    ).rejects.toEqual(codeOf('STAGE_MOVE_NOT_ALLOWED'));
+  });
+
+  it('takes the stage notification along', async (): Promise<void> => {
+    const fixture = createMoveFixture({
+      processAdhocDirectives: [
+        createAdhocDirective({
+          originNodeId: 'a2',
+          type: AdhocDirectiveTypeEnum.STAGE_NOTIFY,
+        }),
+      ],
+    });
+    const moved = await move(fixture);
+
+    expect(readLatestRows(fixture.savedAdhocDirectives)).toEqual([
+      expect.objectContaining({
+        originNodeId: 'b2',
+        originTaskId: moved.id,
+        status: AdhocDirectiveStatusEnum.PENDING,
+      }),
+    ]);
+  });
+
+  it('leaves every other branch alone', async (): Promise<void> => {
+    const fixture = createMoveFixture({
+      additionalProcessTasks: [
+        createTask({ id: 'task-90', nodeId: 'a3', tokenId: 'token-90' }),
+      ],
+    });
+
+    await openSecondToken(fixture, 'a3');
+    await move(fixture);
+
+    expect(
+      fixture.savedWorkflowTokens.find(({ id }) => id === 'token-90')?.status,
+    ).not.toBe(WorkflowTokenStatusEnum.CONSUMED);
+    expect(readLatestTask(fixture, 'task-90')).toBeUndefined();
+  });
+
+  it('resumes on the stage it was moved to after a return', async (): Promise<void> => {
+    const fixture = createMoveFixture({
+      overrides: {
+        b2: {
+          returnBehavior: {
+            allowReturn: true,
+            allowedTargets: 'INITIATOR',
+            resubmitStrategy: 'FROM_RETURN_POINT',
+          },
+        },
+      },
+    });
+    const moved = await move(fixture);
+
+    await decide(
+      fixture,
+      moved.id,
+      'member-b2',
+      TaskDecisionActionEnum.RETURNED,
+    );
+
+    const returned = fixture.savedSingleActivityLogs
+      .concat(fixture.savedActivityLogs)
+      .find(
+        ({ eventType }) =>
+          eventType === ActivityLogEventTypeEnum.INSTANCE_RETURNED,
+      );
+
+    expect(returned?.payload).toMatchObject({
+      resubmitStrategy: 'FROM_RETURN_POINT',
+      returnedFromNodeId: 'b2',
+    });
+  });
+
+  it('refuses while another branch can still reach the target', async (): Promise<void> => {
+    const base = areaWorkflow();
+    const fixture = createMoveFixture({
+      processWorkflowSnapshot: {
+        ...base,
+        edges: [...base.edges, edge('a2', 'b1')],
+      },
+    });
+
+    await openSecondToken(fixture, 'b1');
+    await expect(move(fixture)).rejects.toEqual(
+      codeOf('STAGE_MOVE_TARGET_BUSY'),
+    );
+    await expect(
+      fixture.service.listStageMoveTargets('task-1', 'member-a2'),
+    ).resolves.toEqual([]);
+  });
+
+  it.each([
+    [
+      'its entry condition is false',
+      { b2: { entryCondition: 'form.amount > 1000' } },
+    ],
+    [
+      'everyone on it is excluded and it asks to be skipped',
+      {
+        b2: {
+          approverResolver: {
+            memberIds: [createApprovalInstance({}).initiatorMemberId],
+            type: 'DIRECT',
+          },
+          excludeInitiator: { whenEmpty: 'SKIP_NODE' },
+        },
+      },
+    ],
+  ] as readonly (readonly [string, Readonly<Record<string, NodeData>>])[])(
+    'refuses a target that would be skipped because %s',
+    async (_name, overrides): Promise<void> => {
+      const fixture = createMoveFixture({ overrides });
+
+      await expect(move(fixture)).rejects.toEqual(
+        codeOf('STAGE_MOVE_TARGET_SKIPPED'),
+      );
+      expect(openTasks(fixture).map(({ nodeId }) => nodeId)).not.toContain(
+        'a3',
+      );
+    },
+  );
+
+  it('keeps the signer of the first stage it came through off the target', async (): Promise<void> => {
+    // member-a1 signed a1 and is also an approver of b2.
+    const exclusion = (nodeId: string): ExcludeNodeActorsConfig => ({
+      nodeIds: [nodeId],
+      whenEmpty: 'FAIL',
+    });
+    const signedBefore = {
+      additionalProcessTasks: [
+        createTask({
+          createdAt: new Date('2026-05-01T00:00:00.000Z'),
+          id: 'task-0',
+          nodeId: 'a1',
+          status: TaskStatusEnum.COMPLETED,
+          tokenId: 'token-0',
+        }),
+      ],
+      processTaskDecisions: [
+        createTaskDecision({
+          decidedByMemberId: 'member-a1',
+          id: 'decision-0',
+          taskId: 'task-0',
+        }),
+      ],
+    };
+    const fixture = createMoveFixture({
+      ...signedBefore,
+      overrides: {
+        a2: { excludeNodeActors: exclusion('a1'), stageMove: MOVE },
+        b2: {
+          approverResolver: {
+            memberIds: ['member-a1', 'member-b2'],
+            type: 'DIRECT',
+          },
+          excludeNodeActors: exclusion('b1'),
+        },
+      },
+    });
+    const moved = await move(fixture);
+
+    expect(moved.assigneeMemberId).toBe('member-b2');
+    // Nor may the seat be handed to them afterwards.
+    await expect(
+      decide(
+        fixture,
+        moved.id,
+        'member-b2',
+        TaskDecisionActionEnum.TRANSFERRED,
+        { transferToMemberId: 'member-a1' },
+      ),
+    ).rejects.toThrow('不允許與前面關卡的簽核者為同一人');
+  });
+
+  it('lists where the member may move the stage to, without refusing', async (): Promise<void> => {
+    const fixture = createMoveFixture();
+
+    await expect(
+      fixture.service.listStageMoveTargets('task-1', 'member-a2'),
+    ).resolves.toEqual([
+      { formFieldKeys: ['area'], nodeId: 'b2', nodeLabel: '關卡 b2' },
+    ]);
+    await expect(
+      fixture.service.listStageMoveTargets('task-1', 'member-b2'),
+    ).resolves.toEqual([]);
+    expect(fixture.savedTasks).toEqual([]);
+  });
+});
+
+describe('readStageMoveSourceNodeIds', (): void => {
+  const moved = (nodeId: string, toNodeId: string): ActivityLogEntity =>
+    createActivityLog({
+      eventType: ActivityLogEventTypeEnum.TASK_STAGE_MOVED,
+      nodeId,
+      payload: { toNodeId },
+    });
+  const resubmitted = (resubmitStrategy: string): ActivityLogEntity =>
+    createActivityLog({
+      eventType: ActivityLogEventTypeEnum.INSTANCE_RESUBMITTED,
+      payload: { resubmitStrategy },
+    });
+
+  it('follows several moves back, and copes with a move there and back', (): void => {
+    expect(
+      readStageMoveSourceNodeIds([moved('a', 'b'), moved('b', 'c')], 'c'),
+    ).toEqual(['b', 'a']);
+    expect(
+      readStageMoveSourceNodeIds([moved('a', 'b'), moved('b', 'a')], 'a'),
+    ).toEqual(['b']);
+    expect(readStageMoveSourceNodeIds([moved('a', 'b')], 'c')).toEqual([]);
+  });
+
+  it('forgets moves once the case starts over, not when it resumes', (): void => {
+    expect(
+      readStageMoveSourceNodeIds([moved('a', 'b'), resubmitted('RESTART')], 'b'),
+    ).toEqual([]);
+    expect(
+      readStageMoveSourceNodeIds(
+        [moved('a', 'b'), resubmitted('FROM_RETURN_POINT')],
+        'b',
+      ),
+    ).toEqual(['a']);
   });
 });

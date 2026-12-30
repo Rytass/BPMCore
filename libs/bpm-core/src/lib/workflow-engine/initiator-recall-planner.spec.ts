@@ -38,6 +38,7 @@ describe('hasActedSinceRoundStart', (): void => {
   it.each([
     ActivityLogEventTypeEnum.TASK_DECIDED,
     ActivityLogEventTypeEnum.ADHOC_DIRECTIVE_CREATED,
+    ActivityLogEventTypeEnum.TASK_STAGE_MOVED,
   ])('is true once %s follows the submit', (eventType): void => {
     expect(
       hasActedSinceRoundStart([

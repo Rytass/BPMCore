@@ -21,6 +21,7 @@ export * from './dto/submit-approval-instance.input';
 export * from './inbox-column-provider';
 export * from './initiator-custom-fields-resolver.token';
 export * from './instance-guard.token';
+export type { MoveTaskToStageCommand, StageMoveTarget } from './stage-move';
 export * from './task-candidate.entity';
 export * from './task-decision.entity';
 export * from './task.entity';

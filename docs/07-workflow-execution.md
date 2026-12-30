@@ -1328,6 +1328,7 @@ planner 依下表順序檢查，第一條不過就回它的碼；全部通過才
 白名單外的典型例子，全部會被擋：
 
 - `TASK_DECIDED`：任何決定，含轉簽、SLA 自動核准與升級。
+- `TASK_STAGE_MOVED`（把關卡移到同級關卡，§5.8）。
 - `TASK_CANDIDATE_ACTIVATED`、`TASK_REASSIGNED`（管理員改派）、`TASK_HOLD_RELEASED`（加簽結束，回到原簽核人）。
 - `ADHOC_DIRECTIVE_CREATED`：任何人在 s0 之後下的臨時指令，包括 N 的持有人只下通知指令。
 - 其他人（含 N 的持有人）取消指令的 `ADHOC_DIRECTIVE_CANCELLED`；取回者取消非結案通知的指令。
@@ -1465,7 +1466,7 @@ X 維持 `COMPLETED`，D 除了 `recalledAt` 之外，與它的簽章都原樣�
   - 宿主：執行期選項 `BPMRootRuntimeOptions.initiatorRecallEnabled: true`，預設關（比照 `signerRecallEnabled`）。宿主先確認自己認得 `INSTANCE_RECALLED` 事件再打開，見下方「宿主事件」。
   - 範本：`WorkflowDefinition.allowInitiatorRecall: true`。讀案件自己的 snapshot，所以只對開了之後發布、再送出的案件有效。沒設或 `false` 就不能收回。
 - **誰能收回**：只有案件的發起人（`initiatorMemberId`）。宿主替別人操作時，和重送一樣以發起人身分呼叫 service。
-- **「還沒有人處理」**：從最新一筆 `INSTANCE_STARTED` 或 `INSTANCE_RESUBMITTED` 之後，沒有任何 `TASK_DECIDED`（同意、拒絕、退回、簽核人自己轉派都算，SLA 自動同意也算）也沒有 `ADHOC_DIRECTIVE_CREATED`（臨時加簽、前置審核、完成通知與階段通知都算：都是簽核人在這張單上的操作）。管理員改派（`TASK_REASSIGNED`）不算處理：被改派的人還沒決定，收回會一併取消那張任務。
+- **「還沒有人處理」**：從最新一筆 `INSTANCE_STARTED` 或 `INSTANCE_RESUBMITTED` 之後，沒有任何 `TASK_DECIDED`（同意、拒絕、退回、簽核人自己轉派都算，SLA 自動同意也算）也沒有 `ADHOC_DIRECTIVE_CREATED`（臨時加簽、前置審核、完成通知與階段通知都算：都是簽核人在這張單上的操作）。簽核人把關卡移到同級關卡（`TASK_STAGE_MOVED`，§5.8）也算處理。管理員改派（`TASK_REASSIGNED`）不算處理：被改派的人還沒決定，收回會一併取消那張任務。
   - 打開任務不算處理。
   - 多人關卡只要有一人決定就算已處理。
   - 退回後重送的案件，只看重送之後；前一輪的決定不算。
@@ -1485,6 +1486,18 @@ X 維持 `COMPLETED`，D 除了 `recalledAt` 之外，與它的簽章都原樣�
   6. 宿主事件 `INSTANCE_RECALLED`（`{ actorMemberId }`）。
 - **重送**：`readLatestReturnedInstanceContext` 同時讀 `INSTANCE_RETURNED` 與 `INSTANCE_RECALLED`，最新的是收回時回 `null`，重送一律 `RESTART`。不這樣做的話，「曾被以 `FROM_RETURN_POINT` 退回 → 重送 → 收回 → 重送」會讀到上一輪的退回點，略過前面的關卡。從起點重跑和 `RESTART` 退回後重送一樣：路線上的知會節點與 webhook 會再觸發一次，接收端要能處理同一張單的重複通知。
 - **查詢**：`canRecallApprovalInstance(instanceId)` 用同一套規則回答登入者現在能不能收回；不拿鎖，真正收回時再判一次。
+
+### 5.8 移到同級關卡（`moveTaskToStage`）
+
+關卡設了 `stageMove`（見 [08-frontend-schema.md](./08-frontend-schema.md)）時，輪到簽的人可以把整關交給設定裡的另一關。不是決定，不產生簽章；沒設就不能移。
+
+- 只給宿主在伺服器端呼叫 `WorkflowEngineService.moveTaskToStage`，沒有 GraphQL 操作；`listStageMoveTargets` 回答現在能移去哪些關。
+- 同一把案件鎖內：原關任務與開著的席位 `CANCELLED`、寫入 `formFieldKeys` 的欄位、寫活動 `TASK_STAGE_MOVED`（`nodeId` 是原關；payload `{ changedFieldKeys, reason, toNodeId, tokenId, impersonatorMemberId? }`），再照 §4.3 在目的關建立待簽。
+- 宿主事件只有目的關的 `NODE_ACTIVATED`；原關沒有另外的事件。
+- `BPM_INSTANCE_GUARD` 不會被呼叫。
+- 拒絕碼是 `STAGE_MOVE_ERROR_CODES`，409，body 形狀同簽核者取回。
+
+加簽、會簽、代理、時限、退回與排除規則各自怎麼處理，見 [33-move-to-peer-stage-adr.md](./33-move-to-peer-stage-adr.md) §4。
 
 ## 6. SLA 與 Boundary Timer Event
 
