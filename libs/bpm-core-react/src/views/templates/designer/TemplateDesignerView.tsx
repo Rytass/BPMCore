@@ -9787,15 +9787,18 @@ function readWorkflowViewport(
   );
 }
 
+/** The fields a condition can test or a service node can write: those with a value. */
 function readConditionFieldOptions(
   schema: FormDefinitionSchema | null,
 ): readonly ConditionFieldOption[] {
   return (
-    schema?.fields.map((field) => ({
-      fieldType: field.type,
-      id: field.fieldKey,
-      name: `${field.label} (${field.fieldKey})`,
-    })) ?? []
+    schema?.fields
+      .filter((field) => field.type !== 'static_text')
+      .map((field) => ({
+        fieldType: field.type,
+        id: field.fieldKey,
+        name: `${field.label} (${field.fieldKey})`,
+      })) ?? []
   );
 }
 

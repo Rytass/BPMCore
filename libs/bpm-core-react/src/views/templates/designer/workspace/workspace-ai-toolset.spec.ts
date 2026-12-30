@@ -129,7 +129,12 @@ describe('workspace assistant toolset', (): void => {
     const TOOL_NAMES = new Set(ALL_TOOLS.map((tool) => tool.name));
     // Identifiers that read like tool names: form field type ids and the
     // open_panel `dry_run` value.
-    const FIELD_TYPE_IDS = new Set(['dry_run', 'file_upload', 'org_unit']);
+    const FIELD_TYPE_IDS = new Set([
+      'dry_run',
+      'file_upload',
+      'org_unit',
+      'static_text',
+    ]);
     const TEXTS: readonly (readonly [string, string])[] = [
       ['workspace prompt', WORKSPACE_CHAT_SYSTEM_PROMPT],
       ['workflow prompt', WORKFLOW_CHAT_SYSTEM_PROMPT],

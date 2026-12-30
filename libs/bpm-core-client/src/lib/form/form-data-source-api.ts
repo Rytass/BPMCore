@@ -182,6 +182,7 @@ const OPTION_RESULT_FIELDS = `
   dataSourceVersion
   nextCursor
   options {
+    href
     label
     value
   }
@@ -192,6 +193,7 @@ const RESOLVE_RESULT_FIELDS = `
   dataSourceKey
   dataSourceVersion
   options {
+    href
     label
     value
   }

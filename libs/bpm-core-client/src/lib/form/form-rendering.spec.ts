@@ -1363,3 +1363,22 @@ describe('date rules when the checked schema is a part of a form', () => {
     ).toEqual({});
   });
 });
+
+describe('static_text field', () => {
+  it('gets no key in the values, whatever was there', () => {
+    const fields: readonly FormFieldDefinition[] = [
+      {
+        fieldKey: 'note',
+        label: '說明',
+        required: false,
+        text: '請先閱讀',
+        type: 'static_text',
+      },
+      { fieldKey: 'name', label: '姓名', required: false, type: 'text' },
+    ];
+
+    expect(
+      Object.keys(buildFormRendererValues(fields, { name: 'A', note: 'x' })),
+    ).toEqual(['name']);
+  });
+});

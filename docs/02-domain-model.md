@@ -97,9 +97,10 @@ interface MemberMetadata {
 | 選擇 | select / radio / checkbox（含動態資料源）                       |
 | 人員 | member（人員選擇，值為成員 id，可複選）                         |
 | 組織 | org_unit（組織選擇，值為單一組織 id；條件可比對等於、不等於、屬於任一個，與「有填／沒填」） |
-| 進階 | file_upload、signature_pad、table、sub_form、address            |
-| 系統 | org_picker、user_picker、money（含幣別）                        |
-| 動態 | calculated_field（公式）、reference_field（查主檔）             |
+| 顯示 | static_text（文字標籤，只顯示文字與連結、沒有值）                                           |
+| 進階 | file_upload、signature_pad、table、sub_form、address                                        |
+| 系統 | org_picker、user_picker、money（含幣別）                                                    |
+| 動態 | calculated_field（公式）、reference_field（查主檔）                                         |
 
 ### 條件邏輯
 

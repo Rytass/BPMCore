@@ -1253,6 +1253,7 @@ export const readExpressionFieldType = (field: FormFieldDefinition): string => {
   }
 };
 
+/** The fields an expression can read: a 文字標籤 holds no value. */
 const readSchemaFields = (
   schema: FormDefinitionSchema | null | undefined,
 ): readonly FormFieldDefinition[] =>
@@ -1260,6 +1261,7 @@ const readSchemaFields = (
     ? schema.fields.filter(
         (field): field is FormFieldDefinition =>
           typeof field?.fieldKey === 'string' &&
+          field.type !== 'static_text' &&
           !RESERVED_PATH_SEGMENTS.has(field.fieldKey),
       )
     : [];

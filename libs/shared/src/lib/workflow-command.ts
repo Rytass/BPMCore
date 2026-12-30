@@ -1542,6 +1542,14 @@ function applySetEdgeCondition(
   const nextFieldKey =
     command.fieldKey ?? targetEdge.data.conditionFieldKey ?? null;
   const field = readConditionField(schema, nextFieldKey);
+
+  if (field?.type === 'static_text') {
+    return reject(
+      state,
+      `「${field.label}」是文字標籤，沒有值，不能當條件；請選其他欄位。`,
+    );
+  }
+
   const nextOperator = readNextConditionOperator(
     field,
     command.operator ?? targetEdge.data.conditionOperator ?? null,

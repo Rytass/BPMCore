@@ -158,6 +158,11 @@ const PROPS_SCHEMA: JsonSchema = objectSchema(
       description:
         '限定可選的人（僅 member）：依組織圖的任職與主管設定，送出時伺服器會再檢查。null 表示不限制。',
     },
+    text: {
+      description:
+        '文字標籤顯示的內容（僅 static_text，必填）：純文字，保留換行；http://、https://、mailto: 開頭的網址會變成連結，不支援 HTML。',
+      type: 'string',
+    },
   },
   [],
 );
@@ -288,7 +293,7 @@ export const FORM_TOOLSET: readonly WorkflowTool[] = [
   },
   {
     description:
-      '新增一個表單欄位。key 省略時依名稱自動產生；afterKey 指定插在哪個欄位之後，省略則加在最後。select／autocomplete／radio／checkbox 可帶 options（省略時預設兩個選項）；table 可帶 columns（省略時預設一個文字欄）。其他設定放 props，驗證放 validation。寬度預設與表單設計器相同：長文字、附件、表格為 FULL，其餘 HALF。',
+      '新增一個表單欄位。key 省略時依名稱自動產生；afterKey 指定插在哪個欄位之後，省略則加在最後。select／autocomplete／radio／checkbox 可帶 options（省略時預設兩個選項）；table 可帶 columns（省略時預設一個文字欄）。static_text（文字標籤）只顯示 props.text 的文字、沒有值，不能必填，也不能當條件；label 只是設計器裡的名稱，不會顯示在表單上。其他設定放 props，驗證放 validation。寬度預設與表單設計器相同：長文字、附件、表格、文字標籤為 FULL，其餘 HALF。',
     inputSchema: objectSchema(
       {
         afterKey: { type: ['string', 'null'] },
@@ -470,6 +475,7 @@ export function readFormSnapshot(state: FormDesignerState): FormSnapshot {
           ...(field.type === 'text' || field.type === 'textarea'
             ? ['displayAs']
             : []),
+          ...(field.type === 'static_text' ? ['text'] : []),
         ]
           .filter((key) => record[key] !== undefined)
           .map((key) => [key, record[key]]),

@@ -162,6 +162,14 @@ describe('readCaseCopy', () => {
     expect(result.changedLabels).toEqual(['欄位 a']);
   });
 
+  it('does not ask to fill in a field that became a static text', (): void => {
+    const result = copy([text('a')], [field('a', 'static_text')], { a: 'x' });
+
+    expect(result.values).toEqual({});
+    expect(result.changedLabels).toEqual([]);
+    expect(result.removedLabels).toEqual([]);
+  });
+
   it.each([
     [
       'select',

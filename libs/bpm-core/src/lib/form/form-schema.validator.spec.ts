@@ -2847,3 +2847,90 @@ describe('form schema validator', () => {
     });
   });
 });
+
+describe('static_text field', () => {
+  const NOTE = {
+    fieldKey: 'note',
+    label: '說明',
+    required: false,
+    text: '請先閱讀 https://example.com/guide',
+    type: 'static_text',
+  };
+  const NAME = {
+    fieldKey: 'name',
+    label: '姓名',
+    required: false,
+    type: 'text',
+  };
+  const lint = (...fields: readonly unknown[]): readonly string[] =>
+    lintFormSchemaJson(
+      JSON.stringify({ fields, schemaVersion: 1 }),
+      JSON.stringify({ layout: [], schemaVersion: 1 }),
+    ).errors;
+
+  it('is accepted with its text and a display condition', (): void => {
+    expect(lint({ ...NOTE, visibleWhen: 'form.name == "x"' }, NAME)).toEqual(
+      [],
+    );
+  });
+
+  it.each([
+    ['text', { text: '  ' }],
+    ['text', { text: undefined }],
+    ['text', { text: 'x'.repeat(2001) }],
+    ['required', { required: true }],
+    ['hidden', { hidden: true }],
+    ['readonly', { readonly: true }],
+    ['filterable', { filterable: true }],
+    ['defaultValue', { defaultValue: 'x' }],
+    ['placeholder', { placeholder: 'x' }],
+    ['description', { description: 'x' }],
+    ['requiredWhen', { requiredWhen: 'form.name == "x"' }],
+    ['readonlyWhen', { readonlyWhen: 'form.name == "x"' }],
+  ])('refuses a bad %s: %j', (key, patch): void => {
+    const errors = lint({ ...NOTE, ...patch }, NAME);
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(`schema.fields[0].${key}`);
+  });
+
+  it('cannot be read by a condition of the form', (): void => {
+    expect(lint(NOTE, { ...NAME, visibleWhen: 'form.note == "x"' })).toEqual([
+      'schema.fields[1].visibleWhen 不可引用文字標籤欄位（沒有值）：note',
+    ]);
+  });
+
+  it('cannot feed an option source', (): void => {
+    expect(
+      lint(NOTE, {
+        dataSource: {
+          bindings: [
+            { from: { fieldKey: 'note', kind: 'FIELD' }, parameter: 'q' },
+          ],
+          key: 'demo',
+          version: 1,
+        },
+        fieldKey: 'pick',
+        label: '選項',
+        required: false,
+        type: 'select',
+      }).some((error) =>
+        error.endsWith('must not reference a static_text field'),
+      ),
+    ).toBe(true);
+  });
+
+  it('is not a table column', (): void => {
+    expect(
+      lint({
+        columns: [NOTE],
+        fieldKey: 'items',
+        label: '明細',
+        required: false,
+        type: 'table',
+      }),
+    ).toEqual([
+      'schema.fields[0].columns[0].type is not supported for a table column',
+    ]);
+  });
+});

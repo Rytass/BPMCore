@@ -54,6 +54,7 @@ export type FieldAccessIssueCode =
   /** @deprecated No longer emitted (ADR 29 §1): an approver may fill a `file_upload` field. Kept so a host's exhaustive `switch` keeps compiling. */
   | 'approverFilledFieldFileUpload'
   | 'approverFilledFieldFormRule'
+  | 'approverFilledFieldStaticText'
   | 'approverFilledMultipleFillNodesOnPath'
   | 'approverFilledTableDataSourceColumn'
   | 'fieldAccessAutoApprove'
@@ -462,6 +463,14 @@ export function readFormFieldFillIssues(
   });
 
   return [
+    ...(field.type === 'static_text'
+      ? [
+          issue(
+            'approverFilledFieldStaticText',
+            WORKFLOW_LINT_MESSAGES.approverFilledFieldStaticText(fieldKey),
+          ),
+        ]
+      : []),
     ...APPROVER_FILLED_FORM_RULES.filter((rule): boolean =>
       rule === 'required' || rule === 'hidden' || rule === 'readonly'
         ? field[rule] === true

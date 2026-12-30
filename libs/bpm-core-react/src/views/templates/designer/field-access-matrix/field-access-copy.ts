@@ -81,6 +81,7 @@ export const FIELD_ACCESS_FILL_BLOCKER_LABELS: Readonly<
 > = {
   approverFilledFieldDataSource: '選項來自資料來源，不能補填',
   approverFilledFieldFormRule: '表單已設定必填、顯示或預設值等規則，不能補填',
+  approverFilledFieldStaticText: '文字標籤沒有值，不能補填',
   approverFilledTableDataSourceColumn:
     '此欄是其他資料來源欄的選項依據，相依欄也必須開放給同一節點補填',
 };
