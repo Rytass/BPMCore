@@ -12,6 +12,7 @@ const SCHEMA = {
   fields: [
     { fieldKey: 'area', label: '區別', required: true, type: 'text' },
     { fieldKey: 'owner', label: '負責人', required: false, type: 'member' },
+    { fieldKey: 'hint', label: '說明', text: '請先確認', type: 'static_text' },
   ],
   schemaVersion: 1,
 } as unknown as FormDefinitionSchema;
@@ -311,14 +312,18 @@ describe('readStageMoveIssues', (): void => {
     expect(issuesOf({ ...toB, ...source }, target)).toEqual([]);
   });
 
-  it('refuses a field that is missing or holds more than a plain value', (): void => {
+  it('refuses a field that is missing or does not hold a plain value', (): void => {
     expect(
       issuesOf({
-        stageMove: { formFieldKeys: ['gone', 'owner'], targetNodeIds: ['b'] },
+        stageMove: {
+          formFieldKeys: ['gone', 'owner', 'hint'],
+          targetNodeIds: ['b'],
+        },
       }),
     ).toEqual([
       expect.stringContaining('不存在'),
-      expect.stringContaining('不支援'),
+      expect.stringContaining('「負責人」：不支援'),
+      expect.stringContaining('「說明」：不支援'),
     ]);
   });
 });

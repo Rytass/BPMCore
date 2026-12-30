@@ -8,11 +8,13 @@ import type {
 import { readReachableWorkflowNodeIds } from './workflow-reachability';
 
 // Values of these types come with something else to keep in step: an
-// attachment binding, a pick checked against an organization, table rows.
+// attachment binding, a pick checked against an organization, table rows. A
+// static text field holds no value at all.
 const UNSUPPORTED_FIELD_TYPES: readonly FormFieldDefinition['type'][] = [
   'file_upload',
   'member',
   'org_unit',
+  'static_text',
   'table',
 ];
 
@@ -290,7 +292,7 @@ function readFieldIssue(
 
   return UNSUPPORTED_FIELD_TYPES.includes(field.type) ||
     ('dataSource' in field && field.dataSource !== undefined)
-    ? `簽核節點 ${labelOf(source)} 移轉時不能更新欄位「${field.label || fieldKey}」：不支援表格、附件、人員、單位與動態選項欄位。`
+    ? `簽核節點 ${labelOf(source)} 移轉時不能更新欄位「${field.label || fieldKey}」：不支援表格、附件、人員、單位、文字標籤與動態選項欄位。`
     : null;
 }
 
