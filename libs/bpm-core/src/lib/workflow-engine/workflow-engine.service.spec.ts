@@ -8,6 +8,7 @@ import {
 import {
   type BPMExpressionValue,
   MemberMetadata,
+  readNodeActorSourceIssues,
 } from '@rytass/bpm-core-shared';
 import { StaticBPMExpressionFunctionRegistry } from '../expression-function/expression-function.registry';
 import type { BPMExpressionFunction } from '../expression-function/expression-function.types';
@@ -45639,6 +45640,72 @@ describe('moveTaskToStage', (): void => {
       expect.objectContaining({ assigneeMemberId: 'member-b3', nodeId: 'b3' }),
     ]);
   });
+
+  it.each<readonly [string, readonly string[], readonly TaskEntity[]]>([
+    ['signed once', ['decision-p'], []],
+    [
+      'when the moved stage was signed in an earlier round',
+      ['decision-p', 'decision-a2'],
+      [
+        createTask({
+          createdAt: new Date('2026-04-01T00:00:00.000Z'),
+          id: 'task-a2-old',
+          nodeId: 'a2',
+          status: TaskStatusEnum.COMPLETED,
+          tokenId: 'token-a2-old',
+        }),
+      ],
+    ],
+  ])(
+    'reads a later "who signed earlier" from the stage signed before the move: %s',
+    async (_name, decisionIds, olderTasks): Promise<void> => {
+      const sources = ['p', 'a2'];
+      const base = areaWorkflow({
+        b3: { approverResolver: { nodeIds: sources, type: 'NODE_ACTOR' } },
+      });
+      const workflow: WorkflowDefinition = {
+        ...base,
+        edges: [
+          ...base.edges.filter(({ source }) => source !== 'start'),
+          edge('start', 'p'),
+          edge('p', 'g1'),
+        ],
+        nodes: [...base.nodes, stage('p', ['member-p'])],
+      };
+      const fixture = createMoveFixture({
+        additionalProcessTasks: [
+          createTask({
+            createdAt: new Date('2026-04-15T00:00:00.000Z'),
+            id: 'task-p',
+            nodeId: 'p',
+            status: TaskStatusEnum.COMPLETED,
+            tokenId: 'token-p',
+          }),
+          ...olderTasks,
+        ],
+        processTaskDecisions: decisionIds.map((id) =>
+          createTaskDecision({
+            decidedByMemberId: id.replace('decision-', 'member-'),
+            id,
+            taskId: id === 'decision-p' ? 'task-p' : 'task-a2-old',
+          }),
+        ),
+        processWorkflowSnapshot: workflow,
+        task: { createdAt: new Date('2026-05-01T00:00:00.000Z') },
+      });
+
+      // Publish accepts it: every case passes p.
+      expect(readNodeActorSourceIssues(workflow, 'b3', sources)).toEqual([]);
+
+      const moved = await move(fixture);
+
+      await decide(fixture, moved.id, 'member-b2');
+
+      expect(openTasks(fixture)).toEqual([
+        expect.objectContaining({ assigneeMemberId: 'member-p', nodeId: 'b3' }),
+      ]);
+    },
+  );
 
   it('lists where the member may move the stage to, without refusing', async (): Promise<void> => {
     const fixture = createMoveFixture();
