@@ -297,6 +297,15 @@ bump resolves automatically again.
 Full publish commands, and why the backend and frontend packages publish from
 different directories, are in `docs/api-reference.md` → "Publish Procedure".
 
+## Pull Requests and Compatibility
+
+Hosts upgrade these packages on their own, so an upgrade should need a version
+bump and `runMigrations()`, nothing else. Write and review every pull request
+to the rules in `.claude/skills/advancing-pull-requests/SKILL.md`: new behaviour
+is opt-in, exports and GraphQL only grow, migrations only add, and what cannot
+stay compatible is upgraded by code before it becomes a manual step. A breaking
+change needs a maintainer's agreement before it is merged.
+
 ## Auth Model
 
 BPMCore does not own login, token issuance, or a user table. The host app is
