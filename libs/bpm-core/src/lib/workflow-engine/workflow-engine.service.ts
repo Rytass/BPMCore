@@ -13813,7 +13813,9 @@ export class WorkflowEngineService {
    * the same transaction share a `created_at`, so every (node, token) tied for
    * newest counts as one batch. An older batch is never used in place of a
    * newest one nobody approved. Ad-hoc approvals, approvals on cancelled
-   * tasks and approvals the SLA timeout made do not count.
+   * tasks and approvals the SLA timeout made do not count. A stage the case was
+   * moved off ({@link moveTaskToStage}) was not walked, so neither that batch
+   * nor an older one of the same stage is read.
    */
   private async readNodeActorMemberIds(
     manager: EntityManager,
@@ -13839,13 +13841,17 @@ export class WorkflowEngineService {
     instance: ApprovalInstanceEntity,
     nodeIds: readonly string[],
   ): Promise<readonly TaskDecisionEntity[]> {
-    const tasks = await manager.getRepository(TaskEntity).find({
-      where: {
-        instanceId: instance.id,
-        isAdhoc: false,
-        nodeId: In([...nodeIds]),
-      },
-    });
+    const tasks = await this.dropMovedOffTasks(
+      manager,
+      instance,
+      await manager.getRepository(TaskEntity).find({
+        where: {
+          instanceId: instance.id,
+          isAdhoc: false,
+          nodeId: In([...nodeIds]),
+        },
+      }),
+    );
 
     if (tasks.length === 0) {
       return [];
@@ -13899,6 +13905,44 @@ export class WorkflowEngineService {
         (first, second) =>
           first.decidedAt.getTime() - second.decidedAt.getTime(),
       );
+  }
+
+  /**
+   * `tasks` without the ones a stage move closed, and without the older ones of
+   * the same stage. A task made there after the move stays: the case came back.
+   */
+  private async dropMovedOffTasks(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    tasks: readonly TaskEntity[],
+  ): Promise<readonly TaskEntity[]> {
+    const cancelledTasks = tasks.filter(
+      ({ status }) => status === TaskStatusEnum.CANCELLED,
+    );
+
+    if (cancelledTasks.length === 0) {
+      return tasks;
+    }
+
+    const movedLogs = await manager.getRepository(ActivityLogEntity).find({
+      where: {
+        eventType: ActivityLogEventTypeEnum.TASK_STAGE_MOVED,
+        instanceId: instance.id,
+        taskId: In(cancelledTasks.map(({ id }) => id)),
+      },
+    });
+    const movedTasks = cancelledTasks.filter(({ id }) =>
+      movedLogs.some(({ taskId }) => taskId === id),
+    );
+
+    return tasks.filter(
+      (task) =>
+        !movedTasks.some(
+          (moved) =>
+            moved.nodeId === task.nodeId &&
+            moved.createdAt.getTime() >= task.createdAt.getTime(),
+        ),
+    );
   }
 
   private async resolvePositionCandidates(
