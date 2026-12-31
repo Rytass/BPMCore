@@ -9728,36 +9728,14 @@ export class WorkflowEngineService {
       },
       where: { taskId: In(tasks.map((task) => task.id)) },
     });
-    const candidatesByTaskId = candidates.reduce<
-      ReadonlyMap<string, readonly string[]>
-    >((currentMap, candidate) => {
-      const nextMap = new Map(currentMap);
-      const memberIds = nextMap.get(candidate.taskId) ?? [];
-
-      nextMap.set(candidate.taskId, [...memberIds, candidate.memberId]);
-
-      return nextMap;
-    }, new Map<string, readonly string[]>());
-
-    const openCandidatesByTaskId = candidates
-      .filter(
+    const candidatesByTaskId = groupCandidateMemberIds(candidates);
+    const openCandidatesByTaskId = groupCandidateMemberIds(
+      candidates.filter(
         (candidate) =>
           candidate.status === TaskCandidateStatusEnum.PENDING ||
           candidate.status === TaskCandidateStatusEnum.CLAIMED,
-      )
-      .reduce<ReadonlyMap<string, readonly string[]>>(
-        (currentMap, candidate) => {
-          const nextMap = new Map(currentMap);
-
-          nextMap.set(candidate.taskId, [
-            ...(nextMap.get(candidate.taskId) ?? []),
-            candidate.memberId,
-          ]);
-
-          return nextMap;
-        },
-        new Map<string, readonly string[]>(),
-      );
+      ),
+    );
 
     const nodeSummaries = await this.readTaskNodeSummaries(tasks);
 
@@ -18120,6 +18098,29 @@ function chunkArray<T>(
     { length: Math.ceil(items.length / size) },
     (_, index): readonly T[] => items.slice(index * size, (index + 1) * size),
   );
+}
+
+/**
+ * The candidates' member ids by task, in the order given. One pass over the
+ * rows: a batch read brings the candidates of up to 100 cases at once, and
+ * copying the map per row would hold the event loop for seconds.
+ */
+function groupCandidateMemberIds(
+  candidates: readonly Pick<TaskCandidateEntity, 'memberId' | 'taskId'>[],
+): ReadonlyMap<string, readonly string[]> {
+  const memberIdsByTaskId = new Map<string, string[]>();
+
+  candidates.forEach(({ memberId, taskId }): void => {
+    const memberIds = memberIdsByTaskId.get(taskId);
+
+    if (memberIds) {
+      memberIds.push(memberId);
+    } else {
+      memberIdsByTaskId.set(taskId, [memberId]);
+    }
+  });
+
+  return memberIdsByTaskId;
 }
 
 /** `rows` in the order of `ids`; rows of one id keep the order they came in. */
