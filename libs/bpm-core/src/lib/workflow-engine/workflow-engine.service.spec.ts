@@ -23635,6 +23635,274 @@ describe('WorkflowEngineService', () => {
     });
   });
 
+  describe('any number of cases in one read', () => {
+    const TEMPLATE_ID = '2f6a1c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+    const ids = Array.from(
+      { length: 250 },
+      (_, index): string =>
+        `a0000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    );
+    const [INVOLVED_ID, NOTIFIED_ID, SUPPLEMENT_ID, HIDDEN_ID] = ids;
+
+    type FindOptions = Readonly<{
+      where?: Readonly<{ id?: { readonly value: readonly string[] } }>;
+    }>;
+
+    // The database's side: it answers in its own order (reversed here), and
+    // the participant and the notified conditions name one case each.
+    function createManyFixture(
+      rootOptions?: BPMRootRuntimeOptions,
+      templateViewerGrantReader?: TemplateViewerGrantReader,
+    ): ReturnType<typeof createServiceFixture> &
+      Readonly<{ singleReads: jest.SpyInstance; supplement: jest.Mock }> {
+      const fixture = createServiceFixture({
+        currentVersionId: 'template-version-1',
+        formVersionStatus: FormDefinitionVersionStatusEnum.PUBLISHED,
+        rootOptions,
+        templateVersionStatus: ApprovalTemplateVersionStatusEnum.PUBLISHED,
+        templateViewerGrantReader,
+      });
+      const supplement = jest.fn(() =>
+        Promise.resolve(new Set([SUPPLEMENT_ID])),
+      );
+
+      fixture.rootInstanceFind.mockImplementation((options) =>
+        Promise.resolve(
+          [...((options as FindOptions | undefined)?.where?.id?.value ?? [])]
+            .reverse()
+            .map((id) =>
+              createApprovalInstance({ id, templateId: TEMPLATE_ID }),
+            ),
+        ),
+      );
+      fixture.rootInstanceQueryBuilder.getRawMany.mockImplementation(() => {
+        const sql = String(
+          fixture.rootInstanceQueryBuilder.andWhere.mock.lastCall?.[0],
+        );
+
+        return Promise.resolve([
+          { id: sql.includes('"existingTask"') ? NOTIFIED_ID : INVOLVED_ID },
+        ]);
+      });
+      Object.assign(fixture.service, {
+        supplementEligibility: {
+          listSupplementPositionInstanceIds: supplement,
+        },
+      });
+
+      return Object.assign(fixture, {
+        singleReads: jest.spyOn(
+          fixture.service as unknown as {
+            canReadApprovalInstance(): Promise<boolean>;
+          },
+          'canReadApprovalInstance',
+        ),
+        supplement,
+      });
+    }
+
+    const failingPolicy = (): jest.Mocked<BPMWorkflowReadPolicy> => ({
+      readAllExcludedTemplateIds: jest.fn<
+        Promise<readonly string[]>,
+        [BPMAuthContext]
+      >(() => Promise.reject(new Error('policy down'))),
+    });
+    const admin = (): BPMAuthContext => ({
+      ...createAuthContext('member-admin'),
+      roles: ['BPM_ADMIN'],
+    });
+
+    it('reads nothing for an empty list, the policy included', async (): Promise<void> => {
+      const workflowReadPolicy = failingPolicy();
+      const { rootInstanceFind, service } = createManyFixture({
+        workflowReadPolicy,
+      });
+
+      await expect(
+        service.listApprovalInstancesByIds([], admin(), { batched: true }),
+      ).resolves.toEqual([]);
+      await expect(
+        service.listTasksByInstanceIds(['instance-1'], admin()),
+      ).resolves.toEqual([]);
+      await expect(
+        service.listActivityLogsByInstanceIds([], admin()),
+      ).resolves.toEqual([]);
+      expect(rootInstanceFind).not.toHaveBeenCalled();
+      expect(
+        workflowReadPolicy.readAllExcludedTemplateIds,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('splits a long list, counts a repeated id once and keeps the order of the ids', async (): Promise<void> => {
+      const { rootInstanceFind, service } = createManyFixture();
+      const instances = await service.listApprovalInstancesByIds(
+        [ids[7].toUpperCase(), ...ids, ids[3]],
+        undefined,
+        { batched: true },
+      );
+
+      expect(instances.map(({ id }) => id)).toEqual([
+        ids[7],
+        ...ids.filter((id) => id !== ids[7]),
+      ]);
+      expect(
+        rootInstanceFind.mock.calls.map(
+          ([options]) => (options as FindOptions).where?.id?.value.length,
+        ),
+      ).toEqual([100, 100, 50]);
+    });
+
+    it('still refuses more than 100 ids without batched', async (): Promise<void> => {
+      const { service } = createManyFixture();
+
+      await expect(service.listApprovalInstancesByIds(ids)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('opens what the single read opens without asking case by case', async (): Promise<void> => {
+      const { rootInstanceQueryBuilder, service, singleReads, supplement } =
+        createManyFixture();
+      const instances = await service.listApprovalInstancesByIds(
+        ids.slice(0, 100),
+        createAuthContext('member-reader'),
+        { batched: true },
+      );
+
+      expect(instances.map(({ id }) => id)).toEqual([
+        INVOLVED_ID,
+        NOTIFIED_ID,
+        SUPPLEMENT_ID,
+      ]);
+      expect(rootInstanceQueryBuilder.getRawMany).toHaveBeenCalledTimes(2);
+      expect(supplement).toHaveBeenCalledTimes(1);
+      expect(singleReads).not.toHaveBeenCalled();
+    });
+
+    it('asks nothing more for a reader with read-all', async (): Promise<void> => {
+      const { rootInstanceQueryBuilder, service } = createManyFixture();
+
+      await expect(
+        service.listApprovalInstancesByIds([HIDDEN_ID], admin(), {
+          batched: true,
+        }),
+      ).resolves.toHaveLength(1);
+      expect(rootInstanceQueryBuilder.getRawMany).not.toHaveBeenCalled();
+    });
+
+    it('holds a reader with read-all to participation on a template the policy excludes', async (): Promise<void> => {
+      const { service } = createManyFixture({
+        workflowReadPolicy: {
+          readAllExcludedTemplateIds: () => [TEMPLATE_ID],
+        },
+      });
+      const instances = await service.listApprovalInstancesByIds(
+        [HIDDEN_ID, INVOLVED_ID],
+        admin(),
+        { batched: true },
+      );
+
+      expect(instances.map(({ id }) => id)).toEqual([INVOLVED_ID]);
+    });
+
+    it('leaves out the cases a failing policy could not judge, and asks it once for the whole list', async (): Promise<void> => {
+      const workflowReadPolicy = failingPolicy();
+      const { service } = createManyFixture({ workflowReadPolicy });
+      const instances = await service.listApprovalInstancesByIds(ids, admin(), {
+        batched: true,
+      });
+
+      expect(instances.map(({ id }) => id)).toEqual([
+        INVOLVED_ID,
+        NOTIFIED_ID,
+        SUPPLEMENT_ID,
+      ]);
+      expect(
+        workflowReadPolicy.readAllExcludedTemplateIds,
+      ).toHaveBeenCalledTimes(1);
+    });
+
+    it('opens a case of a template a viewer grant names, only when the scope asks for grants', async (): Promise<void> => {
+      const { service } = createManyFixture(undefined, {
+        readGrantedTemplateIds: () => Promise.resolve([TEMPLATE_ID]),
+      } as unknown as TemplateViewerGrantReader);
+      const viewer = createAuthContext('member-viewer');
+
+      await expect(
+        service.listApprovalInstancesByIds(
+          [HIDDEN_ID],
+          { ...viewer, includeTemplateViewerGrants: true },
+          { batched: true },
+        ),
+      ).resolves.toHaveLength(1);
+      await expect(
+        service.listApprovalInstancesByIds([HIDDEN_ID], viewer, {
+          batched: true,
+        }),
+      ).resolves.toEqual([]);
+    });
+
+    it('returns the tasks of the cases the member may open, case by case, with their candidates', async (): Promise<void> => {
+      const { rootTaskFind, service, taskCandidateFind } = createManyFixture();
+
+      rootTaskFind.mockResolvedValue([
+        createTask({ id: 'task-notified-1', instanceId: NOTIFIED_ID }),
+        createTask({ id: 'task-involved', instanceId: INVOLVED_ID }),
+        createTask({ id: 'task-notified-2', instanceId: NOTIFIED_ID }),
+      ]);
+      taskCandidateFind.mockResolvedValue([
+        createTaskCandidate({
+          memberId: 'member-candidate',
+          status: TaskCandidateStatusEnum.PENDING,
+          taskId: 'task-involved',
+        }),
+      ]);
+
+      const tasks = await service.listTasksByInstanceIds(
+        [HIDDEN_ID, INVOLVED_ID, NOTIFIED_ID],
+        createAuthContext('member-reader'),
+      );
+
+      expect(tasks.map(({ id }) => id)).toEqual([
+        'task-involved',
+        'task-notified-1',
+        'task-notified-2',
+      ]);
+      expect(tasks[0]).toMatchObject({
+        candidateMemberIds: ['member-candidate'],
+        openCandidateMemberIds: ['member-candidate'],
+      });
+      expect(rootTaskFind).toHaveBeenCalledTimes(1);
+      expect(rootTaskFind).toHaveBeenCalledWith({
+        order: { createdAt: 'ASC' },
+        where: { instanceId: In([NOTIFIED_ID, INVOLVED_ID]) },
+      });
+    });
+
+    it('returns the activity logs of the cases the member may open, case by case', async (): Promise<void> => {
+      const { rootActivityLogFind, service } = createManyFixture();
+
+      rootActivityLogFind.mockResolvedValue([
+        createActivityLog({ id: 'log-notified', instanceId: NOTIFIED_ID }),
+        createActivityLog({ id: 'log-involved', instanceId: INVOLVED_ID }),
+      ]);
+
+      const logs = await service.listActivityLogsByInstanceIds(
+        [HIDDEN_ID, INVOLVED_ID, NOTIFIED_ID],
+        createAuthContext('member-reader'),
+      );
+
+      expect(logs.map(({ id }) => id)).toEqual([
+        'log-involved',
+        'log-notified',
+      ]);
+      expect(rootActivityLogFind).toHaveBeenCalledWith({
+        order: { seq: 'ASC' },
+        where: { instanceId: In([NOTIFIED_ID, INVOLVED_ID]) },
+      });
+    });
+  });
+
   describe('read-all narrowed per template (workflowReadPolicy)', () => {
     // Template ids are uuids: the policy drops anything else, so these have
     // to be real ones. The case under test belongs to `EXCLUDED_ID`.
