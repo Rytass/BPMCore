@@ -2266,6 +2266,12 @@ describe('TemplateService', () => {
       });
     });
 
+    it('rejects a stage that may be moved to one that is not its peer', async (): Promise<void> => {
+      await expect(
+        publish(['leaver'], { stageMove: { targetNodeIds: ['nowhere'] } }),
+      ).rejects.toThrow('workflow.nodes.task_manager.stageMove: ');
+    });
+
     it.each(['missing', 'note', 'owner', 'items.owner'])(
       'rejects %s, which is not a top-level member field',
       async (formPath): Promise<void> => {
@@ -2568,6 +2574,103 @@ describe('TemplateService', () => {
 
     const rulePublishLine = (fieldKey: string, rule: string): string =>
       `formData.${fieldKey} is filled in by an approver, so the form cannot set ${rule} on it`;
+
+    describe('a field a move to a peer stage leaves empty', (): void => {
+      // Two lines, a1 > a2 and b1 > b2; b1 fills the field in and the edge out
+      // of b2 reads it, which is sound until a2 may be moved to b2.
+      const areaWorkflow = ({
+        filledBy = ['b1'],
+        movable = true,
+      }: {
+        readonly filledBy?: readonly string[];
+        readonly movable?: boolean;
+      } = {}): WorkflowDefinition => {
+        const base = createFieldAccessWorkflow([[]]);
+        const template = base.nodes.find(({ type }) => type === 'userTask');
+        const task = (
+          id: string,
+          data: Readonly<Record<string, unknown>> = {},
+        ): WorkflowDefinition['nodes'][number] =>
+          ({
+            ...template,
+            data: {
+              ...template?.data,
+              fieldAccess: filledBy.includes(id) ? [fillable('amount')] : [],
+              label: id,
+              ...data,
+            },
+            id,
+          }) as unknown as WorkflowDefinition['nodes'][number];
+        const gateway = (id: string): WorkflowDefinition['nodes'][number] =>
+          ({
+            data: { gatewayRole: 'split', label: id },
+            id,
+            position: { x: 0, y: 0 },
+            type: 'exclusiveGateway',
+          }) as unknown as WorkflowDefinition['nodes'][number];
+        const edge = (
+          source: string,
+          target: string,
+          data: WorkflowDefinition['edges'][number]['data'] = {},
+        ): WorkflowDefinition['edges'][number] => ({
+          data,
+          id: `${source}_${target}`,
+          source,
+          target,
+          type: 'smoothstep',
+        });
+
+        return {
+          ...base,
+          edges: [
+            edge('start', 'g'),
+            edge('g', 'a1', { condition: 'form.note == "A"' }),
+            edge('g', 'b1', { isDefault: true }),
+            edge('a1', 'a2'),
+            edge('a2', 'end'),
+            edge('b1', 'b2'),
+            edge('b2', 'g2'),
+            edge('g2', 'b3', { condition: 'form.amount > 100' }),
+            edge('g2', 'end', { isDefault: true }),
+            edge('b3', 'end'),
+          ],
+          nodes: [
+            ...base.nodes.filter(({ type }) => type !== 'userTask'),
+            gateway('g'),
+            gateway('g2'),
+            task('a1'),
+            task('a2', movable ? { stageMove: { targetNodeIds: ['b2'] } } : {}),
+            task('b1'),
+            task('b2'),
+            task('b3'),
+          ],
+        };
+      };
+      const publishAreas = (
+        options?: Parameters<typeof areaWorkflow>[0],
+      ): Promise<string> =>
+        publishError(
+          createTableConditionPublishService({
+            schema: fillSchema,
+            workflowDefinition: areaWorkflow(options),
+          }),
+        );
+
+      it('is refused when a later condition reads it', async (): Promise<void> => {
+        const message = await publishAreas();
+
+        expect(message).toContain('workflow stageMove: ');
+        expect(message).toContain('amount');
+      });
+
+      it('publishes without the move, or when both lines fill it in', async (): Promise<void> => {
+        await expect(publishAreas({ movable: false })).resolves.toBe('');
+        await expect(publishAreas({ filledBy: ['a1', 'b1'] })).resolves.toBe(
+          '',
+        );
+        await expect(publishAreas({ filledBy: ['b2'] })).resolves.toBe('');
+      });
+    });
 
     it('publishes when every approver-filled field is a plain field with no form rules', async (): Promise<void> => {
       const service = createTableConditionPublishService({

@@ -104,6 +104,52 @@ describe('applyWorkflowCommand', () => {
     expect(result.error).toContain('無法刪除');
   });
 
+  it('takes a deleted stage out of the stages others may be moved to', () => {
+    const add = { nodeType: 'userTask', type: 'addNode' } as const;
+    const options = deterministicEdgeIds();
+    const withStages = [add, add, add].reduce(
+      (state, command) => applyWorkflowCommand(state, command, options).state,
+      initialState(),
+    );
+    const [first, second, third] = withStages.definition.nodes
+      .filter(({ type }) => type === 'userTask')
+      .map(({ id }) => id);
+    const targetsAfterDelete = (
+      targetNodeIds: readonly string[],
+    ): readonly string[] | undefined => {
+      const { state } = applyWorkflowCommand(
+        {
+          ...withStages,
+          definition: {
+            ...withStages.definition,
+            nodes: withStages.definition.nodes.map((node) =>
+              node.type === 'userTask' && node.id === first
+                ? {
+                    ...node,
+                    data: { ...node.data, stageMove: { targetNodeIds } },
+                  }
+                : node,
+            ),
+          },
+        },
+        { nodeId: second, type: 'deleteNode' },
+      );
+      const kept = state.definition.nodes.find(({ id }) => id === first);
+
+      return kept?.type === 'userTask'
+        ? kept.data.stageMove?.targetNodeIds
+        : [];
+    };
+
+    expect(targetsAfterDelete([second, third])).toEqual([third]);
+    expect(targetsAfterDelete([third])).toEqual([third]);
+    expect(targetsAfterDelete([second])).toBeUndefined();
+    // A hand-written draft without the list.
+    expect(
+      targetsAfterDelete(undefined as unknown as readonly string[]),
+    ).toBeUndefined();
+  });
+
   describe('a second end node', () => {
     const run = (
       state: WorkflowDesignerState,

@@ -908,6 +908,26 @@ describe('signer recall planner', (): void => {
           ).resolves.toEqual({ refusalCode });
         },
       );
+
+      it('refuses the recall once the next stage was moved to a peer stage', async (): Promise<void> => {
+        await expect(
+          plan(
+            withExtra(seedBaselineApprovedState(), {
+              activityLogs: [
+                createLog(LATER_SEQ, {
+                  actorMemberId: 'member-rival',
+                  eventType: ActivityLogEventTypeEnum.TASK_STAGE_MOVED,
+                  nodeId: NEXT_NODE,
+                  payload: { toNodeId: 'task_peer' },
+                  taskId: NEXT_TASK_ID,
+                }),
+              ],
+            }),
+          ),
+        ).resolves.toEqual({
+          refusalCode: SIGNER_RECALL_ERROR_CODES.NEXT_STAGE_ACTED,
+        });
+      });
     });
   });
 

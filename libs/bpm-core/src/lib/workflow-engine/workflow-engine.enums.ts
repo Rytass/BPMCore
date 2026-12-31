@@ -145,6 +145,8 @@ export enum ActivityLogEventTypeEnum {
   TASK_REASSIGNED = 'TASK_REASSIGNED',
   /** A signer took back their own approval; the next stage's open task was cancelled. */
   TASK_RECALLED = 'TASK_RECALLED',
+  /** A signer handed the whole stage to a peer stage; the task was cancelled and the target got its own. */
+  TASK_STAGE_MOVED = 'TASK_STAGE_MOVED',
   TOKEN_ADVANCED = 'TOKEN_ADVANCED',
   TOKEN_CREATED = 'TOKEN_CREATED',
   /** An administrator re-queued a FAILED NOTIFY webhook delivery (ADR 18 §3.10). */

@@ -12,6 +12,7 @@ import {
   readNodeRequiredFieldKeys,
   readFilterableFieldPaths,
   SIGNER_RECALL_ERROR_CODES,
+  STAGE_MOVE_ERROR_CODES,
   type SignerRecallErrorCode,
   INITIATOR_RECALL_ERROR_CODES,
   TASK_ACTION_ERROR_CODES,
@@ -235,6 +236,14 @@ import {
 import { TemplateViewerGrantReader } from './template-viewer-grant.reader';
 import { readDistinctSubmitterMemberId } from './instance-submitter';
 import { TaskDecisionEntity } from './task-decision.entity';
+import {
+  createStageMoveRefusal,
+  hasStageMoves,
+  MoveTaskToStageCommand,
+  readMovedExcludedNodeIds,
+  readStageMoveTargetNodeIds,
+  StageMoveTarget,
+} from './stage-move';
 import {
   planSignerRecall,
   type SignerRecallPlan,
@@ -1147,6 +1156,8 @@ interface NodeExclusions {
   readonly initiatorMemberIds: readonly string[];
   readonly memberIds: readonly string[];
   readonly nodeActorMemberIds: readonly string[];
+  /** The stages `nodeActorMemberIds` were read from. */
+  readonly nodeActorNodeIds: readonly string[];
 }
 
 type AdhocTargetValue = {
@@ -2987,22 +2998,31 @@ export class WorkflowEngineService {
           input.action === TaskDecisionActionEnum.TRANSFERRED &&
           options.transferReason === undefined &&
           isNodeActorsExcluded(taskNode) &&
-          transferToMemberId !== null &&
-          (await this.isExcludedSeatTarget(
+          transferToMemberId !== null
+        ) {
+          const excludedNodeIds = await this.readExcludedNodeActorNodeIds(
             manager,
             instance,
             taskNode,
-            await this.readExcludedNodeActorMemberIds(
+          );
+
+          if (
+            await this.isExcludedSeatTarget(
               manager,
               instance,
-              readExcludedNodeActorNodeIds(taskNode),
-            ),
-            transferToMemberId,
-          ))
-        ) {
-          throw new ConflictException(
-            `簽核節點「${taskNode.data.label}」不允許與前面關卡的簽核者為同一人，不能將任務轉交給前面${readNodeActorNodeNames(instance, readExcludedNodeActorNodeIds(taskNode))}的簽核者`,
-          );
+              taskNode,
+              await this.readExcludedNodeActorMemberIds(
+                manager,
+                instance,
+                excludedNodeIds,
+              ),
+              transferToMemberId,
+            )
+          ) {
+            throw new ConflictException(
+              `簽核節點「${taskNode.data.label}」不允許與前面關卡的簽核者為同一人，不能將任務轉交給前面${readNodeActorNodeNames(instance, excludedNodeIds)}的簽核者`,
+            );
+          }
         }
 
         // `excludeFormMembers`: nor to someone picked in the form.
@@ -5240,6 +5260,446 @@ export class WorkflowEngineService {
   }
 
   /**
+   * Moves an open stage to a peer stage its template lists in `stageMove`
+   * (docs/33): the stage's task is cancelled with every seat on it, the target
+   * gets a task of its own the usual way (approvers, delegation, exclusions,
+   * SLA, notifications), and the stages already signed stay signed. Not a
+   * decision: nothing is signed, and `TASK_STAGE_MOVED` records who moved it,
+   * from where to where and why.
+   *
+   * For the host's server code; it has no GraphQL operation, because the
+   * values of `stageMove.formFieldKeys` are the host's to work out. The
+   * template's setting and the mover's turn are checked here, whether the host
+   * wants to offer it is not, and `BPM_INSTANCE_GUARD` is not asked. Refused
+   * with a `ConflictException` whose body carries one of
+   * `STAGE_MOVE_ERROR_CODES` (or the code a decision would get for a task that
+   * is closed, decided or on hold); any refusal leaves the case as it was.
+   */
+  async moveTaskToStage(command: MoveTaskToStageCommand): Promise<TaskEntity> {
+    const reason = command.reason.trim();
+
+    if (!reason) {
+      throw new BadRequestException('必須填寫移轉原因');
+    }
+
+    return this.runEngineTransaction(async (manager): Promise<TaskEntity> => {
+      const taskRepository = manager.getRepository(TaskEntity);
+      const taskBeforeLock = await taskRepository.findOne({
+        where: { id: command.taskId },
+      });
+
+      if (!taskBeforeLock) {
+        throw new NotFoundException(`Task ${command.taskId} was not found`);
+      }
+
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        taskBeforeLock.instanceId,
+      ]);
+
+      const { instance, node, openTokens, task } =
+        await this.readStageMoveContext(
+          manager,
+          command.taskId,
+          command.movedByMemberId,
+        );
+      const target = instance.workflowSnapshot.nodes.find(
+        (candidate) => candidate.id === command.targetNodeId,
+      );
+      const token = openTokens.find(({ id }) => id === task.tokenId);
+
+      if (
+        !token ||
+        target?.type !== 'userTask' ||
+        !readStageMoveTargetNodeIds(node).includes(target.id)
+      ) {
+        throw createStageMoveRefusal(STAGE_MOVE_ERROR_CODES.NOT_ALLOWED);
+      }
+
+      if (
+        isStageMoveTargetBusy(instance.workflowSnapshot, openTokens, {
+          targetNodeId: target.id,
+          tokenId: token.id,
+        })
+      ) {
+        throw createStageMoveRefusal(STAGE_MOVE_ERROR_CODES.TARGET_BUSY);
+      }
+
+      const changedFieldKeys = await this.applyStageMoveFormData(
+        manager,
+        instance,
+        node,
+        command,
+      );
+
+      if (!this.isNodeEntryConditionMet(instance, target)) {
+        throw createStageMoveRefusal(STAGE_MOVE_ERROR_CODES.TARGET_SKIPPED);
+      }
+
+      await this.closeMovedStage(manager, task, token, command.movedByMemberId);
+
+      // A new token, never the old one: a token gets at most one task per
+      // stage, so moving there and back would find the cancelled task and
+      // open nothing.
+      const tokenRepository = manager.getRepository(WorkflowTokenEntity);
+      const movedToken = await tokenRepository.save(
+        tokenRepository.create({
+          consumedAt: null,
+          currentNodeId: target.id,
+          instanceId: instance.id,
+          parentTokenId: token.parentTokenId,
+          status: WorkflowTokenStatusEnum.ACTIVE,
+        }),
+      );
+      const activityRepository = manager.getRepository(ActivityLogEntity);
+
+      // Before the target opens: its exclusions read this row.
+      await activityRepository.save(
+        activityRepository.create({
+          actorMemberId: command.movedByMemberId,
+          eventType: ActivityLogEventTypeEnum.TASK_STAGE_MOVED,
+          instanceId: instance.id,
+          nodeId: node.id,
+          payload: {
+            changedFieldKeys,
+            reason,
+            toNodeId: target.id,
+            tokenId: movedToken.id,
+            ...readImpersonatorActivityPayload(
+              command.impersonatorMemberId,
+              command.movedByMemberId,
+            ),
+          },
+          taskId: task.id,
+        }),
+      );
+      await this.createUserTaskForToken(manager, instance, movedToken, target);
+
+      const movedTask = await taskRepository.findOne({
+        where: { isAdhoc: false, nodeId: target.id, tokenId: movedToken.id },
+      });
+
+      // The stage skipped itself (everyone excluded, chain already reached).
+      if (!movedTask) {
+        throw createStageMoveRefusal(STAGE_MOVE_ERROR_CODES.TARGET_SKIPPED);
+      }
+
+      await this.repointStageNotifications(manager, task, movedTask);
+
+      return movedTask;
+    });
+  }
+
+  /**
+   * The peer stages `memberId` could move task `taskId` to right now with
+   * {@link moveTaskToStage}; empty when none, whatever the reason. Reads
+   * without the case lock, and does not resolve the target's approvers, so a
+   * move can still be refused. 404 for a task that does not exist.
+   */
+  async listStageMoveTargets(
+    taskId: string,
+    memberId: string,
+  ): Promise<readonly StageMoveTarget[]> {
+    return this.approvalInstanceRepository.manager.transaction(
+      async (manager): Promise<readonly StageMoveTarget[]> => {
+        try {
+          const { instance, node, openTokens, task } =
+            await this.readStageMoveContext(manager, taskId, memberId);
+          const targetNodeIds = readStageMoveTargetNodeIds(node);
+
+          return instance.workflowSnapshot.nodes
+            .filter(
+              ({ id, type }) =>
+                type === 'userTask' &&
+                targetNodeIds.includes(id) &&
+                !isStageMoveTargetBusy(instance.workflowSnapshot, openTokens, {
+                  targetNodeId: id,
+                  tokenId: task.tokenId,
+                }),
+            )
+            .map(({ data, id }) => ({
+              formFieldKeys: node.data.stageMove?.formFieldKeys ?? [],
+              nodeId: id,
+              nodeLabel: data.label,
+            }));
+        } catch (error) {
+          if (error instanceof ConflictException) {
+            return [];
+          }
+
+          throw error;
+        }
+      },
+    );
+  }
+
+  /**
+   * The task, its case and stage, once `memberId` may move the stage away:
+   * the case runs, the task is a stage's own and waits for this member, nobody
+   * has decided on it, and no ad-hoc work hangs on it. Throws otherwise.
+   */
+  private async readStageMoveContext(
+    manager: EntityManager,
+    taskId: string,
+    memberId: string,
+  ): Promise<{
+    readonly instance: ApprovalInstanceEntity;
+    readonly node: UserTaskNode;
+    readonly openTokens: readonly WorkflowTokenEntity[];
+    readonly task: TaskEntity;
+  }> {
+    const task = await manager
+      .getRepository(TaskEntity)
+      .findOne({ where: { id: taskId } });
+
+    if (!task) {
+      throw new NotFoundException(`Task ${taskId} was not found`);
+    }
+
+    assertTaskActionable(task);
+    await this.readTaskActorContext(manager, task, memberId);
+
+    const instance = await manager
+      .getRepository(ApprovalInstanceEntity)
+      .findOne({ where: { id: task.instanceId } });
+
+    if (!instance) {
+      throw new NotFoundException(
+        `Approval instance ${task.instanceId} was not found`,
+      );
+    }
+
+    if (instance.state !== ApprovalInstanceStateEnum.RUNNING) {
+      throw createStageMoveRefusal(STAGE_MOVE_ERROR_CODES.INSTANCE_NOT_RUNNING);
+    }
+
+    const node = readWorkflowNodeOrThrow(
+      instance.workflowSnapshot,
+      task.nodeId,
+    );
+
+    if (
+      task.isAdhoc ||
+      node.type !== 'userTask' ||
+      readStageMoveTargetNodeIds(node).length === 0
+    ) {
+      throw createStageMoveRefusal(STAGE_MOVE_ERROR_CODES.NOT_ALLOWED);
+    }
+
+    const tokenTasks = await manager
+      .getRepository(TaskEntity)
+      .find({ where: { instanceId: instance.id, tokenId: task.tokenId } });
+    // A transfer, and a rejected added signer, continue the stage on another
+    // task; what was approved before stays on the earlier one.
+    const decisions = await manager.getRepository(TaskDecisionEntity).find({
+      where: {
+        taskId: In(
+          tokenTasks
+            .filter(({ isAdhoc, nodeId }) => !isAdhoc && nodeId === node.id)
+            .map(({ id }) => id),
+        ),
+      },
+    });
+
+    // A transfer moves a seat and says nothing about the case.
+    if (
+      decisions.some(
+        ({ action }) => action !== TaskDecisionActionEnum.TRANSFERRED,
+      )
+    ) {
+      throw createStageMoveRefusal(STAGE_MOVE_ERROR_CODES.PARTLY_SIGNED);
+    }
+
+    // A countersign waits for the next stage that opens, whichever branch
+    // asked for it, and would land on the target instead.
+    const pendingDirectives = await manager
+      .getRepository(AdhocDirectiveEntity)
+      .find({
+        where: {
+          instanceId: instance.id,
+          status: AdhocDirectiveStatusEnum.PENDING,
+          type: In([
+            AdhocDirectiveTypeEnum.COUNTERSIGN,
+            AdhocDirectiveTypeEnum.PRE_APPROVAL,
+          ]),
+        },
+      });
+
+    if (
+      pendingDirectives.length > 0 ||
+      tokenTasks.some(
+        ({ id, status }) =>
+          id !== task.id && OPEN_TASK_STATUSES.includes(status),
+      )
+    ) {
+      throw createStageMoveRefusal(STAGE_MOVE_ERROR_CODES.ADHOC_OPEN);
+    }
+
+    const openTokens = await manager.getRepository(WorkflowTokenEntity).find({
+      where: {
+        instanceId: instance.id,
+        status: In([
+          WorkflowTokenStatusEnum.ACTIVE,
+          WorkflowTokenStatusEnum.WAITING,
+        ]),
+      },
+    });
+
+    return { instance, node, openTokens, task };
+  }
+
+  /**
+   * Checks and writes the fields a move brings, and returns the keys that
+   * changed. The fields are exactly the ones the stage lists, so a stage never
+   * moves while the field its later gateways route on stays behind. The values
+   * are held to the rules an approver's fill is held to.
+   */
+  private async applyStageMoveFormData(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    node: UserTaskNode,
+    command: MoveTaskToStageCommand,
+  ): Promise<readonly string[]> {
+    const formData = command.formData ?? {};
+    const requiredKeys = node.data.stageMove?.formFieldKeys ?? [];
+    const givenKeys = Object.keys(formData);
+    const missingKeys = requiredKeys.filter((key) => !givenKeys.includes(key));
+    const unknownKeys = givenKeys.filter((key) => !requiredKeys.includes(key));
+
+    if (missingKeys.length > 0 || unknownKeys.length > 0) {
+      throw new BadRequestException(
+        `Moving stage ${node.id} needs a value for exactly these form fields: ${requiredKeys.join(', ') || '(none)'}`,
+      );
+    }
+
+    if (
+      command.expectedFormDataFingerprint &&
+      command.expectedFormDataFingerprint !==
+        computeFormDataFingerprint(instance.formData)
+    ) {
+      throw new ConflictException(
+        `Approval instance ${instance.id} form data changed; refresh and retry`,
+      );
+    }
+
+    const changedFieldKeys = givenKeys
+      .filter(
+        (key) =>
+          !Object.prototype.hasOwnProperty.call(instance.formData, key) ||
+          computeStableValueFingerprint(formData[key]) !==
+            computeStableValueFingerprint(instance.formData[key]),
+      )
+      .sort();
+
+    if (changedFieldKeys.length === 0) {
+      return [];
+    }
+
+    const schema = readFormDefinitionSnapshotSchema(
+      instance.formDefinitionSnapshot,
+    );
+    const mergedFormData = { ...instance.formData, ...formData };
+    const movedFields = schema.fields.filter(({ fieldKey }) =>
+      requiredKeys.includes(fieldKey),
+    );
+
+    assertFilterableFormDataValues(
+      {
+        ...schema,
+        fields: movedFields.map((field) => ({ ...field, filterable: true })),
+      },
+      mergedFormData,
+    );
+    validateFilledFormFields(
+      schema,
+      mergedFormData,
+      new Set(requiredKeys),
+      new Set(
+        movedFields
+          .filter(({ required }) => required)
+          .map(({ fieldKey }) => fieldKey),
+      ),
+      this.readFormDateRuleClock(),
+      { mayWriteColumn: () => true, previousFormData: instance.formData },
+    );
+    await this.assertCurrentFilterableFormDataValues(
+      instance.templateId,
+      mergedFormData,
+      manager,
+    );
+
+    Object.assign(
+      instance,
+      await manager
+        .getRepository(ApprovalInstanceEntity)
+        .save({ ...instance, formData: mergedFormData }),
+    );
+
+    return changedFieldKeys;
+  }
+
+  /** Ends the moved stage: its token, its task, every open seat and their notifications. */
+  private async closeMovedStage(
+    manager: EntityManager,
+    task: TaskEntity,
+    token: WorkflowTokenEntity,
+    movedByMemberId: string,
+  ): Promise<void> {
+    const closedAt = new Date();
+
+    await manager.getRepository(WorkflowTokenEntity).save({
+      ...token,
+      consumedAt: closedAt,
+      status: WorkflowTokenStatusEnum.CONSUMED,
+    });
+    await manager.getRepository(TaskEntity).save(
+      Object.assign(new TaskEntity(), task, {
+        completedAt: closedAt,
+        status: TaskStatusEnum.CANCELLED,
+      }),
+    );
+    await this.closeTaskCandidates(
+      manager,
+      [task.id],
+      TaskCandidateStatusEnum.CANCELLED,
+    );
+    await this.notificationService.resolveTaskNotifications({
+      actingMemberId: movedByMemberId,
+      manager,
+      resolution: NotificationResolutionEnum.SUPERSEDED,
+      supersedeOthers: true,
+      taskId: task.id,
+    });
+  }
+
+  /** "Tell X when this stage ends" follows the stage: it has not ended, it moved. */
+  private async repointStageNotifications(
+    manager: EntityManager,
+    task: TaskEntity,
+    movedTask: TaskEntity,
+  ): Promise<void> {
+    const directiveRepository = manager.getRepository(AdhocDirectiveEntity);
+    const directives = await directiveRepository.find({
+      where: {
+        instanceId: task.instanceId,
+        originNodeId: task.nodeId,
+        status: AdhocDirectiveStatusEnum.PENDING,
+        type: AdhocDirectiveTypeEnum.STAGE_NOTIFY,
+      },
+    });
+
+    if (directives.length > 0) {
+      await directiveRepository.save(
+        directives.map((directive): AdhocDirectiveEntity =>
+          Object.assign(new AdhocDirectiveEntity(), directive, {
+            originNodeId: movedTask.nodeId,
+            originTaskId: movedTask.id,
+          }),
+        ),
+      );
+    }
+  }
+
+  /**
    * Whether `memberId` could take case `instanceId` back right now with
    * {@link recallApprovalInstance}. Reads without the case lock, so the answer
    * can be stale by the time a recall is asked for; the recall judges again
@@ -5936,7 +6396,7 @@ export class WorkflowEngineService {
           ? `${label}「${node.data.label}」 無法建立任務：指定對象只有申請人本人，此節點不允許申請人簽核。`
           : `${label}「${node.data.label}」 無法建立任務：指定對象只有申請人或代為送出此單的人，此節點不允許申請人或代送人簽核。`
         : emptyingRule === 'NODE_ACTORS'
-          ? `${label}「${node.data.label}」 無法建立任務：指定對象只有前面${readNodeActorNodeNames(instance, readExcludedNodeActorNodeIds(node))}的簽核者，此節點不允許與前面關卡的簽核者為同一人。`
+          ? `${label}「${node.data.label}」 無法建立任務：指定對象只有前面${readNodeActorNodeNames(instance, exclusions.nodeActorNodeIds)}的簽核者，此節點不允許與前面關卡的簽核者為同一人。`
           : `${label}「${node.data.label}」 無法建立任務：指定對象只有表單${readExcludedFormFieldNames(instance, node)}所選的人員，此節點不允許他們簽核。`,
     );
   }
@@ -11455,7 +11915,7 @@ export class WorkflowEngineService {
         await this.readExcludedNodeActorMemberIds(
           manager,
           instance,
-          readExcludedNodeActorNodeIds(node),
+          await this.readExcludedNodeActorNodeIds(manager, instance, node),
         ),
         toMemberId,
       ))
@@ -11944,7 +12404,7 @@ export class WorkflowEngineService {
 
       throw new ConflictException(
         !emptiedByInitiator
-          ? `${label} 無法建立待簽任務：解析出的簽核人只剩前面${readNodeActorNodeNames(instance, readExcludedNodeActorNodeIds(node))}的簽核者，此節點不允許與前面關卡的簽核者為同一人，且找不到申請人的主管可改派。`
+          ? `${label} 無法建立待簽任務：解析出的簽核人只剩前面${readNodeActorNodeNames(instance, exclusions.nodeActorNodeIds)}的簽核者，此節點不允許與前面關卡的簽核者為同一人，且找不到申請人的主管可改派。`
           : hasSubmitter
             ? `${label} 無法建立待簽任務：解析出的簽核人只剩申請人或代為送出此單的人，此節點不允許申請人或代送人簽核，且找不到申請人的主管可改派。`
             : `${label} 無法建立待簽任務：解析出的簽核人只剩申請人本人，此節點不允許申請人自簽，且找不到申請人的主管可改派。`,
@@ -11959,7 +12419,7 @@ export class WorkflowEngineService {
 
     throw new ConflictException(
       !emptiedByInitiator
-        ? `${label} 無法建立待簽任務：解析出的簽核人只剩前面${readNodeActorNodeNames(instance, readExcludedNodeActorNodeIds(node))}的簽核者（含委派後的代理人），此節點不允許與前面關卡的簽核者為同一人。`
+        ? `${label} 無法建立待簽任務：解析出的簽核人只剩前面${readNodeActorNodeNames(instance, exclusions.nodeActorNodeIds)}的簽核者（含委派後的代理人），此節點不允許與前面關卡的簽核者為同一人。`
         : hasSubmitter
           ? `${label} 無法建立待簽任務：解析出的簽核人只剩申請人或代為送出此單的人（含委派後的代理人），且此節點不允許申請人或代送人簽核。`
           : `${label} 無法建立待簽任務：解析出的簽核人只剩申請人本人（含委派後的代理人），且此節點不允許申請人自簽。`,
@@ -12241,13 +12701,16 @@ export class WorkflowEngineService {
     const initiatorMemberIds = isInitiatorExcluded(node)
       ? readInitiatorAndSubmitter(instance)
       : [];
-    const nodeActorMemberIds = isNodeActorsExcluded(node)
-      ? await this.readExcludedNodeActorMemberIds(
-          manager,
-          instance,
-          readExcludedNodeActorNodeIds(node),
-        )
-      : [];
+    const nodeActorNodeIds = await this.readExcludedNodeActorNodeIds(
+      manager,
+      instance,
+      node,
+    );
+    const nodeActorMemberIds = await this.readExcludedNodeActorMemberIds(
+      manager,
+      instance,
+      nodeActorNodeIds,
+    );
 
     const formMemberIds = readExcludedFormMemberIdsOf(instance, node);
 
@@ -12260,7 +12723,39 @@ export class WorkflowEngineService {
         ...formMemberIds,
       ]),
       nodeActorMemberIds,
+      nodeActorNodeIds,
     };
+  }
+
+  /**
+   * The earlier stages whose signers `node` keeps out: its own list, adjusted
+   * for the peer stages the case was moved between (`stageMove`).
+   */
+  private async readExcludedNodeActorNodeIds(
+    manager: EntityManager,
+    instance: ApprovalInstanceEntity,
+    node: UserTaskNode,
+  ): Promise<readonly string[]> {
+    if (!isNodeActorsExcluded(node)) {
+      return [];
+    }
+
+    if (!hasStageMoves(instance.workflowSnapshot)) {
+      return readExcludedNodeActorNodeIds(node);
+    }
+
+    const logs = await manager.getRepository(ActivityLogEntity).find({
+      order: { seq: 'ASC' },
+      where: {
+        eventType: In([
+          ActivityLogEventTypeEnum.INSTANCE_RESUBMITTED,
+          ActivityLogEventTypeEnum.TASK_STAGE_MOVED,
+        ]),
+        instanceId: instance.id,
+      },
+    });
+
+    return readMovedExcludedNodeIds(instance.workflowSnapshot, logs, node);
   }
 
   /**
@@ -16334,6 +16829,22 @@ function readIncomingEdges(
   nodeId: string,
 ): readonly WorkflowEdge[] {
   return workflow.edges.filter((edge) => edge.target === nodeId);
+}
+
+/** Whether another open token is on the target stage or can still get there. */
+function isStageMoveTargetBusy(
+  workflow: WorkflowDefinition,
+  openTokens: readonly WorkflowTokenEntity[],
+  {
+    targetNodeId,
+    tokenId,
+  }: { readonly targetNodeId: string; readonly tokenId: string },
+): boolean {
+  return openTokens.some(
+    (token) =>
+      token.id !== tokenId &&
+      hasPathToNode(workflow, token.currentNodeId, targetNodeId),
+  );
 }
 
 function hasPathToNode(

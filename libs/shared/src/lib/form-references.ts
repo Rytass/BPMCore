@@ -219,6 +219,9 @@ function readNodeReferences(
       ...(access.length > 0
         ? [make('FIELD_ACCESS', '欄位權限（顯示／填寫）設定了這個欄位')]
         : []),
+      ...(node.data.stageMove?.formFieldKeys?.includes(fieldKey)
+        ? [make('FIELD_ACCESS', '移轉到同級關卡時要更新這個欄位')]
+        : []),
     ];
   }
 

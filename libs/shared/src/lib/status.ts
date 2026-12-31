@@ -132,6 +132,31 @@ export type TaskActionErrorCode =
  */
 export const TASK_ON_HOLD_ERROR_CODE = 'TASK_ON_HOLD';
 
+/**
+ * Why an open stage may not be moved to a peer stage
+ * (`WorkflowEngineService.moveTaskToStage`). Refused like a recall: a
+ * `ConflictException` whose body is `{ code, error: 'Conflict', message,
+ * statusCode: 409 }`. A stage that is no longer open, or that the member has
+ * already decided, keeps the {@link TASK_ACTION_ERROR_CODES}, and one on hold
+ * keeps {@link TASK_ON_HOLD_ERROR_CODE}: the same answers a decision gets.
+ */
+export const STAGE_MOVE_ERROR_CODES = {
+  /** The stage does not list the target in `stageMove`, or is an ad-hoc task. */
+  NOT_ALLOWED: 'STAGE_MOVE_NOT_ALLOWED',
+  INSTANCE_NOT_RUNNING: 'STAGE_MOVE_INSTANCE_NOT_RUNNING',
+  /** Someone has already approved this stage; the approval is not thrown away. */
+  PARTLY_SIGNED: 'STAGE_MOVE_PARTLY_SIGNED',
+  /** An added signer has not finished, or a countersign is waiting for the next stage. */
+  ADHOC_OPEN: 'STAGE_MOVE_ADHOC_OPEN',
+  /** Another branch of the case is on the target stage, or can still reach it. */
+  TARGET_BUSY: 'STAGE_MOVE_TARGET_BUSY',
+  /** The target would be skipped, so the move would go around the approval. */
+  TARGET_SKIPPED: 'STAGE_MOVE_TARGET_SKIPPED',
+} as const;
+
+export type StageMoveErrorCode =
+  (typeof STAGE_MOVE_ERROR_CODES)[keyof typeof STAGE_MOVE_ERROR_CODES];
+
 /** Longest reusable comment a member may keep, in characters (code points). */
 export const COMMENT_PHRASE_MAX_LENGTH = 200;
 

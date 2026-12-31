@@ -729,7 +729,7 @@ describe('readActingTask', () => {
     ).toBe('adhoc');
   });
 
-  it('skips tasks that are closed or not the member\'s to act on', () => {
+  it("skips tasks that are closed or not the member's to act on", () => {
     const tasks = [
       task({ id: 'done', status: 'COMPLETED' }),
       task({ assigneeMemberId: 'bob', candidateMemberIds: ['bob'], id: 'bob' }),
@@ -1986,7 +1986,7 @@ describe('decision comments on a task several members signed', (): void => {
       ).toBe('決議：同意 | 同意說明：收回後同意');
     });
 
-    it('looks only at the decisions of the log\'s own task', (): void => {
+    it("looks only at the decisions of the log's own task", (): void => {
       // Same member on two tasks; the other task's decision is closer in time.
       const own = createChainDecision(0, 'task-1', '自己 task 的意見');
       const other = {
@@ -2214,5 +2214,46 @@ describe('stages skipped for the people picked in the form', (): void => {
     });
 
     expect(isUserMeaningfulActivity(other)).toBe(false);
+  });
+});
+
+describe('a stage moved to a peer stage in the timeline', (): void => {
+  const moved = {
+    ...createDecisionActivityLog(),
+    actorMemberId: 'member-a',
+    eventType: 'TASK_STAGE_MOVED',
+    nodeId: 'a2',
+  };
+  const partsOf = (
+    workflow: WorkflowDefinition | null,
+  ): ReturnType<typeof readActivityDetailParts> =>
+    readActivityDetailParts(
+      moved,
+      { reason: ' 案件屬於乙區 ', toNodeId: 'b2' },
+      workflow,
+      new Map(),
+      new Map(),
+      null,
+      new Map(),
+    );
+
+  it('is shown, with the stage it went to and why', (): void => {
+    expect(isUserMeaningfulActivity(moved)).toBe(true);
+    expect(
+      partsOf({
+        edges: [],
+        nodes: [{ data: { label: '乙區審核' }, id: 'b2' }],
+      } as unknown as WorkflowDefinition),
+    ).toEqual([
+      expect.objectContaining({
+        text: '移轉到：乙區審核；原因：案件屬於乙區',
+      }),
+    ]);
+  });
+
+  it('names the stage by its id when the definition is not at hand', (): void => {
+    expect(partsOf(null)).toEqual([
+      expect.objectContaining({ text: '移轉到：b2；原因：案件屬於乙區' }),
+    ]);
   });
 });
