@@ -1,4 +1,7 @@
-import { FormFieldDefinition } from '@rytass/bpm-core-shared/form';
+import {
+  FormFieldDefinition,
+  isStaticTextFieldDefinition,
+} from '@rytass/bpm-core-shared/form';
 import {
   NotifyWebhookBindingSource,
   NotifyWebhookContextPath,
@@ -126,7 +129,8 @@ export function createNotifyWebhookBindingSource(
   // never left with a blank expression the structural check refuses.
   if (kind === 'EXPRESSION') {
     const field =
-      readCompatibleFormFields(formFields, parameter.type)[0] ?? formFields[0];
+      readCompatibleFormFields(formFields, parameter.type)[0] ??
+      formFields.find((candidate) => !isStaticTextFieldDefinition(candidate));
 
     return { expression: field ? `form.${field.fieldKey}` : '', kind };
   }
@@ -147,7 +151,7 @@ export function createNotifyWebhookBindingSource(
 /**
  * Whether a parameter can be bound to a cel-v2 expression over `form`
  * (ADR 22 §3.7). An expression yields a scalar, so never a `stringArray`, and
- * it reads the bound form, so not before one is bound. Kept apart from
+ * it reads the bound form, so not before one with a value to read is bound. Kept apart from
  * {@link readNotifyWebhookBindingKinds}, which lists the sources that need no
  * backend check.
  */
@@ -155,7 +159,10 @@ export function canBindNotifyWebhookExpression(
   type: NotifyWebhookParameterType,
   formFields: readonly FormFieldDefinition[] | null,
 ): boolean {
-  return type !== 'stringArray' && Boolean(formFields?.length);
+  return (
+    type !== 'stringArray' &&
+    (formFields ?? []).some((field) => !isStaticTextFieldDefinition(field))
+  );
 }
 
 const DECIMAL_PATTERN = /^-?\d+(\.\d+)?$/;

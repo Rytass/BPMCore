@@ -5,6 +5,7 @@ import {
 } from '@rytass/bpm-core-shared/workflow';
 import {
   NotifyWebhookDesignerEndpoint,
+  canBindNotifyWebhookExpression,
   createNotifyWebhookBindingSource,
   isNotifyWebhookListEditable,
   readCompatibleFormFields,
@@ -106,6 +107,19 @@ describe('notify webhook designer helpers', () => {
         FORM_FIELDS,
       ),
     ).toEqual({ fieldKey: 'amount', kind: 'FIELD' });
+  });
+
+  it('never starts an expression from a static text field', () => {
+    const hint = field('hint', 'static_text');
+
+    expect(
+      createNotifyWebhookBindingSource(
+        'EXPRESSION',
+        ERP.parameters[0] as never,
+        [hint, field('subject', 'text')],
+      ),
+    ).toEqual({ expression: 'form.subject', kind: 'EXPRESSION' });
+    expect(canBindNotifyWebhookExpression('number', [hint])).toBe(false);
   });
 
   it('starts a number constant empty instead of at zero', () => {
