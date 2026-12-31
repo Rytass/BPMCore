@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { WorkflowSupplementAttachmentsPolicy } from '@rytass/bpm-core-shared/workflow';
+import { isUUID } from 'class-validator';
 import { In, Repository } from 'typeorm';
 import {
   BPM_ROOT_OPTIONS,
@@ -88,14 +89,8 @@ export class AttachmentSupplementEligibilityService {
       select: { id: true, workflowDefinition: true },
       where: { id: template.currentVersionId },
     });
-    const policy = version?.workflowDefinition?.supplementAttachments;
 
-    return policy &&
-      (policy.allowInitiator ||
-        policy.allowApprovers ||
-        policy.positionIds.length > 0)
-      ? policy
-      : null;
+    return readEnabledPolicy(version);
   }
 
   async evaluate(
@@ -135,6 +130,81 @@ export class AttachmentSupplementEligibilityService {
     return (
       policy !== null &&
       (await this.holdsAnyPosition(memberId, policy.positionIds))
+    );
+  }
+
+  /**
+   * {@link holdsSupplementPosition} for several cases: the ids of those it
+   * answers `true` for. At most three queries, however many cases there are.
+   */
+  async listSupplementPositionInstanceIds(
+    instances: readonly SupplementInstance[],
+    memberId: string,
+  ): Promise<ReadonlySet<string>> {
+    const closed = instances.filter((instance): boolean =>
+      SUPPLEMENTABLE_INSTANCE_STATES.includes(instance.state),
+    );
+    const positionIdsByTemplateId =
+      await this.readPositionIdsByTemplateId(closed);
+    const heldPositionIds = await this.readHeldPositionIds(memberId, [
+      ...new Set([...positionIdsByTemplateId.values()].flat()),
+    ]);
+
+    return new Set(
+      closed
+        .filter((instance): boolean =>
+          (positionIdsByTemplateId.get(instance.templateId) ?? []).some(
+            (positionId): boolean => heldPositionIds.has(positionId),
+          ),
+        )
+        .map((instance): string => instance.id),
+    );
+  }
+
+  /** The positions each template's current policy names, as lower-case uuids. */
+  private async readPositionIdsByTemplateId(
+    instances: readonly SupplementInstance[],
+  ): Promise<ReadonlyMap<string, readonly string[]>> {
+    if (!instances.length) {
+      return new Map();
+    }
+
+    const templates = await this.templateRepository.find({
+      select: { currentVersionId: true, id: true },
+      where: {
+        id: In([
+          ...new Set(instances.map((instance): string => instance.templateId)),
+        ]),
+      },
+      withDeleted: true,
+    });
+    const versionIds = templates
+      .map((template): string | null => template.currentVersionId)
+      .filter((id): id is string => Boolean(id));
+
+    if (!versionIds.length) {
+      return new Map();
+    }
+
+    const versions = await this.templateVersionRepository.find({
+      select: { id: true, workflowDefinition: true },
+      where: { id: In(versionIds) },
+    });
+    const positionIdsByVersionId = new Map(
+      versions.map((version): readonly [string, readonly string[]] => [
+        version.id,
+        // An id the uuid column refuses would fail the other cases' read too.
+        (readEnabledPolicy(version)?.positionIds ?? [])
+          .filter((id): boolean => isUUID(id, 'loose'))
+          .map((id): string => id.toLowerCase()),
+      ]),
+    );
+
+    return new Map(
+      templates.map((template): readonly [string, readonly string[]] => [
+        template.id,
+        positionIdsByVersionId.get(template.currentVersionId ?? '') ?? [],
+      ]),
     );
   }
 
@@ -187,8 +257,16 @@ export class AttachmentSupplementEligibilityService {
     memberId: string,
     positionIds: readonly string[],
   ): Promise<boolean> {
+    return (await this.readHeldPositionIds(memberId, positionIds)).size > 0;
+  }
+
+  /** Which of `positionIds` the member holds today. */
+  private async readHeldPositionIds(
+    memberId: string,
+    positionIds: readonly string[],
+  ): Promise<ReadonlySet<string>> {
     if (positionIds.length === 0) {
-      return false;
+      return new Set();
     }
 
     const today = formatDateOnlyInTimeZone(
@@ -199,8 +277,27 @@ export class AttachmentSupplementEligibilityService {
       where: { memberId, positionId: In([...positionIds]) },
     });
 
-    return memberships.some((membership): boolean =>
-      isMembershipEffectiveOn(membership, today),
+    return new Set(
+      memberships
+        .filter((membership): boolean =>
+          isMembershipEffectiveOn(membership, today),
+        )
+        .map((membership): string | null => membership.positionId)
+        .filter((id): id is string => id !== null),
     );
   }
+}
+
+/** The version's supplement policy, or `null` when nothing in it is enabled. */
+function readEnabledPolicy(
+  version: Pick<ApprovalTemplateVersionEntity, 'workflowDefinition'> | null,
+): WorkflowSupplementAttachmentsPolicy | null {
+  const policy = version?.workflowDefinition?.supplementAttachments;
+
+  return policy &&
+    (policy.allowInitiator ||
+      policy.allowApprovers ||
+      policy.positionIds.length > 0)
+    ? policy
+    : null;
 }

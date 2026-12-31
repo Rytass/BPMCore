@@ -1,5 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
-import { MAX_BATCH_LOOKUP_IDS, readBatchLookupIds } from './batch-lookup-ids';
+import {
+  MAX_BATCH_LOOKUP_IDS,
+  readBatchLookupIds,
+  readDistinctLookupIds,
+} from './batch-lookup-ids';
 
 const ID = 'a0000000-0000-4000-8000-00000000000a';
 
@@ -22,5 +26,15 @@ describe('readBatchLookupIds', () => {
         Array.from({ length: MAX_BATCH_LOOKUP_IDS + 1 }, (): string => ID),
       ),
     ).toThrow(BadRequestException);
+  });
+
+  it('takes a list of any length when the reader splits it itself', (): void => {
+    const ids = Array.from(
+      { length: MAX_BATCH_LOOKUP_IDS + 1 },
+      (_, index): string =>
+        `a0000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    );
+
+    expect(readDistinctLookupIds([...ids, ids[0], 'instance-1'])).toEqual(ids);
   });
 });

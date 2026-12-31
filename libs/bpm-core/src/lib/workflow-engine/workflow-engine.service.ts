@@ -79,7 +79,11 @@ import {
   STAGE_SKIP_PAYLOADS as SHARED_STAGE_SKIP_PAYLOADS,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import { WorkflowWebhookDeliveryService } from '../workflow-webhook/workflow-webhook-delivery.service';
-import { readBatchLookupIds } from '../batch-lookup-ids';
+import {
+  MAX_BATCH_LOOKUP_IDS,
+  readBatchLookupIds,
+  readDistinctLookupIds,
+} from '../batch-lookup-ids';
 import {
   BadRequestException,
   ConflictException,
@@ -1218,6 +1222,18 @@ interface WorkflowDashboardSummaryOptions {
 export interface WorkflowReadScope extends BPMAuthContext {
   readonly includeTemplateViewerGrants?: boolean;
 }
+
+/** The options of {@link WorkflowEngineService.listApprovalInstancesByIds}. */
+export interface ListApprovalInstancesByIdsOptions {
+  /**
+   * Take a list of any length, in the order given, with a number of queries
+   * per 100 cases that does not depend on how many `scope` may open. A case
+   * the read policy could not judge is left out with a log line instead of
+   * failing the read. Off or absent: at most 100 ids, in no order.
+   */
+  readonly batched?: boolean;
+}
+
 type FormConditionOperator =
   | 'equals'
   | 'greaterThan'
@@ -1294,12 +1310,44 @@ const READABLE_INSTANCE_PARTICIPANT_SQL = `
         )
       `;
 
+/** The member was notified about the case: the CC view's condition. */
+const NOTIFIED_INSTANCE_SQL = `
+          EXISTS (
+            SELECT 1
+            FROM "notifications" "readableNotification"
+            WHERE "readableNotification"."instance_id" = "approvalInstance"."id"
+              AND "readableNotification"."recipient_member_id" = :readableMemberId
+          )
+        `;
+
+/** What the single read asks before a notification may open the case. */
+const INSTANCE_HAS_TASK_SQL = `
+          EXISTS (
+            SELECT 1
+            FROM "tasks" "existingTask"
+            WHERE "existingTask"."instance_id" = "approvalInstance"."id"
+          )
+        `;
+
 const WORKFLOW_READ_ALL_PERMISSIONS = new Set([
   'bpm:*',
   'bpm.workflow.read_all',
   'bpm:workflow:read_all',
   'workflow.read_all',
 ]);
+
+/** What deciding who may read a case looks at. */
+type ReadableInstance = Pick<
+  ApprovalInstanceEntity,
+  'id' | 'initiatorMemberId' | 'state' | 'submittedByMemberId' | 'templateId'
+>;
+
+/** What one reader's batch read asks once, however many cases it covers. */
+type BatchReadAccess = Readonly<{
+  exclusions: ReadAllExclusions;
+  grantedTemplateIds: readonly string[];
+  scope: WorkflowReadScope;
+}>;
 
 /** What the read policy answered for one service read, or how it failed. */
 type ReadAllExclusions =
@@ -7795,11 +7843,36 @@ export class WorkflowEngineService {
    * the whole read. The list's SQL condition settles nearly all of them in
    * one query, and only a case it refuses is asked about on its own, since
    * the single read also accepts a notified member and a supplement position.
+   *
+   * That is at most 100 ids and one more read per refused case; a host reading
+   * a list of any length passes `batched`.
    */
   async listApprovalInstancesByIds(
     ids: readonly string[],
     scope?: WorkflowReadScope,
+    options: ListApprovalInstancesByIdsOptions = {},
   ): Promise<readonly ApprovalInstanceEntity[]> {
+    if (options.batched) {
+      return this.readInLookupBatches(
+        ids,
+        scope,
+        async (
+          lookupIds,
+          access,
+        ): Promise<readonly ApprovalInstanceEntity[]> => {
+          const found = await this.approvalInstanceRepository.find({
+            where: { id: In([...lookupIds]) },
+          });
+
+          return sortByInstanceIds(
+            await this.filterReadableInstances(found, access),
+            lookupIds,
+            (instance): string => instance.id,
+          );
+        },
+      );
+    }
+
     const lookupIds = readBatchLookupIds(ids);
 
     if (!lookupIds.length) {
@@ -7838,6 +7911,190 @@ export class WorkflowEngineService {
     );
 
     return instances.filter((_, index) => readable[index]);
+  }
+
+  /**
+   * Runs `readBatch` over the distinct `ids`, 100 at a time and one after
+   * another, and joins the answers in that order. Reads nothing for an empty
+   * list. What does not depend on the case, the read policy and the reader's
+   * viewer grants, is asked once for the whole list.
+   */
+  private async readInLookupBatches<T>(
+    ids: readonly string[],
+    scope: WorkflowReadScope | undefined,
+    readBatch: (
+      lookupIds: readonly string[],
+      access: BatchReadAccess | null,
+    ) => Promise<readonly T[]>,
+  ): Promise<readonly T[]> {
+    const lookupIds = readDistinctLookupIds(ids);
+
+    if (!lookupIds.length) {
+      return [];
+    }
+
+    const access: BatchReadAccess | null = scope
+      ? {
+          exclusions: await this.readReadAllExclusions(scope),
+          grantedTemplateIds:
+            await this.readListedViewerGrantTemplateIds(scope),
+          scope,
+        }
+      : null;
+
+    return chunkArray(lookupIds, MAX_BATCH_LOOKUP_IDS).reduce<
+      Promise<readonly T[]>
+    >(
+      async (previous, batch): Promise<readonly T[]> => [
+        ...(await previous),
+        ...(await readBatch(batch, access)),
+      ],
+      Promise.resolve([]),
+    );
+  }
+
+  /**
+   * The rows `readRows` finds for the cases of `instanceIds` the reader may
+   * open, case by case in the order of the ids and, within a case, in the
+   * order `readRows` returns them.
+   */
+  private async listRowsByInstanceIds<
+    T extends { readonly instanceId: string },
+  >(
+    instanceIds: readonly string[],
+    scope: WorkflowReadScope | undefined,
+    readRows: (readableIds: readonly string[]) => Promise<readonly T[]>,
+  ): Promise<readonly T[]> {
+    return this.readInLookupBatches(
+      instanceIds,
+      scope,
+      async (lookupIds, access): Promise<readonly T[]> => {
+        const readableIds = access
+          ? await this.readReadableInstanceIds(lookupIds, access)
+          : lookupIds;
+
+        return readableIds.length
+          ? sortByInstanceIds(
+              await readRows(readableIds),
+              lookupIds,
+              (row): string => row.instanceId,
+            )
+          : [];
+      },
+    );
+  }
+
+  private async readReadableInstanceIds(
+    ids: readonly string[],
+    access: BatchReadAccess,
+  ): Promise<readonly string[]> {
+    // Without the snapshots and the form data, which are most of the row.
+    const instances = await this.approvalInstanceRepository.find({
+      select: {
+        id: true,
+        initiatorMemberId: true,
+        state: true,
+        submittedByMemberId: true,
+        templateId: true,
+      },
+      where: { id: In([...ids]) },
+    });
+
+    return (await this.filterReadableInstances(instances, access)).map(
+      (instance): string => instance.id,
+    );
+  }
+
+  /**
+   * The rule of {@link canReadApprovalInstance} over many cases, with a number
+   * of queries that does not depend on how many there are. Keep the two in
+   * step. The one difference: where the single read answers the policy's 503,
+   * the case is left out and the failure is logged.
+   */
+  private async filterReadableInstances<T extends ReadableInstance>(
+    instances: readonly T[],
+    access: BatchReadAccess | null,
+  ): Promise<readonly T[]> {
+    if (!access || !instances.length) {
+      return instances;
+    }
+
+    const { exclusions, grantedTemplateIds, scope } = access;
+    const readsAll = canReadAllWorkflows(scope);
+    const isOpenByTemplate = (instance: T): boolean => {
+      const templateId = instance.templateId.toLowerCase();
+
+      return readsAll
+        ? !exclusions.failed && !exclusions.templateIds.includes(templateId)
+        : grantedTemplateIds.includes(templateId);
+    };
+    const participantIds = await this.readParticipatedInstanceIds(
+      instances.filter((instance) => !isOpenByTemplate(instance)),
+      scope.memberId,
+    );
+    const readable = instances.filter(
+      (instance) =>
+        isOpenByTemplate(instance) || participantIds.has(instance.id),
+    );
+
+    if (readsAll && exclusions.failed && readable.length < instances.length) {
+      this.logger.warn(
+        `The workflow read policy failed; ${instances.length - readable.length} case(s) are left out of this read`,
+      );
+    }
+
+    return readable;
+  }
+
+  /** {@link isApprovalInstanceReadableByMember} over many cases. */
+  private async readParticipatedInstanceIds(
+    instances: readonly ReadableInstance[],
+    memberId: string,
+  ): Promise<ReadonlySet<string>> {
+    const involvedIds = await this.selectInstanceIds(instances, memberId, [
+      READABLE_INSTANCE_PARTICIPANT_SQL,
+    ]);
+    const uninvolved = instances.filter(({ id }) => !involvedIds.has(id));
+    const notifiedIds = await this.selectInstanceIds(uninvolved, memberId, [
+      NOTIFIED_INSTANCE_SQL,
+      INSTANCE_HAS_TASK_SQL,
+    ]);
+    const remaining = uninvolved.filter(({ id }) => !notifiedIds.has(id));
+    const supplementIds =
+      remaining.length && this.supplementEligibility
+        ? await this.supplementEligibility.listSupplementPositionInstanceIds(
+            remaining,
+            memberId,
+          )
+        : new Set<string>();
+
+    return new Set([...involvedIds, ...notifiedIds, ...supplementIds]);
+  }
+
+  /** Which of `instances` meet every one of `conditions` for the member. */
+  private async selectInstanceIds(
+    instances: readonly ReadableInstance[],
+    memberId: string,
+    conditions: readonly string[],
+  ): Promise<ReadonlySet<string>> {
+    if (!instances.length) {
+      return new Set();
+    }
+
+    const queryBuilder = this.approvalInstanceRepository
+      .createQueryBuilder('approvalInstance')
+      .select('"approvalInstance"."id"', 'id')
+      .where('"approvalInstance"."id" IN (:...lookupIds)', {
+        lookupIds: instances.map((instance) => instance.id),
+      });
+
+    conditions.forEach((condition): void => {
+      queryBuilder.andWhere(condition, { readableMemberId: memberId });
+    });
+
+    const rows = await queryBuilder.getRawMany<{ readonly id: string }>();
+
+    return new Set(rows.map((row) => row.id));
   }
 
   /** Which of `ids` the ALL list shows `scope`; none when the policy fails. */
@@ -8612,19 +8869,9 @@ export class WorkflowEngineService {
     }
 
     if (view === ApprovalInstanceListViewEnum.CC) {
-      queryBuilder.andWhere(
-        `
-          EXISTS (
-            SELECT 1
-            FROM "notifications" "readableNotification"
-            WHERE "readableNotification"."instance_id" = "approvalInstance"."id"
-              AND "readableNotification"."recipient_member_id" = :readableMemberId
-          )
-        `,
-        {
-          readableMemberId: scope.memberId,
-        },
-      );
+      queryBuilder.andWhere(NOTIFIED_INSTANCE_SQL, {
+        readableMemberId: scope.memberId,
+      });
 
       return true;
     }
@@ -8966,6 +9213,29 @@ export class WorkflowEngineService {
         order: { createdAt: 'ASC' },
         where: { instanceId },
       }),
+    );
+  }
+
+  /**
+   * The tasks of several cases at once: what {@link listTasks} returns for
+   * each, joined in the order of the ids; match by `instanceId`. A case
+   * `scope` may not open and an unknown id are left out, repeated ids count
+   * once, and a list of any length is read 100 cases at a time.
+   */
+  async listTasksByInstanceIds(
+    instanceIds: readonly string[],
+    scope?: WorkflowReadScope,
+  ): Promise<readonly TaskEntity[]> {
+    return this.listRowsByInstanceIds(
+      instanceIds,
+      scope,
+      async (readableIds): Promise<readonly TaskEntity[]> =>
+        this.attachTaskCandidateSummaries(
+          await this.taskRepository.find({
+            order: { createdAt: 'ASC' },
+            where: { instanceId: In([...readableIds]) },
+          }),
+        ),
     );
   }
 
@@ -9458,36 +9728,14 @@ export class WorkflowEngineService {
       },
       where: { taskId: In(tasks.map((task) => task.id)) },
     });
-    const candidatesByTaskId = candidates.reduce<
-      ReadonlyMap<string, readonly string[]>
-    >((currentMap, candidate) => {
-      const nextMap = new Map(currentMap);
-      const memberIds = nextMap.get(candidate.taskId) ?? [];
-
-      nextMap.set(candidate.taskId, [...memberIds, candidate.memberId]);
-
-      return nextMap;
-    }, new Map<string, readonly string[]>());
-
-    const openCandidatesByTaskId = candidates
-      .filter(
+    const candidatesByTaskId = groupCandidateMemberIds(candidates);
+    const openCandidatesByTaskId = groupCandidateMemberIds(
+      candidates.filter(
         (candidate) =>
           candidate.status === TaskCandidateStatusEnum.PENDING ||
           candidate.status === TaskCandidateStatusEnum.CLAIMED,
-      )
-      .reduce<ReadonlyMap<string, readonly string[]>>(
-        (currentMap, candidate) => {
-          const nextMap = new Map(currentMap);
-
-          nextMap.set(candidate.taskId, [
-            ...(nextMap.get(candidate.taskId) ?? []),
-            candidate.memberId,
-          ]);
-
-          return nextMap;
-        },
-        new Map<string, readonly string[]>(),
-      );
+      ),
+    );
 
     const nodeSummaries = await this.readTaskNodeSummaries(tasks);
 
@@ -9812,6 +10060,25 @@ export class WorkflowEngineService {
       order: { seq: 'ASC' },
       where: { instanceId },
     });
+  }
+
+  /**
+   * The activity logs of several cases at once: what {@link listActivityLogs}
+   * returns for each, by the same rules as {@link listTasksByInstanceIds}.
+   */
+  async listActivityLogsByInstanceIds(
+    instanceIds: readonly string[],
+    scope?: WorkflowReadScope,
+  ): Promise<readonly ActivityLogEntity[]> {
+    return this.listRowsByInstanceIds(
+      instanceIds,
+      scope,
+      (readableIds): Promise<readonly ActivityLogEntity[]> =>
+        this.activityLogRepository.find({
+          order: { seq: 'ASC' },
+          where: { instanceId: In([...readableIds]) },
+        }),
+    );
   }
 
   private async assertTaskReadable(
@@ -17830,6 +18097,46 @@ function chunkArray<T>(
   return Array.from(
     { length: Math.ceil(items.length / size) },
     (_, index): readonly T[] => items.slice(index * size, (index + 1) * size),
+  );
+}
+
+/**
+ * The candidates' member ids by task, in the order given. One pass over the
+ * rows: a batch read brings the candidates of up to 100 cases at once, and
+ * copying the map per row would hold the event loop for seconds.
+ */
+function groupCandidateMemberIds(
+  candidates: readonly Pick<TaskCandidateEntity, 'memberId' | 'taskId'>[],
+): ReadonlyMap<string, readonly string[]> {
+  const memberIdsByTaskId = new Map<string, string[]>();
+
+  candidates.forEach(({ memberId, taskId }): void => {
+    const memberIds = memberIdsByTaskId.get(taskId);
+
+    if (memberIds) {
+      memberIds.push(memberId);
+    } else {
+      memberIdsByTaskId.set(taskId, [memberId]);
+    }
+  });
+
+  return memberIdsByTaskId;
+}
+
+/** `rows` in the order of `ids`; rows of one id keep the order they came in. */
+function sortByInstanceIds<T>(
+  rows: readonly T[],
+  ids: readonly string[],
+  readId: (row: T) => string,
+): readonly T[] {
+  const positionById = new Map(
+    ids.map((id, index): readonly [string, number] => [id, index]),
+  );
+  const readPosition = (row: T): number =>
+    positionById.get(readId(row)) ?? ids.length;
+
+  return [...rows].sort(
+    (left, right): number => readPosition(left) - readPosition(right),
   );
 }
 

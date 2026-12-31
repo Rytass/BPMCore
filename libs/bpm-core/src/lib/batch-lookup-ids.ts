@@ -16,6 +16,13 @@ export function readBatchLookupIds(ids: readonly string[]): readonly string[] {
     );
   }
 
+  return readDistinctLookupIds(ids);
+}
+
+/** The same ids for a read that splits a list of any length itself. */
+export function readDistinctLookupIds(
+  ids: readonly string[],
+): readonly string[] {
   return [
     ...new Set(
       ids

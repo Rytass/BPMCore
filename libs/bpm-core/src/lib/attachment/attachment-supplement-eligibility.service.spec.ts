@@ -308,4 +308,115 @@ describe('AttachmentSupplementEligibilityService', (): void => {
       expect(membershipFind).not.toHaveBeenCalled();
     });
   });
+
+  describe('listSupplementPositionInstanceIds', (): void => {
+    const HELD = 'c0000000-0000-4000-8000-00000000000a';
+    const NOT_HELD = 'c0000000-0000-4000-8000-00000000000b';
+
+    const createBatchFixture = (
+      positionIdsByTemplateId: Readonly<Record<string, readonly string[]>>,
+    ): Readonly<{
+      finds: readonly jest.Mock[];
+      service: AttachmentSupplementEligibilityService;
+    }> => {
+      const { membershipFind, service } = createFixture({
+        memberships: [
+          {
+            effectiveFrom: '2026-01-01',
+            effectiveTo: null,
+            memberId: 'member-finance',
+            positionId: HELD,
+          },
+          {
+            effectiveFrom: '2025-01-01',
+            effectiveTo: '2026-12-06',
+            memberId: 'member-finance',
+            positionId: NOT_HELD,
+          },
+        ],
+        policy: undefined,
+      });
+      const templateIds = Object.keys(positionIdsByTemplateId);
+      const templateFind = jest.fn(() =>
+        Promise.resolve(
+          templateIds.map((id) => ({ currentVersionId: `${id}-now`, id })),
+        ),
+      );
+      const versionFind = jest.fn(() =>
+        Promise.resolve(
+          templateIds.map((id) => ({
+            id: `${id}-now`,
+            workflowDefinition: {
+              supplementAttachments: policy({
+                positionIds: positionIdsByTemplateId[id],
+              }),
+            },
+          })),
+        ),
+      );
+
+      Object.assign(service, {
+        templateRepository: { find: templateFind },
+        templateVersionRepository: { find: versionFind },
+      });
+
+      return { finds: [templateFind, versionFind, membershipFind], service };
+    };
+    const caseOf = (
+      id: string,
+      templateId: string,
+      state?: ApprovalInstanceStateEnum,
+    ): ApprovalInstanceEntity =>
+      ({ ...instance(state), id, templateId }) as ApprovalInstanceEntity;
+
+    it('answers many cases of several templates with one query of each kind', async (): Promise<void> => {
+      const { finds, service } = createBatchFixture({
+        'template-expired': [NOT_HELD],
+        'template-held': [HELD.toUpperCase(), 'not-a-uuid'],
+        'template-none': [],
+      });
+
+      await expect(
+        service.listSupplementPositionInstanceIds(
+          [
+            caseOf('held-1', 'template-held'),
+            caseOf('held-2', 'template-held'),
+            caseOf(
+              'running',
+              'template-held',
+              ApprovalInstanceStateEnum.RUNNING,
+            ),
+            caseOf('expired', 'template-expired'),
+            caseOf('none', 'template-none'),
+          ],
+          'member-finance',
+        ),
+      ).resolves.toEqual(new Set(['held-1', 'held-2']));
+      finds.forEach((find): void => {
+        expect(find).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('reads nothing when no case is closed', async (): Promise<void> => {
+      const { finds, service } = createBatchFixture({
+        'template-held': [HELD],
+      });
+
+      await expect(
+        service.listSupplementPositionInstanceIds(
+          [
+            caseOf(
+              'running',
+              'template-held',
+              ApprovalInstanceStateEnum.RUNNING,
+            ),
+          ],
+          'member-finance',
+        ),
+      ).resolves.toEqual(new Set());
+      finds.forEach((find): void => {
+        expect(find).not.toHaveBeenCalled();
+      });
+    });
+  });
 });
