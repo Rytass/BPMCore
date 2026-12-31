@@ -15,9 +15,9 @@ overrides:
   # peers are open (`ai: >=6.0.0`), so `autoInstallPeers` resolves them to the
   # newest major and once installed ai 7 / @ai-sdk 4 next to the workspace's
   # 6 / 3. The workspace is on 7 / 4 now; raise these as one set.
-  '@ai-sdk/openai': '^4.0.143'
-  '@ai-sdk/provider-utils': '^5.0.88'
-  '@ai-sdk/react': '^4.0.214'
+  '@ai-sdk/openai': '^4.0.145'
+  '@ai-sdk/provider-utils': '^5.0.99'
+  '@ai-sdk/react': '^4.0.219'
   # @apollo/server 5.5.2 caps these below the releases that pull in
   # @whatwg-node/promise-helpers@2 (engines: node >=22.15), for npm
   # --engine-strict on Node 20. The cap lands @graphql-tools/utils on 12.0.1,
@@ -66,7 +66,7 @@ overrides:
   '@xyflow/react': '^12.12.1'
   '@vitest/mocker': '^4.1.11'
   'adm-zip': '^0.6.0'
-  'ai': '^7.1.18'
+  'ai': '^7.1.23'
   'axios': '^1.16.0'
   'body-parser@1': '^1.20.6'
   'body-parser@2': '^2.3.0'
