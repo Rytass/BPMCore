@@ -5376,7 +5376,10 @@ export function TemplateDesignerView({
       >
         <div style={FORM_STACK_STYLE}>
           {formEditBlockedMessage ? (
-            <BPMInlineMessage content={formEditBlockedMessage} severity="error" />
+            <BPMInlineMessage
+              content={formEditBlockedMessage}
+              severity="error"
+            />
           ) : null}
           {formDraftLoading || formDraft === null ? (
             <Typography color="text-neutral" variant="body">

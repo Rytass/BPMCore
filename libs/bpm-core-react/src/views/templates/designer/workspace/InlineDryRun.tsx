@@ -219,7 +219,11 @@ export function InlineDryRun({
             {valid ? '試跑通過' : '試跑失敗'}
           </Typography>
           {errors.map((message) => (
-            <BPMInlineMessage content={message} key={message} severity="error" />
+            <BPMInlineMessage
+              content={message}
+              key={message}
+              severity="error"
+            />
           ))}
           {steps.length > 0 ? (
             <Stepper

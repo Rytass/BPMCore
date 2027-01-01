@@ -713,7 +713,11 @@ export function TemplateViewerGrantsSection({
     <Section contentHeader={<ContentHeader title={SECTION_TITLE} />}>
       <div style={STACK_STYLE}>
         {WARNINGS.map((warning) => (
-          <BPMInlineMessage content={warning} key={warning} severity="warning" />
+          <BPMInlineMessage
+            content={warning}
+            key={warning}
+            severity="warning"
+          />
         ))}
         {templateId === null ? (
           <BPMInlineMessage content="範本儲存後才能設定。" severity="info" />
