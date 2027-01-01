@@ -76,6 +76,8 @@ description: BPMCore 收 PR 的流程與相容性規則：盤點開著的 PR、�
 
 CI 通過且只有 patch／minor 才走快速流程：讀 changelog、確認 lockfile 沒有多出第二份套件（`CLAUDE.md` → Dependency Overrides）。`@mezzanine-ui/*`、`pdfjs-dist` 是刻意鎖定的版本，要連同 app 的鎖定一起移動。CI 失敗的查原因，不直接關掉。
 
+自己升依賴時，每個新版本（含 lockfile 帶進來的間接套件）都要發布滿 3 天，用 `npm view <套件> time --json` 查。Dependabot 預設等 3 天，`main` 的 lockfile 若有更新的版本，它的更新工作會失敗。修補 `high`／`critical` 漏洞的版本例外。
+
 ## 5. 回報
 
 每個 PR 一列：結論、成立的問題與修法、相容性影響、宿主要做的事（最好是「跑 migration」或「無」）、是否已合併。沒驗證到的直接寫出來。

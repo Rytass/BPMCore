@@ -18,6 +18,7 @@ import { BPMBusinessCalendar } from '../calendar/business-calendar.token';
 import { CalendarModule } from '../calendar/calendar.module';
 import { BPMAiConversationModule } from '../ai-conversation/ai-conversation.module';
 import { CommentPhraseModule } from '../comment-phrase/comment-phrase.module';
+import { PendingMigrationCheckService } from '../database/pending-migration-check.service';
 import { DelegationModule } from '../delegation/delegation.module';
 import { ExpressionFunctionModule } from '../expression-function/expression-function.module';
 import type { BPMExpressionFunction } from '../expression-function/expression-function.types';
@@ -329,6 +330,7 @@ export class BPMRootModule {
       exports: [...featureModules],
       imports: [...(options.imports ?? []), ...featureModules],
       module: BPMRootModule,
+      providers: [PendingMigrationCheckService],
     };
   }
 
@@ -362,6 +364,7 @@ export class BPMRootModule {
       exports: [...featureModules],
       imports: [...(options.imports ?? []), ...featureModules],
       module: BPMRootModule,
+      providers: [PendingMigrationCheckService],
     };
   }
 }

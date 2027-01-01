@@ -14,7 +14,9 @@ import { DataSource } from 'typeorm';
  * class name's numeric suffix changed. Reconciling the tracking-table rows is a
  * metadata-only correction — it changes no schema.
  */
-const LEGACY_MIGRATION_RENAMES: ReadonlyArray<readonly [string, string]> = [
+export const LEGACY_MIGRATION_RENAMES: ReadonlyArray<
+  readonly [string, string]
+> = [
   [
     'EnablePostgresExtensions2026043000000',
     'EnablePostgresExtensions0000000000001',
