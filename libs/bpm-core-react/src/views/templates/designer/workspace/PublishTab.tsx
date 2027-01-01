@@ -5,13 +5,13 @@ import {
   Badge,
   Description,
   DescriptionContent,
-  InlineMessage,
   Section,
   Textarea,
   Typography,
 } from '@mezzanine-ui/react';
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { ChevronRightIcon } from '@mezzanine-ui/icons';
+import { BPMInlineMessage } from '../../../../components/bpm-inline-message';
 import { useContainerWidth } from '../../../../lib/responsive';
 import { InfoTip } from '../InfoTip';
 import { InlineDryRun, type InlineDryRunProps } from './InlineDryRun';
@@ -237,7 +237,7 @@ export function PublishTab({
             {releaseNote.length}/{RELEASE_NOTE_MAX_LENGTH}
           </Typography>
           {issues.length > 0 ? (
-            <InlineMessage
+            <BPMInlineMessage
               content={
                 publishRefused
                   ? `還有 ${issues.length} 項未處理，處理完才能發布。`
@@ -246,10 +246,9 @@ export function PublishTab({
               severity={publishRefused ? 'error' : 'warning'}
             />
           ) : null}
-          {/* InlineMessage keeps to one line, so the message stays short and
-              the reassurance about running cases is a tooltip. */}
+          {/* The message stays short; the reassurance about running cases is a tooltip. */}
           <div style={NOTICE_ROW_STYLE}>
-            <InlineMessage
+            <BPMInlineMessage
               content={`發布後新案件改用 v${nextVersion}`}
               severity="warning"
             />

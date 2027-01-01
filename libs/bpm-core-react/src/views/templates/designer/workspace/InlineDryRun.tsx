@@ -11,11 +11,11 @@ import {
 import {
   AutoComplete,
   Button,
-  InlineMessage,
   Step,
   Stepper,
   Typography,
 } from '@mezzanine-ui/react';
+import { BPMInlineMessage } from '../../../../components/bpm-inline-message';
 import type {
   FormDefinitionSchema,
   FormUiSchema,
@@ -209,7 +209,7 @@ export function InlineDryRun({
           執行試跑
         </Button>
       </div>
-      {failure ? <InlineMessage content={failure} severity="error" /> : null}
+      {failure ? <BPMInlineMessage content={failure} severity="error" /> : null}
       {steps !== null ? (
         <>
           <Typography
@@ -219,7 +219,7 @@ export function InlineDryRun({
             {valid ? '試跑通過' : '試跑失敗'}
           </Typography>
           {errors.map((message) => (
-            <InlineMessage content={message} key={message} severity="error" />
+            <BPMInlineMessage content={message} key={message} severity="error" />
           ))}
           {steps.length > 0 ? (
             <Stepper

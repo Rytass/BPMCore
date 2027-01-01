@@ -1,0 +1,22 @@
+// The rules of Mezzanine 1.15's `multiline` message: the text wraps, the icon
+// and the close button stay on its first line. Selectors repeat `.host` to
+// outrank Mezzanine's own rules whatever order the stylesheets load in.
+.host.host {
+  align-items: flex-start;
+
+  :global(.mzn-inline-message__content-container) {
+    align-items: flex-start;
+    min-width: 0;
+  }
+
+  :global(.mzn-inline-message__icon) {
+    flex-shrink: 0;
+  }
+
+  :global(.mzn-inline-message__content) {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+  }
+}

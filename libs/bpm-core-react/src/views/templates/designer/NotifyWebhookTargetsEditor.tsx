@@ -9,7 +9,6 @@ import {
 } from 'react';
 import {
   Button,
-  InlineMessage,
   Input,
   Select,
   Textarea,
@@ -28,6 +27,7 @@ import {
   isNotifyWebhookContextPath,
 } from '@rytass/bpm-core-shared/workflow-graph';
 import { BPMFormField } from '../../../components/bpm-form-field';
+import { BPMInlineMessage } from '../../../components/bpm-inline-message';
 import {
   NOTIFY_WEBHOOK_CONTEXT_PATH_LABELS,
   NOTIFY_WEBHOOK_PARAMETER_TYPE_LABELS,
@@ -140,7 +140,7 @@ export function NotifyWebhookTargetsEditor({
     return (
       <div style={EDITOR_STYLE}>
         <Typography variant="label-primary-highlight">Webhook</Typography>
-        <InlineMessage
+        <BPMInlineMessage
           content={NOTIFY_WEBHOOK_NO_ENDPOINTS_MESSAGE}
           severity="info"
         />

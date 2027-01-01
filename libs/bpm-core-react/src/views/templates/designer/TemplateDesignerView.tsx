@@ -228,7 +228,6 @@ import {
   Dropdown,
   FloatingButton,
   Icon,
-  InlineMessage,
   Message,
   Input,
   Modal,
@@ -317,6 +316,7 @@ import {
   PositionPicker,
 } from '../../../components/admin-pickers';
 import { BPMFormField } from '../../../components/bpm-form-field';
+import { BPMInlineMessage } from '../../../components/bpm-inline-message';
 import { ExcludeFormMembersPanel } from './ExcludeFormMembersPanel';
 import {
   readExcludeFormMembersPublishIssues,
@@ -4918,7 +4918,7 @@ export function TemplateDesignerView({
               )}
             </div>
             {formEditBlockedMessage ? (
-              <InlineMessage
+              <BPMInlineMessage
                 content={formEditBlockedMessage}
                 severity="error"
               />
@@ -5058,7 +5058,7 @@ export function TemplateDesignerView({
         >
           {assistantRunning ? (
             <div style={ASSISTANT_BANNER_STYLE}>
-              <InlineMessage
+              <BPMInlineMessage
                 content={`AI 正在編輯「${
                   WORKSPACE_TABS.find((tab) => tab.key === workspaceTab)
                     ?.label ?? ''
@@ -5278,7 +5278,7 @@ export function TemplateDesignerView({
         style={{ ...FORM_STACK_STYLE, ...WORKSPACE_GUTTER_STYLE }}
       >
         {messages.map((message): ReactElement => (
-          <InlineMessage
+          <BPMInlineMessage
             content={message.text}
             key={message.key}
             severity={message.severity}
@@ -5376,7 +5376,7 @@ export function TemplateDesignerView({
       >
         <div style={FORM_STACK_STYLE}>
           {formEditBlockedMessage ? (
-            <InlineMessage content={formEditBlockedMessage} severity="error" />
+            <BPMInlineMessage content={formEditBlockedMessage} severity="error" />
           ) : null}
           {formDraftLoading || formDraft === null ? (
             <Typography color="text-neutral" variant="body">
@@ -6518,7 +6518,7 @@ export function TemplateDesignerView({
             ) : null}
             <InspectorDetailCard>
               {resolver.type === 'EXPRESSION' ? (
-                <InlineMessage
+                <BPMInlineMessage
                   content="目前以運算式指定簽核人，這裡的設定不會生效；到「進階」調整。"
                   severity="warning"
                 />

@@ -12,7 +12,6 @@ import {
 import {
   Badge,
   Button,
-  InlineMessage,
   Select,
   Textarea,
   Typography,
@@ -32,6 +31,7 @@ import {
   readExpressionIssueMessage,
 } from '@rytass/bpm-core-client/template';
 import { BPMFormField } from '../../../../components/bpm-form-field';
+import { BPMInlineMessage } from '../../../../components/bpm-inline-message';
 
 /**
  * Where the backend check of one expression stands. `UNAVAILABLE`: the check
@@ -461,13 +461,13 @@ export function ExpressionField({
           </div>
         ) : null}
         {lint.status === 'UNAVAILABLE' ? (
-          <InlineMessage
+          <BPMInlineMessage
             content="無法向後端檢查這個運算式，發布時仍會再檢查。"
             severity="warning"
           />
         ) : null}
         {lint.issues.map((issue) => (
-          <InlineMessage
+          <BPMInlineMessage
             content={readExpressionIssueMessage(issue)}
             key={`${issue.code}:${issue.subject ?? ''}`}
             severity={issue.severity === 'ERROR' ? 'error' : 'warning'}

@@ -3,7 +3,6 @@
 import { ChangeEvent, CSSProperties, ReactElement, useMemo } from 'react';
 import {
   Button,
-  InlineMessage,
   Textarea,
   Typography,
 } from '@mezzanine-ui/react';
@@ -15,6 +14,7 @@ import {
 } from '@rytass/bpm-core-shared/form';
 import { ApprovalInstanceRecord, WorkflowFormData } from '@rytass/bpm-core-client/workflow';
 import { BPMFormField } from '../../../../components/bpm-form-field';
+import { BPMInlineMessage } from '../../../../components/bpm-inline-message';
 import { readApplicantFormSchema } from '../../approver-filled-form';
 import {
   FormRenderer,
@@ -222,7 +222,7 @@ export function InstanceFormSection({
       ) : null}
       {onReloadAfterConflict ? (
         <div style={SECTION_BODY_STYLE}>
-          <InlineMessage
+          <BPMInlineMessage
             content="表單在你填寫期間被更新了，你填的內容還在。請重新載入後確認再同意。"
             severity="error"
           />
@@ -241,7 +241,7 @@ export function InstanceFormSection({
       ) : null}
       {filling && fill.fieldCount > 0 ? (
         readFillNoticeCount(fill) > 0 ? (
-          <InlineMessage
+          <BPMInlineMessage
             content={`本關需要你補填 ${readFillNoticeCount(fill)} 個欄位，按「同意」時會一起送出並納入簽章。`}
             severity="info"
           />

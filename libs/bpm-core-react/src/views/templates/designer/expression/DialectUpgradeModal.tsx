@@ -9,11 +9,11 @@ import {
 } from 'react';
 import type { TableColumn } from '@mezzanine-ui/core/table';
 import {
-  InlineMessage,
   Modal,
   Table,
   Typography,
 } from '@mezzanine-ui/react';
+import { BPMInlineMessage } from '../../../../components/bpm-inline-message';
 import {
   WorkflowDialectDifferenceRecord,
   WorkflowDialectUpgradePreviewRecord,
@@ -171,7 +171,7 @@ export function DialectUpgradeModal({
     >
       <div style={STACK_STYLE}>
         {failed ? (
-          <InlineMessage
+          <BPMInlineMessage
             content="無法完成升級前的比對，請稍後再試。"
             severity="error"
           />
@@ -186,7 +186,7 @@ export function DialectUpgradeModal({
               }`}
             </Typography>
             {result.complete ? null : (
-              <InlineMessage
+              <BPMInlineMessage
                 content="比對逾時、沒有全部完成，不能據此升級。"
                 severity="error"
               />
@@ -204,7 +204,7 @@ export function DialectUpgradeModal({
               />
             ) : null}
             {result.v2Issues.map((issue, index) => (
-              <InlineMessage
+              <BPMInlineMessage
                 content={readExpressionIssueMessage(
                   issue,
                   draft.workflowDefinition,

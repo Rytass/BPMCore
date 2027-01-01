@@ -19,7 +19,6 @@ import {
   Checkbox,
   Description,
   DescriptionContent,
-  InlineMessage,
   Input,
   Message,
   Modal,
@@ -60,6 +59,7 @@ import {
 } from '../../../../lib/responsive';
 import { readTaskNodeText } from '../../../../lib/task-node-label';
 import { BPMFormField } from '../../../../components/bpm-form-field';
+import { BPMInlineMessage } from '../../../../components/bpm-inline-message';
 import { CommentPhrasePicker } from '../../../../components/comment-phrase-picker';
 import {
   readFillFieldCount,
@@ -2119,7 +2119,7 @@ export const InstanceTasksSection = forwardRef<
             </>
           ) : null}
           {adhocLookupKind && showAdhocLookupModes && adhocLookupNotice ? (
-            <InlineMessage
+            <BPMInlineMessage
               content={adhocLookupNotice.text}
               severity={adhocLookupNotice.severity}
             />

@@ -25,8 +25,9 @@
 // A toggle carries no text, so the row's baseline alignment left the switch
 // riding high beside its label. The label area and the control slot share one
 // minimum height; align their tops and centre the switch in its slot.
-// Upstream: https://github.com/Mezzanine-UI/mezzanine/issues/576 - drop this
-// block once Mezzanine aligns a Toggle itself.
+// Mezzanine core 1.6.1 aligns a Toggle itself
+// (https://github.com/Mezzanine-UI/mezzanine/issues/576); drop this block once
+// the peer range no longer allows an older core.
 .host.host:not(:global(.mzn-form-field--vertical)):has(
     > :global(.mzn-form-field__data-entry) :global(.mzn-toggle)
   ) {

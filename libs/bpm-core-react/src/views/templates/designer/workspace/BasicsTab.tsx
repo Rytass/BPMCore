@@ -7,7 +7,6 @@ import {
   AutoComplete,
   Button,
   Checkbox,
-  InlineMessage,
   RadioGroup,
   Section,
   Select,
@@ -30,6 +29,7 @@ import {
   readOrgUnitOption,
 } from '../../../../components/admin-pickers';
 import { BPMFormField } from '../../../../components/bpm-form-field';
+import { BPMInlineMessage } from '../../../../components/bpm-inline-message';
 import {
   readSelectedOrgUnitOption,
   readSelectedPositionOption,
@@ -494,7 +494,7 @@ export function BasicsTab({
             ) : null}
             {legacyDialect ? (
               <div style={UPGRADE_ROW_STYLE}>
-                <InlineMessage
+                <BPMInlineMessage
                   content="運算式為舊版，升級後可使用新版函式。"
                   severity="warning"
                 />

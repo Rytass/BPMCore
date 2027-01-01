@@ -13,7 +13,6 @@ import {
   Button,
   Checkbox,
   Dropdown,
-  InlineMessage,
   Select,
   Table,
   Typography,
@@ -21,6 +20,7 @@ import {
 import Drawer from '@mezzanine-ui/react/Drawer';
 import { InfoTip } from '../InfoTip';
 import type { TableColumn } from '@mezzanine-ui/core/table';
+import { BPMInlineMessage } from '../../../../components/bpm-inline-message';
 import {
   FIELD_ACCESS_CHOICES,
   applyWorkflowCommand,
@@ -1083,11 +1083,10 @@ export function FieldAccessMatrixDrawer({
     // Inline, the tab's Section already pads the page: a second padding would
     // indent the table past the tab heading above it.
     <div style={inline ? INLINE_BODY_STYLE : BODY_STYLE}>
-      {/* InlineMessage keeps to one line, so each headline is short and
-          the detail goes underneath, where it can wrap. */}
+      {/* Each headline is short; the detail goes underneath. */}
       {applyError === null ? null : (
         <div style={STACK_STYLE}>
-          <InlineMessage
+          <BPMInlineMessage
             content="無法套用，編輯內容仍保留。"
             severity="error"
           />
@@ -1109,11 +1108,10 @@ export function FieldAccessMatrixDrawer({
             />
           </div>
           {compactViewport ? (
-            // InlineMessage keeps to one line; on a phone the sentence wraps
-            // as a badge text instead of running past the screen.
+            // On a phone the sentence is a badge text, which takes less room.
             <Badge text={FIELD_ACCESS_INLINE_WARNING} variant="dot-warning" />
           ) : (
-            <InlineMessage
+            <BPMInlineMessage
               content={FIELD_ACCESS_INLINE_WARNING}
               severity="warning"
             />
@@ -1124,7 +1122,7 @@ export function FieldAccessMatrixDrawer({
           <div style={STACK_STYLE}>
             {matrix.issues.length > 0 ? (
               <>
-                <InlineMessage
+                <BPMInlineMessage
                   content={`有 ${matrix.issues.length} 個欄位設定問題，處理完才能發布。`}
                   severity="warning"
                 />
@@ -1134,7 +1132,7 @@ export function FieldAccessMatrixDrawer({
               </>
             ) : (
               <div style={INFO_ROW_STYLE}>
-                <InlineMessage
+                <BPMInlineMessage
                   content="補填由該關的簽核人在核准時填寫。"
                   severity="info"
                 />
