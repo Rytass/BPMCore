@@ -8,7 +8,7 @@ import { resolveMemberProfilesPerIdOnFailure } from '../../lib/member-profile-re
 /**
  * Profiles of the members the listed rules name. A member search cannot serve
  * as the name table: hosts cap it, and it changes with what the user types.
- * Members that cannot be resolved are left out.
+ * Members that cannot be resolved are left out and show as their id.
  */
 export async function resolveDelegationMemberProfiles(
   rules: readonly DelegationRuleRecord[],

@@ -75,7 +75,10 @@ export function DelegationRevokeModal({
   return (
     <Modal
       cancelText="取消"
-      confirmButtonProps={{ variant: 'destructive-primary' }}
+      confirmButtonProps={{
+        disabled: revokedByMemberId === null,
+        variant: 'destructive-primary',
+      }}
       confirmText="撤銷代理"
       fullScreen={compactViewport}
       loading={busy}

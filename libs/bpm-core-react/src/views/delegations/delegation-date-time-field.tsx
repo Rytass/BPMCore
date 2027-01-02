@@ -77,41 +77,48 @@ export function DelegationDateTimeField({
 export function readDelegationDateTimeInput(
   picker: HTMLElement | null,
 ): DelegationDateTimeInput {
-  const [date = '', time = ''] = Array.from(
+  const texts = Array.from(
     picker?.querySelectorAll('input') ?? [],
     (input) => input.value,
   );
 
-  return parseDelegationDateTimeInput(date, time);
+  // Nothing to read must not pass for "left empty", which saves as no limit.
+  return texts.length === 0
+    ? { status: 'INCOMPLETE' }
+    : parseDelegationDateTimeTexts(texts);
 }
 
-/** `date` and `time` are the two input texts; an untouched one has no digit. */
-export function parseDelegationDateTimeInput(
-  date: string,
-  time: string,
+/**
+ * `texts` are the picker's input texts, told apart by their format; an
+ * untouched input has no digit.
+ */
+export function parseDelegationDateTimeTexts(
+  texts: readonly string[],
 ): DelegationDateTimeInput {
-  if (!/\d/.test(date) && !/\d/.test(time)) {
+  const filled = texts.filter((text) => /\d/.test(text));
+
+  if (filled.length === 0) {
     return { status: 'EMPTY' };
   }
 
-  const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
-  const timeParts = /^(\d{2}):(\d{2})$/.exec(time);
+  const date = filled.find((text) => /^\d{4}-\d{2}-\d{2}$/.test(text));
+  const time = filled.find((text) => /^\d{2}:\d{2}$/.test(text));
 
-  if (!dateParts || !timeParts) {
+  if (!date || !time) {
     return { status: 'INCOMPLETE' };
   }
 
-  const value = new Date(
-    Number(dateParts[1]),
-    Number(dateParts[2]) - 1,
-    Number(dateParts[3]),
-    Number(timeParts[1]),
-    Number(timeParts[2]),
-  );
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.split(':').map(Number);
+  const value = new Date(year, month - 1, day, hour, minute);
 
-  return Number.isNaN(value.getTime())
-    ? { status: 'INCOMPLETE' }
-    : { isoValue: value.toISOString(), status: 'COMPLETE' };
+  // `Date` rolls an impossible day such as 02-31 over to the next month.
+  return value.getMonth() === month - 1 &&
+    value.getDate() === day &&
+    hour < 24 &&
+    minute < 60
+    ? { isoValue: value.toISOString(), status: 'COMPLETE' }
+    : { status: 'INCOMPLETE' };
 }
 
 /** `null` when the two times can be saved. */

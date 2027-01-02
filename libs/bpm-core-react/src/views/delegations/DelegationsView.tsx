@@ -181,7 +181,7 @@ export function DelegationsView(): ReactElement {
     setError(null);
 
     try {
-      const [rulePageResult, members] = await Promise.all([
+      const [{ ruleProfiles, rulePageResult }, members] = await Promise.all([
         listDelegationRulesPage({
           includeInactive: true,
           page: rulePage,
@@ -189,12 +189,12 @@ export function DelegationsView(): ReactElement {
           principalMemberId: currentMemberId,
           scopeType: scopeFilterType.scopeType,
           status: ruleStatus === 'ALL' ? null : ruleStatus,
-        }),
+        }).then(async (result) => ({
+          rulePageResult: result,
+          ruleProfiles: await resolveDelegationMemberProfiles(result.rules),
+        })),
         searchMembers(''),
       ]);
-      const ruleProfiles = await resolveDelegationMemberProfiles(
-        rulePageResult.rules,
-      );
 
       if (requestId === refreshRequestIdRef.current) {
         setRules(rulePageResult.rules);

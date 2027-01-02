@@ -1,6 +1,7 @@
 import {
-  parseDelegationDateTimeInput,
+  parseDelegationDateTimeTexts,
   readDelegationDateErrors,
+  readDelegationDateTimeInput,
   readDelegationIsoValue,
 } from './delegation-date-time-field';
 
@@ -9,12 +10,12 @@ jest.mock('@mezzanine-ui/core/form', () => ({}));
 jest.mock('../../components/bpm-form-field', () => ({}));
 jest.mock('../../lib/responsive', () => ({}));
 
-const EMPTY = parseDelegationDateTimeInput('', '');
+const EMPTY = parseDelegationDateTimeTexts(['', '']);
 
-describe('parseDelegationDateTimeInput', () => {
+describe('parseDelegationDateTimeTexts', () => {
   it('reads untouched inputs, blank or showing the mask, as empty', () => {
     expect(EMPTY).toEqual({ status: 'EMPTY' });
-    expect(parseDelegationDateTimeInput('YYYY-MM-DD', 'HH:mm')).toEqual({
+    expect(parseDelegationDateTimeTexts(['YYYY-MM-DD', 'HH:mm'])).toEqual({
       status: 'EMPTY',
     });
   });
@@ -24,24 +25,43 @@ describe('parseDelegationDateTimeInput', () => {
     ['2027-01-05', 'HH:mm'],
     ['', '09:30'],
     ['2027-01-DD', '09:30'],
+    ['2027-02-31', '09:30'],
+    ['2027-01-05', '24:00'],
   ])('reads %p with %p as incomplete', (date, time) => {
-    expect(parseDelegationDateTimeInput(date, time)).toEqual({
+    expect(parseDelegationDateTimeTexts([date, time])).toEqual({
       status: 'INCOMPLETE',
     });
   });
 
   it('reads both halves as a local time', () => {
-    expect(parseDelegationDateTimeInput('2027-01-05', '09:30')).toEqual({
+    expect(parseDelegationDateTimeTexts(['2027-01-05', '09:30'])).toEqual({
       isoValue: new Date(2027, 0, 5, 9, 30).toISOString(),
       status: 'COMPLETE',
     });
   });
 });
 
+describe('readDelegationDateTimeInput', () => {
+  it('reads the inputs whatever their order', () => {
+    const picker = document.createElement('div');
+
+    picker.innerHTML =
+      '<input value="09:30" /><input value="" /><input value="2027-01-05" />';
+
+    expect(readDelegationDateTimeInput(picker)).toEqual(
+      parseDelegationDateTimeTexts(['2027-01-05', '09:30']),
+    );
+  });
+
+  it('does not take a picker it cannot read for an empty one', () => {
+    expect(readDelegationDateTimeInput(null)).toEqual({ status: 'INCOMPLETE' });
+  });
+});
+
 describe('readDelegationDateErrors', () => {
-  const morning = parseDelegationDateTimeInput('2027-01-05', '09:30');
-  const evening = parseDelegationDateTimeInput('2027-01-05', '18:00');
-  const dateOnly = parseDelegationDateTimeInput('2027-01-05', '');
+  const morning = parseDelegationDateTimeTexts(['2027-01-05', '09:30']);
+  const evening = parseDelegationDateTimeTexts(['2027-01-05', '18:00']);
+  const dateOnly = parseDelegationDateTimeTexts(['2027-01-05', '']);
 
   it('refuses a date without a time on the field it is missing from', () => {
     expect(readDelegationDateErrors(dateOnly, EMPTY)).toEqual({
