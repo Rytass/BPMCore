@@ -429,7 +429,6 @@ import {
   withOrgUnitSource,
   withPreferClosestOrgUnit,
 } from './approver-resolver-model';
-import messageStyles from './designer-messages.module.scss';
 import {
   readNotifyRecipients,
   NOTIFY_NODE_ACTOR_STAGE_HINT,
@@ -5273,10 +5272,7 @@ export function TemplateDesignerView({
     }
 
     return (
-      <div
-        className={messageStyles.messages}
-        style={{ ...FORM_STACK_STYLE, ...WORKSPACE_GUTTER_STYLE }}
-      >
+      <div style={{ ...FORM_STACK_STYLE, ...WORKSPACE_GUTTER_STYLE }}>
         {messages.map((message): ReactElement => (
           <BPMInlineMessage
             content={message.text}
