@@ -60,8 +60,7 @@ import {
   readSimpleConditionFields,
 } from './entry-condition-simple';
 
-// InlineMessage is a single nowrap line; the node summary is a sentence that
-// must wrap inside the 400px inspector.
+// The node summary is a sentence that must wrap inside the 400px inspector.
 const SUMMARY_STYLE: CSSProperties = {
   background: 'var(--mzn-color-background-neutral-faint)',
   borderRadius: 'var(--mzn-radius-base)',

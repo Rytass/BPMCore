@@ -673,7 +673,7 @@ export function FilterableExpenseExampleView(): ReactElement {
           </FilterLine>
         </FilterArea>
         {visibleError ? (
-          <InlineMessage content={visibleError} severity="error" />
+          <InlineMessage content={visibleError} multiline severity="error" />
         ) : null}
         <Typography color="text-neutral" variant="body">
           共 {total} 筆案件

@@ -44,8 +44,8 @@ overrides:
   # library mean two React contexts and two stylesheets — the providers stop
   # matching the components rendered under them. Upgrading Mezzanine is a
   # visual-QA change; move these pins with the app's, deliberately.
-  '@mezzanine-ui/core': '1.6.0'
-  '@mezzanine-ui/react': '1.14.0'
+  '@mezzanine-ui/core': '1.6.2'
+  '@mezzanine-ui/react': '1.15.0'
   '@nestjs/apollo': '^14.3.0'
   '@nestjs/common': '^12.7.6'
   '@nestjs/core': '^12.7.6'

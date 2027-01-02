@@ -37,7 +37,6 @@ import {
   Checkbox,
   DatePicker,
   DateTimePicker,
-  InlineMessage,
   Input,
   Modal,
   RadioGroup,
@@ -182,6 +181,7 @@ import {
 } from '@rytass/bpm-core-client/workflow';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import { BPMFormField } from '../../../components/bpm-form-field';
+import { BPMInlineMessage } from '../../../components/bpm-inline-message';
 import { AI_CHANGED_STYLE, AiChangedTag } from '../../ai-changed-mark';
 import { FormRenderer } from '../renderer/FormRendererView';
 import { readFileTypeChoice, readFileTypeMimeTypes } from './file-type-options';
@@ -2260,7 +2260,7 @@ export function FormBuilderView({
   return (
     <>
       {filterableCheckError ? (
-        <InlineMessage content={filterableCheckError} severity="warning" />
+        <BPMInlineMessage content={filterableCheckError} severity="warning" />
       ) : null}
       {filterableIssues.length > 0 ? (
         <Typography color="text-error" style={PRE_LINE_STYLE} variant="body">
@@ -2878,7 +2878,7 @@ export function FormBuilderView({
             </Typography>
           </div>
           {filterableIssueByPath.has(field.fieldKey) ? (
-            <InlineMessage
+            <BPMInlineMessage
               content={filterableIssueByPath.get(field.fieldKey) ?? ''}
               severity="error"
             />

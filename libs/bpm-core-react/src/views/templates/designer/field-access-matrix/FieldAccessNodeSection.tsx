@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactElement } from 'react';
-import { Badge, Button, InlineMessage, Typography } from '@mezzanine-ui/react';
+import { Badge, Button, Typography } from '@mezzanine-ui/react';
+import { BPMInlineMessage } from '../../../../components/bpm-inline-message';
 import { InfoTip } from '../InfoTip';
 import { readNodeFieldAccessIssues } from '@rytass/bpm-core-shared';
 import type {
@@ -101,7 +102,7 @@ export function FieldAccessNodeSection({
       ) : null}
       {node.data.fieldPermissions !== undefined ? (
         <>
-          <InlineMessage
+          <BPMInlineMessage
             content="含已停用的舊欄位權限設定"
             severity="warning"
           />

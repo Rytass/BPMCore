@@ -11,7 +11,6 @@ import {
 import {
   Button,
   Checkbox,
-  InlineMessage,
   Modal,
   RadioGroup,
   Section,
@@ -41,6 +40,7 @@ import {
   type PositionOption,
 } from '../../../../components/admin-pickers';
 import { BPMFormField } from '../../../../components/bpm-form-field';
+import { BPMInlineMessage } from '../../../../components/bpm-inline-message';
 import { useOptionalAuth } from '../../../../lib/auth-provider';
 import { formatDateTime } from '../../../../lib/format-date-time';
 import { formatMemberLabel } from '../../../../lib/format-member-label';
@@ -358,7 +358,7 @@ function AddViewerGrantForm({
           onRetry={(): void => setCountAttempt((attempt) => attempt + 1)}
         />
       ) : null}
-      {error ? <InlineMessage content={error} severity="error" /> : null}
+      {error ? <BPMInlineMessage content={error} severity="error" /> : null}
       <div style={ACTIONS_STYLE}>
         <Button
           disabled={!countReady || saving}
@@ -384,7 +384,7 @@ function LoadError({
 }): ReactElement {
   return (
     <div style={STACK_STYLE}>
-      <InlineMessage content={message} severity="error" />
+      <BPMInlineMessage content={message} severity="error" />
       <div style={ACTIONS_STYLE}>
         <Button onClick={onRetry} size="sub" variant="base-secondary">
           重試
@@ -450,7 +450,7 @@ function ViewerGrantHistoryModal({
       title="紀錄"
     >
       <div style={STACK_STYLE}>
-        {error ? <InlineMessage content={error} severity="error" /> : null}
+        {error ? <BPMInlineMessage content={error} severity="error" /> : null}
         {revoked === null && !error ? (
           <Typography color="text-neutral" variant="body">
             讀取中…
@@ -591,7 +591,7 @@ function ViewerGrantsPanel({
     }
 
     if (!allowed) {
-      return <InlineMessage content="這張範本不開放設定" severity="info" />;
+      return <BPMInlineMessage content="這張範本不開放設定" severity="info" />;
     }
 
     return grants ? (
@@ -682,7 +682,7 @@ function ViewerGrantsPanel({
               : ''}
           </Typography>
           {removeError ? (
-            <InlineMessage content={removeError} severity="error" />
+            <BPMInlineMessage content={removeError} severity="error" />
           ) : null}
         </div>
       </Modal>
@@ -713,10 +713,14 @@ export function TemplateViewerGrantsSection({
     <Section contentHeader={<ContentHeader title={SECTION_TITLE} />}>
       <div style={STACK_STYLE}>
         {WARNINGS.map((warning) => (
-          <InlineMessage content={warning} key={warning} severity="warning" />
+          <BPMInlineMessage
+            content={warning}
+            key={warning}
+            severity="warning"
+          />
         ))}
         {templateId === null ? (
-          <InlineMessage content="範本儲存後才能設定。" severity="info" />
+          <BPMInlineMessage content="範本儲存後才能設定。" severity="info" />
         ) : (
           <ViewerGrantsPanel
             key={templateId}

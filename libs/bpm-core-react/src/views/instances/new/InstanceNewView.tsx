@@ -16,7 +16,6 @@ import {
 } from 'react';
 import {
   Button,
-  InlineMessage,
   Modal,
   PageHeader,
   Section,
@@ -26,6 +25,7 @@ import {
 import ContentHeader from '@mezzanine-ui/react/ContentHeader';
 import { CheckedIcon } from '@mezzanine-ui/icons';
 import type { TableActions } from '@mezzanine-ui/core/table';
+import { BPMInlineMessage } from '../../../components/bpm-inline-message';
 import {
   FormDefinitionSchema,
   FormFieldDefinition,
@@ -594,14 +594,14 @@ function NewApprovalInstanceContent({
               ) : null}
 
               {caseCopy.notice ? (
-                <InlineMessage
+                <BPMInlineMessage
                   content={caseCopy.notice.content}
                   severity={caseCopy.notice.severity}
                 />
               ) : null}
 
               {draft.notice ? (
-                <InlineMessage
+                <BPMInlineMessage
                   content={draft.notice.content}
                   severity={draft.notice.severity}
                 />

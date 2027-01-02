@@ -21,7 +21,6 @@ import {
   Button,
   Dropdown,
   Icon,
-  InlineMessage,
   Input,
   Modal,
   SelectionCard,
@@ -53,6 +52,7 @@ import {
   SpinnerIcon,
   type IconDefinition,
 } from '@mezzanine-ui/icons';
+import { BPMInlineMessage } from '../../../../components/bpm-inline-message';
 import {
   type BPMAiConversationSummaryRecord,
   deleteBPMAiConversation,
@@ -2085,7 +2085,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         ) : null}
         {!runningNow && failed.length > 0 && !turn.undone && !failedTurn ? (
           <>
-            <InlineMessage
+            <BPMInlineMessage
               content={`有 ${failed.length} 個步驟沒有完成，已完成的保留著。`}
               severity="warning"
             />
@@ -2382,7 +2382,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         ) : null}
         {isLast && regenPrompt ? (
           <div style={STACK_STYLE}>
-            <InlineMessage
+            <BPMInlineMessage
               content="重新產生會先復原這一輪已做的變更，再重新回答。"
               severity="info"
             />
@@ -2529,7 +2529,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
       <>
         {contextCaption}
         {mode === 'full' && running ? (
-          <InlineMessage
+          <BPMInlineMessage
             content="AI 改到畫面時，全螢幕會自動縮回釘選，讓你看得到變化；完成後可再展開。"
             severity="info"
           />
@@ -2792,7 +2792,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
         ))}
         {error ? (
           <div style={STACK_STYLE}>
-            <InlineMessage
+            <BPMInlineMessage
               content={
                 lastChanges > 0
                   ? `助理沒有回應，已保留 ${lastChanges} 項完成的變更。`
@@ -2835,7 +2835,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
           variant="search"
         />
         {historyError ? (
-          <InlineMessage content={historyError} severity="error" />
+          <BPMInlineMessage content={historyError} severity="error" />
         ) : null}
         {groupedHistory.length === 0 ? (
           <Typography color="text-neutral" variant="body">
@@ -3059,7 +3059,7 @@ export function WorkspaceAssistantPanel<TCheckpoint>({
             }}
           >
             {saveError ? (
-              <InlineMessage content={saveError} severity="warning" />
+              <BPMInlineMessage content={saveError} severity="warning" />
             ) : null}
             {showChip || (oldChip !== null && oldChip !== contextLabel) ? (
               <div style={ROW_STYLE}>

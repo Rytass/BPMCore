@@ -13,7 +13,6 @@ import {
   FilterArea,
   FilterLine,
   FormField,
-  InlineMessage,
   Input,
   Select,
   Table,
@@ -26,6 +25,7 @@ import {
   FormFieldLayout,
 } from '@mezzanine-ui/core/form';
 import type { TableActions } from '@mezzanine-ui/core/table';
+import { BPMInlineMessage } from '../../components/bpm-inline-message';
 import { formatDatePickerValue } from '@rytass/bpm-core-client/form';
 import {
   BPM_BREAKPOINTS,
@@ -114,13 +114,13 @@ export function InboxPendingList({
         </Typography>
       ) : null}
       {loaded?.hostColumnsUnavailable ? (
-        <InlineMessage
+        <BPMInlineMessage
           content="部分欄位的資料暫時無法讀取，清單仍可照常處理。"
           severity="warning"
         />
       ) : null}
       {loaded?.initiatorNamesUnavailable ? (
-        <InlineMessage
+        <BPMInlineMessage
           content="發起人姓名暫時無法讀取，清單仍可照常處理。"
           severity="warning"
         />
