@@ -1,3 +1,29 @@
+## 0.35.1 (2027-01-02)
+
+### 🚀 Features
+
+- **database:** warn at startup about migrations that were not run ([abe677d9](https://github.com/Rytass/BPMCore/commit/abe677d9))
+- **workflow-engine:** read many approval cases in one call ([5d42e0c7](https://github.com/Rytass/BPMCore/commit/5d42e0c7))
+- **workflow:** let a signer move an open stage to a peer stage ([efb375b4](https://github.com/Rytass/BPMCore/commit/efb375b4))
+- **form:** let a data source option link to the page it stands for ([f60f5350](https://github.com/Rytass/BPMCore/commit/f60f5350))
+- **form:** add a static text field that shows text and links but holds no value ([08b5f5f5](https://github.com/Rytass/BPMCore/commit/08b5f5f5))
+
+### 🩹 Fixes
+
+- **delegation:** refuse impossible dates and harden the picker read ([d749f48f](https://github.com/Rytass/BPMCore/commit/d749f48f))
+- **delegation:** refuse half-filled dates and confirm before revoking ([d4fb0834](https://github.com/Rytass/BPMCore/commit/d4fb0834))
+- **template:** never start a webhook expression from a static text field ([c08c544c](https://github.com/Rytass/BPMCore/commit/c08c544c))
+- **workflow-engine:** skip a moved-off stage when reading earlier signers ([13475b98](https://github.com/Rytass/BPMCore/commit/13475b98))
+- **workflow:** refuse static text fields in a stage move ([821b33f9](https://github.com/Rytass/BPMCore/commit/821b33f9))
+- **workflow:** judge publish checks over the routes moves can take ([d086a75d](https://github.com/Rytass/BPMCore/commit/d086a75d))
+- **workflow:** keep a moved case consistent after the stage it moved to ([0312036a](https://github.com/Rytass/BPMCore/commit/0312036a))
+
+### ❤️ Thank You
+
+- Chia Yu Pai @fantasywind
+- Kai-Chieh Yang
+- Luca
+
 ## 0.35.0 (2026-12-28)
 
 ### 🚀 Features
