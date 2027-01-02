@@ -1537,6 +1537,10 @@ async function verifyDelegationCreateAndRevoke(
     .first()
     .getByRole('button', { name: '撤銷' })
     .click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: '撤銷代理' })
+    .click();
   await expect(
     page
       .getByRole('row')
@@ -1598,6 +1602,10 @@ async function revokeExistingActiveDelegations(page: Page): Promise<void> {
     const row = page.locator(`tr[data-row-key="${rule.id}"]`);
     await expect(row).toBeVisible();
     await row.getByRole('button', { name: '撤銷' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: '撤銷代理' })
+      .click();
     await expect(row.getByText('已撤銷')).toBeVisible();
   }
 }

@@ -28,19 +28,49 @@ test.describe('W8 delegation and transfer', () => {
     const dialog = page.getByRole('dialog');
 
     await dialog.getByPlaceholder('搜尋姓名或信箱').first().fill('林');
-    await page.keyboard.press('Enter');
+    await page.getByRole('option', { name: /^林總經理/ }).click();
     await dialog.getByPlaceholder('搜尋姓名或信箱').nth(1).fill('陳');
-    await page.keyboard.press('Enter');
+    await page.getByRole('option', { name: /^陳財務主管/ }).click();
     await expect(
       dialog.getByRole('button', { name: '建立代理' }),
     ).toBeEnabled();
+
+    // A date without a time must not be saved as "starts now".
+    await dialog.getByPlaceholder('留空立即生效').click();
+    await page.keyboard.type('20300105');
+    await dialog.getByText('優先序').click();
     await dialog.getByRole('button', { name: '建立代理' }).click();
+    await expect(dialog.getByText('請選擇完整的日期與時間')).toBeVisible();
+
+    await dialog.getByPlaceholder('選擇時間').first().click();
+    await page.keyboard.type('0930');
+    await dialog.getByText('優先序').click();
+
+    const createRequest = page.waitForRequest((request) =>
+      (request.postData() ?? '').includes('mutation CreateDelegationRule'),
+    );
+
+    await dialog.getByRole('button', { name: '建立代理' }).click();
+    expect((await createRequest).postDataJSON().variables.input).toMatchObject({
+      endAt: null,
+      startAt: new Date(2030, 0, 5, 9, 30).toISOString(),
+    });
 
     await expect(page.getByRole('table').getByText('啟用中')).toBeVisible();
     await expect(page.getByRole('table').getByText('林總經理')).toBeVisible();
     await expect(page.getByRole('table').getByText('陳財務主管')).toBeVisible();
 
     await page.getByRole('button', { exact: true, name: '撤銷' }).click();
+
+    const revokeDialog = page.getByRole('dialog');
+
+    await expect(revokeDialog).toContainText('撤銷後無法還原');
+    await revokeDialog.getByRole('button', { name: '取消' }).click();
+    await expect(page.getByRole('table').getByText('啟用中')).toBeVisible();
+
+    await page.getByRole('button', { exact: true, name: '撤銷' }).click();
+    await revokeDialog.getByRole('button', { name: '撤銷代理' }).click();
+    await expect(page.getByText('已撤銷代理')).toBeVisible();
     await expect(page.getByRole('table').getByText('已撤銷')).toBeVisible();
   });
 
@@ -85,8 +115,19 @@ async function mockDelegationAdminGraphQl(page: Page): Promise<void> {
     const query = payload.query;
 
     if (query.includes('query SearchMembers')) {
+      // An empty search leaves these members out, as a host's result limit
+      // does, so the list has to look its names up by id.
       await fulfillGraphQl(route, {
-        searchMembers: readMemberProfiles(['member-001', 'member-101']),
+        searchMembers: payload.variables?.['searchText']
+          ? readMemberProfiles(['member-001', 'member-101'])
+          : [],
+      });
+      return;
+    }
+
+    if (query.includes('query AdminMembers')) {
+      await fulfillGraphQl(route, {
+        members: readMemberProfiles(readMemberIds(payload.variables)),
       });
       return;
     }
