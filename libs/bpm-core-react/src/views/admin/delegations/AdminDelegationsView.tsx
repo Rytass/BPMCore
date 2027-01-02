@@ -15,7 +15,6 @@ import {
 import {
   AutoComplete,
   Badge,
-  DateTimePicker,
   Filter,
   FilterArea,
   FilterLine,
@@ -34,6 +33,7 @@ import { PlusIcon } from '@mezzanine-ui/icons';
 import type { TableActions } from '@mezzanine-ui/core/table';
 import { FormFieldLayout } from '@mezzanine-ui/core/form';
 import { BPMFormField } from '../../../components/bpm-form-field';
+import { BPMInlineMessage } from '../../../components/bpm-inline-message';
 import styles from './delegations.module.scss';
 import { formatDateTime } from '../../../lib/format-date-time';
 import {
@@ -51,7 +51,6 @@ import {
   MemberProfileRecord,
   createDelegationRule,
   listDelegationRulesPage,
-  revokeDelegationRule,
   searchMembers,
 } from '@rytass/bpm-core-client/workflow';
 import {
@@ -60,6 +59,19 @@ import {
 } from '@rytass/bpm-core-client/template';
 import { formatMemberLabel } from '../../../lib/format-member-label';
 import { useStableCallback } from '../../../lib/use-stable-callback';
+import {
+  DelegationDateTimeField,
+  NO_DELEGATION_DATE_ERRORS,
+  readDelegationDateErrors,
+  readDelegationDateTimeInput,
+  readDelegationIsoValue,
+  type DelegationDateErrors,
+} from '../../delegations/delegation-date-time-field';
+import { resolveDelegationMemberProfiles } from '../../delegations/delegation-member-profiles';
+import {
+  DelegationRevokeModal,
+  type DelegationRevokeTarget,
+} from '../../delegations/delegation-revoke-modal';
 
 type MemberOption = Readonly<{
   displayName: string;
@@ -128,7 +140,11 @@ export function AdminDelegationsView(): ReactElement {
   const { member } = useAuth();
   const currentMemberId = member?.memberId ?? null;
   const [agentMember, setAgentMember] = useState<MemberOption | null>(null);
-  const [endAt, setEndAt] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [dateErrors, setDateErrors] = useState<DelegationDateErrors>(
+    NO_DELEGATION_DATE_ERRORS,
+  );
+  const endAtRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [memberLoading, setMemberLoading] = useState(false);
@@ -148,6 +164,9 @@ export function AdminDelegationsView(): ReactElement {
   const [rulePageSize, setRulePageSize] = useState(10);
   const [ruleStatus, setRuleStatus] = useState<DelegationStatusTabKey>('ALL');
   const [ruleTotalCount, setRuleTotalCount] = useState(0);
+  const [revokeTarget, setRevokeTarget] =
+    useState<DelegationRevokeTarget | null>(null);
+  const [ruleMembers, setRuleMembers] = useState<readonly MemberOption[]>([]);
   const [rules, setRules] = useState<readonly DelegationRuleRecord[]>([]);
   const [saving, setSaving] = useState(false);
   const [scopeTemplates, setScopeTemplates] = useState<
@@ -157,18 +176,25 @@ export function AdminDelegationsView(): ReactElement {
     SCOPE_FILTER_OPTIONS[0],
   );
   const [scopeType, setScopeType] = useState<ScopeOption>(SCOPE_OPTIONS[0]);
-  const [startAt, setStartAt] = useState('');
+  const startAtRef = useRef<HTMLDivElement>(null);
   const [templateLoading, setTemplateLoading] = useState(false);
   const [templateOptions, setTemplateOptions] = useState<
     readonly TemplateOption[]
   >([]);
 
+  // Only the latest listing may write, so a slow earlier answer cannot replace
+  // the list of a newer filter.
+  const refreshRequestIdRef = useRef(0);
+
   const refreshRules = useCallback(async (): Promise<void> => {
+    const requestId = refreshRequestIdRef.current + 1;
+    refreshRequestIdRef.current = requestId;
+
     setLoading(true);
     setError(null);
 
     try {
-      const [rulePageResult, members] = await Promise.all([
+      const [{ ruleProfiles, rulePageResult }, members] = await Promise.all([
         listDelegationRulesPage({
           agentMemberId: agentFilterMember?.id ?? null,
           includeInactive: true,
@@ -177,17 +203,27 @@ export function AdminDelegationsView(): ReactElement {
           principalMemberId: principalFilterMember?.id ?? null,
           scopeType: scopeFilterType.scopeType,
           status: ruleStatus === 'ALL' ? null : ruleStatus,
-        }),
+        }).then(async (result) => ({
+          rulePageResult: result,
+          ruleProfiles: await resolveDelegationMemberProfiles(result.rules),
+        })),
         searchMembers(''),
       ]);
 
-      setRules(rulePageResult.rules);
-      setRuleTotalCount(rulePageResult.totalCount);
-      setMemberOptions(members.map(readMemberOption));
+      if (requestId === refreshRequestIdRef.current) {
+        setRules(rulePageResult.rules);
+        setRuleMembers(ruleProfiles.map(readMemberOption));
+        setRuleTotalCount(rulePageResult.totalCount);
+        setMemberOptions(members.map(readMemberOption));
+      }
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      if (requestId === refreshRequestIdRef.current) {
+        setError(readErrorMessage(requestError));
+      }
     } finally {
-      setLoading(false);
+      if (requestId === refreshRequestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [
     agentFilterMember,
@@ -204,8 +240,8 @@ export function AdminDelegationsView(): ReactElement {
 
   const membersById = useMemo(
     (): ReadonlyMap<string, MemberOption> =>
-      new Map(memberOptions.map((option) => [option.id, option])),
-    [memberOptions],
+      new Map(ruleMembers.map((option) => [option.id, option])),
+    [ruleMembers],
   );
   const rows = useMemo(
     (): DelegationRuleRow[] =>
@@ -296,26 +332,6 @@ export function AdminDelegationsView(): ReactElement {
     ],
     [],
   );
-  const handleRevoke = useCallback(
-    async (id: string): Promise<void> => {
-      if (!currentMemberId) {
-        return;
-      }
-
-      setError(null);
-
-      try {
-        await revokeDelegationRule({
-          id,
-          revokedByMemberId: currentMemberId,
-        });
-        await refreshRules();
-      } catch (requestError: unknown) {
-        setError(readErrorMessage(requestError));
-      }
-    },
-    [currentMemberId, refreshRules],
-  );
   const tableActions = useMemo(
     (): TableActions<DelegationRuleRow> => ({
       render: (
@@ -325,14 +341,18 @@ export function AdminDelegationsView(): ReactElement {
           ? [
               {
                 name: '撤銷',
-                onClick: (): void => void handleRevoke(record.id),
+                onClick: (): void =>
+                  setRevokeTarget({
+                    description: `撤銷「${record.principalName}」由「${record.agentName}」代理的設定，撤銷後無法還原。`,
+                    id: record.id,
+                  }),
               },
             ]
           : [],
       variant: 'destructive-secondary',
       width: 88,
     }),
-    [handleRevoke],
+    [],
   );
 
   async function handleSearchMembers(searchText: string): Promise<void> {
@@ -375,12 +395,12 @@ export function AdminDelegationsView(): ReactElement {
 
   function openCreateModal(): void {
     setAgentMember(null);
-    setEndAt('');
+    setCreateError(null);
+    setDateErrors(NO_DELEGATION_DATE_ERRORS);
     setPrincipalMember(null);
     setPriority('100');
     setScopeTemplates([]);
     setScopeType(SCOPE_OPTIONS[0]);
-    setStartAt('');
     setTemplateOptions([]);
     void handleSearchTemplates('', []);
     setModalOpen(true);
@@ -400,28 +420,33 @@ export function AdminDelegationsView(): ReactElement {
     }
 
     if (!principalMember || !agentMember) {
-      setError('請選擇原簽核人與代理人');
+      setCreateError('請選擇原簽核人與代理人');
       return;
     }
 
     if (selectedScopeType.id === 'TEMPLATE_LIST' && scopeTemplates.length < 1) {
-      setError('請選擇至少一個簽核模板');
+      setCreateError('請選擇至少一個簽核模板');
       return;
     }
 
-    if (isInvalidDelegationDateRange(startAt, endAt)) {
-      setError('結束時間必須晚於起始時間');
+    const startAt = readDelegationDateTimeInput(startAtRef.current);
+    const endAt = readDelegationDateTimeInput(endAtRef.current);
+    const nextDateErrors = readDelegationDateErrors(startAt, endAt);
+
+    setCreateError(null);
+    setDateErrors(nextDateErrors ?? NO_DELEGATION_DATE_ERRORS);
+
+    if (nextDateErrors) {
       return;
     }
 
     setSaving(true);
-    setError(null);
 
     try {
       await createDelegationRule({
         agentMemberId: agentMember.id,
         createdByMemberId: currentMemberId,
-        endAt: endAt || null,
+        endAt: readDelegationIsoValue(endAt),
         principalMemberId: principalMember.id,
         priority: Number(priority) || 100,
         requiresConfirmation: false,
@@ -434,7 +459,7 @@ export function AdminDelegationsView(): ReactElement {
             ? scopeTemplates.map((template) => template.id)
             : [],
         scopeType: selectedScopeType.id,
-        startAt: startAt || null,
+        startAt: readDelegationIsoValue(startAt),
       });
       setModalOpen(false);
       if (rulePage === 1) {
@@ -443,7 +468,7 @@ export function AdminDelegationsView(): ReactElement {
         setRulePage(1);
       }
     } catch (requestError: unknown) {
-      setError(readErrorMessage(requestError));
+      setCreateError(readErrorMessage(requestError));
     } finally {
       setSaving(false);
     }
@@ -594,6 +619,9 @@ export function AdminDelegationsView(): ReactElement {
           title="建立代理"
         >
           <div className={styles.delegationModalFields}>
+            {createError ? (
+              <BPMInlineMessage content={createError} severity="error" />
+            ) : null}
             <MemberAutoCompleteField
               label="原簽核人"
               loading={memberLoading}
@@ -675,36 +703,34 @@ export function AdminDelegationsView(): ReactElement {
                 variant="base"
               />
             </BPMFormField>
-            <BPMFormField label="起始時間" name="startAt">
-              <DateTimePicker
-                formatDate="YYYY-MM-DD"
-                formatTime="HH:mm"
-                fullWidth
-                hideSecond
-                onChange={(nextValue): void =>
-                  setStartAt(formatDelegationDateTimePickerValue(nextValue))
-                }
-                placeholderLeft="留空立即生效"
-                placeholderRight="選擇時間"
-                value={readDelegationDateTimePickerValue(startAt)}
-              />
-            </BPMFormField>
-            <BPMFormField label="結束時間" name="endAt">
-              <DateTimePicker
-                formatDate="YYYY-MM-DD"
-                formatTime="HH:mm"
-                fullWidth
-                hideSecond
-                onChange={(nextValue): void =>
-                  setEndAt(formatDelegationDateTimePickerValue(nextValue))
-                }
-                placeholderLeft="可留空"
-                placeholderRight="選擇時間"
-                value={readDelegationDateTimePickerValue(endAt)}
-              />
-            </BPMFormField>
+            <DelegationDateTimeField
+              error={dateErrors.startAt}
+              label="起始時間"
+              name="startAt"
+              onEdit={(): void => setDateErrors(NO_DELEGATION_DATE_ERRORS)}
+              pickerRef={startAtRef}
+              placeholder="留空立即生效"
+            />
+            <DelegationDateTimeField
+              error={dateErrors.endAt}
+              label="結束時間"
+              name="endAt"
+              onEdit={(): void => setDateErrors(NO_DELEGATION_DATE_ERRORS)}
+              pickerRef={endAtRef}
+              placeholder="留空持續有效"
+            />
           </div>
         </Modal>
+
+        <DelegationRevokeModal
+          onClose={(): void => setRevokeTarget(null)}
+          onRevoked={(): void => {
+            setRevokeTarget(null);
+            void refreshRules();
+          }}
+          revokedByMemberId={currentMemberId}
+          target={revokeTarget}
+        />
       </BPMPageContainer>
   );
 }
@@ -986,60 +1012,6 @@ function readDelegationStatusTabKey(activeKey: Key): DelegationStatusTabKey {
   }
 
   return 'ALL';
-}
-
-function readDelegationDateTimePickerValue(value: string): string | undefined {
-  const date = value ? parseDelegationDateTimeValue(value) : null;
-
-  return date
-    ? `${formatDateParts(date)}T${padDatePart(date.getHours())}:${padDatePart(
-        date.getMinutes(),
-      )}`
-    : undefined;
-}
-
-function formatDelegationDateTimePickerValue(
-  value: string | undefined,
-): string {
-  const date = value ? parseDelegationDateTimeValue(value) : null;
-
-  return date ? date.toISOString() : '';
-}
-
-function isInvalidDelegationDateRange(startAt: string, endAt: string): boolean {
-  if (!startAt || !endAt) {
-    return false;
-  }
-
-  const startDate = parseDelegationDateTimeValue(startAt);
-  const endDate = parseDelegationDateTimeValue(endAt);
-
-  return !!startDate && !!endDate && endDate.getTime() <= startDate.getTime();
-}
-
-function parseDelegationDateTimeValue(value: string): Date | null {
-  if (value.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(value)) {
-    const parsedDate = new Date(value);
-
-    return Number.isNaN(parsedDate.getTime()) ? null : parsedDate;
-  }
-
-  const [datePart = '', timePart = '00:00'] = value.split('T');
-  const [year = 0, month = 1, day = 1] = datePart.split('-').map(Number);
-  const [hour = 0, minute = 0] = timePart.split(':').map(Number);
-  const parsedDate = new Date(year, month - 1, day, hour, minute);
-
-  return Number.isNaN(parsedDate.getTime()) ? null : parsedDate;
-}
-
-function formatDateParts(date: Date): string {
-  return `${date.getFullYear()}-${padDatePart(date.getMonth() + 1)}-${padDatePart(
-    date.getDate(),
-  )}`;
-}
-
-function padDatePart(value: number): string {
-  return String(value).padStart(2, '0');
 }
 
 function readErrorMessage(error: unknown): string {
